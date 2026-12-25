@@ -1,4 +1,5 @@
 import type {
+  VulnerabilityBatchAssessment,
   VulnerabilityComponentCoverage,
   VulnerabilityComponentReason,
   VulnerabilityCoverageGap,
@@ -217,23 +218,15 @@ export function formatCompactCoverageGaps(
   return lines.concat([...reportWide].sort());
 }
 
-function compactGapMessage(gap: GapGuidance): string {
-  const { advisoryId, message } = gap;
-  if (!advisoryId) return message;
-  // Bundled Git checks share a reason code but carry the specific causes in prose.
-  if (gap.reason.toLowerCase() === "bundled_git_scope_unresolved") {
-    const current = `GitHits could not tell whether ${advisoryId} affects the bundled code. `;
-    if (message.startsWith(current)) {
-      return `Bundled code match unresolved. ${message.slice(current.length)}`;
-    }
-    const prefix = `The retained repository assessment for ${advisoryId} did not settle the shipped source (`;
-    if (message.startsWith(prefix) && message.endsWith(").")) {
-      const causes = message.slice(prefix.length, -2);
-      return `Bundled code match unresolved (${causes}).`;
-    }
-  }
+/**
+ * The backend message without its leading advisory ID, which the group's label
+ * or lookup names instead: identical causes group only without it.
+ */
+function compactGapMessage({ advisoryId, message }: GapGuidance): string {
   const prefix = `${advisoryId} — `;
-  return message.startsWith(prefix) ? message.slice(prefix.length) : message;
+  return advisoryId && message.startsWith(prefix)
+    ? message.slice(prefix.length)
+    : message;
 }
 
 function compactRetryTime(value: string): string | undefined {
@@ -410,14 +403,21 @@ function coverageProse(text: string): string {
  * Reasons sharing a next step sit under it once, in the order the step first
  * appears; within a step they keep backend order. The row's unresolved count
  * stays independent of the reason counts, which can overlap, and of the gaps,
- * which can also cover advisories already reported as affected.
+ * which can also cover advisories already reported as affected. `unlisted`
+ * holds unresolved IDs per component that no reason names; they follow the
+ * component's last row, or stand alone when it has none.
  */
 export function formatComponentCoverage(
   rows: readonly VulnerabilityComponentCoverage[],
   surface: "cli" | "mcp",
-  options: { verbose: boolean; replaced?: readonly GapGuidance[] },
+  options: {
+    verbose: boolean;
+    replaced?: readonly GapGuidance[];
+    unlisted?: ReadonlyMap<string, readonly string[]>;
+  },
 ): string[] {
-  if (!rows.length) return [];
+  const unlisted = new Map(options.unlisted);
+  if (!rows.length && !unlisted.size) return [];
   const pointer = surface === "mcp" ? "verbose=true" : "--verbose";
   const lines = [
     options.verbose
@@ -427,7 +427,7 @@ export function formatComponentCoverage(
   let requestAgain = !!options.replaced?.some(
     (gap) => coverageProgress(gap.progress) === "REQUEST_AGAIN",
   );
-  for (const row of rows) {
+  for (const [index, row] of rows.entries()) {
     // The platform names a row only when it tells two rows apart.
     const shared = rows.some(
       (other) =>
@@ -462,7 +462,23 @@ export function formatComponentCoverage(
         );
       }
     }
+    const rest = unlisted.get(row.component);
+    if (
+      rest &&
+      !rows.slice(index + 1).some((next) => next.component === row.component)
+    ) {
+      lines.push(
+        `    ${rest.length} more without a per-advisory check`,
+        ...advisoryIdLines(rest, surface, "      "),
+      );
+      unlisted.delete(row.component);
+    }
   }
+  for (const [component, ids] of unlisted)
+    lines.push(
+      `  ${sanitizeTerminalText(component)}: ${ids.length} ${ids.length === 1 ? "advisory" : "advisories"} without a per-advisory check`,
+      ...advisoryIdLines(ids, surface, "    "),
+    );
   // Verbose text gives each gap its own progress and time. Choosing one time
   // for several checks is the backend's judgment, so compact text names none.
   if (requestAgain && !options.verbose)
@@ -495,26 +511,69 @@ export function formatCompactCoverage(
   ];
 }
 
+type CandidateComponent = NonNullable<
+  VulnerabilityBatchAssessment["bundledUpgradeGuidance"]
+>["candidates"][number]["components"][number];
+
 /**
- * Coverage of one suggested upgrade, as for a package report. The backend's
- * rows cover every component advisory gap that is still unresolved, so compact
- * text prints only the other gaps. `undecidedAdvisoryIds` is always null for a
- * suggested upgrade, so no gap is dropped or narrowed by it.
+ * A suggested upgrade's unresolved advisories that no reason of the component
+ * names. The backend builds both lists from the same advisory set, so exact ID
+ * strings compare safely here. Gap IDs can be aliases and are never compared.
+ */
+function unlistedAdvisoryIds(
+  components: readonly CandidateComponent[],
+  rows: readonly VulnerabilityComponentCoverage[],
+): Map<string, string[]> {
+  const unlisted = new Map<string, string[]>();
+  for (const { component, ...lists } of components) {
+    const listed = new Set(
+      rows
+        .filter((row) => row.component === component)
+        .flatMap((row) => row.reasons.flatMap((reason) => reason.advisoryIds)),
+    );
+    const ids = new Set([
+      ...(lists.unresolvedAdvisoryIds ?? []),
+      ...(lists.unresolvedCandidateAdvisoryIds ?? []),
+    ]);
+    const rest = [...ids].filter((id) => !listed.has(id));
+    if (rest.length) unlisted.set(component, rest);
+  }
+  return unlisted;
+}
+
+/**
+ * Coverage of one suggested upgrade, as for a package report. Its component
+ * advisory gaps are either in the backend's rows or about advisories already
+ * confirmed for the candidate, so compact text prints only the other gaps.
+ * Without the rows every gap stays. `undecidedAdvisoryIds` is always null
+ * here, so it neither drops nor narrows a gap.
  */
 export function formatCandidateCoverage(
-  gaps: readonly GapGuidance[],
-  rows: readonly VulnerabilityComponentCoverage[] | undefined,
+  candidate: {
+    coverageGaps: readonly GapGuidance[];
+    componentCoverage?: readonly VulnerabilityComponentCoverage[];
+    components: readonly CandidateComponent[];
+  },
   surface: "cli" | "mcp",
   verbose: boolean,
 ): string[] {
+  const { coverageGaps: gaps, componentCoverage: rows } = candidate;
+  const lookup = surface === "cli";
+  if (!rows)
+    return verbose
+      ? formatVerboseCoverageGaps(gaps, lookup)
+      : formatCompactCoverageGaps(gaps, lookup);
+  const coverage = formatComponentCoverage(rows, surface, {
+    verbose,
+    unlisted: unlistedAdvisoryIds(candidate.components, rows),
+  });
   return verbose
-    ? [
-        ...formatComponentCoverage(rows ?? [], surface, { verbose }),
-        ...formatVerboseCoverageGaps(gaps, surface === "cli", rows),
-      ]
-    : formatCompactCoverage(
-        gaps.filter((gap) => !isComponentAdvisoryGap(gap)),
-        rows,
-        surface,
-      );
+    ? [...coverage, ...formatVerboseCoverageGaps(gaps, lookup, rows)]
+    : [
+        ...formatCompactCoverageGaps(
+          gaps.filter((gap) => !isComponentAdvisoryGap(gap)),
+          lookup,
+        ),
+        ...coverage,
+      ];
 }

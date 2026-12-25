@@ -4031,7 +4031,7 @@ function bundledGap(
     advisoryId,
     check: "shipped_components",
     reason: "bundled_git_scope_unresolved",
-    message: `The retained repository assessment for ${advisoryId} did not settle the shipped source (${detail}).`,
+    message: `${advisoryId} — GitHits could not tell whether the bundled code is affected (${detail}).`,
     nextStep:
       "Check the publisher's affected releases or request the report after source assessment can retry.",
   };
@@ -4042,7 +4042,7 @@ it("groups current bundled Git explanations only for matching advisory IDs", () 
   const cause = "The advisory does not give a usable range of commits.";
   const current = (id: string): VulnerabilityCoverageGap => ({
     ...bundledGap(id),
-    message: `GitHits could not tell whether ${id} affects the bundled code. ${cause}`,
+    message: `${id} — GitHits could not tell whether the bundled code is affected. ${cause}`,
   });
   const gaps = [
     current("A"),
@@ -4056,11 +4056,13 @@ it("groups current bundled Git explanations only for matching advisory IDs", () 
       " ",
     );
   const text = render("mcp");
-  expect(text).toContain(`A, B: Bundled code match unresolved. ${cause}`);
+  expect(text).toContain(
+    `A, B: GitHits could not tell whether the bundled code is affected. ${cause}`,
+  );
   expect(text).toContain(`C: ${current("D").message}`);
   const cli = render("cli");
   expect(cli).toContain(
-    `Bundled code match unresolved. ${cause} ${bundledGap("A").nextStep} Details: githits vulns A B`,
+    `GitHits could not tell whether the bundled code is affected. ${cause} ${bundledGap("A").nextStep} Details: githits vulns A B`,
   );
   expect(cli).toContain(
     `${current("D").message} ${bundledGap("A").nextStep} Details: githits vulns C`,
@@ -4078,9 +4080,13 @@ it("groups identical bundled checks regardless of their arrival order", () => {
     bundledGap("B", "invalid range"),
     bundledGap("B"),
   ];
-  const text = formatPackageVulnerabilitiesTerminal(report, { surface: "mcp" });
+  const text = formatPackageVulnerabilitiesTerminal(report, {
+    surface: "mcp",
+  }).replace(/\s+/g, " ");
   expect(text).toContain("4 unresolved advisory checks");
-  expect(text).toContain("A, B: Bundled code match unresolved");
+  expect(text).toContain(
+    "A, B: GitHits could not tell whether the bundled code is affected",
+  );
   expect(formatPackageVulnerabilitiesTerminal(report)).toContain(
     "\n  Details: githits vulns A B\n",
   );
@@ -4099,7 +4105,9 @@ it("groups bundled retries by the first UTC minute at or after each retry", () =
   const text = formatPackageVulnerabilitiesTerminal(report, {
     surface: "mcp",
   }).replace(/\s+/g, " ");
-  expect(text).toContain("A, B, C: Bundled code match unresolved");
+  expect(text).toContain(
+    "A, B, C: GitHits could not tell whether the bundled code is affected",
+  );
   expect(text).toContain("retry after 2026-12-11 00:00 UTC");
   expect(formatPackageVulnerabilitiesTerminal(report)).toContain(
     "2026-12-11 00:00 UTC).\n  Details: githits vulns A B C\n",
@@ -4124,6 +4132,7 @@ it("groups only matching bundled source checks and preserves complete evidence",
     { ...bundledGap("D"), nextStep: "Inspect the build." },
     { ...bundledGap("E"), retryAt: "2026-12-10T10:15:00Z" },
     { ...bundledGap("F"), retryAt: "2026-12-10T10:15:30Z" },
+    // The same words group whatever the reason code.
     { ...bundledGap("G"), reason: "future_reason" },
     { ...bundledGap("H"), message: "Other evidence for H." },
     { ...bundledGap("I"), message: bundledGap("other").message },
@@ -4152,36 +4161,28 @@ it("groups only matching bundled source checks and preserves complete evidence",
     expect(text).toContain("11 unresolved advisory checks");
     expect(text).toContain(
       group(
-        "A, B, B1, B2",
-        `Bundled code match unresolved (invalid events). ${bundledGap("A").nextStep}`,
-        ": githits vulns A B B1 B2",
+        "A, B, B1, B2, G",
+        `GitHits could not tell whether the bundled code is affected (invalid events). ${bundledGap("A").nextStep}`,
+        ": githits vulns A B B1 B2 G",
       ),
     );
     expect(text).not.toContain("not shown");
     expect(text).toContain(
       group(
         "C",
-        `Bundled code match unresolved (invalid range, invalid events). ${bundledGap("A").nextStep}`,
+        `GitHits could not tell whether the bundled code is affected (invalid range, invalid events). ${bundledGap("A").nextStep}`,
         ": githits vulns C",
       ),
     );
     expect(text).toContain(
       group(
         "D",
-        "Bundled code match unresolved (invalid events). Inspect the build.",
+        "GitHits could not tell whether the bundled code is affected (invalid events). Inspect the build.",
         ": githits vulns D",
       ),
     );
     expect(text).toContain("retry after 2026-12-10 10:15 UTC");
     expect(text).toContain("retry after 2026-12-10 10:16 UTC");
-    expect(text).toContain(
-      group(
-        "G",
-        `${bundledGap("G").message} ${bundledGap("A").nextStep}`,
-        ": githits vulns G",
-        true,
-      ),
-    );
     expect(text).toContain(
       group(
         "H",
@@ -4190,8 +4191,7 @@ it("groups only matching bundled source checks and preserves complete evidence",
         true,
       ),
     );
-    // G and H name their own IDs, so neither surface adds a label.
-    expect(text).not.toContain("G: ");
+    // H names its own ID, so neither surface adds a label.
     expect(text).not.toContain("H: ");
     expect(text).toContain(
       group(

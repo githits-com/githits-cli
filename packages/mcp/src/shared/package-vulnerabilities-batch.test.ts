@@ -1897,6 +1897,77 @@ it("groups a candidate's component advisories by reason and keeps its other gaps
   }
 });
 
+it("keeps every candidate gap when the response has no component rows field", async () => {
+  const { candidates, ids, confirmedId } = opencvCandidates();
+  const [first] = candidates;
+  if (!first) throw new Error("missing candidate");
+  const { componentCoverage: _rows, ...older } = first;
+  const output = await renderCandidates([older], "cli");
+  for (const id of [...ids, confirmedId]) expect(output).toContain(id);
+  expect(output).not.toContain("Unresolved bundled advisories");
+});
+
+it("lists the unresolved candidate IDs that no component reason names", async () => {
+  const { candidates, ids } = opencvCandidates();
+  const [first] = candidates;
+  if (!first) throw new Error("missing candidate");
+  const range = (start: number, count: number) =>
+    Array.from({ length: count }, (_, i) => `CVE-2030-${start + i}`);
+  // Counts from production opencv-python 4.10.0.84 to 5.1.0.95: 28 installed
+  // and 43 candidate-only advisories have no gap of their own.
+  const ffmpeg = [...range(1000, 15), ...range(2000, 42)];
+  const libpng = [...range(3000, 13), ...range(4000, 1)];
+  const candidate = {
+    ...first,
+    components: [
+      {
+        component: "FFmpeg",
+        fixesComponent: false,
+        // IDs a reason already names are not repeated.
+        unresolvedAdvisoryIds: [...ids.slice(0, 2), ...ffmpeg.slice(0, 15)],
+        unresolvedCandidateAdvisoryIds: [...ids.slice(2), ...ffmpeg.slice(15)],
+      },
+      {
+        // No row at all.
+        component: "libpng",
+        fixesComponent: false,
+        unresolvedAdvisoryIds: libpng.slice(0, 13),
+        unresolvedCandidateAdvisoryIds: libpng.slice(13),
+      },
+      {
+        component: "OpenSSL",
+        fixesComponent: false,
+        unresolvedAdvisoryIds: [],
+        unresolvedCandidateAdvisoryIds: [],
+      },
+    ],
+  };
+  for (const verbose of [false, true]) {
+    const cli = (await renderCandidates([candidate], "cli", verbose)).split(
+      "\n",
+    );
+    const at = cli.indexOf("          57 more without a per-advisory check");
+    expect(at).toBeGreaterThan(0);
+    expect(cli.slice(at + 1, at + 4)).toEqual([
+      `            Details: githits vulns ${ffmpeg.join(" ")}`,
+      "        libpng: 14 advisories without a per-advisory check",
+      `          Details: githits vulns ${libpng.join(" ")}`,
+    ]);
+    expect(cli.join("\n")).not.toContain("OpenSSL");
+    const mcp = await renderCandidates([candidate], "mcp", verbose);
+    for (const id of [...ffmpeg, ...libpng])
+      expect(mcp.split(new RegExp(`${id}\\b`))).toHaveLength(2);
+  }
+  // Without any row, the heading still introduces the IDs.
+  const bare = await renderCandidates(
+    [{ ...candidate, componentCoverage: [] }],
+    "cli",
+  );
+  expect(bare).toContain(
+    "Unresolved bundled advisories; --verbose shows evidence\n        FFmpeg: 62 advisories without a per-advisory check\n",
+  );
+});
+
 it("keeps a component gap without an advisory and every ID on one candidate row", async () => {
   const { candidates, inventory } = opencvCandidates();
   const [first] = candidates;

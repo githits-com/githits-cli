@@ -1856,12 +1856,9 @@ export function batchBundledLines(
       `  Upgrade: ${sanitizeIdentity(name)} ${sanitizeIdentity(candidate.version)} ${[fixes, status].filter(Boolean).join(" | ")}`,
     );
     lines.push(
-      ...formatCandidateCoverage(
-        candidate.coverageGaps,
-        candidate.componentCoverage,
-        surface,
-        verbose,
-      ).map((line) => `    ${line}`),
+      ...formatCandidateCoverage(candidate, surface, verbose).map(
+        (line) => `    ${line}`,
+      ),
     );
   }
   return lines;
