@@ -28,7 +28,7 @@ export function bundledUpgradeBlocker(status: string): string | undefined {
     : (bundledUpgradeBlockers.get(key) ?? "verdict unknown");
 }
 
-/** Only compact batch text selects the comparison, and `packageCheck` with it. */
+/** Older injected services can omit the comparison, and `packageCheck` with it. */
 export function isComparedUpgrade<T extends { packageCheck?: string }>(
   candidate: T,
 ): candidate is T & UpgradeCandidate {

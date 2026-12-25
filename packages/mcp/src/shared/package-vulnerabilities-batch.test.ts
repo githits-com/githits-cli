@@ -1970,17 +1970,22 @@ describe("a compared upgrade", () => {
     const verdict =
       "Upgrade: opencv-python 5.1.0.95 does not help (1 still applies, 113 new)";
     expect(single(candidate)).toBe(`  ${verdict}`);
-    const cli = await renderCandidates([candidate], "cli");
-    expect(cli.replace(/\n {4}(?=\S)/g, " ")).toContain(verdict);
-    expect(cli.split("\n")).toContain("      113 new advisories");
-    expect(cli.split("\n")).toContain(
-      `        Details: githits vulns ${added.join(" ")}`,
-    );
-    const mcp = await renderCandidates([candidate], "mcp");
-    expect(mcp.replace(/\s+/g, " ")).toContain(
-      `113 new advisories ${added.join(", ")}`,
-    );
-    expect(mcp).not.toContain("Details:");
+    for (const verbose of [false, true]) {
+      const cli = await renderCandidates([candidate], "cli", verbose);
+      expect(cli.replace(/\n {4}(?=\S)/g, " ")).toContain(verdict);
+      expect(cli.split("\n")).toContain("      113 new advisories");
+      expect(cli.split("\n")).toContain(
+        `        Details: githits vulns ${added.join(" ")}`,
+      );
+      const mcp = await renderCandidates([candidate], "mcp", verbose);
+      expect(mcp.replace(/\s+/g, " ")).toContain(verdict);
+      expect(mcp.replace(/\s+/g, " ")).toContain(
+        `113 new advisories ${added.join(", ")}`,
+      );
+      expect(mcp).not.toContain("Details:");
+      for (const text of [cli, mcp])
+        expect(text).not.toContain("still affected");
+    }
   });
 
   it.each([
@@ -2008,15 +2013,16 @@ describe("a compared upgrade", () => {
     ],
   ])("keeps the shared verdict for %s", async (_, candidate, verdict) => {
     const line = single(candidate)?.trim();
-    const batch = (await renderCandidates([candidate], "cli")).replace(
-      /\s+/g,
-      " ",
-    );
     expect(line).toBe(
       `Upgrade: opencv-python 5.1.0.95 ${verdict.split(" | ")[0]}`,
     );
-    expect(batch).toContain(`Upgrade: opencv-python 5.1.0.95 ${verdict}`);
-    expect(batch).not.toMatch(/\d new advisor/);
+    for (const verbose of [false, true]) {
+      const batch = (
+        await renderCandidates([candidate], "cli", verbose)
+      ).replace(/\s+/g, " ");
+      expect(batch).toContain(`Upgrade: opencv-python 5.1.0.95 ${verdict}`);
+      expect(batch).not.toMatch(/\d new advisor/);
+    }
   });
 });
 
