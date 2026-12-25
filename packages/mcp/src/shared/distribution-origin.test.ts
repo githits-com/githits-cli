@@ -459,6 +459,34 @@ describe("bundled origins in package vulnerability text (real dev records)", () 
     expect(text).not.toContain("The SBOM declares");
   });
 
+  it.each(
+    (["unknown", "non_affecting", "disputed"] as const).flatMap((scope) =>
+      (["cli", "mcp"] as const).map((surface) => [scope, surface] as const),
+    ),
+  )(
+    "keeps the row's vendor patch caveat in %s compact text (%s)",
+    (scope, surface) => {
+      const caveat = (unchecked: number, members: number) => {
+        const text = render(
+          newShape(report("psycopg2-binary@2.9.13", "non_affecting"), {
+            "MIT Kerberos 1.15.1": [unchecked, members],
+          }),
+          { scope, surface },
+        );
+        return text
+          .split("\n")
+          .filter((line) => line.includes("Vendor patches not checked"));
+      };
+      expect(caveat(1, 2)).toEqual([
+        "    Vendor patches not checked for MIT Kerberos 1.15.1 (1 of 2 files).",
+      ]);
+      expect(caveat(2, 2)).toEqual([
+        "    Vendor patches not checked for MIT Kerberos 1.15.1.",
+      ]);
+      expect(caveat(0, 2)).toEqual([]);
+    },
+  );
+
   it("names a coordinate's origins with its compact group, and verbose rows keep theirs", () => {
     const value = verboseGroups(report("psycopg2-binary@2.9.13"));
     const security = value.security!;
