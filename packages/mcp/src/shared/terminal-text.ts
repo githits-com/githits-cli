@@ -129,3 +129,10 @@ export function wrapText(text: string, width: number): string {
   if (current.length > 0) lines.push(current);
   return lines.join("\n");
 }
+
+/** Terminal-safe text on one line, for free prose and names. */
+export function sanitizeProse(value: string): string {
+  return sanitizeTerminalText(value.replace(/\s+/g, " "))
+    .replace(/\s+/g, " ")
+    .trim();
+}

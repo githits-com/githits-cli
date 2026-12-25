@@ -74,6 +74,14 @@ import {
   AdvisoryPublicationLinks,
   primaryPublication,
 } from "./advisory-publication-links.js";
+import {
+  bundledUpgradeBlocker,
+  bundledUpgradeBlockers,
+  bundledUpgradePlatform,
+  bundledUpgradeVerdicts,
+  compareUpgrade,
+  isComparedUpgrade,
+} from "./bundled-upgrades.js";
 import { colorize, dim } from "./colors.js";
 import {
   findingAnalysisLines,
@@ -98,6 +106,7 @@ import type {
 import { shellQuoteExact } from "./shell-quote.js";
 import {
   escapeLineValue,
+  sanitizeProse,
   sanitizeTerminalText,
   wrapTerminalProse,
 } from "./terminal-text.js";
@@ -1684,31 +1693,8 @@ const bundledChecksPending =
 export const OPTIONAL_BUNDLED_FEATURE = "OPTIONAL_FEATURE_APPLICABILITY";
 const bundledFeatureCaveat =
   "Requires an optional feature that may be disabled";
-const bundledUpgradeVerdicts = new Map([
-  ["verified", "verified"],
-  ["conditional_platform", "platform requirements apply"],
-  ["partial", "partial fix"],
-  ["still_affected", "still affected"],
-]);
-const bundledUpgradeBlockers = new Map([
-  ["incompatible_platform", "has no compatible build"],
-  ["checks_in_progress", "checks in progress"],
-  ["unverified", "unverified"],
-]);
-
 function bundledComponentHeader(identity: string, count: number): string {
   return `  ${identity}: ${count} ${count === 1 ? "advisory" : "advisories"}`;
-}
-
-function bundledUpgradePlatform(glibc: string | null): string {
-  return glibc ? `requires glibc ${sanitizeIdentity(glibc)}+` : "";
-}
-
-function bundledUpgradeBlocker(status: string): string | undefined {
-  const key = status.toLowerCase();
-  return bundledUpgradeVerdicts.has(key)
-    ? undefined
-    : (bundledUpgradeBlockers.get(key) ?? "verdict unknown");
 }
 
 /** Summarize overlapping artifact groups without counting an advisory twice per component. */
@@ -1817,6 +1803,9 @@ export function batchBundledLines(
     ...gapLines(coverageGaps, surface === "cli").map((line) => `  ${line}`),
   );
   const installed = [...components.keys()];
+  const installedIds = new Map(
+    [...components].map(([component, { ids }]) => [component, ids]),
+  );
   for (const candidate of candidates) {
     const candidateStatus = candidate.status.toLowerCase();
     const verdict =
@@ -1855,9 +1844,24 @@ export function batchBundledLines(
       candidateStatus === "conditional_platform" && platform
         ? platform
         : [qualification, platform].filter(Boolean).join(", ");
-    lines.push(
-      `  Upgrade: ${sanitizeIdentity(name)} ${sanitizeIdentity(candidate.version)} ${[fixes, status].filter(Boolean).join(" | ")}`,
-    );
+    if (isComparedUpgrade(candidate)) {
+      const { line, verified, added } = compareUpgrade(
+        name,
+        installedIds,
+        candidate,
+      );
+      // The comparison counts advisories; the batch also names fixed components.
+      const facts = [line, fixed.length && fixes, verified && "verified"];
+      lines.push(facts.filter(Boolean).join(" | "));
+      if (added.length)
+        lines.push(
+          `    ${added.length} new ${added.length === 1 ? "advisory" : "advisories"}`,
+          ...advisoryIdLines(added, surface, "      "),
+        );
+    } else
+      lines.push(
+        `  Upgrade: ${sanitizeIdentity(name)} ${sanitizeIdentity(candidate.version)} ${[fixes, status].filter(Boolean).join(" | ")}`,
+      );
     lines.push(
       ...formatCandidateCoverage(candidate, surface, verbose).map(
         (line) => `    ${line}`,
@@ -2024,7 +2028,7 @@ function compareUpstreamReleases(
   return compareVersionsAscending(a.fixedRelease, b.fixedRelease);
 }
 
-/** A package upgrade clears an ID only if it clears every affected copy. */
+/** Upgrade lines of a single report, leaving out candidates that fix nothing when another helps. */
 function packageUpgrades(
   name: string,
   groups: Map<string, LeanBundledAdvisoryGroup[]>,
@@ -2037,96 +2041,9 @@ function packageUpgrades(
       new Set(rows.flatMap((row) => row.advisories?.map((a) => a.id) ?? [])),
     ]),
   );
-  const ids = new Set([...installed.values()].flatMap((set) => [...set]));
-  const choices = guidance.candidates.map((candidate) => {
-    const prefix = `  Upgrade: ${sanitizeIdentity(name)} ${sanitizeIdentity(candidate.version)}`;
-    const glibc = candidate.requiredGlibcVersion;
-    const platform = glibc ? `, ${bundledUpgradePlatform(glibc)}` : "";
-    const blocked = (reason: string) => ({
-      fixed: 0,
-      verified: false,
-      line: `${prefix} ${reason}${platform}`,
-    });
-    const blocker = bundledUpgradeBlocker(candidate.status);
-    if (blocker) return blocked(blocker);
-    const remaining = new Set<string>();
-    const unresolved = new Set<string>();
-    const added = new Set<string>();
-    for (const [component, current] of installed) {
-      const row = candidate.components.find((r) => r.component === component);
-      if (
-        !row ||
-        row.clearedAdvisoryCount +
-          new Set([...row.remainingAdvisoryIds, ...row.unresolvedAdvisoryIds])
-            .size !==
-          current.size ||
-        !row.remainingAdvisoryIds.every((id) => current.has(id)) ||
-        !row.unresolvedAdvisoryIds.every((id) => current.has(id))
-      )
-        return blocked("comparison incomplete");
-      for (const id of row.remainingAdvisoryIds) remaining.add(id);
-      for (const id of row.unresolvedAdvisoryIds) unresolved.add(id);
-    }
-    for (const row of candidate.components) {
-      for (const id of row.introducedAdvisoryIds)
-        (ids.has(id) ? remaining : added).add(id);
-      // Candidate-only is relative to one component. Another installed
-      // component can carry that same ID, preventing package-wide clearance.
-      for (const id of row.unresolvedCandidateAdvisoryIds ?? [])
-        if (ids.has(id)) unresolved.add(id);
-    }
-    for (const id of remaining) unresolved.delete(id);
-    const fixed = ids.size - remaining.size - unresolved.size;
-    const versions = candidate.components[0];
-    const bundle =
-      fixed &&
-      installed.size === 1 &&
-      versions?.candidateVersions.length &&
-      candidate.components.length === 1
-        ? ` (${sanitizeProse(versions.component)} ${versions.candidateVersions.map((v) => sanitizeIdentity(v)).join(", ")})`
-        : "";
-    const details: string[] = [];
-    if (!fixed && remaining.size)
-      details.push(
-        `${remaining.size} still ${remaining.size === 1 ? "applies" : "apply"}`,
-      );
-    if (!fixed && added.size) details.push(`${added.size} new`);
-    if (unresolved.size) details.push(`${unresolved.size} unresolved`);
-    if (fixed && added.size) details.push(`${added.size} new`);
-    if (candidate.packageCheck && candidate.packageCheck !== "NON_AFFECTING")
-      details.push(
-        candidate.packageCheck === "AFFECTED"
-          ? "package itself affected"
-          : "package check incomplete",
-      );
-    else if (
-      candidate.status === "STILL_AFFECTED" &&
-      !remaining.size &&
-      !added.size
-    )
-      details.push("still affected");
-    else if (
-      candidate.status === "PARTIAL" &&
-      fixed === ids.size &&
-      !added.size
-    )
-      details.push("other checks failed or incomplete");
-    if (candidate.status === "CONDITIONAL_PLATFORM" && !platform)
-      details.push("platform requirements apply");
-    const verdict = fixed
-      ? `fixes ${fixed} of ${ids.size}`
-      : remaining.size || added.size
-        ? "does not help"
-        : "no confirmed fixes";
-    return {
-      fixed,
-      verified:
-        candidate.status === "VERIFIED" &&
-        fixed === ids.size &&
-        !details.length,
-      line: `${prefix}${bundle} ${verdict}${details.length ? ` (${details.join(", ")})` : ""}${platform}`,
-    };
-  });
+  const choices = guidance.candidates.map((candidate) =>
+    compareUpgrade(name, installed, candidate),
+  );
   const helps = choices.some((choice) => choice.fixed > 0);
   const reviewable = guidance.candidates.filter(
     (candidate, index) =>
@@ -3671,12 +3588,6 @@ function formatRangeList(
 
 function sanitizeIdentity(value: string): string {
   return sanitizeTerminalText(value);
-}
-
-function sanitizeProse(value: string): string {
-  return sanitizeTerminalText(value.replace(/\s+/g, " "))
-    .replace(/\s+/g, " ")
-    .trim();
 }
 
 interface FormatTransitiveAuditOptions {

@@ -453,8 +453,10 @@ export function formatComponentCoverage(
     const continuing = row.continuingAdvisoryCount
       ? `, ${row.continuingAdvisoryCount} still being checked`
       : "";
+    const listed = row.reasons.reduce((sum, r) => sum + r.advisoryCount, 0);
+    const repeated = listed > total ? ", some with several reasons" : "";
     lines.push(
-      `  ${identity}: ${total} ${total === 1 ? "advisory" : "advisories"}${continuing}`,
+      `  ${identity}: ${total} ${total === 1 ? "advisory" : "advisories"}${continuing}${repeated}`,
     );
     const bySteps = new Map<string, VulnerabilityComponentReason[]>();
     for (const reason of row.reasons) {
