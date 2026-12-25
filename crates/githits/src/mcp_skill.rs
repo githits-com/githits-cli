@@ -61,6 +61,7 @@ pub(crate) fn update_installed() {
     maintain(
         env::home_dir().as_deref(),
         env::current_dir().ok().as_deref(),
+        env::var("GEMINI_CLI_HOME").ok().as_deref(),
         &data(),
         BUNDLED,
         &version,
@@ -87,6 +88,7 @@ fn auto_update(contents: io::Result<String>) -> Option<bool> {
 fn maintain(
     home: Option<&Path>,
     cwd: Option<&Path>,
+    gemini_home: Option<&str>,
     data: &SkillData,
     bundled: &str,
     version: &Version,
@@ -113,6 +115,18 @@ fn maintain(
             let mut path = base.to_path_buf();
             path.extend(root);
             roots.insert(path);
+        }
+    }
+
+    if let Some(entry) = data.roots.get("gemini-cli") {
+        if let Some(home) = crate::init::gemini_override(cwd, gemini_home) {
+            for root in &entry.user {
+                let mut path = home.clone();
+                path.extend(root);
+                roots.insert(path);
+            }
+        } else if gemini_home.is_some_and(|value| !value.is_empty()) {
+            warn("GitHits MCP skill maintenance skipped an unreadable Gemini home.");
         }
     }
 

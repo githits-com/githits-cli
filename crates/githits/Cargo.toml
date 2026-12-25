@@ -37,7 +37,7 @@ strsim = "0.11"
 tempfile = "3"
 terminal_size = "0.4"
 time = { workspace = true, features = ["formatting", "macros"] }
-tokio = { workspace = true, features = ["net", "process", "signal", "sync", "time"] }
+tokio = { workspace = true, features = ["io-util", "net", "process", "signal", "sync", "time"] }
 toml = "1"
 toml_parser = "1.1.7"
 unicode-width = "0.2"
@@ -67,6 +67,7 @@ secret-service = { version = "6", default-features = false, features = ["rt-toki
 zbus = { version = "6", default-features = false, features = ["tokio"] }
 
 [target.'cfg(windows)'.dependencies]
+process-wrap = { version = "10.0.2", default-features = false, features = ["tokio1", "job-object"] }
 sys-locale = "0.3"
 windows-native-keyring-store = { version = "1", default-features = false }
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }

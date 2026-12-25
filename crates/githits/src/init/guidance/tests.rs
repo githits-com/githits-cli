@@ -11,6 +11,14 @@ fn write(path: &Path, content: impl AsRef<[u8]>) {
     fs::write(path, content).unwrap();
 }
 
+fn paths(base: &Path) -> Paths<'_> {
+    Paths {
+        home: base,
+        cwd: base,
+        variable: &|_| None,
+    }
+}
+
 fn link_dir(target: &Path, link: &Path) {
     fs::create_dir_all(link.parent().unwrap()).unwrap();
     #[cfg(unix)]
@@ -168,8 +176,9 @@ fn block_change_swaps_only_an_exact_githits_header() {
 fn direct_plan_installs_cli_block_and_keeps_mcp_block() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path();
+    let paths = paths(base);
     let marker = &GUIDANCE.marker;
-    let plan = Plan::new(&[("claude-code", Local)], Project, base, true);
+    let plan = Plan::new(&[("claude-code", Local)], Project, &paths, true);
     assert_eq!(
         plan.block_files().collect::<Vec<_>>(),
         [base.join("CLAUDE.md").as_path()]
@@ -204,7 +213,8 @@ fn recover_orphan_after_older_setup() {
 fn repair_and_cleanup_wait_for_verification() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path();
-    let plan = Plan::new(&[("cline", Local), ("junie", Remote)], User, base, false);
+    let paths = paths(base);
+    let plan = Plan::new(&[("cline", Local), ("junie", Remote)], User, &paths, false);
     let stale = base.join(".junie/skills/githits-mcp/SKILL.md");
     let blocked = base.join(".cline/skills/githits-mcp/SKILL.md");
     write(&stale, "old");
@@ -221,7 +231,7 @@ fn repair_and_cleanup_wait_for_verification() {
     fs::remove_dir(blocked).unwrap();
     let reference = base.join(".agents/skills/githits-code/references/code-and-docs.md");
     fs::remove_file(&reference).unwrap();
-    assert_eq!(status("cline", User, Local, base), "needs_setup");
+    assert_eq!(status("cline", User, Local, &paths), "needs_setup");
     let repair = plan.install();
     // Path equality treats mixed separators as equivalent on Windows.
     assert_eq!(
@@ -229,7 +239,7 @@ fn repair_and_cleanup_wait_for_verification() {
         reference.components().collect::<PathBuf>().as_os_str()
     );
     assert_eq!(success(repair)[0], Effect::Created);
-    assert_eq!(status("cline", User, Local, base), "already_configured");
+    assert_eq!(status("cline", User, Local, &paths), "already_configured");
     assert!(
         success(plan.install())
             .iter()
@@ -238,9 +248,35 @@ fn repair_and_cleanup_wait_for_verification() {
 }
 
 #[test]
+fn retained_vscode_channel_protects_shared_instructions() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = paths(dir.path());
+    let file = dir
+        .path()
+        .join(".copilot/instructions/githits.instructions.md");
+    for (removed, retained) in [("vscode-insiders", "vscode"), ("vscode", "vscode-insiders")] {
+        assert!(
+            Plan::new(&[(removed, Local)], User, &paths, false)
+                .install()
+                .failures
+                .is_empty()
+        );
+        let original = fs::read_to_string(&file).unwrap();
+        assert!(original.starts_with(GUIDANCE.vscode_header.trim()));
+        assert!(
+            Plan::uninstall(&[removed], &[retained], User, &paths)
+                .failures
+                .is_empty()
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), original);
+    }
+}
+
+#[test]
 fn nested_instruction_rows_use_native_separators() {
     let dir = tempfile::tempdir().unwrap();
-    let plan = Plan::new(&[("vscode", Local)], User, dir.path(), false);
+    let paths = paths(dir.path());
+    let plan = Plan::new(&[("vscode", Local)], User, &paths, false);
     let expected = dir
         .path()
         .join(".copilot")
@@ -248,7 +284,7 @@ fn nested_instruction_rows_use_native_separators() {
         .join("githits.instructions.md");
     for out in [
         plan.install(),
-        Plan::uninstall(&["vscode"], &[], User, dir.path()),
+        Plan::uninstall(&["vscode"], &[], User, &paths),
     ] {
         assert!(out.failures.is_empty(), "{out:?}");
         assert!(
@@ -264,22 +300,23 @@ fn nested_instruction_rows_use_native_separators() {
 fn failed_instruction_step_preserves_earlier_changes() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path();
-    let plan = Plan::new(&[("cursor", Remote)], Project, base, false);
+    let paths = paths(base);
+    let plan = Plan::new(&[("cursor", Remote)], Project, &paths, false);
     let path = base.join("AGENTS.md");
     write(&path, b"\xff");
     let out = plan.install();
     assert_eq!(out.changes.len(), 1);
     assert!(matches!(out.failures.as_slice(),[Failure::Install(p,Error::InvalidUtf8)] if *p==path));
     assert_eq!(
-        success(Plan::uninstall(&["cursor"], &[], Project, base)).last(),
+        success(Plan::uninstall(&["cursor"], &[], Project, &paths)).last(),
         Some(&Effect::Unchanged)
     );
     let bytes = format!("x\n{}\n", block::install("", false, false).unwrap());
     let mut bytes = bytes.into_bytes();
     bytes[0] = 255;
     write(&path, &bytes);
-    assert_eq!(status("cursor", Project, Remote, base), "needs_setup");
-    let out = Plan::uninstall(&["cursor"], &[], Project, base);
+    assert_eq!(status("cursor", Project, Remote, &paths), "needs_setup");
+    let out = Plan::uninstall(&["cursor"], &[], Project, &paths);
     assert!(matches!(
         out.failures.as_slice(),
         [Failure::Cleanup(_, Error::InvalidUtf8, _)]
@@ -291,27 +328,28 @@ fn failed_instruction_step_preserves_earlier_changes() {
 fn linked_skill_migration_and_protection() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path();
+    let paths = paths(base);
     let shared = base.join(".agents/skills/githits-mcp");
     let skill = shared.join("SKILL.md");
     write(&skill, "old");
     let historical = base.join(".junie/skills/githits-mcp");
     link_dir(&shared, &historical);
     link_dir(shared.parent().unwrap(), &base.join(".cline/skills"));
-    let plan = Plan::new(&[("junie", Remote), ("cline", Remote)], User, base, false);
+    let plan = Plan::new(&[("junie", Remote), ("cline", Remote)], User, &paths, false);
     success(plan.install());
     assert!(historical.symlink_metadata().is_err());
     assert!(skill.exists());
-    assert_eq!(status("cline", User, Remote, base), "already_configured");
+    assert_eq!(status("cline", User, Remote, &paths), "already_configured");
     let claude = base.join(".claude/skills/githits-mcp");
     link_dir(&shared, &claude);
-    let out = Plan::uninstall(&["codex-cli"], &["claude-code"], User, base);
+    let out = Plan::uninstall(&["codex-cli"], &["claude-code"], User, &paths);
     assert_eq!(out.protected.len(), 1);
     assert!(skill.exists());
     success(Plan::uninstall(
         &["claude-code"],
         &["codex-cli"],
         User,
-        base,
+        &paths,
     ));
     assert!(claude.symlink_metadata().is_err());
     assert!(skill.exists());
@@ -321,11 +359,12 @@ fn linked_skill_migration_and_protection() {
 fn bulk_removal_unlinks_dangling_skill_directories() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path();
+    let paths = paths(base);
     let shared = base.join(".agents/skills/githits-mcp");
     let link = base.join(".kiro/skills/githits-mcp");
     write(&shared.join("SKILL.md"), "old");
     link_dir(&shared, &link);
-    let out = Plan::uninstall(&["cursor", "kiro"], &[], User, base);
+    let out = Plan::uninstall(&["cursor", "kiro"], &[], User, &paths);
     assert!(
         out.changes
             .iter()
@@ -333,7 +372,7 @@ fn bulk_removal_unlinks_dangling_skill_directories() {
     );
     success(out);
     assert!(link.symlink_metadata().is_err());
-    success(Plan::new(&[("kiro", Remote)], User, base, false).install());
+    success(Plan::new(&[("kiro", Remote)], User, &paths, false).install());
     assert!(link.join("SKILL.md").exists());
 }
 
@@ -343,6 +382,7 @@ fn file_links_keep_targets_and_permissions() {
     use std::os::unix::fs::{PermissionsExt, symlink};
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path();
+    let paths = paths(base);
     let skill = base.join(".agents/skills/githits-mcp/SKILL.md");
     let block = base.join("AGENTS.md");
     let target = base.join("mine");
@@ -350,7 +390,7 @@ fn file_links_keep_targets_and_permissions() {
     fs::create_dir_all(skill.parent().unwrap()).unwrap();
     symlink(&target, &skill).unwrap();
     symlink(&instruction, &block).unwrap();
-    let plan = Plan::new(&[("cursor", Remote)], Project, base, false);
+    let plan = Plan::new(&[("cursor", Remote)], Project, &paths, false);
     assert!(matches!(
         plan.install().failures.as_slice(),
         [Failure::Install(path, Error::Dangling { .. })] if path == &skill
@@ -364,7 +404,7 @@ fn file_links_keep_targets_and_permissions() {
         target.metadata().unwrap().permissions().mode() & 0o777,
         0o600
     );
-    success(Plan::uninstall(&["cursor"], &[], Project, base));
+    success(Plan::uninstall(&["cursor"], &[], Project, &paths));
     assert!(!skill.is_symlink() && target.exists());
     assert!(block.is_symlink() && fs::read(instruction).unwrap().is_empty());
 }
@@ -417,6 +457,7 @@ fn compare_init_hosts_guidance() {
                 ],
                 "install",
             ),
+            (vec![("vscode-insiders", Remote)], "install"),
             (vec![("codex-cli", Local), ("vscode", Local)], "direct"),
         ] {
             let selection: Vec<_> = agents
@@ -438,7 +479,17 @@ fn compare_init_hosts_guidance() {
                 write(&base.join("AGENTS.md"), "User text\n");
                 write(&base.join(".agents/skills/githits-code/notes"), "Keep me\n");
             }
-            let plan = Plan::new(&agents, scope, &native, mode == "direct");
+            let (native_home, native_cwd) = if scope == User {
+                (&native, &project)
+            } else {
+                (&project, &native)
+            };
+            let native_paths = Paths {
+                home: native_home,
+                cwd: native_cwd,
+                variable: &|_| None,
+            };
+            let plan = Plan::new(&agents, scope, &native_paths, mode == "direct");
             for (attempt, action) in [mode, mode, mode, "remove", "remove"]
                 .into_iter()
                 .enumerate()
@@ -481,7 +532,7 @@ fn compare_init_hosts_guidance() {
                 );
                 let expected: Vec<Value> = serde_json::from_slice(&out.stdout).unwrap();
                 let result = if action == "remove" {
-                    Plan::uninstall(&ids, &[], scope, &native)
+                    Plan::uninstall(&ids, &[], scope, &native_paths)
                 } else {
                     plan.install()
                 };
@@ -518,6 +569,7 @@ fn compare_init_hosts_guidance() {
 fn utf16_markers_are_not_absence_and_blank_files_are_removed() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path();
+    let paths = paths(base);
     let file = base.join("AGENTS.md");
     let text = block::install("", false, false).unwrap();
     let utf16: Vec<_> = format!("\u{feff}{text}")
@@ -525,7 +577,7 @@ fn utf16_markers_are_not_absence_and_blank_files_are_removed() {
         .flat_map(u16::to_le_bytes)
         .collect();
     write(&file, &utf16);
-    let uninstall = || Plan::uninstall(&["cursor"], &[], Project, base);
+    let uninstall = || Plan::uninstall(&["cursor"], &[], Project, &paths);
     assert!(matches!(
         uninstall().failures.as_slice(),
         [Failure::Cleanup(_, Error::InvalidUtf8, _)]
@@ -540,13 +592,14 @@ fn utf16_markers_are_not_absence_and_blank_files_are_removed() {
 fn empty_linked_historical_directory_is_not_an_installed_skill() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path();
-    let plan = Plan::new(&[("junie", Remote)], User, base, false);
+    let paths = paths(base);
+    let plan = Plan::new(&[("junie", Remote)], User, &paths, false);
     success(plan.install());
     let link = base.join(".junie/skills/githits-mcp");
     let unrelated = base.join("other");
     write(&unrelated.join("notes"), "untouched");
     link_dir(&unrelated, &link);
-    assert_eq!(status("junie", User, Remote, base), "already_configured");
+    assert_eq!(status("junie", User, Remote, &paths), "already_configured");
     success(plan.install());
     assert!(link.is_symlink());
 }
@@ -557,6 +610,7 @@ fn a_protected_file_can_depend_on_another_agents_directory_link() {
     use std::os::unix::fs::symlink;
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path();
+    let paths = paths(base);
     let claude = base.join(".claude/skills/githits-mcp");
     let codex = base.join(".agents/skills/githits-mcp/SKILL.md");
     write(&base.join("dotfiles/SKILL.md"), "kept");
@@ -567,7 +621,7 @@ fn a_protected_file_can_depend_on_another_agents_directory_link() {
         &["claude-code"],
         &["codex-cli"],
         User,
-        base,
+        &paths,
     ));
     assert_eq!(fs::read_to_string(codex).unwrap(), "kept");
 }
@@ -577,12 +631,13 @@ fn a_protected_file_can_depend_on_another_agents_directory_link() {
 fn linked_reference_directory_keeps_unrelated_files() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path();
+    let paths = paths(base);
     let refs = base.join("refs");
     write(&refs.join("notes"), "keep");
     link_dir(&refs, &base.join(".agents/skills/githits-code/references"));
-    success(Plan::new(&[("cursor", Local)], User, base, false).install());
+    success(Plan::new(&[("cursor", Local)], User, &paths, false).install());
     assert!(refs.join("code-and-docs.md").exists());
-    success(Plan::uninstall(&["cursor"], &[], User, base));
+    success(Plan::uninstall(&["cursor"], &[], User, &paths));
     assert!(!refs.join("code-and-docs.md").exists());
     assert!(refs.join("notes").exists());
 }
@@ -593,6 +648,7 @@ fn dangling_reference_refuses_before_changing_entrypoint() {
     use std::os::unix::fs::symlink;
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path();
+    let paths = paths(base);
     let skill = base.join(".agents/skills/githits-code");
     fs::create_dir_all(skill.join("references")).unwrap();
     symlink(
@@ -600,7 +656,7 @@ fn dangling_reference_refuses_before_changing_entrypoint() {
         skill.join("references/code-and-docs.md"),
     )
     .unwrap();
-    let out = Plan::new(&[("cursor", Local)], User, base, false).install();
+    let out = Plan::new(&[("cursor", Local)], User, &paths, false).install();
     assert!(matches!(
         out.failures.as_slice(),
         [Failure::Install(path, Error::Dangling { .. })] if path == &skill.join("references/code-and-docs.md")
@@ -622,11 +678,12 @@ fn vscode_header_is_seeded_for_whitespace_only_files() {
 fn retain_reference_removal_when_entrypoint_cannot_be_removed() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path();
+    let paths = paths(base);
     let skill = base.join(".agents/skills/githits-code");
     let reference = skill.join("references/code-and-docs.md");
     write(&reference, "owned");
     fs::create_dir_all(skill.join("SKILL.md")).unwrap();
-    let result = Plan::uninstall(&["cursor"], &[], User, base);
+    let result = Plan::uninstall(&["cursor"], &[], User, &paths);
     assert!(!reference.exists());
     assert_eq!(result.failures.len(), 1);
     assert!(
@@ -643,6 +700,7 @@ fn historical_cleanup_keeps_intermediate_links_needed_by_active_skill() {
     use std::os::unix::fs::symlink;
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path();
+    let paths = paths(base);
     let historical = base.join(".junie/skills/githits-mcp");
     let active = base.join(".agents/skills/githits-mcp/SKILL.md");
     let intermediate = base.join("intermediate");
@@ -651,19 +709,20 @@ fn historical_cleanup_keeps_intermediate_links_needed_by_active_skill() {
     fs::create_dir_all(active.parent().unwrap()).unwrap();
     symlink(historical.join("SKILL.md"), &intermediate).unwrap();
     symlink(&intermediate, &active).unwrap();
-    let plan = Plan::new(&[("junie", Remote)], User, base, false);
+    let plan = Plan::new(&[("junie", Remote)], User, &paths, false);
     success(plan.install());
     assert!(active.exists());
-    assert_eq!(status("junie", User, Remote, base), "already_configured");
+    assert_eq!(status("junie", User, Remote, &paths), "already_configured");
 }
 
 #[test]
 fn parent_file_means_no_skill_to_remove() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path();
+    let paths = paths(base);
     write(&base.join(".junie"), "unrelated");
     assert!(
-        success(Plan::uninstall(&["junie"], &[], User, base))
+        success(Plan::uninstall(&["junie"], &[], User, &paths))
             .iter()
             .all(|effect| *effect == Effect::Unchanged)
     );
@@ -678,6 +737,7 @@ fn parent_file_means_no_skill_to_remove() {
 fn parent_traversal_keeps_both_the_link_and_the_destination() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path();
+    let paths = paths(base);
     let active = base.join(".agents/skills/githits-mcp/SKILL.md");
     let old = base.join(".junie/skills/githits-mcp/SKILL.md");
     let alias = base.join(".claude/skills/githits-mcp");
@@ -697,7 +757,7 @@ fn parent_traversal_keeps_both_the_link_and_the_destination() {
         &["junie", "claude-code"],
         &["codex-cli"],
         User,
-        base,
+        &paths,
     ));
     assert_eq!(fs::read(&active).unwrap(), b"mine");
 }
@@ -707,6 +767,7 @@ fn parent_traversal_keeps_both_the_link_and_the_destination() {
 fn case_variants_are_protected_only_when_they_resolve_to_the_same_entry() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path();
+    let paths = paths(base);
     let shared = base.join(".junie/skills/githits-mcp");
     let linked = base.join(".claude/skills/githits-mcp");
     let active = base.join(".agents/skills/githits-mcp/SKILL.md");
@@ -719,7 +780,7 @@ fn case_variants_are_protected_only_when_they_resolve_to_the_same_entry() {
         &["junie", "claude-code"],
         &["codex-cli"],
         User,
-        base,
+        &paths,
     ));
     assert_eq!(linked.is_symlink(), insensitive);
     assert_eq!(shared.join("SKILL.md").exists(), insensitive);
@@ -729,9 +790,10 @@ fn case_variants_are_protected_only_when_they_resolve_to_the_same_entry() {
 fn removal_identifies_the_only_remaining_reference() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path();
+    let paths = paths(base);
     let reference = base.join(".agents/skills/githits-code/references/code-and-docs.md");
     write(&reference, "old");
-    let out = Plan::uninstall(&["cursor"], &[], User, base);
+    let out = Plan::uninstall(&["cursor"], &[], User, &paths);
     assert!(out.failures.is_empty());
     assert!(
         out.changes
@@ -778,14 +840,15 @@ fn empty_instruction_target_survives_selected_or_unselected_alias() {
     ] {
         let dir = tempfile::tempdir().unwrap();
         let base = dir.path();
+        let paths = paths(base);
         let target = base.join("AGENTS.md");
         let alias = base.join("CLAUDE.md");
         write(&target, block::install("", false, false).unwrap());
         std::os::unix::fs::symlink("AGENTS.md", &alias).unwrap();
-        success(Plan::uninstall(ids, &[], Project, base));
+        success(Plan::uninstall(ids, &[], Project, &paths));
         assert!(alias.is_symlink());
         assert_eq!(fs::read(&alias).unwrap(), b"");
-        success(Plan::new(&[("claude-code", Remote)], Project, base, false).install());
+        success(Plan::new(&[("claude-code", Remote)], Project, &paths, false).install());
         assert!(block::current(
             &fs::read_to_string(&target).unwrap(),
             false,
@@ -800,7 +863,8 @@ fn unreadable_historical_skill_requires_setup() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path();
-    success(Plan::new(&[("junie", Remote)], User, base, false).install());
+    let paths = paths(base);
+    success(Plan::new(&[("junie", Remote)], User, &paths, false).install());
     let old = base.join(".junie/skills/githits-mcp");
     let backing = base.join("dotfiles");
     for folder in [&old, &backing] {
@@ -813,8 +877,8 @@ fn unreadable_historical_skill_requires_setup() {
         let denied = path
             .symlink_metadata()
             .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
-        let detected = status("junie", User, Remote, base);
-        let result = Plan::uninstall(&["junie"], &["codex-cli"], User, base);
+        let detected = status("junie", User, Remote, &paths);
+        let result = Plan::uninstall(&["junie"], &["codex-cli"], User, &paths);
         fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
         if denied {
             assert_eq!(detected, "needs_setup");
@@ -825,4 +889,279 @@ fn unreadable_historical_skill_requires_setup() {
             fs::remove_dir(&old).unwrap();
         }
     }
+}
+
+#[test]
+fn opencode_instructions_follow_the_config_directory_only_at_user_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().join("project");
+    let xdg = dir.path().join("custom");
+    for override_dir in [None, Some("../profile")] {
+        let paths = Paths {
+            home: dir.path(),
+            cwd: &cwd,
+            variable: &|key| match key {
+                "XDG_CONFIG_HOME" => Some(xdg.to_string_lossy().into_owned()),
+                "OPENCODE_CONFIG_DIR" => override_dir.map(str::to_owned),
+                _ => None,
+            },
+        };
+        let expected = if override_dir.is_some() {
+            dir.path().join("profile")
+        } else {
+            xdg.join("opencode")
+        };
+        assert_eq!(
+            instruction_path("opencode", User, &paths),
+            Some(expected.join("AGENTS.md"))
+        );
+        assert_eq!(
+            instruction_path("opencode", Project, &paths),
+            Some(cwd.join("AGENTS.md"))
+        );
+    }
+}
+
+#[test]
+fn codex_user_instructions_follow_absolute_and_relative_codex_home() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let home = root.join("home");
+    let cwd = root.join("work").join("project");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&cwd).unwrap();
+
+    let abs_dir = root.join("custom-codex");
+    let cases = [
+        (
+            abs_dir.to_string_lossy().into_owned(),
+            abs_dir.join("AGENTS.md"),
+        ),
+        (
+            "../relative-codex".to_owned(),
+            root.join("work").join("relative-codex").join("AGENTS.md"),
+        ),
+    ];
+
+    for (raw_codex_home, expected_instructions) in cases {
+        let paths = Paths {
+            home: &home,
+            cwd: &cwd,
+            variable: &|key| (key == "CODEX_HOME").then(|| raw_codex_home.clone()),
+        };
+        let default_instructions = home.join(".codex").join("AGENTS.md");
+        write(&default_instructions, "default codex file\n");
+
+        let plan = Plan::new(&[("codex-cli", Local)], User, &paths, false);
+        assert_eq!(
+            plan.block_files().collect::<Vec<_>>(),
+            [expected_instructions.as_path()]
+        );
+        assert_eq!(
+            owners(&[("codex-cli", Local)], User, &paths).get(&expected_instructions),
+            Some(&vec!["codex-cli"])
+        );
+        assert!(!owners(&[("codex-cli", Local)], User, &paths).contains_key(&default_instructions));
+        assert_eq!(status("codex-cli", User, Local, &paths), "needs_setup");
+
+        success(plan.install());
+        assert!(block::current(
+            &fs::read_to_string(&expected_instructions).unwrap(),
+            false,
+            false
+        ));
+        assert!(home.join(".agents/skills/githits-mcp/SKILL.md").exists());
+        assert!(
+            !expected_instructions
+                .parent()
+                .unwrap()
+                .join("skills")
+                .exists()
+        );
+        assert_eq!(
+            fs::read_to_string(&default_instructions).unwrap(),
+            "default codex file\n"
+        );
+        assert_eq!(
+            status("codex-cli", User, Local, &paths),
+            "already_configured"
+        );
+
+        // Repair updates stale instructions under CODEX_HOME without touching default ~/.codex.
+        write(
+            &expected_instructions,
+            format!(
+                "User notes\n\n{}\nstale\n{}\n",
+                GUIDANCE.marker, GUIDANCE.marker
+            ),
+        );
+        assert_eq!(status("codex-cli", User, Local, &paths), "needs_setup");
+        success(plan.install());
+        let repaired = fs::read_to_string(&expected_instructions).unwrap();
+        assert!(repaired.starts_with("User notes\n\n"));
+        assert!(block::current(&repaired, false, false));
+        assert_eq!(
+            status("codex-cli", User, Local, &paths),
+            "already_configured"
+        );
+
+        // Direct CLI skills plan targets CODEX_HOME/AGENTS.md too and preserves MCP block.
+        let direct = Plan::new(&[("codex-cli", Local)], User, &paths, true);
+        assert_eq!(
+            direct.block_files().collect::<Vec<_>>(),
+            [expected_instructions.as_path()]
+        );
+        success(direct.install());
+        assert_eq!(
+            fs::read_to_string(&expected_instructions).unwrap(),
+            repaired
+        );
+
+        // Project scope stays at <cwd>/AGENTS.md and <cwd>/.agents/skills regardless of CODEX_HOME.
+        let project_plan = Plan::new(&[("codex-cli", Remote)], Project, &paths, false);
+        let project_agents = cwd.join("AGENTS.md");
+        assert_eq!(
+            project_plan.block_files().collect::<Vec<_>>(),
+            [project_agents.as_path()]
+        );
+        success(project_plan.install());
+        assert!(project_agents.exists());
+        assert!(cwd.join(".agents/skills/githits-mcp/SKILL.md").exists());
+        success(Plan::uninstall_project(&["codex-cli"], &paths));
+        assert!(!project_agents.exists());
+        assert!(expected_instructions.exists());
+
+        // Uninstall removes the managed block from CODEX_HOME/AGENTS.md and keeps user notes & default file.
+        assert!(Plan::has_removals(&["codex-cli"], User, &paths));
+        success(Plan::uninstall(&["codex-cli"], &[], User, &paths));
+        assert_eq!(
+            fs::read_to_string(&expected_instructions).unwrap(),
+            "User notes\n"
+        );
+        assert!(!home.join(".agents/skills/githits-mcp/SKILL.md").exists());
+        assert_eq!(
+            fs::read_to_string(&default_instructions).unwrap(),
+            "default codex file\n"
+        );
+        assert!(!Plan::has_removals(&["codex-cli"], User, &paths));
+    }
+}
+
+#[test]
+fn gemini_home_moves_only_gemini_user_guidance() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let cwd = dir.path().join("project");
+    let custom = dir.path().join("profile");
+    let paths = Paths {
+        home: &home,
+        cwd: &cwd,
+        variable: &|key| (key == "GEMINI_CLI_HOME").then(|| "../profile".into()),
+    };
+    let agents = [
+        ("gemini-cli", Remote),
+        ("google-antigravity", Remote),
+        ("codex-cli", Remote),
+    ];
+    let plan = Plan::new(&agents, User, &paths, false);
+    for root in [&home, &custom] {
+        assert!(
+            plan.skill_files()
+                .any(|file| file == root.join(".agents/skills/githits-mcp/SKILL.md"))
+        );
+        assert!(
+            plan.block_files()
+                .any(|file| file == root.join(".gemini/GEMINI.md"))
+        );
+    }
+    success(plan.install());
+    success(Plan::uninstall(
+        &["gemini-cli"],
+        &["codex-cli", "google-antigravity"],
+        User,
+        &paths,
+    ));
+    for path in [".agents/skills/githits-mcp/SKILL.md", ".gemini/GEMINI.md"] {
+        assert!(home.join(path).exists());
+        assert!(!custom.join(path).exists());
+    }
+    let project = Plan::new(&agents[..1], Project, &paths, false);
+    assert!(
+        project
+            .skill_files()
+            .any(|file| file == cwd.join(".agents/skills/githits-mcp/SKILL.md"))
+    );
+    assert_eq!(
+        project.block_files().collect::<Vec<_>>(),
+        [cwd.join("GEMINI.md")]
+    );
+}
+
+#[test]
+fn empty_codex_home_uses_default_codex_instructions() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let cwd = dir.path().join("project");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&cwd).unwrap();
+
+    for value in [None, Some("")] {
+        let paths = Paths {
+            home: &home,
+            cwd: &cwd,
+            variable: &|key| {
+                (key == "CODEX_HOME")
+                    .then_some(value)
+                    .flatten()
+                    .map(str::to_owned)
+            },
+        };
+        let plan = Plan::new(&[("codex-cli", Remote)], User, &paths, false);
+        assert_eq!(
+            plan.block_files().collect::<Vec<_>>(),
+            [home.join(".codex").join("AGENTS.md").as_path()]
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn codex_home_instruction_links_are_protected_during_uninstall() {
+    use std::os::unix::fs::symlink;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let home = root.join("home");
+    let cwd = root.join("work").join("project");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&cwd).unwrap();
+
+    let paths = Paths {
+        home: &home,
+        cwd: &cwd,
+        variable: &|key| (key == "CODEX_HOME").then(|| "../custom-codex".to_owned()),
+    };
+    let codex_agents = root.join("work").join("custom-codex").join("AGENTS.md");
+    let claude_md = home.join(".claude").join("CLAUDE.md");
+    let project_agents = cwd.join("AGENTS.md");
+    write(&codex_agents, block::install("", false, false).unwrap());
+    fs::create_dir_all(claude_md.parent().unwrap()).unwrap();
+    symlink(&codex_agents, &claude_md).unwrap();
+    symlink(&codex_agents, &project_agents).unwrap();
+
+    // Project uninstall keeps a link to CODEX_HOME/AGENTS.md.
+    assert!(Plan::kept_only(&["codex-cli"], &paths).is_some_and(|kept| !kept.is_empty()));
+    let project_out = Plan::uninstall_project(&["codex-cli"], &paths);
+    assert!(project_out.failures.is_empty(), "{project_out:?}");
+    assert!(!project_out.protected.is_empty());
+    assert!(block::current(
+        &fs::read_to_string(&codex_agents).unwrap(),
+        false,
+        false
+    ));
+
+    // User uninstall of codex-cli preserves the linked file instead of deleting it when emptied.
+    success(Plan::uninstall(&["codex-cli"], &[], User, &paths));
+    assert!(codex_agents.exists());
+    assert_eq!(fs::read(&codex_agents).unwrap(), b"");
 }

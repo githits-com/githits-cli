@@ -145,22 +145,26 @@ selector, scope, IDs and `--no-guidance`. Agents must obtain selection approval
 and use the emitted scoped detection command for verification rather than
 rerunning interactive init or choosing `--yes` without user intent.
 
-Host definitions list the current 19 supported agents and supported project
+Host definitions list the 22 supported agents and supported project
 paths. Claude Desktop uses https://claude.ai/directory/githits at user scope
 only; it performs no automatic MCP/skill setup and retains legacy local config.
-Cursor is hosted in both profiles. Claude Code reuses an enabled GitHits
+Grok Build (Cursor) uses hosted MCP in both profiles. Claude Code reuses an enabled GitHits
 plugin's hosted server; Gemini retains legacy extension cleanup;
 Codex remote writes TOML before separate host OAuth. Q remote uses its existing
 global map. Entirely hosted setup avoids constructing CLI auth dependencies;
-Cursor-only JSON retains `managed_by_cursor`, other hosted-only targets use
+JSON for the `cursor` target alone retains `managed_by_cursor`, other hosted-only targets use
 `managed_by_host`, and mixed runs report per-host `remoteAuth` actions. A partial
 failure exits 1. Staged setup checks CLI sign-in only for usable local MCP
 changes. It retains sign-in steps for working hosted connections, even when
 another tool failed.
 
 Project configuration may be committed like other tooling files. Unsupported
-project targets are excluded with reasons. Claude Code and Pi share the same
-`.mcp.json` entry, and detection/review disclose effects on both tools. Gemini
+project targets are excluded with reasons. Claude Code, GitHub Copilot and Pi with
+`pi-mcp-adapter` can share the same `.mcp.json` entry. Detection and review
+disclose the effects of changing that entry. When setup creates `.mcp.json`
+alongside `.github/mcp.json`, Copilot CLI stops reading the latter file.
+Staged setup reports this in text and JSON. Uninstall removes GitHits
+entries but leaves the files in place. Pi's built-in MCP client uses `.pi/mcp.json`. Gemini
 may ignore project settings in untrusted workspaces. See the implementation
 profile document for the complete host/location contract.
 
@@ -168,7 +172,7 @@ Interactive login creates the login container lazily. Staged setup reads
 sign-in status through the local auth dependencies and never starts login.
 Tool detection and configuration do not require authentication.
 
-The top-level `githits uninstall` command reverses the tool configuration performed by init; `githits init uninstall` remains a compatibility alias with the same flags and behavior. In interactive mode it first asks whether to remove user-level config or project-level config. User-level uninstall scans the same supported agents, removes only GitHits MCP/plugin entries, and leaves authentication credentials untouched. Unless `--keep-guidance` is passed, interactive user uninstall also removes the four canonical GitHits skills and their declared reference files, plus exact historical Cline/Junie `githits-mcp/SKILL.md` files owned by the selected tools. Guidance usable by an unselected detected tool is retained, including shared targets, and a selected tool retains its guidance when its MCP removal fails. Non-interactive `--yes` and user uninstall with no configured MCP target clean every verified user guidance target; project uninstall skips guidance whose removal would change user files. Unrelated skills and directories are preserved. Use `npx githits@latest logout` separately to remove stored credentials. For Claude Code, user-level inspection reads `$CLAUDE_CONFIG_DIR/.claude.json` when `CLAUDE_CONFIG_DIR` is non-empty, otherwise `~/.claude.json`; it inspects only `mcpServers.githits`, skips an already-absent removal, and rereads the structure after mutation. Malformed or unreadable Claude state blocks MCP mutation. Config-file uninstall removes `GitHits`/case-variant server entries while preserving other MCP servers and user settings; MCP host-config cleanup preserves the host config files and directories. Project uninstall uses the verified project config paths above, removes only GitHits entries from project-local files, preserves unrelated servers/settings, and best-effort removes legacy `.githits/init/project-setup.json` markers from earlier versions. Project uninstall does not remove global tools or Pi's global `pi-mcp-adapter` package because they can be shared by other projects; legacy, pre-existing, and GitHits-installed global Pi adapters are left installed. User-level Pi uninstall removes the `GitHits` entry from Pi's MCP config and runs `pi remove npm:pi-mcp-adapter` when the Pi CLI is available; if Pi is no longer installed, stale Pi MCP config entries are still removable without attempting adapter cleanup. Project uninstall exits 1 before any changes in the home directory or when a project entry shares a user config entry. Once these checks pass, project uninstall is best-effort across supported config paths: missing files and files without GitHits are skipped, malformed/read-only/write-failing files are reported in the final summary, and the command exits 1 only after all possible removals have been attempted. JSON and JSONC edits preserve unrelated source text, comments and formatting during setup and removal. Codex user/project TOML setup and removal preserve unrelated comments, formatting and settings through targeted server-entry edits validated before atomic write. User paths honor `CODEX_HOME` or default to `~/.codex/config.toml`. Claude connector disconnection belongs to Claude; CLI uninstall only cleans legacy Desktop local config.
+The top-level `githits uninstall` command reverses the tool configuration performed by init; `githits init uninstall` remains a compatibility alias with the same flags and behavior. In interactive mode it first asks whether to remove user-level config or project-level config. User-level uninstall scans the same supported agents, removes only GitHits MCP/plugin entries, and leaves authentication credentials untouched. Unless `--keep-guidance` is passed, interactive user uninstall also removes the four canonical GitHits skills and their declared reference files, plus exact historical Cline/Junie `githits-mcp/SKILL.md` files owned by the selected tools. Guidance usable by an unselected detected tool is retained, including shared targets, and a selected tool retains its guidance when its MCP removal fails. Non-interactive `--yes` and user uninstall with no configured MCP target clean every verified user guidance target; project uninstall skips guidance whose removal would change user files. Unrelated skills and directories are preserved. Use `npx githits@latest logout` separately to remove stored credentials. For Claude Code, user-level inspection reads `$CLAUDE_CONFIG_DIR/.claude.json` when `CLAUDE_CONFIG_DIR` is non-empty, otherwise `~/.claude.json`; it inspects only `mcpServers.githits`, skips an already-absent removal, and rereads the structure after mutation. Malformed or unreadable Claude state blocks MCP mutation. Config-file uninstall removes `GitHits`/case-variant server entries while preserving other MCP servers and user settings; MCP host-config cleanup preserves the host config files and directories. Project uninstall uses the verified project config paths above, removes only GitHits entries from project-local files, preserves unrelated servers/settings, and best-effort removes legacy `.githits/init/project-setup.json` markers from earlier versions. For Pi, uninstall removes only the `GitHits` entry: from `mcp.json` in the Pi agent directory at user scope, and from both `.mcp.json` and `.pi/mcp.json` at project scope. It never runs Pi and leaves `pi-mcp-adapter` installed, because other MCP servers can use it. This also cleans up stale entries after Pi itself is removed. Project uninstall exits 1 before any changes in the home directory or when a project entry shares a user config entry. Once these checks pass, project uninstall is best-effort across supported config paths: missing files and files without GitHits are skipped, malformed/read-only/write-failing files are reported in the final summary, and the command exits 1 only after all possible removals have been attempted. JSON and JSONC edits preserve unrelated source text, comments and formatting during setup and removal. Codex user/project TOML setup and removal preserve unrelated comments, formatting and settings through targeted server-entry edits validated before atomic write. User paths honor `CODEX_HOME` or default to `~/.codex/config.toml`. Claude connector disconnection belongs to Claude; CLI uninstall only cleans legacy Desktop local config.
 
 Guidance cleanup attempts each in-scope skill and managed-block target independently. Already-absent targets are quiet, selected skill-directory links are unlinked without deleting the linked copy, and hard failures keep their target path while later targets continue. Guidance is rendered separately from MCP agents: changed or failed paths are shown, one line counts only installed guidance locations kept for other tools, project guidance linked to user files is identified by path, only native may summarize unchanged user guidance in one row, guidance affects the headline and exit status, and agent counts exclude it.
 
@@ -901,9 +905,9 @@ Lists known CVE / OSV advisories for a package: severity, affected version
 ranges, fix versions, and upgrade targets. CLI text shows every selected direct
 and transitive advisory row. `--verbose` adds aliases, dates where relevant,
 malicious-advisory markers, and complete range/fix evidence without changing row
-completeness. `--json` emits structured assessment data; combine it with `--details` for source reports. MCP compact text
-retains its five-row cap and MCP-native completion hint; MCP verbose text is
-complete. Malicious-package advisories (supply-chain attacks flagged by OSV)
+completeness. `--json` emits structured assessment data; combine it with `--details` for source reports. MCP compact and
+verbose text show the same rows; only the service's 500-row dependency-list
+maximum can leave dependency rows out, and the text says so. Malicious-package advisories (supply-chain attacks flagged by OSV)
 surface in a separate `MALWARE` bucket that sorts above all CVE advisories.
 
 `--transitive` is an explicit opt-in for npm-audit-style evidence about
@@ -941,10 +945,11 @@ Occurrence-specific `matchedAffectedVersionRanges` and
 The service performs one field-minimal query after direct pagination using the
 resolved root version and fails closed on malformed identity/count/fix evidence;
 there is no graph payload, occurrence cap, or partial direct-only fallback.
-CLI compact text renders every selected transitive row and has no advisory-row
-cap. MCP compact text renders at most five selected rows and ends with the
-MCP-native `use verbose=true or format=json` hint when rows are hidden; verbose
-text renders every row. For transitive verbose text, detail labels align beneath
+CLI and MCP compact text render every selected transitive row; there is no
+advisory-row cap, and verbose text adds detail. A compact affected transitive row is the headline (severity,
+`package@version`, ID, citation marker, then `fix <nearest>` or, without a
+higher fix, `affected <ranges>, no fix reported`) and the title; when that
+headline does not fit, the `matched` and `nearest fix` rows stay. For transitive verbose text, detail labels align beneath
 the package coordinate. Affected rows show `matched`, `nearest fix`, and only
 non-redundant `higher fixes`, then verbose aliases. Non-affecting verbose rows show
 advisory-wide `advisory ranges`, `advisory fixes`, and aliases without implying

@@ -150,6 +150,7 @@ export async function createMcpCommandStartup(
       fs,
       version,
       env: {
+        GEMINI_CLI_HOME: process.env.GEMINI_CLI_HOME,
         GITHITS_DISABLE_SKILL_UPDATE: process.env.GITHITS_DISABLE_SKILL_UPDATE,
       },
       warn,
@@ -200,7 +201,7 @@ function showMcpSetupInstructions(): void {
     `  claude mcp add --transport stdio githits -- ${GITHITS_MCP_INVOCATION.join(" ")}\n`,
   );
 
-  console.log(highlight("Cursor", useColors));
+  console.log(highlight("Grok Build (Cursor)", useColors));
   console.log("  User: ~/.cursor/mcp.json");
   console.log("  Project: .cursor/mcp.json");
   console.log(
@@ -209,7 +210,9 @@ function showMcpSetupInstructions(): void {
       useColors,
     ),
   );
-  console.log("  Sign in under Customize > MCPs.\n");
+  console.log(
+    "  Sign in on desktop under Customize > MCPs.\n  For the TUI, check `grok inspect` for the server source before using /mcps.\n",
+  );
 
   console.log(highlight("VS Code", useColors));
   console.log("  Project: .vscode/mcp.json");

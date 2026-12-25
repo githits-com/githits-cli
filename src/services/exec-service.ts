@@ -1,4 +1,5 @@
-import { spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { win32 } from "node:path";
 
 interface SpawnCommand {
   command: string;
@@ -49,6 +50,16 @@ function createCommandNotFoundError(command: string): NodeJS.ErrnoException {
   return error;
 }
 
+/** Keep system tools independent of the checkout and the child's PATH. */
+function windowsSystemTool(name: "where.exe" | "taskkill.exe"): string {
+  const root = process.env.SystemRoot;
+  return win32.join(
+    root && win32.isAbsolute(root) ? root : "C:\\Windows",
+    "System32",
+    name,
+  );
+}
+
 /**
  * Windows uses cmd.exe directly so .cmd/.ps1 shims resolve without passing
  * separate args to child_process shell mode, which triggers Node DEP0190.
@@ -61,6 +72,8 @@ export function normalizeSpawnCommand(
   if (platform !== "win32") {
     return { command, args };
   }
+  if (command === "where")
+    return { command: windowsSystemTool("where.exe"), args };
   const shellCommand = buildWindowsShellCommand(command, args);
   return {
     command: process.env.ComSpec ?? "cmd.exe",
@@ -129,6 +142,35 @@ export interface ExecService {
     args: string[],
     options?: ExecOptions,
   ): Promise<ExecResult>;
+}
+
+/** Stop the shim's children while Windows can still identify their parent. */
+async function stopWindowsProbe(child: ChildProcess): Promise<void> {
+  const { pid } = child;
+  if (!pid || child.exitCode !== null || child.signalCode !== null) return;
+  await new Promise<void>((resolve) => {
+    // Let setup resume after three seconds. Keep both processes referenced
+    // until taskkill exits or hits its own timeout: Node can terminate an
+    // unreferenced Windows child on exit, stranding the shim's children.
+    const deadline = setTimeout(resolve, 3_000);
+    const finish = (): void => {
+      clearTimeout(deadline);
+      if (child.exitCode === null && child.signalCode === null)
+        child.kill("SIGKILL");
+      resolve();
+    };
+    try {
+      const killer = spawn(
+        windowsSystemTool("taskkill.exe"),
+        ["/PID", String(pid), "/T", "/F"],
+        { windowsHide: true, stdio: "ignore", timeout: 5_000 },
+      );
+      killer.once("error", finish);
+      killer.once("exit", finish);
+    } catch {
+      finish();
+    }
+  });
 }
 
 /**
@@ -206,14 +248,17 @@ export class ExecServiceImpl implements ExecService {
     args: string[],
     options: ExecOptions = {},
   ): Promise<ExecResult> {
+    options.signal?.throwIfAborted();
     return new Promise((resolve, reject) => {
+      const windows = process.platform === "win32";
       const spawnCommand = normalizeSpawnCommand(command, args);
       const child = spawn(spawnCommand.command, spawnCommand.args, {
         stdio: ["ignore", "pipe", "pipe"],
-        ...(options.signal && {
-          signal: options.signal,
-          killSignal: "SIGKILL" as const,
-        }),
+        ...(!windows &&
+          options.signal && {
+            signal: options.signal,
+            killSignal: "SIGKILL" as const,
+          }),
         env: { ...process.env, ...options?.env },
         ...(options.cwd !== undefined && { cwd: options.cwd }),
         ...(spawnCommand.shell !== undefined && { shell: spawnCommand.shell }),
@@ -230,9 +275,6 @@ export class ExecServiceImpl implements ExecService {
         child.stdout.destroy();
         child.stderr.destroy();
       };
-      if (options.signal?.aborted) closePipes();
-      else
-        options.signal?.addEventListener("abort", closePipes, { once: true });
       let settled = false;
       let timeout: ReturnType<typeof setTimeout> | undefined;
 
@@ -241,24 +283,39 @@ export class ExecServiceImpl implements ExecService {
           return;
         }
         settled = true;
-        options.signal?.removeEventListener("abort", closePipes);
+        options.signal?.removeEventListener("abort", onAbort);
         if (timeout) {
           clearTimeout(timeout);
         }
         fn();
       };
 
+      const stop = (reason: unknown): void => {
+        settle(() => {
+          const finish = (): void => {
+            closePipes();
+            reject(reason);
+          };
+          // Direct where.exe lookups do not spawn a launcher or descendants.
+          if (windows && command !== "where") {
+            void stopWindowsProbe(child).then(finish, finish);
+          } else {
+            child.kill("SIGTERM");
+            finish();
+          }
+        });
+      };
+      // On Windows spawn's default abort handler would kill cmd.exe first.
+      const onAbort = windows
+        ? (): void => stop(options.signal?.reason)
+        : closePipes;
+      options.signal?.addEventListener("abort", onAbort, { once: true });
       const timeoutMs = options.timeoutMs;
       if (timeoutMs !== undefined) {
-        timeout = setTimeout(() => {
-          settle(() => {
-            child.kill("SIGTERM");
-            // A Windows launcher's descendant can keep the pipes open after
-            // the kill; release them so the caller is not held until it exits.
-            closePipes();
-            reject(new ExecTimeoutError(command, args, timeoutMs));
-          });
-        }, timeoutMs);
+        timeout = setTimeout(
+          () => stop(new ExecTimeoutError(command, args, timeoutMs)),
+          timeoutMs,
+        );
       }
 
       child.stdout.on("data", (chunk: Buffer) => stdoutChunks.push(chunk));

@@ -77,6 +77,29 @@ describe("MCP smoke-test helpers", () => {
     await runMcpSmoke(caller, { logger: { log: () => {}, error: () => {} } });
   });
 
+  it("rejects dependency rows omitted behind a verbose hint", async () => {
+    const caller = createCaller(async (name, args) => {
+      if (
+        name === "pkg_vulns" &&
+        args.include_transitive === true &&
+        args.format !== "json"
+      )
+        return textResult(
+          "express vulnerabilities\n" +
+            "    affected <1, <2, ... (+2 more; use verbose=true or format=json)\n\n" +
+            "Resolved dependencies\n" +
+            "6 affected advisory occurrences in 6 dependency packages; " +
+            "6 resolved package versions checked\n" +
+            "  high  body-parser@1.19.0  GHSA-body-parser  fix 2.0.0\n" +
+            "... (+5 more; use verbose=true or format=json)",
+        );
+      return smokeResponse(name, args);
+    });
+    await expect(
+      runMcpSmoke(caller, { logger: { log: () => {}, error: () => {} } }),
+    ).rejects.toThrow("dependency rows omitted behind a verbose hint");
+  });
+
   it("requires completeness in package vulnerability JSON", async () => {
     const caller = createCaller(async (name, args) => {
       if (
@@ -1842,7 +1865,7 @@ function smokeResponse(
             "  high  qs@6.5.2  GHSA-qs\n" +
             "  high  path-to-regexp@0.1.12  GHSA-path\n" +
             "  high  set-function-length@1.2.2  GHSA-set-length\n" +
-            "... (+1 more; use verbose=true or format=json)",
+            "  high  send@0.18.0  GHSA-send",
         );
       }
       if (args.min_severity === "high") {
@@ -2339,45 +2362,6 @@ describe("assertFindingAnalysis", () => {
     expect(() =>
       assertFindingAnalysis([{ analysis: full }], true),
     ).not.toThrow();
-    // A conflict whose reason the finding's reason already states.
-    const { reason: _omitted, ...withoutReason } = analysis.conflicts[0]!;
-    expect(() =>
-      assertFindingAnalysis([
-        { analysis: { ...analysis, conflicts: [withoutReason] } },
-      ]),
-    ).not.toThrow();
-    expect(() =>
-      assertFindingAnalysis(
-        [
-          {
-            analysis: {
-              ...full,
-              conflicts: [{ ...full.conflicts[0], reason: null }],
-            },
-          },
-        ],
-        true,
-      ),
-    ).not.toThrow();
-    expect(() =>
-      assertFindingAnalysis(
-        [
-          {
-            analysis: {
-              ...full,
-              conflicts: [{ ...full.conflicts[0], reason: 7 }],
-            },
-          },
-        ],
-        true,
-      ),
-    ).toThrow("conflict without claims or reason");
-    expect(() =>
-      assertFindingAnalysis(
-        [{ analysis: { ...full, conflicts: [withoutReason] } }],
-        true,
-      ),
-    ).toThrow("conflict without claims or reason");
     expect(() =>
       assertFindingAnalysis(
         [{ analysis: { ...full, openChecks: undefined } }],

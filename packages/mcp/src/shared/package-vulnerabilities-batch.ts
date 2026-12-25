@@ -268,6 +268,7 @@ function assessmentLines(
     a.version ?? undefined,
     bodyWidth,
     verbose,
+    surface,
   );
   const summaryEnd = lines.length;
   lines.push(
@@ -341,7 +342,7 @@ function assessmentLines(
       ...separator,
     );
   }
-  const findings = formatAdvisoryBlocks(
+  const listed = formatAdvisoryBlocks(
     a.findings.map((f) => ({
       advisory: batchAdvisory(f, !!disagreement && matches(f)),
       concise: f.assessmentStatus === "affected",
@@ -350,10 +351,14 @@ function assessmentLines(
     surface,
     width,
     links,
-  ).map((block, i) => [
-    ...block,
-    ...sourceLines(a.findings[i] as BatchFinding),
-  ]);
+  );
+  // Rows are located by ID; full blocks also name a source without a publication.
+  const findings = listed.rows
+    ? [listed.blocks.flatMap(({ lines }) => lines)]
+    : listed.blocks.map(({ lines, index }) => [
+        ...lines,
+        ...sourceLines(a.findings[index] as BatchFinding),
+      ]);
   const tail = batchBundledLines(
     target.name,
     a,
@@ -393,11 +398,15 @@ function assessmentLines(
         )
       : undefined;
   if (review) tail.push(review);
+  // Upgrades lead the findings, as in a single report, unless bundled
+  // guidance names their target after the findings.
+  const lead = !bundled && tail.length;
   return [
     ...head.flatMap(indent),
+    ...(lead ? ["", ...tail.flatMap(indent)] : []),
     ...findings.flatMap((block) => ["", ...block]),
-    ...(findings.length && tail.length ? [""] : []),
-    ...tail.flatMap(indent),
+    ...(!lead && findings.length && tail.length ? [""] : []),
+    ...(lead ? [] : tail.flatMap(indent)),
   ];
 }
 

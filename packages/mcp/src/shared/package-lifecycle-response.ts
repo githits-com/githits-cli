@@ -111,6 +111,18 @@ function reasonMentionsReplacement(
   ).test(reason);
 }
 
+/**
+ * Compact output keeps a publisher reason of up to about four wrapped lines
+ * whole. Most registry deprecation reasons are shorter; npm's longest common
+ * ones (tar, glob) are about 240 characters.
+ */
+export const FULL_REASON_LIMIT = 320;
+/**
+ * A longer reason is cut to about three lines, so the cut always saves more
+ * than the pointer to verbose output costs.
+ */
+export const CUT_REASON_LIMIT = 240;
+
 function lifecycleReason(
   reason: string | null | undefined,
   verbose: boolean,
@@ -121,14 +133,57 @@ function lifecycleReason(
   if (!reason?.trim()) return {};
   if (verbose) return { reason };
   const normalized = reason.replace(/\s+/g, " ").trim();
-  const characters = Array.from(normalized);
-  return characters.length > 160
-    ? {
-        reason: `${characters.slice(0, 157).join("").trimEnd()}...`,
-        reasonTruncated: true,
-      }
+  const shortened = shortenReason(normalized);
+  return shortened
+    ? { reason: shortened, reasonTruncated: true }
     : { reason: normalized };
 }
+
+/**
+ * Cuts a long reason at its last sentence end within `CUT_REASON_LIMIT`, or
+ * else at its last word boundary with `...`. Returns undefined when the reason
+ * is short enough or has no boundary to cut at.
+ */
+export function shortenReason(normalized: string): string | undefined {
+  const characters = Array.from(normalized);
+  if (characters.length <= FULL_REASON_LIMIT) return undefined;
+  // A boundary is a space; the character before it may end a sentence.
+  let sentence = -1;
+  let word = -1;
+  for (let index = 1; index <= CUT_REASON_LIMIT; index++) {
+    if (characters[index] !== " ") continue;
+    word = index;
+    if (endsSentence(characters.slice(0, index).join(""))) sentence = index;
+  }
+  if (sentence > 0) return characters.slice(0, sentence).join("");
+  if (word < 0) return undefined;
+  const head = characters
+    .slice(0, word)
+    .join("")
+    .replace(/[\s,;:-]+$/u, "");
+  return `${head}...`;
+}
+
+/** Abbreviations whose final period does not end a sentence. */
+const ABBREVIATIONS = new Set(["e.g.", "i.e.", "etc.", "vs.", "cf."]);
+
+/** Whether `head`, the text before a space, ends a sentence. */
+function endsSentence(head: string): boolean {
+  if (!/[.!?]$/.test(head)) return false;
+  const word = head
+    .slice(head.lastIndexOf(" ") + 1)
+    // Alphabetic, as in Rust, so letter numbers such as "Ⅰ" stay in the word.
+    .replace(/^[^\p{Alphabetic}]+/u, "")
+    .toLowerCase();
+  return !ABBREVIATIONS.has(word);
+}
+
+/** Inline pointer after a shortened reason, in the surface's own spelling. */
+function fullReasonPointer(surface: LifecycleTextSurface): string {
+  return `Full reason: ${surface === "cli" ? "--verbose" : "verbose=true"}.`;
+}
+
+export type LifecycleTextSurface = "cli" | "mcp";
 
 /** Preserve copyable source and publisher URLs while wrapping ordinary long words. */
 function wrapLifecycleText(text: string, width: number): string[] {
@@ -141,11 +196,14 @@ function wrapLifecycleText(text: string, width: number): string[] {
 export function formatCompactLifecycle(
   lifecycle: LeanPackageLifecycle | undefined,
   width: number,
+  surface: LifecycleTextSurface,
 ): string {
   if (!lifecycle) return "";
   const lines: string[] = [];
-  const append = (label: string, detail: string): void => {
-    const text = detail ? `${label}: ${detail}` : `${label}.`;
+  const append = (label: string, detail: string, truncated = false): void => {
+    let text = detail ? `${label}: ${detail}` : `${label}.`;
+    if (truncated)
+      text = `${/[.!?]$/.test(text) ? text : `${text}.`} ${fullReasonPointer(surface)}`;
     lines.push(
       wrapLifecycleText(text, Math.max(1, width - 2))
         .map((line, index) => `${index === 0 ? "" : "  "}${line}`)
@@ -159,6 +217,7 @@ export function formatCompactLifecycle(
     append(
       lifecycleFindingLabel(finding.kind, finding.scope),
       details.filter(Boolean).join("; "),
+      finding.reasonTruncated,
     );
   }
   for (const warning of lifecycle.retainedWarnings ?? []) {
@@ -166,16 +225,14 @@ export function formatCompactLifecycle(
       warning.classification === "LEGACY_UNCLASSIFIED"
         ? "unclassified"
         : warning.classification;
-    append(`Publisher warning (${classification})`, warning.reason ?? "");
+    append(
+      `Publisher warning (${classification})`,
+      warning.reason ?? "",
+      warning.reasonTruncated,
+    );
   }
   if (lines.length > 0 && lifecycle.contentSafety?.filtered)
     lines.push(wrapText("Publisher text filtered.", width));
-  if (
-    [...(lifecycle.findings ?? []), ...(lifecycle.retainedWarnings ?? [])].some(
-      (item) => item.reasonTruncated,
-    )
-  )
-    lines.push(wrapText("Full publisher reason in verbose output.", width));
   return lines.join("\n");
 }
 
@@ -415,12 +472,13 @@ export function formatVulnerabilityLifecycle(
   version: string | undefined,
   width: number,
   verbose: boolean,
+  surface: LifecycleTextSurface,
 ): string {
   return [
     formatSecuritySupport(raw?.upstreamSupport, width, verbose),
     verbose
       ? formatLifecycle(raw, width, version)
-      : formatCompactLifecycle(compact, width),
+      : formatCompactLifecycle(compact, width, surface),
   ]
     .filter(Boolean)
     .join("\n\n");

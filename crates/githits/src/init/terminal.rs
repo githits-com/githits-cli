@@ -82,7 +82,7 @@ impl<'a> Selection<'a> {
                     selected.mcp.push(e.id);
                 }
                 if guidance
-                    && !e.conflict
+                    && e.blocker.is_none()
                     && matches!(e.guidance_status, "needs_setup" | "already_configured")
                 {
                     selected.guidance.push((e.id, scans[e.id].profile));
@@ -203,24 +203,23 @@ async fn execute<'a>(
         guidance: None,
         auth: Auth::NotApplicable,
     };
-    for &id in selection.mcp.iter().chain(&selection.unchanged) {
-        result.agents.push(
-            install::install_agent(
-                catalog,
-                paths,
-                options,
-                id,
-                &scans[id],
-                selection.mcp.len() > 1,
-                install::Output::Terminal,
-            )
-            .await,
-        );
-    }
+    result.agents = install::install_agents(
+        catalog,
+        paths,
+        options,
+        scans,
+        &selection.mcp,
+        &selection.unchanged,
+        install::Output::Terminal,
+    )
+    .await;
     // The existing file editor can discover a new conflict after sign-in.
-    selection
-        .guidance
-        .retain(|(id, _)| !result.agents.iter().any(|a| a.id == *id && a.conflict));
+    selection.guidance.retain(|(id, _)| {
+        !result
+            .agents
+            .iter()
+            .any(|a| a.id == *id && a.blocks_guidance)
+    });
     if options.guidance && !selection.no_actions() {
         install::apply_guidance(&mut result, &selection.guidance, paths, scans, false);
     }
@@ -234,6 +233,7 @@ async fn execute<'a>(
         .filter(|(_, scan)| scan.plugin.is_some())
         .map(|(&id, _)| id)
         .collect();
+    hosts.pi_sign_in = scans.get("pi").and_then(Scan::sign_in);
     let mut interrupted = false;
     if flow.guided && !flow.skip_login {
         hosts
@@ -281,7 +281,7 @@ fn shared_guidance(
         .filter(|e| e.guidance_status == "already_configured")
         .map(|e| (e.id, scans[e.id].profile))
         .collect();
-    guidance::owners(&configured, result.options.scope, base)
+    guidance::owners(&configured, result.options.scope, paths)
         .keys()
         .any(|path| path.starts_with(&shared))
 }

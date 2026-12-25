@@ -378,10 +378,13 @@ def compare_init(commands):
         app = home if os.name == "nt" else (home / "Library/Application Support"
                                             if sys.platform == "darwin" else home / ".config")
         cursor = home / ".cursor/mcp.json"
-        if os.name != "nt":
-            write(cursor, '{"mcpServers":{"GitHits":{"url":"https://mcp.githits.com"}}}')
-            unchanged = compare("--install-agents cursor --no-guidance", tty=True)
+        write(cursor, '{"mcpServers":{"GitHits":{"url":"https://mcp.githits.com"}}}')
+        for tty in ([False] if os.name == "nt" else [False, True]):
+            unchanged = compare("--install-agents cursor --no-guidance", tty=tty)
             assert b"No MCP changes were needed" in unchanged
+            assert b"Grok Build (Cursor)" in unchanged and b"/mcps" in unchanged, unchanged
+            assert b"grok inspect" in unchanged, unchanged
+            assert b"agent mcp login GitHits" in unchanged, unchanged
         write(cursor, '{"mcpServers":{"GitHits":{"disabled":true}}}')
         detect()
         detect("--no-guidance")
@@ -581,6 +584,7 @@ def compare_install(commands):
             if scenario in ("pi-warning", "pi-recheck"):
                 path = binaries / "pi"
                 path.write_text("""#!/bin/sh
+if [ "$1" = --version ]; then echo 0.98.0; exit 0; fi
 if [ "$1" != list ]; then echo unexpected > "$HOME/installed"; exit 1; fi
 if [ -f "$HOME/listed" ]; then
     echo 'Warning (package command, global settings): read failed' >&2
@@ -592,6 +596,19 @@ echo checked > "$HOME/listed"
                 path.chmod(0o755)
                 if scenario == "pi-warning":
                     (home / "listed").touch()
+            if scenario == "pi-native":
+                stub = binaries / "pi"
+                stub.write_text("""#!/bin/sh
+if [ "$1" = --version ]; then echo 0.99.0; fi
+if [ "$1" = install ]; then echo unexpected > "$HOME/installed"; fi
+exit 0
+""")
+                stub.chmod(0o755)
+                if selected == home:
+                    # Hosted entry left by an earlier adapter setup.
+                    config = home / ".pi/agent/mcp.json"
+                    config.parent.mkdir(parents=True)
+                    config.write_text('{"mcpServers":{"other":{},"GitHits":{"url":"https://mcp.githits.com","lifecycle":"eager","directTools":true}}}')
             if scenario in ("pi-file", "pi-late-file", "pi-late-encoding"):
                 config = home / ".pi/agent/mcp.json"
                 config.parent.mkdir(parents=True)
@@ -1045,6 +1062,12 @@ path.write_text(json.dumps({"mcpServers":servers}))
                     assert proc.returncode == 1 and not (home / "installed").exists()
                     assert not (home / ".pi/agent/mcp.json").exists()
                     assert "pi list" in proc.stdout.decode()
+                if scenario == "pi-native":
+                    config = cwd / ".pi/mcp.json" if selected == cwd else home / ".pi/agent/mcp.json"
+                    entry = json.loads(config.read_text())["mcpServers"]["GitHits"]
+                    assert entry == {"url": "https://mcp.githits.com", "exposure": "direct"}, entry
+                    assert proc.returncode == 0 and b"pi mcp login GitHits" in proc.stdout, proc.stdout
+                    assert not (home / "installed").exists() and not (cwd / ".mcp.json").exists()
                 if scenario in ("disabled-alias", "invalid-alias"):
                     assert proc.returncode == 1 and before == after
                     expected = b"Re-enable" if scenario == "disabled-alias" else b"Could not check Codex CLI"
@@ -1073,7 +1096,7 @@ path.write_text(json.dumps({"mcpServers":servers}))
                 if scenario == "mixed-keys" and not structured:
                     assert proc.returncode == 0
                     lines = " ".join(proc.stdout.decode().split())
-                    for key, agent in [("GitHits", "Cursor"), ("githits", "Codex CLI")]:
+                    for key, agent in [("GitHits", "Grok Build (Cursor)"), ("githits", "Codex CLI")]:
                         assert f'Configured MCP server "{key}": remote MCP at https://mcp.githits.com for {agent}' in lines, lines
                 if scenario in ("repeated", "variants", "masked"):
                     if scenario == "variants" and ("--remote" in flags or "--local" in flags):
@@ -1275,6 +1298,8 @@ path.write_text(json.dumps({"mcpServers":servers}))
                       ("pi", "--no-guidance", "pi-late-encoding"),
                       ("pi", "--local --no-guidance", "pi-warning"),
                       ("pi", "--local --no-guidance", "pi-recheck"),
+                      ("pi", "--no-guidance", "pi-native"),
+                      ("pi", "--project --remote --no-guidance", "pi-native"),
                       ("cursor", "--no-guidance", "symlink"),
                       ("cursor", "--no-guidance", "dangling"),
                       ("cursor", "--project --guidance", "guidance-link"),
@@ -1320,7 +1345,7 @@ path.write_text(json.dumps({"mcpServers":servers}))
                 if structured and scenario == "blocked":
                     assert json.loads(left[1])["auth"]["status"] == "managed_by_cursor"
                 if scenario == "unchanged-cursor":
-                    failure = "Cline and Kiro were not set up." if "kiro" in ids else "Cline was not set up."
+                    failure = "Cline CLI and Kiro were not set up." if "kiro" in ids else "Cline CLI was not set up."
                     assert failure in left[1]
                     if structured:
                         result = json.loads(left[1])
@@ -1621,7 +1646,7 @@ def check_uninstall_terminal(commands):
     code, output, before, after = execute(commands[1], ["uninstall"], user + [(tools, b" \r")], "shared")
     assert code == 1 and before == after, output
     text = b" ".join(output.split())
-    assert b"Windsurf and Cursor share the GitHits entry in `~/shared.json`." in text, text
+    assert b"Windsurf and Grok Build (Cursor) share the GitHits entry in `~/shared.json`." in text, text
     assert b"To choose again, run:" in text and text.endswith(b"No changes made."), text
     assert b"completed with errors" not in text and b"--yes" not in text, text
     for text in (b"not today", b"yes please"):
@@ -1632,7 +1657,7 @@ def check_uninstall_terminal(commands):
     for scenario, name in [("gemini", b"Gemini CLI"), ("claude", b"Claude Code")]:
         code, output, before, after = execute(commands[1], ["uninstall"], user + [(tools, b"\r")], scenario)
         assert code == 1 and before == after, output
-        assert b"Cursor and " + name + b" share the GitHits entry" in b" ".join(output.split())
+        assert b"Grok Build (Cursor) and " + name + b" share the GitHits entry" in b" ".join(output.split())
     code, output, _, _ = execute(commands[1], ["uninstall"], user + [(tools, b" \r")], "mcp-only")
     assert code == 0 and b"Kept GitHits guidance" not in output, output
     for scenario in ("linked-guidance", "reverse-guidance", "references"):
@@ -1656,7 +1681,7 @@ def check_uninstall_terminal(commands):
             assert text.endswith(b"No changes made."), text
             assert b"run in a terminal:" in text, text
             if scenario != "home":
-                assert b"Cursor config is the same file as your user Cursor config" in text, text
+                assert b"Grok Build (Cursor) config is the same file as your user Grok Build (Cursor) config" in text, text
                 assert b"~/.cursor/mcp.json" in text and b"uninstall --project" in text, text
             else:
                 assert b"Your home folder is not a project" in text and b"--project" not in text, text
@@ -1963,7 +1988,8 @@ def main():
 
     commands = (typescript, native)
     from compare_uninstall import compare_uninstall
-    groups = [compare_init, compare_install, compare_uninstall]
+    from compare_init_paths import compare_init_paths
+    groups = [compare_init, compare_install, compare_uninstall, compare_init_paths]
     if os.name != "nt":
         from compare_guided import compare_guided
         groups += [check_uninstall_terminal, compare_terminal_yes, compare_guided]

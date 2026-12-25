@@ -260,46 +260,55 @@ describe("guided native host authentication", () => {
     expect(managed.exec.exec).not.toHaveBeenCalled();
   });
   for (const platform of ["linux", "win32"] as const)
-    it(`normalizes relative home override for ${platform} without changing the parent`, async () => {
-      const oldHome = process.env.CODEX_HOME;
-      const descriptor = Object.getOwnPropertyDescriptor(process, "platform")!;
-      process.env.CODEX_HOME = "codex-home";
-      Object.defineProperty(process, "platform", {
-        configurable: true,
-        value: platform,
-      });
-      const nativePaths = platform === "win32" ? win32 : posix;
-      const original =
-        platform === "win32"
-          ? win32.join("C:/", "original", "repo", "sub")
-          : "/original/repo/sub";
-      try {
-        const f = fixture();
-        f.fs.getCwd = () => original;
-        f.fs.joinPath = nativePaths.join;
-        f.fs.createTempDir = mock(async () =>
+    for (const [id, binary, key] of [
+      ["codex-cli", "codex", "CODEX_HOME"],
+      ["opencode", "opencode", "OPENCODE_CONFIG_DIR"],
+      ["kilo-code", "kilo", "KILO_CONFIG_DIR"],
+    ] as const)
+      it(`normalizes relative ${key} for ${platform} without changing the parent`, async () => {
+        const oldHome = process.env[key];
+        const descriptor = Object.getOwnPropertyDescriptor(
+          process,
+          "platform",
+        )!;
+        process.env[key] = "host-home";
+        Object.defineProperty(process, "platform", {
+          configurable: true,
+          value: platform,
+        });
+        const nativePaths = platform === "win32" ? win32 : posix;
+        const original =
           platform === "win32"
-            ? win32.join("C:/", "isolated", "auth")
-            : "/isolated/auth",
-        );
-        await f.run();
-        const expected = nativePaths.join(original, "codex-home");
-        expect(f.exec.execInteractive).toHaveBeenCalledWith(
-          "codex",
-          expect.any(Array),
-          expect.objectContaining({
-            env: expect.objectContaining({ CODEX_HOME: expected }),
-          }),
-        );
-        for (const call of (f.exec.exec as ReturnType<typeof mock>).mock.calls)
-          expect(call[2]?.env?.CODEX_HOME).toBe(expected);
-        expect(process.env.CODEX_HOME).toBe("codex-home");
-      } finally {
-        Object.defineProperty(process, "platform", descriptor);
-        if (oldHome === undefined) delete process.env.CODEX_HOME;
-        else process.env.CODEX_HOME = oldHome;
-      }
-    });
+            ? win32.join("C:/", "original", "repo", "sub")
+            : "/original/repo/sub";
+        try {
+          const f = fixture([id]);
+          f.fs.getCwd = () => original;
+          f.fs.joinPath = nativePaths.join;
+          f.fs.createTempDir = mock(async () =>
+            platform === "win32"
+              ? win32.join("C:/", "isolated", "auth")
+              : "/isolated/auth",
+          );
+          await f.run();
+          const expected = nativePaths.join(original, "host-home");
+          expect(f.exec.execInteractive).toHaveBeenCalledWith(
+            binary,
+            expect.any(Array),
+            expect.objectContaining({
+              env: expect.objectContaining({ [key]: expected }),
+            }),
+          );
+          for (const call of (f.exec.exec as ReturnType<typeof mock>).mock
+            .calls)
+            expect(call[2]?.env?.[key]).toBe(expected);
+          expect(process.env[key]).toBe("host-home");
+        } finally {
+          Object.defineProperty(process, "platform", descriptor);
+          if (oldHome === undefined) delete process.env[key];
+          else process.env[key] = oldHome;
+        }
+      });
   it.each([-1073741510, 3221225786])(
     "stops after a Windows Ctrl-C status of %i",
     async (exitCode) => {

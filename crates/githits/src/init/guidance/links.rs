@@ -1,5 +1,5 @@
 //! Protect each file and directory needed to reach retained guidance.
-use super::{GUIDANCE, Kind, Scope, Target, catalog_path};
+use super::{GUIDANCE, Kind, Paths, Scope, Target, catalog_path, instruction_path};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
@@ -11,12 +11,11 @@ pub(super) fn linked(path: &Path) -> bool {
 
 // A link may belong to a tool omitted from this uninstall. Its target
 // must remain usable even when the last managed block goes away.
-pub(super) fn instruction_targets(scope: Scope, base: &Path) -> HashSet<PathBuf> {
+pub(super) fn instruction_targets(scope: Scope, paths: &Paths<'_>) -> HashSet<PathBuf> {
     GUIDANCE
         .instructions
-        .values()
-        .filter_map(|paths| paths.get(scope.label()))
-        .map(|path| base.join(catalog_path(path)))
+        .keys()
+        .filter_map(|id| instruction_path(id, scope, paths))
         .filter(|path| linked(path))
         .filter_map(|path| path.canonicalize().ok())
         .collect()

@@ -79,27 +79,21 @@ export function advisoryLookupCommand(ids: readonly string[]): string {
 }
 
 /**
- * A separate row keeps the command whole on wide terminals. Compact rows name
- * at most `limit` advisories; a note after the command, not inside it, says
- * where the rest are, so the command stays whole and pastes as typed.
+ * Callers never wrap a lookup row, as with `File:` rows, so the command
+ * pastes as one line however many IDs it names.
  */
+export function isAdvisoryLookupRow(line: string): boolean {
+  return line.trimStart().startsWith("Details: githits vulns ");
+}
+
+/** A separate row keeps the command whole; it names every ID. */
 function lookupLines(
   ids: readonly string[],
   lookup: boolean,
   indent: string,
-  limit = Number.POSITIVE_INFINITY,
 ): string[] {
   if (!lookup || !ids.length) return [];
-  const shown = ids.slice(0, limit);
-  const hidden = ids.length - shown.length;
-  return [
-    `${indent}Details: ${advisoryLookupCommand(shown)}`,
-    ...(hidden > 0
-      ? [
-          `${indent}${hidden} ${hidden === 1 ? "advisory" : "advisories"} not shown; --verbose lists all ${ids.length}.`,
-        ]
-      : []),
-  ];
+  return [`${indent}Details: ${advisoryLookupCommand(ids)}`];
 }
 
 // Alphabetic or numeric, matching Rust's `char::is_alphanumeric`.
@@ -153,14 +147,9 @@ export function formatVerboseCoverageGaps(
   });
 }
 
-export const COMPACT_ADVISORY_ID_LIMIT = 3;
+/** Every advisory ID, for display where no lookup command names them. */
 export function formatAdvisoryIds(ids: readonly string[]): string {
-  const list = ids
-    .slice(0, COMPACT_ADVISORY_ID_LIMIT)
-    .map(sanitizeTerminalText)
-    .join(", ");
-  const hidden = ids.length - COMPACT_ADVISORY_ID_LIMIT;
-  return hidden > 0 ? `${list} +${hidden} more` : list;
+  return ids.map(sanitizeTerminalText).join(", ");
 }
 
 export function formatCompactCoverageGaps(
@@ -204,17 +193,16 @@ export function formatCompactCoverageGaps(
   }
   for (const [guidance, ids] of byGuidance) {
     if (lookup) {
-      // The lookup row after the guidance is the only place the IDs appear.
-      lines.push(
-        `  ${guidance}`,
-        ...lookupLines(ids, lookup, "  ", COMPACT_ADVISORY_ID_LIMIT),
-      );
+      // CLI text has no label: the lookup row after the guidance names the IDs.
+      lines.push(`  ${guidance}`, ...lookupLines(ids, lookup, "  "));
       continue;
     }
-    const list = formatAdvisoryIds(ids);
-    const label =
-      ids.length > COMPACT_ADVISORY_ID_LIMIT ? `${ids.length} (${list})` : list;
-    lines.push(`  ${label}: ${guidance}`);
+    // MCP labels the guidance with its IDs unless the guidance names them all.
+    lines.push(
+      ids.every((id) => mentionsAdvisoryId(guidance, id))
+        ? `  ${guidance}`
+        : `  ${formatAdvisoryIds(ids)}: ${guidance}`,
+    );
   }
   return lines.concat([...reportWide].sort());
 }
@@ -354,14 +342,6 @@ export function isReportWideGap(
   gap: Pick<GapGuidance, "advisoryId" | "advisoryCount">,
 ): boolean {
   return !gap.advisoryId && gap.advisoryCount == null;
-}
-
-/**
- * Lookup rows stay whole, as `File:` rows do, so a command pastes as one line
- * however many IDs it names.
- */
-export function isAdvisoryLookupRow(line: string): boolean {
-  return line.trimStart().startsWith("Details: githits vulns ");
 }
 
 /**

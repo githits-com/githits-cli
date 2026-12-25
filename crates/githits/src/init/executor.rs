@@ -4,8 +4,8 @@ use super::config::{self, CommandEntry, HostedAlias, INVOCATION, file};
 use super::status::{self, Check, Scan, State};
 use super::{Action, Catalog, Method, Paths, Profile, Route, Scope};
 use crate::auth::DEFAULT_MCP_URL;
+use indexmap::IndexMap;
 use regex::Regex;
-use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -28,11 +28,6 @@ pub(super) enum Outcome {
         source: status::FailedCheck,
         after: bool,
     },
-    PiStillInstalled(String),
-    PiUnchecked {
-        binary: String,
-        settings: Option<String>,
-    },
     FileFailed(file::Error),
     VerificationFailed(State),
 }
@@ -50,7 +45,6 @@ pub(super) enum Change {
 
 enum Step<'a> {
     File,
-    FileWithoutAdapter(&'a str, status::PiListFailure),
     Command(&'a str, Invocation),
 }
 
@@ -99,14 +93,13 @@ pub(super) struct Plan<'a> {
     profile: Profile,
     scope: Scope,
     pub(super) route: Route<'a>,
-    pub(super) adapter_present: bool,
     action: Action,
     steps: Vec<Step<'a>>,
 }
 
 impl Catalog {
     /// Resolve once for preview and execution. Blocked installs are reported by the caller.
-    pub(super) async fn plan<'a>(
+    pub(super) fn plan<'a>(
         &'a self,
         id: &'a str,
         paths: &'a Paths<'a>,
@@ -123,8 +116,17 @@ impl Catalog {
         } else {
             scan.profile
         };
-        let mut route = self.route(&self.hosts[id], paths, scope, profile)?;
-        if !removing && scan.local_alias.is_some() {
+        let mut route =
+            self.scanned_route(&self.hosts[id], paths, scope, profile, scan.pi_native)?;
+        // Other MCP servers may use Pi's adapter, so removal edits only the file.
+        if removing && route.method == Method::Composite {
+            route.method = Method::ConfigFile;
+        }
+        // Remote setup writes Codex TOML directly. Its removal can still be
+        // inspected and verified through the file when Codex is no longer installed.
+        if (removing && id == "codex-cli" && scan.state == State::NotDetected)
+            || (!removing && scan.local_alias.is_some())
+        {
             route.method = Method::ConfigFile;
         }
         let checked = matches!(scan.state, State::Checked(check) if check != Check::ProbeFailed && (removing || check != Check::Disabled));
@@ -137,7 +139,6 @@ impl Catalog {
         } else {
             scan.command_alias.as_ref()
         };
-        let mut adapter_present = false;
         let steps = match route.method {
             Method::ConfigFile => vec![Step::File],
             Method::Cli => {
@@ -147,30 +148,11 @@ impl Catalog {
                     .map(|cmd| Step::Command(name, cmd))
                     .collect()
             }
-            Method::Composite if removing && scan.state == State::NotDetected => {
-                vec![Step::File]
-            }
             Method::Composite => {
-                let binary = binary?;
-                // The aggregate scan cannot distinguish a malformed entry from a failed adapter probe.
-                let name = binary.to_str()?;
-                let adapter = |verb: &str| {
-                    let package = &self.pi_adapter.package;
-                    let pinned = format!("{package}@{}", self.pi_adapter.version);
-                    let source = if verb == "install" { &pinned } else { package };
-                    Step::Command(name, Invocation::new(&[verb, source]))
-                };
-                if removing {
-                    match status::inspect_pi(binary, scope).await {
-                        Ok(check) => {
-                            adapter_present = check == Check::Configured;
-                            vec![Step::File, adapter("remove")]
-                        }
-                        Err(failure) => vec![Step::FileWithoutAdapter(name, failure)],
-                    }
-                } else {
-                    vec![adapter("install"), Step::File]
-                }
+                let adapter = &self.pi_adapter;
+                let source = format!("{}@{}", adapter.package, adapter.version);
+                let install = Invocation::new(&["install", &source]);
+                vec![Step::Command(binary?.to_str()?, install), Step::File]
             }
         };
         Some(Plan {
@@ -182,37 +164,68 @@ impl Catalog {
             scope,
             route,
             action,
-            adapter_present,
             steps,
         })
     }
 
-    /// Project uninstall walks the catalog without discovery. Claude and Pi share one entry.
+    pub(super) fn file_removal<'a>(
+        &'a self,
+        id: &'a str,
+        paths: &'a Paths<'a>,
+        scope: Scope,
+        route: Route<'a>,
+    ) -> Plan<'a> {
+        Plan {
+            alias: None,
+            catalog: self,
+            paths,
+            id,
+            profile: Profile::Local,
+            scope,
+            route: Route {
+                method: Method::ConfigFile,
+                ..route
+            },
+            action: Action::Remove,
+            steps: vec![Step::File],
+        }
+    }
+
+    /// Inspect every project file, including lower-priority layers, once per entry.
     pub(super) fn project_removals<'a>(&'a self, paths: &'a Paths<'a>) -> Vec<Plan<'a>> {
-        let mut seen = HashSet::new();
-        self.hosts
-            .iter()
-            .filter_map(|(id, host)| {
-                let route = self.route(host, paths, Scope::Project, Profile::Local)?;
-                seen.insert((
-                    route.path.clone(),
+        let mut plans: IndexMap<_, Plan<'a>> = IndexMap::new();
+        for (id, host) in &self.hosts {
+            let Some(primary) = &host.project else {
+                continue;
+            };
+            let mut files = host.project_config_paths(paths, &super::join(paths.cwd, primary));
+            if id == "pi" {
+                files.push(super::join(paths.cwd, &self.pi_native.project));
+            }
+            let route = self
+                .route(host, paths, Scope::Project, Profile::Local)
+                .expect("project host");
+            for path in files {
+                let key = (
+                    path.clone(),
                     route.key,
                     route.server_name.to_ascii_lowercase(),
-                ))
-                .then(|| Plan {
-                    alias: None,
-                    catalog: self,
-                    paths,
-                    id,
-                    profile: Profile::Local,
-                    scope: Scope::Project,
-                    route,
-                    action: Action::Remove,
-                    adapter_present: false,
-                    steps: vec![Step::File],
-                })
-            })
-            .collect()
+                );
+                plans.entry(key).or_insert_with(|| {
+                    self.file_removal(
+                        id,
+                        paths,
+                        Scope::Project,
+                        Route {
+                            path,
+                            conflicting_path: None,
+                            ..route.clone()
+                        },
+                    )
+                });
+            }
+        }
+        plans.into_values().collect()
     }
 }
 
@@ -305,20 +318,9 @@ fn cli_commands(
 }
 
 impl Plan<'_> {
-    pub(super) fn unchecked_pi(&self) -> Option<(&str, Option<String>)> {
-        let [Step::FileWithoutAdapter(binary, failure)] = self.steps.as_slice() else {
-            return None;
-        };
-        let settings = matches!(failure, status::PiListFailure::Settings).then(|| {
-            self.paths
-                .display(&self.route.path.with_file_name("settings.json"))
-        });
-        Some((binary, settings))
-    }
-
     pub(super) fn preview(&self) -> impl Iterator<Item = Preview<'_>> + '_ {
         self.steps.iter().map(|step| match step {
-            Step::File | Step::FileWithoutAdapter(..) => Preview::File(&self.route.path),
+            Step::File => Preview::File(&self.route.path),
             Step::Command(binary, cmd) => Preview::Command(cmd.display(binary)),
         })
     }
@@ -328,7 +330,7 @@ impl Plan<'_> {
         self.steps
             .iter()
             .filter_map(|step| match step {
-                Step::File | Step::FileWithoutAdapter(..) => None,
+                Step::File => None,
                 Step::Command(binary, cmd) => Some(windows_line(binary, &cmd.args)),
             })
             .collect()
@@ -346,7 +348,7 @@ impl Plan<'_> {
         };
         for step in &self.steps {
             let changed = match step {
-                Step::File | Step::FileWithoutAdapter(..) => {
+                Step::File => {
                     let path = &self.route.path;
                     let change = match file::execute(&self.route, self.action, mode) {
                         Ok(change) => change,
@@ -373,15 +375,11 @@ impl Plan<'_> {
                                 // Pi checks the file between steps. Its transaction already
                                 // has the result of that read, including any parse location.
                                 file::Error::InvalidConfig(detail)
-                                    if self.action == Action::Install
-                                        && self.route.method == Method::Composite =>
+                                    if self.route.method == Method::Composite =>
                                 {
                                     failure(detail.map(file::Diagnostic::Syntax), false)
                                 }
-                                file::Error::Read(_)
-                                    if self.action == Action::Install
-                                        && self.route.method == Method::Composite =>
-                                {
+                                file::Error::Read(_) if self.route.method == Method::Composite => {
                                     failure(None, false)
                                 }
                                 err => Outcome::FileFailed(err),
@@ -394,17 +392,10 @@ impl Plan<'_> {
                         path: path.to_owned(),
                         change,
                     });
-                    if let Some((binary, settings)) = self.unchecked_pi() {
-                        result.outcome = Outcome::PiUnchecked {
-                            binary: binary.to_owned(),
-                            settings,
-                        };
-                        return result;
-                    }
                     changed
                 }
                 Step::Command(binary, cmd) => {
-                    if self.route.method == Method::Composite && self.action == Action::Install {
+                    if self.route.method == Method::Composite {
                         match status::pi_adapter(Path::new(binary), self.scope).await {
                             Check::Configured => {
                                 result.changes.push(Change::Command {
@@ -496,68 +487,31 @@ impl Plan<'_> {
         // A tool can report absence while its effective configuration still
         // lists GitHits. Verify unchanged commands as well as successful ones.
         if self.route.method != Method::ConfigFile || self.action == Action::Install {
-            let state = if self.action == Action::Remove && self.route.method != Method::Cli {
-                // File steps verify their own writes. A missing entry alone would mask a stale adapter.
-                let Some(Step::Command(binary, _)) = self.steps.last() else {
-                    return result;
+            let scan = self
+                .catalog
+                .scan_host_with(
+                    self.id,
+                    self.paths,
+                    self.scope,
+                    Some(self.profile),
+                    self.action,
+                    false,
+                )
+                .await;
+            if let Some(source) = scan.failed_check {
+                result.outcome = Outcome::CheckFailed {
+                    source,
+                    after: true,
                 };
-                let check = status::pi_adapter(Path::new(binary), self.scope).await;
-                if check == Check::ProbeFailed {
-                    result.outcome = Outcome::CheckFailed {
-                        source: status::FailedCheck::Pi(PathBuf::from(binary), self.scope),
-                        after: true,
-                    };
-                    return result;
-                }
-                if check == Check::Configured {
-                    result.outcome = Outcome::PiStillInstalled((*binary).to_owned());
-                    return result;
-                }
-                // The package command runs after the file transaction and may
-                // have restored the entry. Verify both parts of Pi removal.
-                if check == Check::NotConfigured {
-                    match file::has_entry(&self.route) {
-                        Ok(false) => (),
-                        Ok(true) => {
-                            result.outcome =
-                                Outcome::VerificationFailed(State::Checked(Check::Configured));
-                            return result;
-                        }
-                        Err(error) => {
-                            result.outcome = Outcome::FileFailed(error);
-                            return result;
-                        }
-                    }
-                }
-                State::Checked(check)
-            } else {
-                let scan = self
-                    .catalog
-                    .scan_host_with(
-                        self.id,
-                        self.paths,
-                        self.scope,
-                        Some(self.profile),
-                        self.action,
-                        false,
-                    )
-                    .await;
-                if let Some(source) = scan.failed_check {
-                    result.outcome = Outcome::CheckFailed {
-                        source,
-                        after: true,
-                    };
-                    return result;
-                }
-                scan.state
-            };
+                return result;
+            }
             let expected = if self.action == Action::Install {
                 Check::Configured
             } else {
                 Check::NotConfigured
             };
-            if state != State::Checked(expected) {
-                result.outcome = Outcome::VerificationFailed(state);
+            if scan.state != State::Checked(expected) {
+                result.outcome = Outcome::VerificationFailed(scan.state);
             }
         }
         result
@@ -735,8 +689,6 @@ static ABSENT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r#"(?i)(?:plugin|extension|server|mcp server)\s+["']?githits["']?\s+(?:was\s+)?not\s+found"#,
         r#"|["']?githits["']?\s+(?:plugin|extension|server)?\s*(?:does\s+not\s+exist|is\s+not\s+installed|not\s+installed)"#,
-        r#"|(?:package\s+)?["']?pi-mcp-adapter["']?\s+(?:(?:is\s+)?not\s+installed|not\s+found)"#,
-        r#"|no matching package found for npm:pi-mcp-adapter\b"#,
         r#"|unknown\s+(?:plugin|extension|server)\s+["']?githits["']?"#,
         r#"|marketplace\s+["']?githits-plugins["']?\s+(?:was\s+)?not\s+found"#,
     )).unwrap()

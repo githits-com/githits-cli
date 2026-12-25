@@ -63,11 +63,12 @@ For multiple tools, group the actions under bold tool names. Indent
 instructions and show CLI commands on their own lines. Mixed hosted and local runs group local
 authentication under GitHits CLI. The troubleshooting link follows all sign-in
 actions. Blank lines separate tools, and the layout also works without color.
-Cursor shows its UI sign-in route and the CLI login alternative. A single link
-points to the root `TROUBLESHOOTING.md` for verification and recovery,
-including Cursor list and list-tools commands. Structured agent output retains
-its complete verification instructions and command fields; this presentation
-change does not alter them. Configuration is never presented as proof of
+Grok Build (Cursor) shows separate sign-in steps for the desktop app,
+terminal UI and legacy Cursor CLI. Terminal users first run `grok inspect`
+to confirm GitHits comes from `.cursor/mcp.json` before using `/mcps`.
+The root `TROUBLESHOOTING.md` covers native terminal configuration and
+legacy CLI verification. Structured output keeps the legacy command fields
+alongside the sign-in instructions. Configuration is never presented as proof of
 hosted readiness. Shared skill-root visibility belongs in the installation
 report before Next Steps.
 
@@ -104,8 +105,8 @@ signing in. The JSON `auth.reason` uses the same advice.
 
 Staged output reports top-level setupProfile (`remote`, `local`, `preserve`)
 and per-agent effective profile/transport. Explicit selectors survive every
-suggested install/verification command. Cursor-only staged auth keeps its
-existing `managed_by_cursor` shape; other hosted-only targets report
+suggested install/verification command. When only Grok Build succeeds,
+staged auth keeps `managed_by_cursor`. Other hosted-only targets report
 `managed_by_host`, and mixed runs include per-host `remoteAuth` steps. When MCP
 setup is needed, the top-level `auth` describes only usable requested setup targets.
 If all requested changes failed, `auth` is `not_applicable`. Unchanged hosted
@@ -177,11 +178,23 @@ queued SIGINT. After each captured help or status command, the host adapter
 yields to the event loop with its listener still active before deciding
 whether to proceed. Each scope removes its SIGINT listener in a finally
 block before returning control to a prompt or foreground login. On abort
-it kills the captured process and waits for close within the existing
-deadline. The process service closes the capture pipes on abort even if
-the launcher exited first and a descendant inherited its pipes. Neither
-host manages the full process tree. A detached descendant may keep the temporary
-working directory open on Windows, so directory cleanup is best effort.
+it closes the capture pipes even if a descendant inherited them after
+the launcher exited. On Unix it waits for the captured process to close
+within the existing deadline.
+
+On Windows the native CLI runs read-only host commands in a job object that
+stops the process tree on timeout or cancellation. The probe completes when
+the launcher exits and its output pipes close. A helper with independent
+stdio can keep running after a successful probe. For executable discovery
+both clients call the system `where.exe` directly, avoiding a separate shell and job
+for every path lookup. TypeScript calls the system
+`taskkill.exe` with `/T /F` while the launcher is still running, allowing
+up to three seconds before resuming setup. The CLI waits up to two more
+seconds before exit so cleanup can finish. If the utility fails or reaches
+its five-second limit, the CLI stops the launcher directly.
+An already exited launcher or a restricted system can leave descendants
+running, so temporary directory cleanup remains best effort. Interactive
+sign-in commands keep their normal foreground process handling.
 Both hosts keep installed configuration and print the remaining sign-in
 instructions.
 A host that consumes Ctrl-C itself and exits with another failure code remains
@@ -315,8 +328,7 @@ can be pasted as displayed. Both `q` and `qchat` use the same arguments.
 After a tool reports successful removal or says the entry was already absent,
 check its effective configuration again. If GitHits is still listed or the
 check fails, report incomplete removal and exit nonzero. Name each remaining
-entry and its check, then show one retry command for those entries. Keep the
-Pi adapter removal command separate from the check and the uninstall retry.
+entry and its check, then show one retry command for those entries.
 
 When `codex mcp remove githits` succeeds and prints exactly
 `No MCP server named 'githits' found.` on standard output, the command change

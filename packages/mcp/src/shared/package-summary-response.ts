@@ -41,6 +41,7 @@ import {
   advisoryGapMessage,
   advisoryLookupCommand,
   formatCompactCoverageGaps,
+  isAdvisoryLookupRow,
   isReportWideGap,
   verboseRetryNote,
 } from "./advisory-coverage.js";
@@ -512,7 +513,11 @@ export function formatPackageSummaryTerminal(
   if (support) sections.push(support);
   const lifecycle = options.verbose
     ? formatLifecycle(summary.lifecycle, width, summary.package.version)
-    : formatCompactLifecycle(buildLifecyclePayload(summary.lifecycle), width);
+    : formatCompactLifecycle(
+        buildLifecyclePayload(summary.lifecycle),
+        width,
+        options.surface ?? "cli",
+      );
   if (support && lifecycle) sections.push(lifecycle);
 
   // Description, wrapped.
@@ -630,7 +635,12 @@ function formatAdvisoryCoverage(
     : (assessment.coverageGaps ?? []);
   if (!verbose && gaps.some((gap) => gap.advisoryId || !gap.retryAt)) {
     for (const line of formatCompactCoverageGaps(gaps, surface === "cli"))
-      lines.push(wrapText(line, width));
+      lines.push(
+        // Overview rows are flush left, as wrapText leaves them.
+        isAdvisoryLookupRow(line)
+          ? sanitizeTerminalText(line.trim())
+          : wrapText(line, width),
+      );
   } else if (gaps.length) {
     const explanations = new Set(
       gaps.map((gap) => {
