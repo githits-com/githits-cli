@@ -466,10 +466,10 @@ export function formatComponentCoverage(
      * unresolved advisories does not repeat them.
      */
     listedOrigins?: ReadonlySet<string>;
-    unlisted?: ReadonlyMap<string, readonly string[]>;
+    unlisted?: readonly UnlistedAdvisories[];
   },
 ): string[] {
-  const unlisted = new Map(options.unlisted);
+  const { unlisted = [] } = options;
   const rows = all.filter(hasUnresolvedAdvisories);
   const listed = options.verbose ? all : rows;
   // The platform names a row only when it tells two rows apart.
@@ -507,7 +507,7 @@ export function formatComponentCoverage(
         ...settled,
       ]
     : [];
-  if (!rows.length && !unlisted.size) return settledLines;
+  if (!rows.length && !unlisted.length) return settledLines;
   const pointer = surface === "mcp" ? "verbose=true" : "--verbose";
   const lines = [
     options.verbose
@@ -555,19 +555,17 @@ export function formatComponentCoverage(
         );
       }
     }
-    const rest = unlisted.get(row.component);
-    if (
-      rest &&
-      !rows.slice(index + 1).some((next) => next.component === row.component)
-    ) {
+    if (rows.slice(index + 1).some((next) => sameComponent(next, row)))
+      continue;
+    for (const { ids } of unlisted.filter((rest) => sameComponent(rest, row)))
       lines.push(
-        `    ${rest.length} more without a per-advisory check`,
-        ...advisoryIdLines(rest, surface, "      "),
+        `    ${ids.length} more without a per-advisory check`,
+        ...advisoryIdLines(ids, surface, "      "),
       );
-      unlisted.delete(row.component);
-    }
   }
-  for (const [component, ids] of unlisted)
+  for (const { component, ids } of unlisted.filter(
+    (rest) => !rows.some((row) => sameComponent(rest, row)),
+  ))
     lines.push(
       `  ${sanitizeTerminalText(component)}: ${ids.length} ${ids.length === 1 ? "advisory" : "advisories"} without a per-advisory check`,
       ...advisoryIdLines(ids, surface, "    "),
@@ -610,22 +608,33 @@ type CandidateComponent = NonNullable<
   VulnerabilityBatchAssessment["bundledUpgradeGuidance"]
 >["candidates"][number]["components"][number];
 
-/** A suggested upgrade's unresolved advisories per component, less the named ones. */
+/** Unresolved advisories of a suggested upgrade's component that nothing names. */
+interface UnlistedAdvisories {
+  component: string;
+  ids: string[];
+}
+
+/** A candidate's component list and its coverage rows can differ in name case. */
+function sameComponent(
+  left: { component: string },
+  right: { component: string },
+): boolean {
+  return left.component.toLowerCase() === right.component.toLowerCase();
+}
+
 function unlistedAdvisoryIds(
   components: readonly CandidateComponent[],
-  named: (component: string) => Iterable<string>,
-): Map<string, string[]> {
-  const unlisted = new Map<string, string[]>();
-  for (const { component, ...lists } of components) {
+  named: (component: CandidateComponent) => Iterable<string>,
+): UnlistedAdvisories[] {
+  return components.flatMap((component) => {
     const listed = new Set(named(component));
-    const ids = new Set([
-      ...(lists.unresolvedAdvisoryIds ?? []),
-      ...(lists.unresolvedCandidateAdvisoryIds ?? []),
+    const unresolved = new Set([
+      ...(component.unresolvedAdvisoryIds ?? []),
+      ...(component.unresolvedCandidateAdvisoryIds ?? []),
     ]);
-    const rest = [...ids].filter((id) => !listed.has(id));
-    if (rest.length) unlisted.set(component, rest);
-  }
-  return unlisted;
+    const ids = [...unresolved].filter((id) => !listed.has(id));
+    return ids.length ? [{ component: component.component, ids }] : [];
+  });
 }
 
 /**
@@ -633,8 +642,8 @@ function unlistedAdvisoryIds(
  * advisory gaps are either in the backend's rows or about advisories already
  * confirmed for the candidate, so compact text prints only the other gaps.
  * Without the rows every gap stays, followed by the unresolved IDs no gap
- * names. `undecidedAdvisoryIds` is always null
- * here, so it neither drops nor narrows a gap.
+ * names. `undecidedAdvisoryIds` is always null here, so it neither drops nor
+ * narrows a gap.
  */
 export function formatCandidateCoverage(
   candidate: {
@@ -656,7 +665,7 @@ export function formatCandidateCoverage(
       ...(verbose
         ? formatVerboseCoverageGaps(gaps, lookup)
         : formatCompactCoverageGaps(gaps, lookup)),
-      ...[...unlisted].flatMap(([component, ids]) => [
+      ...unlisted.flatMap(({ component, ids }) => [
         `${sanitizeTerminalText(component)}: ${ids.length} unresolved ${ids.length === 1 ? "advisory" : "advisories"}`,
         ...advisoryIdLines(ids, surface, "  "),
       ]),
@@ -667,7 +676,7 @@ export function formatCandidateCoverage(
     // Reasons and lists use the same backend IDs, so exact strings compare.
     unlisted: unlistedAdvisoryIds(candidate.components, (component) =>
       rows
-        .filter((row) => row.component === component)
+        .filter((row) => sameComponent(row, component))
         .flatMap((row) => row.reasons.flatMap((reason) => reason.advisoryIds)),
     ),
   });

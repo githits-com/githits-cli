@@ -511,7 +511,7 @@ describe("bundled component rows", () => {
     expect(
       formatComponentCoverage([settled], "mcp", {
         verbose: false,
-        unlisted: new Map([["libbaz", ["CVE-2030-3001"]]]),
+        unlisted: [{ component: "libbaz", ids: ["CVE-2030-3001"] }],
       }).slice(1),
     ).toEqual([
       "  libbaz: 1 advisory without a per-advisory check",
