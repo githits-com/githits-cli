@@ -200,13 +200,10 @@ export function assertFindingAnalysis(rows: unknown, full = false): void {
       );
     for (const conflict of (analysis.conflicts ?? []) as unknown[]) {
       assertRecord(conflict, "analysis conflict");
-      // The backend omits a conflict reason the finding's reason states:
-      // full JSON keeps that null, compact JSON drops the field.
       assert(
         Array.isArray(conflict.claims) &&
           conflict.claims.length > 0 &&
-          (typeof conflict.reason === "string" ||
-            (full ? conflict.reason === null : !("reason" in conflict))),
+          typeof conflict.reason === "string",
         "analysis: conflict without claims or reason",
       );
       const ids = conflict.claims.map((claim: unknown) => {
@@ -252,12 +249,16 @@ function assertTransitiveVulnerabilityText(
     !text.includes("use -v"),
     `${context}: CLI-native transitive hint leaked into MCP output`,
   );
-  if (text.includes("... (+")) {
-    assert(
-      text.includes("use verbose=true or format=json"),
-      `${context}: capped transitive output missing MCP-native hint`,
-    );
-  }
+  // Compact text lists every dependency row, so the section has no
+  // omitted-rows hint; only the service's 500-row maximum is reported.
+  const start = text.indexOf("Resolved dependencies");
+  const end = text.indexOf("\nAdvisory sources", start);
+  const section = text.slice(start, end < 0 ? undefined : end);
+  assert(
+    !/\.\.\. \(\+\d+ more/.test(section) &&
+      !section.includes("use verbose=true or format=json"),
+    `${context}: dependency rows omitted behind a verbose hint`,
+  );
 }
 
 function assertTransitiveVulnerabilityJson(

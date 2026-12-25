@@ -217,12 +217,12 @@ it("keeps an unknown finding distinct from package upgrades and prefers the orig
   );
   expect(output).toContain(
     [
+      "  Verified upgrade: 3",
+      "  githits pkg upgrade-review 'npm:demo@1' --to '3'",
+      "",
       "  unrated  GHSA-example [1]  [unknown]",
       "    Some advisory results could not be determined.",
       "    fix      none reported",
-      "",
-      "  Verified upgrade: 3",
-      "  githits pkg upgrade-review 'npm:demo@1' --to '3'",
       "",
       "Advisory sources",
       "  [1] GHSA-example (GITHUB_PROJECT) - https://example.org/original",
@@ -360,6 +360,187 @@ it("keeps a confirmed disagreement complete and hides unknown reason codes", asy
     }
 });
 
+it("lists every batch finding in report order, each disputed one with its warning", async () => {
+  const finding = (osvId: string, severityScore: number) => ({
+    osvId,
+    assessmentStatus: "affected" as const,
+    assessmentComplete: true,
+    fixedInVersions: ["2.0.0"],
+    sourceUrl: `https://osv.example/${osvId}`,
+    severityScore,
+    severityType: "CVSS_V3",
+    isMalicious: false,
+    advisoryPublications: [],
+  });
+  // Service order is shuffled; equal severity bands tie on ID.
+  const findings = [
+    finding("GHSA-m-2", 5.0),
+    finding("GHSA-c-2", 9.1),
+    finding("GHSA-h-1", 7.5),
+    finding("GHSA-c-1", 9.8),
+    finding("GHSA-l-1", 2.0),
+    finding("GHSA-m-1", 6.0),
+    finding("GHSA-h-3", 8.0),
+    finding("GHSA-l-2", 3.0),
+    finding("GHSA-h-2", 7.0),
+    finding("GHSA-c-3", 9.0),
+    finding("GHSA-m-3", 4.5),
+    finding("GHSA-l-3", 1.0),
+    // Lowest severity, so it comes last, and it disputes the reviewed fix.
+    { ...finding("GHSA-z-low", 0.5), fixedInVersions: ["1.0.0"] },
+  ];
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilitiesBatch: async () => [
+      {
+        assessment: {
+          version: "1.0.0",
+          assessmentStatus: "affected",
+          assessmentComplete: true,
+          assessmentReasons: ["REVIEWED_FIX_DISAGREEMENT"],
+          coverageGaps: [],
+          affectedVulnerabilityCount: 13,
+          unknownVulnerabilityCount: 0,
+          upgradePaths: ["2.0.0"],
+          findings,
+        },
+      },
+    ],
+  });
+  for (const surface of ["cli", "mcp"] as const) {
+    const { output } = await renderVulnerabilityBatch(
+      service,
+      prepareVulnerabilityBatch(["npm:lib@1.0.0"], {}),
+      { surface, width: 80 },
+    );
+    const lines = output.split("\n");
+    const shown = lines.flatMap(
+      (line) => line.match(/^ {2}[a-z]+ +(GHSA-\S+)/)?.[1] ?? [],
+    );
+    expect(shown).toEqual([
+      "GHSA-c-1",
+      "GHSA-c-2",
+      "GHSA-c-3",
+      "GHSA-h-1",
+      "GHSA-h-2",
+      "GHSA-h-3",
+      "GHSA-m-1",
+      "GHSA-m-2",
+      "GHSA-m-3",
+      "GHSA-l-1",
+      "GHSA-l-2",
+      "GHSA-l-3",
+      "GHSA-z-low",
+    ]);
+    const disputed = lines.findIndex((line) => line.includes("GHSA-z-low"));
+    expect(
+      lines
+        .slice(disputed + 1)
+        .join(" ")
+        .replace(/\s+/g, " ")
+        .trim(),
+    ).toStartWith("GitHub's reviewed advisory");
+    expect(output).not.toContain("not shown");
+    expect(output).not.toContain("See which");
+  }
+  // JSON keeps the service order.
+  const { output: json } = await renderVulnerabilityBatch(
+    service,
+    prepareVulnerabilityBatch(["npm:lib@1.0.0"], { json: true }),
+    { surface: "cli" },
+  );
+  expect(
+    (
+      JSON.parse(json) as {
+        results: { assessment: { findings: { osvId: string }[] } }[];
+      }
+    ).results[0]!.assessment.findings.map(({ osvId }) => osvId),
+  ).toEqual(findings.map(({ osvId }) => osvId));
+});
+
+it("keeps each reordered full block with its own source link", async () => {
+  const finding = (osvId: string, severityScore: number) => ({
+    osvId,
+    summary: `Title of ${osvId}`,
+    assessmentStatus: "affected" as const,
+    assessmentComplete: true,
+    fixedInVersions: ["2.0.0"],
+    sourceUrl: `https://osv.example/${osvId}`,
+    severityScore,
+    severityType: "CVSS_V3",
+    isMalicious: false,
+    advisoryPublications: [] as {
+      originalId: string;
+      sourcePublisher: string;
+      url: string;
+    }[],
+  });
+  // Service order is the reverse of report order; one finding has a publication.
+  const findings = [
+    finding("GHSA-low", 2.0),
+    finding("GHSA-medium", 5.0),
+    {
+      ...finding("GHSA-critical", 9.8),
+      advisoryPublications: [
+        {
+          originalId: "GHSA-critical",
+          sourcePublisher: "github_project",
+          url: "https://project.example/GHSA-critical",
+        },
+      ],
+    },
+  ];
+  const links: Record<string, string> = {
+    "GHSA-low": "https://osv.example/GHSA-low",
+    "GHSA-medium": "https://osv.example/GHSA-medium",
+    "GHSA-critical": "https://project.example/GHSA-critical",
+  };
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilitiesBatch: async () => [
+      {
+        assessment: {
+          version: "1.0.0",
+          assessmentStatus: "affected",
+          assessmentComplete: true,
+          assessmentReasons: [],
+          coverageGaps: [],
+          affectedVulnerabilityCount: 3,
+          unknownVulnerabilityCount: 0,
+          upgradePaths: ["2.0.0"],
+          findings,
+        },
+      },
+    ],
+  });
+  for (const surface of ["cli", "mcp"] as const) {
+    const { output } = await renderVulnerabilityBatch(
+      service,
+      prepareVulnerabilityBatch(["npm:lib@1.0.0"], {}),
+      { surface, width: 80 },
+    );
+    const lines = output.split("\n");
+    const starts = ["GHSA-critical", "GHSA-medium", "GHSA-low"].map((id) =>
+      lines.findIndex((line) => new RegExp(`^ {2}[a-z]+ +${id}\\b`).test(line)),
+    );
+    expect(starts.every((start, i) => i === 0 || start > starts[i - 1]!)).toBe(
+      true,
+    );
+    for (const [i, id] of [
+      "GHSA-critical",
+      "GHSA-medium",
+      "GHSA-low",
+    ].entries()) {
+      const end = lines.indexOf("", starts[i]!);
+      const block = lines
+        .slice(starts[i], end === -1 ? undefined : end)
+        .join("\n");
+      expect(block).toContain(`Title of ${id}`);
+      expect(block).toContain(links[id]!);
+      for (const other of Object.keys(links))
+        if (other !== id) expect(block).not.toContain(links[other]!);
+    }
+  }
+});
+
 it("ties each reviewed fix to an affected exact match only with the package reason", async () => {
   const finding = {
     osvId: "GHSA-right",
@@ -412,7 +593,11 @@ it("ties each reviewed fix to an affected exact match only with the package reas
       const text = output.replace(/\s+/g, " ");
       expect(text.match(/GitHub's reviewed advisory/g)).toHaveLength(2);
       for (const id of ["GHSA-right", "GHSA-other"])
-        expect(text).toContain(`unrated ${id} GitHub's reviewed advisory`);
+        expect(text).toMatch(
+          new RegExp(
+            `unrated ${id} (fixed in 1\\.0, 13\\.0\\.7 )?GitHub's reviewed advisory`,
+          ),
+        );
       expect(text).not.toContain("See which");
     }
 });
@@ -526,6 +711,9 @@ it("indents each target and renders direct findings as advisory blocks", async (
       "[2] npm:lib@1.0.0",
       "  2 affected | 1 high, 1 medium",
       "",
+      "  Verified upgrade: 2.0.1",
+      "  githits pkg upgrade-review 'npm:lib@1.0.0' --to '2.0.1'",
+      "",
       "  high    GHSA-high  CVE-high, CVE-high-2, +1 alias",
       "    Code injection through templates in a deliberately long",
       "    advisory title",
@@ -536,9 +724,6 @@ it("indents each target and renders direct findings as advisory blocks", async (
       "    ReDoS",
       "    fix      none reported",
       "    https://osv.example/GHSA-medium",
-      "",
-      "  Verified upgrade: 2.0.1",
-      "  githits pkg upgrade-review 'npm:lib@1.0.0' --to '2.0.1'",
     ].join("\n"),
   );
   const mcp = await render("mcp");
@@ -637,12 +822,12 @@ it("names every verified upgrade and leaves the review target open", async () =>
     [
       "  1 affected",
       "",
+      "  Verified upgrades: 1.5, 2",
+      "  githits pkg upgrade-review 'npm:demo@1' --to TARGET",
+      "",
       "  MALWARE  MAL-1",
       "    fix      none reported",
       "    https://osv.example/MAL-1",
-      "",
-      "  Verified upgrades: 1.5, 2",
-      "  githits pkg upgrade-review 'npm:demo@1' --to TARGET",
     ].join("\n"),
   );
 });
@@ -792,14 +977,13 @@ it("keeps the bundled review target open unless exactly one candidate qualifies"
   }
 });
 
-it.each([
-  [1, ""],
-  [3, ""],
-  [4, "1 advisory not shown; --verbose lists all 4."],
-])(
-  "names a group of %i advisories once with a capped CLI lookup",
-  async (count, note) => {
-    const ids = Array.from({ length: count }, (_, index) => `CVE-${index + 1}`);
+it.each([1, 3, 4, 10])(
+  "names all %i advisories of a group once, in one CLI lookup",
+  async (count) => {
+    const ids = Array.from(
+      { length: count },
+      (_, index) => `CVE-${String(index + 1).padStart(2, "0")}`,
+    );
     const service = createMockPackageIntelligenceService({
       packageVulnerabilitiesBatch: async () => [
         {
@@ -836,18 +1020,18 @@ it.each([
     const cli = await render("cli");
     const row = cli.indexOf(`    ${guidance}`);
     expect(row).toBeGreaterThan(0);
+    // One unwrapped lookup names every ID.
     expect(cli.slice(row + 1)).toEqual([
-      `    Details: githits vulns ${ids.slice(0, 3).join(" ")}`,
-      ...(note ? [`    ${note}`] : []),
+      `    Details: githits vulns ${ids.join(" ")}`,
     ]);
-    expect(cli.join("\n").match(/CVE-\d/g)).toHaveLength(Math.min(count, 3));
-    const label =
-      count > 3
-        ? `${count} (CVE-1, CVE-2, CVE-3 +${count - 3} more)`
-        : ids.join(", ");
+    expect(cli.join("\n").match(/CVE-\d/g)).toHaveLength(count);
+    expect(cli.join("\n")).not.toContain("not shown");
     const mcp = await render("mcp");
-    expect(mcp).toContain(`    ${label}: ${guidance}`);
+    expect(mcp.join(" ").replace(/\s+/g, " ")).toContain(
+      ` ${ids.join(", ")}: ${guidance}`,
+    );
     expect(mcp.join("\n")).not.toContain("Details:");
+    expect(mcp.join("\n")).not.toContain("not shown");
     const verbose = await render("cli", true);
     expect(verbose.filter((line) => line.includes("Details: "))).toEqual(
       ids.map((id) => `  Details: githits vulns ${id}`),
@@ -1176,12 +1360,10 @@ it("names only the backend's undecided gap IDs in batch text", async () => {
   }
 });
 
-it("keeps a capped batch lookup whole and wraps its note", async () => {
+it("keeps a long batch lookup on one line and keeps the separator", async () => {
   const ids = [
     "-GHSA-dash",
-    "CVE-2026-100001",
-    "CVE-2026-100002",
-    "CVE-2026-100003",
+    ...Array.from({ length: 9 }, (_, index) => `CVE-2026-10000${index + 1}`),
   ];
   const service = createMockPackageIntelligenceService({
     packageVulnerabilitiesBatch: async () => [
@@ -1209,17 +1391,16 @@ it("keeps a capped batch lookup whole and wraps its note", async () => {
     await renderVulnerabilityBatch(
       service,
       prepareVulnerabilityBatch(["npm:demo@1.0.0"], { verbose: false }),
-      { surface: "cli", width: 40 },
+      { surface: "cli", width: 80 },
     )
   ).output.split("\n");
-  const row = lines.indexOf("  4 unresolved advisory checks");
-  // A leading-dash ID keeps the `--` separator; the lookup never wraps.
+  const row = lines.indexOf("  10 unresolved advisory checks");
+  // The command pastes as one line; a leading-dash ID keeps the `--` separator.
+  const command = `    Details: githits vulns -- ${ids.join(" ")}`;
+  expect(command.length).toBeGreaterThan(80);
   expect(lines.slice(row + 1)).toEqual([
-    "    The range is invalid. Check the",
-    "    publisher's ranges.",
-    "    Details: githits vulns -- -GHSA-dash CVE-2026-100001 CVE-2026-100002",
-    "    1 advisory not shown; --verbose",
-    "    lists all 4.",
+    "    The range is invalid. Check the publisher's ranges.",
+    command,
   ]);
 });
 
@@ -1436,4 +1617,427 @@ it("points a batch target to its disputed exclusions with a runnable call", asyn
   expect(
     JSON.parse(json.output).results[0].assessment.nonAffectingDisagreementCount,
   ).toBe(1);
+});
+
+it("lists every batch finding as a row, as a single report does", async () => {
+  const finding = (i: number) => ({
+    osvId: `GHSA-row-${String(i).padStart(2, "0")}`,
+    summary: `Finding ${i}`,
+    assessmentStatus: "affected" as const,
+    assessmentComplete: true,
+    fixedInVersions: ["2.0.0"],
+    sourceUrl: `https://osv.example/GHSA-row-${i}`,
+    severityScore: 9.9 - i * 0.1,
+    severityType: "CVSS_V3",
+    isMalicious: false,
+    advisoryPublications: [],
+  });
+  const findings = Array.from({ length: 13 }, (_, i) => finding(i));
+  // The last finding explains its outcome; its row keeps the explanation.
+  Object.assign(findings[12]!, {
+    analysis: {
+      packageVersion: "1.0.0",
+      sourceCommitSha: null,
+      sourceCommitUrl: null,
+      conclusion: "NOT_AFFECTED",
+      reasonCode: "FIX_COMMIT_CONTAINED",
+      reason: "The fix commit is in this package version.",
+      claims: [],
+      conflicts: [],
+      openChecks: [],
+    },
+  });
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilitiesBatch: async () => [
+      {
+        assessment: {
+          version: "1.0.0",
+          assessmentStatus: "affected",
+          assessmentComplete: true,
+          assessmentReasons: [],
+          coverageGaps: [],
+          affectedVulnerabilityCount: 13,
+          unknownVulnerabilityCount: 0,
+          upgradePaths: ["2.0.0"],
+          findings,
+        },
+      },
+    ],
+  });
+  for (const surface of ["cli", "mcp"] as const) {
+    const { output } = await renderVulnerabilityBatch(
+      service,
+      prepareVulnerabilityBatch(["npm:lib@1.0.0"], {}),
+      { surface, width: 80 },
+    );
+    const lines = output.split("\n");
+    const first = lines.indexOf("  critical  GHSA-row-00  fixed in 2.0.0");
+    expect(first).toBeGreaterThan(
+      lines.findIndex((line) => line.includes("upgrade")),
+    );
+    expect(lines[first + 1]).toBe("    Finding 0");
+    expect(lines[first + 2]).toStartWith("  critical  GHSA-row-01");
+    for (let i = 0; i < 13; i++)
+      expect(output).toContain(`GHSA-row-${String(i).padStart(2, "0")}`);
+    const kept = lines.findIndex((line) => line.includes("GHSA-row-12"));
+    expect(lines[kept + 2]).toBe(
+      "    analysis The fix commit is in this package version.",
+    );
+    expect(output).not.toContain("not shown");
+    // Rows are located by ID; source links stay in verbose output.
+    expect(output).not.toContain("https://osv.example");
+  }
+  const { output: verbose } = await renderVulnerabilityBatch(
+    service,
+    prepareVulnerabilityBatch(["npm:lib@1.0.0"], { verbose: true }),
+    { surface: "cli", width: 80 },
+  );
+  expect(verbose).toContain("GHSA-row-11");
+});
+
+/**
+ * Two upgrade candidates of opencv-python 4.10.0.84 as production reported
+ * them, cut to a few advisories per reason, in the shape with component rows.
+ */
+function opencvCandidates() {
+  const diverged =
+    "The advisory's fix commits are on another branch, and the release interval uses a version with fewer than three numeric parts, which this check cannot compare. GitHits cannot tell whether this release has an equivalent fix.";
+  const repository =
+    "GitHits cannot check the repository named in the advisory.";
+  const named = (
+    reason: string,
+    message: string,
+    nextStep: string,
+    advisoryId: string,
+  ) => ({
+    reason,
+    message,
+    nextStep,
+    retryAt: null,
+    progress: "STOPPED",
+    advisoryId,
+    advisoryCount: null,
+    component: "FFmpeg",
+  });
+  const standalone = (reason: string, message: string, nextStep: string) => ({
+    reason,
+    message,
+    nextStep,
+    retryAt: null,
+    progress: "STOPPED",
+    advisoryId: null,
+    advisoryCount: null,
+    component: null,
+  });
+  const boundary = (id: string) =>
+    named(
+      "diverged_git_fix_boundary",
+      `A Git scope for ${id} remains unresolved. ${diverged}`,
+      "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+      id,
+    );
+  const boundaryIds = ["CVE-2020-14212", "CVE-2023-49502"];
+  const repositoryIds = ["CVE-2019-12730", "CVE-2022-2566", "CVE-2022-3109"];
+  // Reported as affecting the candidate, so the backend's row leaves it out.
+  const confirmedId = "CVE-2026-135703";
+  const inventory = standalone(
+    "upgrade_installed_inventory_incomplete",
+    "GitHits could not identify all components in the installed package.",
+    "Check the installed package's component versions before comparing releases.",
+  );
+  const components = [{ component: "FFmpeg", fixesComponent: false }];
+  return {
+    ids: [...boundaryIds, ...repositoryIds],
+    boundaryIds,
+    repositoryIds,
+    confirmedId,
+    inventory,
+    candidates: [
+      {
+        version: "5.1.0.95",
+        status: "STILL_AFFECTED",
+        requiredGlibcVersion: null,
+        coverageGaps: [
+          ...boundaryIds.map(boundary),
+          boundary(confirmedId),
+          ...repositoryIds.map((id) =>
+            named(
+              "bundled_git_scope_unresolved",
+              `${id} \u2014 GitHits could not tell whether the bundled code is affected. ${repository}`,
+              "Check the publisher's affected releases for this component version.",
+              id,
+            ),
+          ),
+          inventory,
+          standalone(
+            "upgrade_candidate_advisories_unresolved",
+            "GitHits could not tell whether 5 advisories flagged for this release's components apply.",
+            "Check whether the listed advisories affect this release or the component versions it includes.",
+          ),
+        ],
+        componentCoverage: [
+          {
+            component: "FFmpeg",
+            componentVersion: "9.0.2",
+            platform: "manylinux_2_28_x86_64",
+            unresolvedAdvisoryCount: 5,
+            continuingAdvisoryCount: 0,
+            reasons: [
+              {
+                summary: repository,
+                nextStep:
+                  "Check which releases the publisher lists as affected.",
+                progress: "stopped",
+                advisoryCount: 3,
+                advisoryIds: repositoryIds,
+              },
+              {
+                summary: diverged,
+                nextStep:
+                  "Check whether this release contains the fix, for example in its source or release notes.",
+                progress: "stopped",
+                advisoryCount: 2,
+                advisoryIds: boundaryIds,
+              },
+            ],
+          },
+        ],
+      },
+      {
+        version: "4.11.0.86",
+        status: "STILL_AFFECTED",
+        requiredGlibcVersion: null,
+        // No row: the only component advisory is confirmed.
+        coverageGaps: [boundary(confirmedId), inventory],
+        componentCoverage: [],
+      },
+    ].map((candidate) => ({ ...candidate, components })),
+  };
+}
+
+async function renderCandidates(
+  candidates: unknown[],
+  surface: "cli" | "mcp",
+  verbose = false,
+): Promise<string> {
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilitiesBatch: async () => [
+      {
+        assessment: {
+          version: "4.10.0.84",
+          assessmentStatus: "affected",
+          assessmentComplete: true,
+          assessmentReasons: [],
+          coverageGaps: [],
+          affectedVulnerabilityCount: 0,
+          unknownVulnerabilityCount: 0,
+          upgradePaths: [],
+          findings: [],
+          bundledAdvisoryGroups: [
+            {
+              component: "FFmpeg",
+              componentVersion: "5.1.4",
+              platform: "any",
+              uncertaintyFlags: [],
+              advisoryIds: ["CVE-2023-6605"],
+              componentSeveritySummary: { highestScore: 8.5 },
+            },
+          ],
+          bundledUpgradeGuidance: {
+            status: "NO_VERIFIED_REPLACEMENT",
+            coverageGaps: [],
+            candidates: candidates as never,
+          },
+        },
+      },
+    ],
+  });
+  const { output } = await renderVulnerabilityBatch(
+    service,
+    prepareVulnerabilityBatch(["pypi:opencv-python@4.10.0.84"], { verbose }),
+    { surface, width: 80 },
+  );
+  return output;
+}
+
+it("groups a candidate's component advisories by reason and keeps its other gaps", async () => {
+  const { candidates, ids, confirmedId } = opencvCandidates();
+  const cli = await renderCandidates(candidates, "cli");
+  const lines = cli.split("\n");
+  const start = lines.findIndex((line) => line.includes("5.1.0.95"));
+  expect(lines.slice(start, -1)).toEqual([
+    "    Upgrade: opencv-python 5.1.0.95 still affected",
+    "      GitHits could not identify all components in the installed package. Check",
+    "      the installed package's component versions before comparing releases.",
+    "      GitHits could not tell whether 5 advisories flagged for this release's",
+    "      components apply. Check whether the listed advisories affect this release",
+    "      or the component versions it includes.",
+    "      Unresolved bundled advisories; --verbose shows evidence",
+    "        FFmpeg 9.0.2: 5 advisories",
+    "          Check which releases the publisher lists as affected.",
+    "            3: GitHits cannot check the repository named in the advisory.",
+    "              Details: githits vulns CVE-2019-12730 CVE-2022-2566 CVE-2022-3109",
+    "          Check whether this release contains the fix, for example in its source",
+    "          or release notes.",
+    "            2: The advisory's fix commits are on another branch, and the release",
+    "              interval uses a version with fewer than three numeric parts, which",
+    "              this check cannot compare. GitHits cannot tell whether this",
+    "              release has an equivalent fix.",
+    "              Details: githits vulns CVE-2020-14212 CVE-2023-49502",
+    "    Upgrade: opencv-python 4.11.0.86 still affected",
+    "      GitHits could not identify all components in the installed package. Check",
+    "      the installed package's component versions before comparing releases.",
+  ]);
+  const mcp = await renderCandidates(candidates, "mcp");
+  expect(mcp).not.toContain("Details:");
+  for (const text of [cli, mcp]) {
+    for (const id of ids) expect(text.split(id)).toHaveLength(2);
+    // Text never presents a confirmed advisory as unresolved.
+    expect(text).not.toContain(confirmedId);
+  }
+});
+
+it("keeps every candidate gap and unresolved ID when the response has no component rows field", async () => {
+  const { candidates, ids, confirmedId } = opencvCandidates();
+  const [first] = candidates;
+  if (!first) throw new Error("missing candidate");
+  const { componentCoverage: _rows, ...older } = first;
+  const candidate = {
+    ...older,
+    components: [
+      {
+        component: "FFmpeg",
+        fixesComponent: false,
+        // A gap already names the first ID of each list.
+        unresolvedAdvisoryIds: [ids[0], "GHSA-installed-only"],
+        unresolvedCandidateAdvisoryIds: [ids[1], "GHSA-candidate-only"],
+      },
+      {
+        component: "libpng",
+        fixesComponent: false,
+        unresolvedAdvisoryIds: [],
+        unresolvedCandidateAdvisoryIds: ["GHSA-libpng-only"],
+      },
+    ],
+  };
+  for (const verbose of [false, true]) {
+    for (const surface of ["cli", "mcp"] as const) {
+      const output = await renderCandidates([candidate], surface, verbose);
+      for (const id of [...ids, confirmedId]) expect(output).toContain(id);
+      const lookup = surface === "cli" ? "Details: githits vulns " : "";
+      const separator = surface === "cli" ? " " : ", ";
+      expect(output).toContain(
+        [
+          "      FFmpeg: 2 unresolved advisories",
+          `        ${lookup}GHSA-installed-only${separator}GHSA-candidate-only`,
+          "      libpng: 1 unresolved advisory",
+          `        ${lookup}GHSA-libpng-only`,
+        ].join("\n"),
+      );
+      // Without reason data, text cannot say that no check covers them.
+      expect(output).not.toContain("per-advisory check");
+      expect(output).not.toContain("Unresolved bundled advisories");
+    }
+  }
+});
+
+it("lists the unresolved candidate IDs that no component reason names", async () => {
+  const { candidates, ids } = opencvCandidates();
+  const [first] = candidates;
+  if (!first) throw new Error("missing candidate");
+  const range = (start: number, count: number) =>
+    Array.from({ length: count }, (_, i) => `CVE-2030-${start + i}`);
+  // Counts from production opencv-python 4.10.0.84 to 5.1.0.95: 28 installed
+  // and 43 candidate-only advisories have no gap of their own.
+  const ffmpeg = [...range(1000, 15), ...range(2000, 42)];
+  const libpng = [...range(3000, 13), ...range(4000, 1)];
+  const candidate = {
+    ...first,
+    components: [
+      {
+        component: "FFmpeg",
+        fixesComponent: false,
+        // IDs a reason already names are not repeated.
+        unresolvedAdvisoryIds: [...ids.slice(0, 2), ...ffmpeg.slice(0, 15)],
+        unresolvedCandidateAdvisoryIds: [...ids.slice(2), ...ffmpeg.slice(15)],
+      },
+      {
+        // No row at all.
+        component: "libpng",
+        fixesComponent: false,
+        unresolvedAdvisoryIds: libpng.slice(0, 13),
+        unresolvedCandidateAdvisoryIds: libpng.slice(13),
+      },
+      {
+        component: "OpenSSL",
+        fixesComponent: false,
+        unresolvedAdvisoryIds: [],
+        unresolvedCandidateAdvisoryIds: [],
+      },
+    ],
+  };
+  for (const verbose of [false, true]) {
+    const cli = (await renderCandidates([candidate], "cli", verbose)).split(
+      "\n",
+    );
+    const at = cli.indexOf("          57 more without a per-advisory check");
+    expect(at).toBeGreaterThan(0);
+    expect(cli.slice(at + 1, at + 4)).toEqual([
+      `            Details: githits vulns ${ffmpeg.join(" ")}`,
+      "        libpng: 14 advisories without a per-advisory check",
+      `          Details: githits vulns ${libpng.join(" ")}`,
+    ]);
+    expect(cli.join("\n")).not.toContain("OpenSSL");
+    const mcp = await renderCandidates([candidate], "mcp", verbose);
+    for (const id of [...ffmpeg, ...libpng])
+      expect(mcp.split(new RegExp(`${id}\\b`))).toHaveLength(2);
+  }
+  // Without any row, the heading still introduces the IDs.
+  const bare = await renderCandidates(
+    [{ ...candidate, componentCoverage: [] }],
+    "cli",
+  );
+  expect(bare).toContain(
+    "Unresolved bundled advisories; --verbose shows evidence\n        FFmpeg: 62 advisories without a per-advisory check\n",
+  );
+});
+
+it("keeps a component gap without an advisory and every ID on one candidate row", async () => {
+  const { candidates, inventory } = opencvCandidates();
+  const [first] = candidates;
+  if (!first) throw new Error("missing candidate");
+  const ids = Array.from({ length: 150 }, (_, i) => `CVE-2026-${120000 + i}`);
+  const [row] = first.componentCoverage;
+  const output = await renderCandidates(
+    [
+      {
+        ...first,
+        // No row reason names it, so hiding it would lose the check.
+        coverageGaps: [{ ...inventory, component: "FFmpeg" }],
+        componentCoverage: [
+          {
+            ...row,
+            unresolvedAdvisoryCount: 150,
+            reasons: [
+              { ...row?.reasons[0], advisoryCount: 150, advisoryIds: ids },
+            ],
+          },
+        ],
+      },
+    ],
+    "cli",
+  );
+  expect(output).toContain("could not identify all components");
+  expect(output.split("\n")).toContain(
+    `              Details: githits vulns ${ids.join(" ")}`,
+  );
+});
+
+it("lists a candidate's rows and every gap verbatim in verbose batch text", async () => {
+  const { candidates } = opencvCandidates();
+  const output = await renderCandidates(candidates, "cli", true);
+  const text = output.replace(/\s+/g, " ");
+  expect(text).toContain("Unresolved bundled advisories FFmpeg 9.0.2");
+  for (const gap of candidates.flatMap(({ coverageGaps }) => coverageGaps))
+    expect(text).toContain(`${gap.message} ${gap.nextStep}`);
 });

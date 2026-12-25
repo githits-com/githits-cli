@@ -803,8 +803,8 @@ async fn compact_text_separates_bundled_advisories_from_regular_findings() {
             "0 regular package advisories affect this version (direct package)\n\n",
             "Potentially affected bundled components (Linux x64)\n",
             "  Go standard library 1.22.10: 1 advisory, 1 unscored\n",
-            "    Top: bundled\n",
-            "Use --verbose for files, IDs and evidence.\n",
+            "    IDs: bundled\n",
+            "Use --verbose for files and evidence.\n",
         )
     );
     assert!(
@@ -813,7 +813,7 @@ async fn compact_text_separates_bundled_advisories_from_regular_findings() {
                 syntax: VulnerabilitySyntax::Mcp,
                 ..options
             })
-            .ends_with("Use verbose=true for files, IDs and evidence.\n")
+            .ends_with("Use verbose=true for files and evidence.\n")
     );
 }
 
@@ -979,12 +979,11 @@ async fn compact_text_ranks_bundled_advisories_by_score_then_identity() {
         color: false,
         width: 80,
     });
-    assert!(output.lines().any(|line| {
-        line == ranking["expected_ranked_line"]
-            .as_str()
-            .unwrap()
-            .replace("Top advisories:", "Top:")
-    }));
+    assert!(
+        output
+            .lines()
+            .any(|line| { line == ranking["expected_ranked_line"].as_str().unwrap() })
+    );
     assert!(
         output
             .split_whitespace()
@@ -1009,16 +1008,21 @@ async fn compact_text_ranks_bundled_advisories_by_score_then_identity() {
 }
 
 #[tokio::test]
-async fn mcp_text_caps_rows_without_limiting_cli_or_verbose_text() {
+async fn compact_text_lists_every_finding_as_a_row_on_both_surfaces() {
     use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
 
-    let mut rows: Vec<_> = (0..6).map(|i| row(&format!("advisory-{i}"))).collect();
-    rows[0]["fixed_in_versions"] = json!([]);
-    let mut regular = page(&rows, 6, None, false);
-    summary(&mut regular, 6, &[]);
-    regular["vulnerabilities"]["upgrade_paths"] = json!([]);
-    let api = Fixture::new([Ok(regular)]);
-    let report = input("npm:fixture@2.0.0", Format::Text)
+    let report = |count: usize| {
+        let mut rows: Vec<_> = (0..count)
+            .map(|i| row(&format!("advisory-{i:03}")))
+            .collect();
+        rows[0]["fixed_in_versions"] = json!([]);
+        let mut regular = page(&rows, count as u64, None, false);
+        summary(&mut regular, count as u64, &[]);
+        regular["vulnerabilities"]["upgrade_paths"] = json!([]);
+        Fixture::new([Ok(regular)])
+    };
+    let api = report(12);
+    let report12 = input("npm:fixture@2.0.0", Format::Text)
         .prepare()
         .unwrap()
         .run(&api)
@@ -1030,24 +1034,42 @@ async fn mcp_text_caps_rows_without_limiting_cli_or_verbose_text() {
         color: false,
         width: 80,
     };
-    let mcp = report.text(options);
-    assert!(mcp.contains("6 vulnerabilities affect this version"));
-    assert!(mcp.contains("none reported (upper bound only)"));
-    assert!(mcp.contains("2.1.0 (source-reported)"));
+    let mcp = report12.text(options);
+    assert!(mcp.contains("12 vulnerabilities affect this version"));
+    // Each row: headline with its fix, or without one the matched range and
+    // the missing fix, then the title; other ranges stay in verbose output.
+    assert!(mcp.contains(
+        "  high  advisory-000  legacy-alias  affected <2.1.0, no fix reported\n    Finding summary\n  high  advisory-001"
+    ));
+    assert!(mcp.contains("  high  advisory-001  legacy-alias  fixed in 2.1.0\n"));
+    // Without room on the headline, the range and the missing fix get rows.
+    let narrow = report12.text(VulnerabilityTextOptions {
+        width: 60,
+        ..options
+    });
+    assert!(
+        narrow.contains(
+            "  high  advisory-000  legacy-alias\n    Finding summary\n    affected <2.1.0\n    fix      none reported (upper bound only)\n"
+        ),
+        "{narrow}"
+    );
+    assert!(!mcp.contains("matched") && !mcp.contains("(source-reported)"));
+    assert_eq!(mcp.matches("no fix reported").count(), 1);
     assert!(!mcp.contains("Range bounds do not verify a fix or target"));
     assert_eq!(
-        report.json()["advisories"][0]["fixEvidence"],
+        report12.json()["advisories"][0]["fixEvidence"],
         "not_reported"
     );
-    assert!(mcp.contains("(+1 more; use verbose=true or format=json)"));
-    assert!(!mcp.contains("advisory-5"));
-    let cli = report.text(VulnerabilityTextOptions {
+    assert!(mcp.contains("advisory-011") && !mcp.contains("not shown"));
+    // The upgrade review leads the findings.
+    assert!(mcp.find("pkg_upgrade_review") < mcp.find("advisory-000"));
+    let cli = report12.text(VulnerabilityTextOptions {
         syntax: VulnerabilitySyntax::Cli,
         ..options
     });
-    assert!(cli.contains("advisory-5"));
+    assert!(cli.contains("advisory-011") && !cli.contains("not shown"));
     assert!(cli.contains("githits pkg upgrade-review 'npm:fixture@2.0.0' --to TARGET"));
-    let narrow = report.text(VulnerabilityTextOptions {
+    let narrow = report12.text(VulnerabilityTextOptions {
         width: 40,
         ..options
     });
@@ -1055,14 +1077,44 @@ async fn mcp_text_caps_rows_without_limiting_cli_or_verbose_text() {
         r#"pkg_upgrade_review registry="npm" package_name="fixture" current_version="2.0.0" target_version="TARGET""#
     ));
     assert!(!cli.contains("githits vulns"));
-    assert!(
-        report
-            .text(VulnerabilityTextOptions {
-                verbose: true,
-                ..options
-            })
-            .contains("advisory-5")
-    );
+    let verbose = report12.text(VulnerabilityTextOptions {
+        verbose: true,
+        ..options
+    });
+    assert!(verbose.contains("advisory-011") && !verbose.contains("not shown"));
+
+    // Every affecting finding is listed, however many there are.
+    for count in [39, 258] {
+        let api = report(count);
+        let outcome = input("npm:fixture@2.0.0", Format::Text)
+            .prepare()
+            .unwrap()
+            .run(&api)
+            .await
+            .unwrap();
+        for syntax in [VulnerabilitySyntax::Cli, VulnerabilitySyntax::Mcp] {
+            let text = outcome.text(VulnerabilityTextOptions { syntax, ..options });
+            let rows = text
+                .lines()
+                .filter(|line| line.starts_with("  high  advisory-"))
+                .count();
+            assert_eq!(rows, count, "{text}");
+            assert!(!text.contains("not shown") && !text.contains(" lists all "));
+        }
+    }
+
+    // Up to three findings keep their full blocks.
+    let api = report(3);
+    let few = input("npm:fixture@2.0.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap()
+        .text(options);
+    assert!(few.contains("none reported (upper bound only)"));
+    assert!(few.contains("2.1.0 (source-reported)"));
+    assert!(!few.contains("not shown"));
 }
 
 #[tokio::test]
@@ -1375,6 +1427,48 @@ async fn incomplete_negative_keeps_one_recovery_action_and_a_qualified_verdict()
 }
 
 #[tokio::test]
+async fn compact_mcp_loads_and_lists_every_related_advisory_across_pages() {
+    use githits_tools::{VulnerabilitySyntax::Mcp, VulnerabilityTextOptions};
+    let ids: Vec<_> = (1..=6)
+        .map(|index| format!("GHSA-related-{index}"))
+        .collect();
+    let related = |range: std::ops::Range<usize>, cursor| {
+        let rows: Vec<_> = ids[range].iter().map(|id| row(id)).collect();
+        page(&rows, 6, cursor, false)["vulnerabilities"]["advisories"].take()
+    };
+    let mut first = page(&[row("root")], 1, None, false);
+    summary(&mut first, 1, &[]);
+    first["vulnerabilities"]["related"] = related(0..5, Some("more"));
+    let mut second = page(&[], 1, None, false);
+    second["filters"]["include_bundled_only_findings"] = Value::Null;
+    second["vulnerabilities"]["related"] = related(5..6, None);
+    let api = Fixture::new([Ok(first), Ok(second)]);
+    let outcome = input("npm:fixture", Format::Text)
+        .prepare_for(Mcp)
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap();
+    // Compact MCP follows the Related continuation instead of stopping at five.
+    let calls = api.calls.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[1].fields, [Related, VulnerabilityGroup::Evidence]);
+    let text = outcome.text(VulnerabilityTextOptions {
+        syntax: Mcp,
+        verbose: false,
+        color: false,
+        width: 80,
+    });
+    for id in &ids {
+        assert!(text.contains(id.as_str()), "{text}");
+    }
+    assert!(!text.contains("Related advisories. Use"), "{text}");
+    let report = outcome.json();
+    assert_eq!(report["related"]["totalCount"], 6);
+    assert_eq!(report["related"]["advisories"].as_array().unwrap().len(), 6);
+}
+
+#[tokio::test]
 async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_page() {
     use VulnerabilityGroup::{Evidence, TransitiveAdvisories};
     use githits_tools::{
@@ -1404,12 +1498,12 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
     let mut second = page(&[row("other")], 2, None, false);
     second["filters"]["include_bundled_only_findings"] = Value::Null;
     second["vulnerabilities"]["related"] = second["vulnerabilities"]["advisories"].take();
-    for (syntax, format, verbose, limit) in [
-        (Mcp, Format::Text, false, Some(5)),
-        (Mcp, Format::Text, true, None),
-        (Cli, Format::Text, false, None),
-        (Cli, Format::Json, false, None),
-        (Mcp, Format::Json, false, None),
+    for (syntax, format, verbose) in [
+        (Mcp, Format::Text, false),
+        (Mcp, Format::Text, true),
+        (Cli, Format::Text, false),
+        (Cli, Format::Json, false),
+        (Mcp, Format::Json, false),
     ] {
         let api = Fixture::new([Ok(first.clone()), Ok(second.clone())]);
         let mut args = input("npm:fixture", format);
@@ -1432,13 +1526,11 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
                 Evidence
             ]
         );
-        assert_eq!(calls[0].transitive_limit, limit);
-        if limit.is_some() {
-            assert_eq!(calls.len(), 1);
-        } else {
-            assert_eq!(calls[1].fields, [Related, VulnerabilityGroup::Evidence]);
-            assert_eq!(calls[1].transitive_limit, None);
-        }
+        // Every surface asks for every transitive row and loads every Related page.
+        assert_eq!(calls[0].transitive_limit, None);
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[1].fields, [Related, VulnerabilityGroup::Evidence]);
+        assert_eq!(calls[1].transitive_limit, None);
         let report = outcome.json();
         assert_eq!(report["summary"]["total"], 1);
         let graph = &report["transitive"];
@@ -1465,16 +1557,15 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
         assert!(text.contains("Related vulnerabilities"));
         assert!(text.contains("Upstream fix verified in vcpkg source: 2.2.0"));
         assert!(!text.contains("future_Reason"));
-        assert_eq!(text.contains("other"), limit.is_none());
-        assert_eq!(text.contains("Showing 1 of 2"), limit.is_some());
-        assert_eq!(text.contains("Showing 5 of 13"), limit.is_none());
-        assert_eq!(
-            text.contains("... (+8 more; use verbose=true or format=json)"),
-            limit.is_some()
-        );
-        assert_eq!(text.contains("verbose=true"), limit.is_some());
-        assert!(text.contains("matched         <1.2.0"));
-        assert!(text.contains("nearest fix     1.20.3"));
+        assert!(text.contains("other"), "{text}");
+        assert!(!text.contains("Related advisories. Use"));
+        // Only the service's dependency-list cap can leave rows out.
+        assert!(text.contains("Showing 5 of 13"), "{text}");
+        assert!(!text.contains("more; use verbose=true or format=json"));
+        // Compact rows carry the fix on the headline; verbose keeps the full rows.
+        assert_eq!(text.contains("matched         <1.2.0"), verbose, "{text}");
+        assert_eq!(text.contains("nearest fix     1.20.3"), verbose, "{text}");
+        assert_eq!(text.contains("  fix 1.20.3\n"), !verbose, "{text}");
         // Dependency titles take their own row under the coordinate.
         let lines: Vec<_> = text.lines().collect();
         let headline = lines
@@ -1508,19 +1599,219 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
 }
 
 #[tokio::test]
-async fn source_details_keep_the_dependency_preview_on_mcp() {
+async fn compact_mcp_lists_every_transitive_row() {
+    use githits_tools::{VulnerabilitySyntax::Mcp, VulnerabilityTextOptions};
     let mut first = page(&[], 0, None, false);
     summary(&mut first, 0, &[]);
+    let ids: Vec<_> = (0..7).map(|id| format!("GHSA-dep-{id}")).collect();
+    first["vulnerabilities"]["transitive"] = json!({
+        "resolved_version_count":9,"affected_package_count":1,"affected_finding_count":7,
+        "non_affecting_finding_count":0,"unknown_finding_count":0,
+        "advisories":{"total_count":7,"package_count":1,"truncated":false,
+            "by_severity":{"malware":0,"critical":0,"high":7,"medium":0,"low":0,"unrated":0},
+            "entries":ids.iter().map(|id|json!({
+                "registry":"npm","name":"dep","version":"1.0.0","osv_id":id,
+                "summary":"Dependency title","severity_score":7.5,"severity_type":"CVSS_V3",
+                "assessment_status":"affected","assessment_reasons":[],
+                "matched_affected_version_ranges":["<1.2.0"],"fixed_in_versions":["1.2.0"],
+                "nearest_fixed_version":"1.2.0","higher_fixed_versions":["1.2.0"],
+                "advisory_publications":[]
+            })).collect::<Vec<_>>()}
+    });
+    for details in [false, true] {
+        let api = Fixture::new([Ok(first.clone())]);
+        let mut args = input("npm:fixture", Format::Text);
+        args.include_transitive = Some(true);
+        args.details = Some(details);
+        let outcome = args.prepare_for(Mcp).unwrap().run(&api).await.unwrap();
+        // The request asks for every row; no display cap hides the sixth and seventh.
+        assert_eq!(api.calls.lock().unwrap()[0].transitive_limit, None);
+        if details {
+            continue;
+        }
+        let text = outcome.text(VulnerabilityTextOptions {
+            syntax: Mcp,
+            verbose: false,
+            color: false,
+            width: 80,
+        });
+        for id in &ids {
+            assert!(text.contains(id.as_str()), "{text}");
+        }
+        assert!(
+            !text.contains("more; use verbose=true or format=json"),
+            "{text}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn compact_transitive_rows_carry_the_fix_or_unfixed_range_on_the_headline() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let mut first = page(&[], 0, None, false);
+    summary(&mut first, 0, &[]);
+    let entry = |id: &str, nearest: Option<&str>| {
+        json!({
+            "registry":"npm","name":"dep","version":"1.0.0","osv_id":id,
+            "summary":"Dependency title","severity_score":7.5,"severity_type":"CVSS_V3",
+            "assessment_status":"affected","assessment_reasons":[],
+            "matched_affected_version_ranges":["<1.2.0"],"fixed_in_versions":[],
+            "nearest_fixed_version":nearest,
+            "higher_fixed_versions":nearest.map_or_else(Vec::new, |fix| vec![fix]),
+            "advisory_publications":[]
+        })
+    };
+    first["vulnerabilities"]["transitive"] = json!({
+        "resolved_version_count":2,"affected_package_count":1,"affected_finding_count":2,
+        "non_affecting_finding_count":0,"unknown_finding_count":0,
+        "advisories":{"total_count":2,"package_count":1,"truncated":false,
+            "by_severity":{"malware":0,"critical":0,"high":2,"medium":0,"low":0,"unrated":0},
+            "entries":[entry("GHSA-fixed", Some("1.2.0")), entry("GHSA-open", None)]}
+    });
     let api = Fixture::new([Ok(first)]);
     let mut args = input("npm:fixture", Format::Text);
     args.include_transitive = Some(true);
-    args.details = Some(true);
-    args.prepare_for(githits_tools::VulnerabilitySyntax::Mcp)
-        .unwrap()
-        .run(&api)
-        .await
-        .unwrap();
-    assert_eq!(api.calls.lock().unwrap()[0].transitive_limit, Some(5));
+    let outcome = args.prepare().unwrap().run(&api).await.unwrap();
+    let render = |syntax, verbose, width| {
+        outcome.text(VulnerabilityTextOptions {
+            syntax,
+            verbose,
+            color: false,
+            width,
+        })
+    };
+    for syntax in [VulnerabilitySyntax::Cli, VulnerabilitySyntax::Mcp] {
+        let text = render(syntax, false, 80);
+        assert!(
+            text.contains(concat!(
+                "  high      dep@1.0.0  GHSA-fixed  fix 1.2.0\n",
+                "            Dependency title\n",
+                "  high      dep@1.0.0  GHSA-open  affected <1.2.0, no fix reported\n",
+                "            Dependency title"
+            )),
+            "{text}"
+        );
+        assert!(
+            !text.contains("matched") && !text.contains("nearest fix"),
+            "{text}"
+        );
+    }
+    // Without room, the matched and nearest fix rows stay.
+    let narrow = render(VulnerabilitySyntax::Cli, false, 60);
+    assert!(
+        narrow.contains(concat!(
+            "  high      dep@1.0.0  GHSA-open\n",
+            "            Dependency title\n",
+            "            matched         <1.2.0\n",
+            "            nearest fix     no higher fix reported"
+        )),
+        "{narrow}"
+    );
+    // Verbose keeps the full rows.
+    let verbose = render(VulnerabilitySyntax::Cli, true, 80);
+    assert!(
+        verbose.contains("  high      dep@1.0.0  GHSA-fixed\n"),
+        "{verbose}"
+    );
+    assert!(verbose.contains("nearest fix     1.2.0"), "{verbose}");
+}
+
+#[tokio::test]
+async fn compact_transitive_headline_fits_at_exactly_the_width() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    // Wide characters count by display width (two columns each).
+    struct Case {
+        name: &'static str,
+        title: &'static str,
+        ranges: &'static [&'static str],
+        nearest: Option<&'static str>,
+        tail: &'static str,
+        fallback: [&'static str; 2],
+    }
+    let fixed = Case {
+        name: "dep",
+        title: "Dependency title",
+        ranges: &["<1.2.0"],
+        nearest: Some("1.2.0"),
+        tail: "fix 1.2.0",
+        fallback: ["matched         <1.2.0", "nearest fix     1.2.0"],
+    };
+    // Wide characters count by display width (two columns each).
+    let wide = Case {
+        name: "パッケージ",
+        title: "解析の問題 Überlauf",
+        ..fixed
+    };
+    let unfixed = Case {
+        name: "dep",
+        title: "Dependency title",
+        ranges: &[">=1.0.0 <1.2.0", ">=2.0.0 <2.3.0"],
+        nearest: None,
+        tail: "affected >=1.0.0 <1.2.0, >=2.0.0 <2.3.0, no fix reported",
+        fallback: [
+            "matched         >=1.0.0 <1.2.0, >=2.0.0 <2.3.0",
+            "nearest fix     no higher fix reported",
+        ],
+    };
+    for Case {
+        name,
+        title,
+        ranges,
+        nearest,
+        tail,
+        fallback,
+    } in [fixed, wide, unfixed]
+    {
+        let mut first = page(&[], 0, None, false);
+        summary(&mut first, 0, &[]);
+        first["vulnerabilities"]["transitive"] = json!({
+            "resolved_version_count":1,"affected_package_count":1,"affected_finding_count":1,
+            "non_affecting_finding_count":0,"unknown_finding_count":0,
+            "advisories":{"total_count":1,"package_count":1,"truncated":false,
+                "by_severity":{"malware":0,"critical":0,"high":1,"medium":0,"low":0,"unrated":0},
+                "entries":[{
+                    "registry":"npm","name":name,"version":"1.0.0","osv_id":"GHSA-edge",
+                    "summary":title,"severity_score":7.5,"severity_type":"CVSS_V3",
+                    "assessment_status":"affected","assessment_reasons":[],
+                    "matched_affected_version_ranges":ranges,"fixed_in_versions":[],
+                    "nearest_fixed_version":nearest,
+                    "higher_fixed_versions":nearest.map_or_else(Vec::new, |fix| vec![fix]),
+                    "advisory_publications":[]
+                }]}
+        });
+        let api = Fixture::new([Ok(first)]);
+        let mut args = input("npm:fixture", Format::Text);
+        args.include_transitive = Some(true);
+        let outcome = args.prepare().unwrap().run(&api).await.unwrap();
+        let headline = format!("  high      {name}@1.0.0  GHSA-edge  {tail}");
+        let width = unicode_width::UnicodeWidthStr::width(headline.as_str());
+        let section = |width| {
+            let text = outcome.text(VulnerabilityTextOptions {
+                syntax: VulnerabilitySyntax::Mcp,
+                verbose: false,
+                color: false,
+                width,
+            });
+            let lines: Vec<String> = text.lines().map(str::to_owned).collect();
+            let row = lines
+                .iter()
+                .position(|line| line.contains("GHSA-edge"))
+                .unwrap();
+            lines[row..(row + 4).min(lines.len())].to_vec()
+        };
+        let fits = section(width);
+        assert_eq!(
+            fits[..2],
+            [headline.clone(), format!("            {title}")],
+            "{fits:?}"
+        );
+        let mut expected = vec![
+            format!("  high      {name}@1.0.0  GHSA-edge"),
+            format!("            {title}"),
+        ];
+        expected.extend(fallback.iter().map(|row| format!("            {row}")));
+        assert_eq!(section(width - 1), expected);
+    }
 }
 
 #[tokio::test]
@@ -1556,38 +1847,6 @@ async fn unavailable_graph_is_distinct_from_unrequested_or_zero_findings() {
             enabled
         );
         assert!(calls[0].fields.contains(&VulnerabilityGroup::Evidence));
-    }
-}
-
-#[tokio::test]
-async fn compact_mcp_shows_the_related_total_without_following_a_cursor() {
-    use githits_tools::{VulnerabilitySyntax::Mcp, VulnerabilityTextOptions};
-    for size in [0, 5, 8] {
-        let mut first = page(&[row("root")], 1, None, false);
-        summary(&mut first, 1, &[]);
-        let rows = (0..size)
-            .map(|id| row(&format!("related-{id}")))
-            .collect::<Vec<_>>();
-        first["vulnerabilities"]["related"] =
-            page(&rows, 101, Some("next"), false)["vulnerabilities"]["advisories"].take();
-        let api = Fixture::new([Ok(first)]);
-        let result = input("npm:fixture", Format::Text)
-            .prepare_for(Mcp)
-            .unwrap()
-            .run(&api)
-            .await
-            .unwrap();
-        let text = result.text(VulnerabilityTextOptions {
-            syntax: Mcp,
-            verbose: false,
-            color: false,
-            width: 80,
-        });
-        assert!(text.contains("root"));
-        assert!(text.contains(&format!("Showing {} of 101", size.min(5))));
-        assert!(text.contains("verbose=true or format=json"));
-        assert!(!text.contains("related-5"));
-        assert_eq!(text.contains("related-4"), size >= 5);
     }
 }
 
@@ -1859,6 +2118,43 @@ async fn upgrade_review_prefills_only_a_single_distinct_report_candidate() {
     }
 }
 
+#[tokio::test]
+async fn compact_text_offers_full_source_reports_with_the_surface_option() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let mut regular = page(&[row("affected")], 1, None, false);
+    summary(&mut regular, 1, &[]);
+    regular["vulnerabilities"]["upgrade_paths"] = json!(["3.3.10"]);
+    let api = Fixture::new([Ok(regular)]);
+    let report = input("npm:fixture@2.0.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap();
+    for (syntax, option) in [
+        (VulnerabilitySyntax::Cli, "--details"),
+        (VulnerabilitySyntax::Mcp, "details=true"),
+    ] {
+        let text = report.text(VulnerabilityTextOptions {
+            syntax,
+            verbose: false,
+            color: false,
+            width: 100,
+        });
+        let lines: Vec<_> = text.lines().collect();
+        let hint = lines
+            .iter()
+            .position(|line| *line == format!("Details: {option}"))
+            .unwrap_or_else(|| panic!("{text}"));
+        assert!(
+            lines[hint - 1].starts_with("Candidate fix version"),
+            "{text}"
+        );
+        assert!(lines[hint + 1].contains("upgrade"), "{text}");
+        assert!(!text.contains("Full reports:"), "{text}");
+    }
+}
+
 fn guidance_report() -> Value {
     let mut regular = page(&[], 0, None, false);
     summary(&mut regular, 0, &["A", "B", "C", "D"]);
@@ -1926,7 +2222,7 @@ async fn package_decisions_deduplicate_across_components_and_preserve_pending_ch
     assert!(text.contains("SQLite 1.22.10 (Linux x64): 4 advisories"));
     assert!(text.contains("Other 1.22.10 (macOS): 2 advisories"));
     assert!(text.contains("Vendor patches not checked for Other."));
-    assert!(text.contains("Top: A, B, C +1 more"));
+    assert!(text.contains("IDs: A, B, C, D"));
 }
 
 #[tokio::test]
@@ -2293,7 +2589,7 @@ async fn package_and_related_links_prefer_originals_and_share_numbered_reference
             if verbose {
                 assert!(text.contains("GHSA-x [1,2]"));
                 assert!(text.contains("Repository: @0123456789ab (release)"));
-                assert!(text.contains("Source check: current."));
+                assert!(text.contains("Checked: 2026-01-10; source current."));
                 assert!(text.contains("Some advisory results could not be determined."));
                 assert!(text.contains("Source content changed"));
                 assert_eq!(text.matches("https://example.test/project").count(), 1);
@@ -2543,20 +2839,20 @@ async fn source_checks_keep_empty_and_partial_independent_of_findings() {
 }
 
 #[tokio::test]
-async fn disagreement_follows_visible_row_or_precedes_capped_results() {
+async fn disagreement_follows_the_disputed_row_in_short_and_long_lists() {
     use githits_tools::{
         VulnerabilitySyntax::{Cli, Mcp},
         VulnerabilityTextOptions,
     };
     let sentence = "GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.";
     let reasons = json!(["REVIEWED_FIX_DISAGREEMENT", "FUTURE_REASON"]);
-    for (hidden, mixed) in [(false, false), (true, false), (true, true)] {
-        let id = if hidden {
+    for (long, mixed) in [(false, false), (true, false), (true, true)] {
+        let id = if long {
             "GHSA-42h9-826w-cgv3"
         } else {
             "GHSA-3g3m-2fjr-6pw4"
         };
-        let mut rows: Vec<_> = (0..if hidden { 5 } else { 0 })
+        let mut rows: Vec<_> = (0..if long { 10 } else { 0 })
             .map(|i| row(&format!("EXAMPLE-{i}")))
             .collect();
         if mixed {
@@ -2607,12 +2903,7 @@ async fn disagreement_follows_visible_row_or_precedes_capped_results() {
                             && !text.contains("could not be determined")
                     );
                     assert_eq!(text.contains("Tags unavailable."), gap, "{text}");
-                    if hidden && syntax == Mcp {
-                        assert!(text.contains(&format!("{id}: {sentence}")), "{text}");
-                        assert!(text.find(sentence) < text.find("EXAMPLE-0"));
-                    } else {
-                        assert!(text.rfind(sentence) > text.find(id));
-                    }
+                    assert!(text.rfind(sentence) > text.find(id), "{text}");
                 }
             }
         }
@@ -2775,24 +3066,22 @@ async fn disagreement_names_only_filters_excluding_affected_rows() {
 }
 
 #[tokio::test]
-async fn narrow_capped_lookup_wraps_between_ids_and_keeps_the_separator() {
+async fn long_lookup_stays_on_one_line_and_keeps_the_separator() {
     use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
     let mut report = page(&[], 0, None, false);
     summary(&mut report, 0, &[]);
-    let gaps: Vec<_> = [
-        "-GHSA-dash",
-        "CVE-2026-100001",
-        "CVE-2026-100002",
-        "CVE-2026-100003",
-    ]
-    .into_iter()
-    .map(|id| {
-        json!({"check":"shipped_components","reason":"invalid_range",
+    let ids = std::iter::once("-GHSA-dash".to_owned())
+        .chain((1..=9).map(|index| format!("CVE-2026-10000{index}")))
+        .collect::<Vec<_>>();
+    let gaps: Vec<_> = ids
+        .iter()
+        .map(|id| {
+            json!({"check":"shipped_components","reason":"invalid_range",
                 "message":format!("{id} — The range is invalid."),
                 "next_step":"Check the publisher's ranges.",
                 "advisory_id":id,"retry_at":null})
-    })
-    .collect();
+        })
+        .collect();
     report["vulnerabilities"]["summary"]["coverage_gaps"] = json!(gaps);
     let api = Fixture::new([Ok(report)]);
     let outcome = input("npm:fixture@2.0.0", Format::Text)
@@ -2805,25 +3094,90 @@ async fn narrow_capped_lookup_wraps_between_ids_and_keeps_the_separator() {
         syntax: VulnerabilitySyntax::Cli,
         verbose: false,
         color: false,
-        width: 40,
+        width: 80,
     });
     let lines: Vec<_> = text.lines().collect();
     let row = lines
         .iter()
-        .position(|line| *line == "4 unresolved advisory checks")
+        .position(|line| *line == "10 unresolved advisory checks")
         .unwrap_or_else(|| panic!("{text}"));
-    // A leading-dash ID keeps the `--` separator; wrapping breaks only between words.
+    // The command pastes as one line; a leading-dash ID keeps the `--` separator.
+    let command = format!("  Details: githits vulns -- {}", ids.join(" "));
+    assert!(command.len() > 80);
     assert_eq!(
-        lines[row + 1..row + 7],
+        lines[row + 1..row + 4],
         [
-            "  The range is invalid. Check the",
-            "  publisher's ranges.",
-            "  Details: githits vulns -- -GHSA-dash",
-            "  CVE-2026-100001 CVE-2026-100002",
-            "  1 advisory not shown; --verbose lists",
-            "  all 4.",
+            "  The range is invalid. Check the publisher's ranges.",
+            command.as_str(),
+            "Use --verbose for complete evidence.",
         ],
         "{text}"
     );
-    assert!(!text.contains("CVE-2026-100003"));
+    assert!(!text.contains("not shown"));
+}
+
+#[tokio::test]
+async fn verbose_text_prints_each_evidence_row_and_shared_repository_check_once() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let package = json!({"kind":"package_version","relationship":"package","advisory_id":"GHSA-x","source":"osv","assessment_status":"non_affecting","complete":true,"reasons":[]});
+    let commit = |id: &str, evaluated: &str, repository: &str| json!({"kind":"repository_commit","relationship":"related","advisory_id":id,"source":"osv","assessment_status":"affected","complete":true,"reasons":[],"repository_url":repository,"commit_sha":"0123456789abcdef","proof_kind":"release","checked_at":"2026-12-23T12:18:01Z","evaluated_at":evaluated,"source_stale":false});
+    let mut finding = row("GHSA-x");
+    finding["advisory_publications"] = json!([
+        {"advisory_id":"GHSA-x","source":"github_project","advisory_url":"https://example.test/GHSA-x"},
+        {"advisory_id":"GHSA-x","source":"osv","advisory_url":"https://example.test/GHSA-x"}
+    ]);
+    let mut unevaluated = commit("CVE-four", "", "https://github.com/example/mono");
+    unevaluated.as_object_mut().unwrap().remove("evaluated_at");
+    // Two source records of one advisory differ only in fields text does not print.
+    finding["evidence"] = json!({"truncated":false,"entries":[
+        package.clone(), package,
+        commit("CVE-one", "2026-12-22T14:33:12.997226Z", "https://github.com/example/mono"),
+        commit("CVE-two", "2026-12-16T19:33:35.004382Z", "https://github.com/example/mono"),
+        commit("CVE-three", "2026-12-16T19:33:35Z", "https://github.com/example/other"),
+        // Prints like CVE-two once the shared check is hoisted, but is distinct.
+        json!({"kind":"repository_commit","relationship":"related","advisory_id":"CVE-two","source":"osv","assessment_status":"affected","complete":true,"reasons":[],"evaluated_at":"2026-12-16T19:33:35Z"}),
+        unevaluated,
+    ]});
+    let mut regular = page(&[finding], 1, None, false);
+    summary(&mut regular, 1, &[]);
+    let api = Fixture::new([Ok(regular)]);
+    let mut args = input("npm:fixture@2.0.0", Format::Text);
+    args.verbose = Some(true);
+    let text = args
+        .prepare_for(VulnerabilitySyntax::Cli)
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap()
+        .text(VulnerabilityTextOptions {
+            syntax: VulnerabilitySyntax::Cli,
+            verbose: true,
+            color: false,
+            width: 100,
+        });
+    assert_eq!(
+        text.matches("Evidence: package version | package | GHSA-x | non-affecting")
+            .count(),
+        1,
+        "{text}"
+    );
+    assert!(text.contains(
+        "Repository check referenced below:\n  Repository: https://github.com/example/mono @0123456789ab (release)\n  Checked: 2026-12-23 12:18Z; source current.\n"
+    ));
+    assert_eq!(text.matches("github.com/example/mono").count(), 1, "{text}");
+    assert!(text.contains("      Evaluated: 2026-12-22 14:33Z (repository check above)"));
+    // Only rows that share the hoisted check point back to it.
+    assert!(text.contains(
+        "| CVE-two | affected\n      Evaluated: 2026-12-16 19:33Z (repository check above)\n"
+    ));
+    assert!(text.contains("| CVE-two | affected\n      Evaluated: 2026-12-16 19:33Z\n"));
+    assert!(text.contains("| CVE-four | affected\n      Repository check above.\n"));
+    assert!(text.contains(
+        "      Repository: https://github.com/example/other @0123456789ab (release)\n      Checked: 2026-12-23 12:18Z; source current.\n      Evaluated: 2026-12-16 19:33Z"
+    ), "{text}");
+    assert!(!text.contains(":01Z") && !text.contains(".997226"));
+    // The headline carries the publication date; no separate row repeats it.
+    assert!(!text.contains("    published"));
+    // Each original ID appears once in the sources list, with its publishers.
+    assert!(text.contains("GHSA-x (GITHUB_PROJECT, OSV) - https://example.test/GHSA-x"));
 }

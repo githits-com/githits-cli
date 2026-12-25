@@ -1427,6 +1427,7 @@ function formatReviewLifecycle(
   {
     verbose = false,
     useColors = false,
+    surface = "cli",
   }: FormatPackageUpgradeReviewTerminalOptions,
   compactBatch = false,
   same = true,
@@ -1464,7 +1465,7 @@ function formatReviewLifecycle(
       side === "current" ? review.currentVersion : review.targetVersion;
     return verbose
       ? formatLifecycle(raw, contentWidth, version, "")
-      : formatCompactLifecycle(raw, contentWidth);
+      : formatCompactLifecycle(raw, contentWidth, surface);
   };
   const current = registryNotice("current");
   const target = registryNotice("target");

@@ -387,7 +387,7 @@ describe("bundled origins in package vulnerability text (real dev records)", () 
       expect(count(flat, VERIFIED_KERBEROS)).toBe(1);
       expect(flat).not.toContain("The SBOM declares");
       expect(flat).toContain(
-        `MIT Kerberos 1.15.1: 12 advisories, 12 medium (highest 5) ${VERIFIED_KERBEROS} Top:`,
+        `MIT Kerberos 1.15.1: 12 advisories, 12 medium (highest 5) ${VERIFIED_KERBEROS} IDs:`,
       );
       // The unresolved row keeps the backend's distribution reason and IDs.
       expect(flat).toContain("MIT Kerberos 1.15.1: 14 advisories");
@@ -409,7 +409,7 @@ describe("bundled origins in package vulnerability text (real dev records)", () 
     // caveat and shows the row's declaration too.
     const flat = render(report("psycopg2-binary@2.9.13")).replace(/\s+/g, " ");
     expect(flat).toContain(
-      `MIT Kerberos 1.15.1: 12 advisories, 12 medium (highest 5) ${VERIFIED_KERBEROS} ${DECLARED_KERBEROS} Top:`,
+      `MIT Kerberos 1.15.1: 12 advisories, 12 medium (highest 5) ${VERIFIED_KERBEROS} ${DECLARED_KERBEROS} IDs:`,
     );
     expect(count(flat, VERIFIED_KERBEROS)).toBe(1);
     expect(flat).toContain("Vendor patches not checked. Use --verbose");
@@ -515,6 +515,28 @@ describe("bundled origins in package vulnerability text (real dev records)", () 
         "MIT Kerberos 1.15.1 — No imported advisory gives a usable comparison for this bundled library. The wheel SBOM declares a member from centos package krb5-libs 1.15.1-55.el7_9.",
       );
       expect(flat).not.toMatch(/\d+ advisories? \(/);
+    }
+    // The backend also sends the component's row, without unresolved
+    // advisories and with the same declaration.
+    value.security!.componentCoverage = [
+      {
+        component: "MIT Kerberos",
+        componentVersion: "1.15.1",
+        platform: "manylinux_2_17_x86_64",
+        unresolvedAdvisoryCount: 0,
+        continuingAdvisoryCount: 0,
+        reasons: [],
+        distributionOrigins:
+          value.security!.coverageGaps![0]!.distributionOrigins,
+        memberCount: 1,
+        uncheckedVendorPatchMemberCount: 1,
+      },
+    ];
+    for (const verbose of [false, true]) {
+      const flat = render(value, { verbose }).replace(/\s+/g, " ");
+      expect(count(flat, "SBOM declares a member")).toBe(1);
+      expect(flat).not.toContain("Unresolved bundled advisories");
+      expect(flat.includes("Vendor patches not checked for MIT")).toBe(verbose);
     }
     // Verbose details name the declared member.
     expect(render(value, { verbose: true })).toContain(
@@ -717,6 +739,20 @@ describe("verbose distribution evidence (real dev records)", () => {
     expect(text).toContain(
       "    Evidence: bundled component | package | CVE-2021-37750 | non-affecting",
     );
+  });
+
+  it("prints a receipt two sources report alike once, and keeps distinct ones", () => {
+    const value = receiptReport("psycopg2-binary@2.9.13");
+    const [advisory] = value.security!.vulnerabilities ?? [];
+    const receipt = advisory!.evidence![0]!;
+    const other = structuredClone(receipt);
+    other.bundledArtifact!.members[0]!.distributionOrigins![0]!.purl =
+      "pkg:rpm/centos/other";
+    advisory!.evidence = [receipt, structuredClone(receipt), other];
+    value.security!.vulnerabilities = [advisory!];
+    const text = render(value, { verbose: true, scope: "non_affecting" });
+    expect(count(text, "Evidence: bundled component")).toBe(2);
+    expect(text).toContain("Package URL: pkg:rpm/centos/other");
   });
 
   it("lists origin details once on receipts when no row or group lists them", () => {
@@ -976,7 +1012,7 @@ describe("vendor patch counts", () => {
       const value = kerberos(cases.platforms);
       const text = flat(render(value, { surface }));
       expect(text).toContain(
-        `MIT Kerberos 1.15.1 (${x86}, ${arm}): 12 advisories, 12 medium (highest 5) ${x86}: ${VERIFIED_KERBEROS} Top:`,
+        `MIT Kerberos 1.15.1 (${x86}, ${arm}): 12 advisories, 12 medium (highest 5) ${x86}: ${VERIFIED_KERBEROS} IDs:`,
       );
       expect(text).toContain(
         `Vendor patches not checked for MIT Kerberos 1.15.1 ${arm}, OpenSSL.`,
@@ -990,7 +1026,7 @@ describe("vendor patch counts", () => {
       const value = kerberos(cases.partialRows);
       const text = flat(render(value, { surface }));
       expect(text).toContain(
-        `MIT Kerberos 1.15.1 (${x86}, ${arm}): 12 advisories, 12 medium (highest 5) ${x86}: ${VERIFIED_KERBEROS} Top:`,
+        `MIT Kerberos 1.15.1 (${x86}, ${arm}): 12 advisories, 12 medium (highest 5) ${x86}: ${VERIFIED_KERBEROS} IDs:`,
       );
       expect(text).toContain(
         `Vendor patches not checked for MIT Kerberos 1.15.1 ${arm}, OpenSSL.`,

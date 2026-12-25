@@ -281,10 +281,10 @@ Verbose text and JSON also show the candidate source and upstream fix commits
 when provided. When offering full reports, the CLI links to the first direct
 advisory if it has no publications, or the first Related advisory if no direct
 ID is present.
-Compact MCP text without details validates the entire first Related page before showing
-up to five rows. It reports the full count when rows are omitted and never
-follows a Related cursor. In a combined request, `limit` controls only the package page.
-CLI text, verbose MCP and JSON paginate Related rows independently.
+Every surface paginates Related rows independently of the package page and
+lists every Related row. In a combined request, `limit` controls only the
+package page. Requests never set `transitive_advisory_limit`, so compact MCP
+lists every transitive row, as the CLI does.
 Package advisory pages select coverage for row-level completeness in text and JSON. Compact JSON carries the score buckets
 under `componentSeverity`. It
 includes the relevant advisory record URL and keeps Related rows outside the
@@ -340,8 +340,9 @@ dependency advisories are always excluded. The initial request selects
 `vulnerabilities.transitive.advisories` (includes counts) and
 `vulnerabilities.evidence` for publication links. The API client also exposes
 `vulnerabilities.transitive` for counts alone. Neither graph selector nor the
-row limit travels with package or Related cursors. Compact MCP text requests
-five findings. CLI, verbose MCP and JSON use the API maximum of 500.
+row limit travels with package or Related cursors. No request sets
+`transitive_advisory_limit`, so CLI, MCP and JSON all receive up to the API
+maximum of 500 findings; text reports when that maximum leaves rows out.
 The graph uses the shared 250-second client deadline. MCP emits a progress
 notice when the caller provides a progress token.
 
@@ -818,19 +819,18 @@ verification scans skip setup-only checks for aliases and competing names.
 Project removal walks
 the catalog without discovery, deduplicating by path, server map and
 case-insensitive server name so Pi and Claude Code share one removal.
+It also checks `.pi/mcp.json`, used by Pi's built-in MCP client.
 
 Pi lists user packages before project packages. Only project setup may
 count either section as evidence of installation. A warning about a
 required scope without a positive list entry leaves the check inconclusive.
 User checks ignore project settings diagnostics. Setup checks
 the adapter again and installs only on confirmed absence before editing
-the file. User removal checks the adapter separately. If that check
-fails, it removes only a verified file entry and reports the skipped
-adapter as a failure. Otherwise it removes the file entry first, then
-removes the adapter and verifies it independently. An absent
-adapter is unchanged. An unsuccessful list without an adapter match
-cannot establish absence. With no executable only the stale file is
-cleaned up. Project removal always leaves the global adapter installed.
+the file. An unsuccessful list without an adapter match cannot establish
+absence. With the adapter absent, a Pi version that has a built-in MCP
+client skips the package and `Scan::pi_native` selects its file route.
+Removal in either scope edits only the MCP file, never runs Pi and leaves
+the adapter installed.
 
 Failed setup checks and disabled entries block installation. File removal
 checks key presence independently of the entry's validity. A failed step
@@ -903,8 +903,8 @@ override checks as requests. An invalid override returns `not_checked`
 with a reason and no login command. The refresh path owns proxy and
 endpoint validation. An unsaved refresh requires `login --force` so
 the next process can use a saved session. If only hosted changes succeed,
-the hosts handle sign-in. When Cursor is
-the only success, the JSON result includes Cursor verification commands.
+the hosts handle sign-in. When only Grok Build (Cursor) succeeds, the JSON
+result includes desktop and terminal sign-in steps and legacy CLI commands.
 A partial failure exits with status 1.
 
 With terminal stdin and stdout, native `init --yes` (or `-y`) selects
@@ -1023,8 +1023,7 @@ before another blank line. Keep the paragraph break before following text.
 Both `uninstall` and `init uninstall` use the same removal coordinator. It
 rejects setup flags before discovery, inspects project files without probing
 tools, and runs user removals through the same file and command transactions
-as setup. After removing the Pi adapter, verify both the package list and
-the MCP file. Keep the [guidance protection rules](init-guidance-and-expanded-agent-support.md)
+as setup. Keep the [guidance protection rules](init-guidance-and-expanded-agent-support.md)
 independent of how consent is collected. Without `--yes`, a terminal offers user
 or project scope unless `--project` already chose the latter. The shared
 prompt layer collects the tool selection or a single default-no project

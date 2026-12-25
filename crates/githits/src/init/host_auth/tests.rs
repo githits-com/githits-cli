@@ -31,6 +31,8 @@ fn scoped_context_preserves_host_files_and_relative_overrides() {
         cwd: home.path(),
         variable: &|key| match key {
             "CODEX_HOME" => Some("one/../two".to_owned()),
+            "OPENCODE_CONFIG_DIR" => Some("profiles/open".to_owned()),
+            "KILO_CONFIG_DIR" => Some("profiles/kilo".to_owned()),
             "XDG_STATE_HOME" => Some(String::new()),
             _ => None,
         },
@@ -42,7 +44,14 @@ fn scoped_context_preserves_host_files_and_relative_overrides() {
     let context = Context::new(&paths, Scope::User).unwrap();
     let dir = context.cwd.clone();
     assert_ne!(dir, paths.cwd);
-    assert_eq!(context.overrides, [("CODEX_HOME", paths.cwd.join("two"))]);
+    assert_eq!(
+        context.overrides,
+        [
+            ("CODEX_HOME", paths.cwd.join("two")),
+            ("OPENCODE_CONFIG_DIR", paths.cwd.join("profiles/open")),
+            ("KILO_CONFIG_DIR", paths.cwd.join("profiles/kilo")),
+        ]
+    );
     drop(context);
     assert!(!dir.exists());
     let occupied = Context::new(&paths, Scope::User).unwrap();
@@ -193,7 +202,7 @@ mod unix {
             );
             if case == "mixed" {
                 assert!(text.contains("GitHits CLI (local integrations)"));
-                assert!(text.contains("Cursor"));
+                assert!(text.contains("Grok Build (Cursor)"));
                 assert!(text.contains("      npx -y githits@latest login\n"));
                 assert!(!text.contains("Complete sign-in in each tool:\n\n  Codex"));
             }
@@ -275,6 +284,7 @@ mod unix {
                         file_error: None,
                         config_path: None,
                         plugin: None,
+                        pi_native: false,
                     },
                 );
             }
@@ -286,12 +296,13 @@ mod unix {
                 retry: None,
                 changes: None,
                 manual_action: None,
-                conflict: false,
+                blocks_guidance: false,
                 hosted: id != "cline",
                 requested: true,
                 unconfirmed: false,
                 checked: None,
                 plugin: None,
+                sign_in: None,
                 reason: None,
             });
         }
@@ -378,6 +389,7 @@ async fn windows_shim_can_probe_and_decline_a_command() {
             file_error: None,
             config_path: None,
             plugin: None,
+            pi_native: false,
         },
     )]);
     for action in [Choice::Skip, Choice::Cancel] {

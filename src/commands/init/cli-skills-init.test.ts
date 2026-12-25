@@ -38,11 +38,15 @@ import {
   initUninstallAction,
 } from "./init.js";
 
+import { isolateInitHomes } from "./test-helpers.js";
+
+let restoreHomes: () => void;
 let log: ReturnType<typeof spyOn>;
 let error: ReturnType<typeof spyOn>;
 let oldExit: typeof process.exitCode;
 let oldPlatform: NodeJS.Platform;
 beforeEach(() => {
+  restoreHomes = isolateInitHomes();
   oldExit = process.exitCode;
   oldPlatform = process.platform;
   Object.defineProperty(process, "platform", {
@@ -54,6 +58,7 @@ beforeEach(() => {
   error = spyOn(console, "error").mockImplementation(() => {});
 });
 afterEach(() => {
+  restoreHomes();
   log.mockRestore();
   error.mockRestore();
   process.exitCode = oldExit ?? 0;
@@ -105,10 +110,10 @@ function fixture(ids = ["cline"], seed: Record<string, string> = {}) {
     exec: mock(async (command, args) => {
       if (
         (command === "which" || command === "where") &&
-        ids.includes("codex-cli") &&
-        args[0] === "codex"
+        ((ids.includes("codex-cli") && args[0] === "codex") ||
+          (ids.includes("gemini-cli") && args[0] === "gemini"))
       )
-        return { exitCode: 0, stdout: "/bin/codex", stderr: "" };
+        return { exitCode: 0, stdout: `/bin/${args[0]}`, stderr: "" };
       return { exitCode: 1, stdout: "", stderr: "" };
     }),
   });
@@ -168,6 +173,8 @@ function assertNoMcpCalls(f: ReturnType<typeof fixture>): void {
     "pnpm bin -g",
     "bun pm bin -g",
     "codex --version",
+    "code --help",
+    "code-insiders --help",
   ];
   expect(
     calls.filter(
@@ -281,6 +288,28 @@ describe("direct CLI setup", () => {
           output.replaceAll("~", HOME).replaceAll("./.agents", "/repo/.agents"),
         ).toContain(path);
     });
+  it.each([false, true])(
+    "resolves Gemini skills and instructions by scope (project %s)",
+    async (project) => {
+      process.env.GEMINI_CLI_HOME = "../profile";
+      const f = fixture(["gemini-cli"]);
+      const output = await f.run({ project, skipLogin: true });
+      const base = project ? "/repo" : "/profile";
+      const instruction = project
+        ? "/repo/GEMINI.md"
+        : "/profile/.gemini/GEMINI.md";
+      expect(Object.keys(f.files).sort()).toEqual(
+        [...expectedFiles(`${base}/.agents/skills`), instruction].sort(),
+      );
+      if (!project) {
+        expect(output).toContain("/profile/.agents/skills");
+        expect(output).toContain(instruction);
+        expect(output).not.toContain("~/.agents/skills");
+      }
+      assertNoMcpCalls(f);
+    },
+  );
+
   it("uses skill support for project agents even when their MCP project setup is unsupported", async () => {
     const f = fixture(["google-antigravity"]);
     await f.run({ project: true, skipLogin: true });
@@ -486,6 +515,43 @@ describe("direct CLI setup", () => {
       `${HOME}/.agents/skills/githits-code`,
     );
   });
+  it("removes just Gemini's custom guidance when other hosts retain the default files", async () => {
+    process.env.GEMINI_CLI_HOME = "/profile";
+    const f = fixture(["gemini-cli", "cline", "google-antigravity"]);
+    await f.run({ skipLogin: true });
+    const retained = Object.fromEntries(
+      Object.entries(f.files).filter(([path]) => path.startsWith(HOME + "/")),
+    );
+    expect(retained[`${HOME}/.gemini/GEMINI.md`]).toBeDefined();
+    expect(
+      retained[`${HOME}/.agents/skills/githits-code/SKILL.md`],
+    ).toBeDefined();
+    expect(f.files["/profile/.gemini/GEMINI.md"]).toBeDefined();
+    expect(
+      f.files["/profile/.agents/skills/githits-code/SKILL.md"],
+    ).toBeDefined();
+    const settings = "/profile/.gemini/settings.json";
+    f.files[settings] = JSON.stringify({
+      mcpServers: { githits: { httpUrl: "https://mcp.githits.com" } },
+    });
+    const lookup = f.exec.exec;
+    f.exec.exec = mock(async (command, args, options) => {
+      if (command !== "gemini") return lookup(command, args, options);
+      if (args[0] === "mcp" && args[1] === "remove") f.files[settings] = "{}";
+      return { exitCode: 0, stdout: "", stderr: "" };
+    });
+    f.prompts.checkbox = mock(
+      async <T>(_message: string, choices: { value: T }[]) =>
+        choices
+          .filter(
+            (choice) => (choice.value as { id?: string }).id === "gemini-cli",
+          )
+          .map((choice) => choice.value),
+    ) as PromptService["checkbox"];
+    await initUninstallAction({}, f.deps);
+    expect(f.files).toEqual({ ...retained, [settings]: "{}" });
+  });
+
   it("preserves CLI skills shared with unselected agents during mixed MCP uninstall", async () => {
     const config = `${HOME}/.cursor/mcp.json`;
     const f = fixture(["cline", "cursor"], {

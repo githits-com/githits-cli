@@ -142,11 +142,37 @@ function claimHead(claim: VulnerabilityClaim, verbose: boolean): string {
 }
 
 /**
- * The conflict's reason; an undecided conflict says so first. The backend
- * omits a reason the finding's own reason already states.
+ * Whether `text` already says `phrase` as whole words. A final period is
+ * ignored, so "GitHits follows the patch." is found in "GitHits follows the
+ * patch and reports ...".
  */
-function decision(conflict: VulnerabilityConflict): string {
-  const reason = sentence(conflict.reason ?? "");
+function repeats(text: string, phrase: string): boolean {
+  const said = clean(phrase).replace(/[.!?]+$/, "");
+  if (!said) return true;
+  const haystack = clean(text);
+  const boundary = (char: string | undefined) => !char || /\W/.test(char);
+  for (
+    let at = haystack.indexOf(said);
+    at >= 0;
+    at = haystack.indexOf(said, at + 1)
+  )
+    if (boundary(haystack[at - 1]) && boundary(haystack[at + said.length]))
+      return true;
+  return false;
+}
+
+/**
+ * The conflict's reason; an undecided conflict says so first. Text omits a
+ * reason the finding's own reason already contains. This only removes a
+ * repeated sentence from the display; nothing else matches on prose.
+ */
+function decision(
+  conflict: VulnerabilityConflict,
+  analysis: ProjectedFindingAnalysis,
+): string {
+  const reason = repeats(analysis.reason, conflict.reason)
+    ? ""
+    : sentence(conflict.reason);
   if (conflict.decidedByClaimId) return reason;
   return reason ? `Not settled. ${reason}` : "Not settled.";
 }
@@ -175,7 +201,7 @@ function compactConflict(
     label: "conflict",
     text: [
       decided ? `${claims.join("; ")}.` : claims.join(" "),
-      decision(conflict),
+      decision(conflict, analysis),
     ]
       .filter(Boolean)
       .join(" "),
@@ -196,7 +222,7 @@ function verboseConflict(
   };
   return {
     label: "conflict",
-    text: decision(conflict),
+    text: decision(conflict, analysis),
     urls: [],
     items: conflict.claims.map((claim) => ({
       text: `${claimHead(claim, true)}: ${claimText(claim, analysis)}${claim.id === conflict.decidedByClaimId ? " [decided]" : ""}`,

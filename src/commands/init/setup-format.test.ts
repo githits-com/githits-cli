@@ -14,7 +14,7 @@ import {
   describeConfigAsUnchanged,
   formatCliCommand,
   formatConfigPath,
-  formatPiRemovalRecovery,
+  formatPiExecutable,
   renderChangeRows,
   wrapInitProse,
 } from "./setup-format.js";
@@ -89,21 +89,16 @@ describe("formatConfigPath", () => {
   });
 });
 
-describe("formatPiRemovalRecovery", () => {
-  it("quotes the resolved executable in both commands", () => {
-    const recovery = formatPiRemovalRecovery("/global & tools/pi", "linux");
-    expect(recovery.check).toContain("'/global & tools/pi' list");
-    expect(recovery.command).toBe(
-      "'/global & tools/pi' remove npm:pi-mcp-adapter",
+describe("formatPiExecutable", () => {
+  it("quotes a resolved POSIX path", () => {
+    expect(formatPiExecutable("pi", "linux")).toBe("pi");
+    expect(formatPiExecutable("/global & tools/pi", "linux")).toBe(
+      "'/global & tools/pi'",
     );
   });
   it("invokes a Windows path with PowerShell quoting", () => {
-    const recovery = formatPiRemovalRecovery(
-      "C:\\User's tools\\pi.cmd",
-      "win32",
-    );
-    expect(recovery.command).toBe(
-      "& 'C:\\User''s tools\\pi.cmd' remove npm:pi-mcp-adapter",
+    expect(formatPiExecutable("C:\\User's tools\\pi.cmd", "win32")).toBe(
+      "& 'C:\\User''s tools\\pi.cmd'",
     );
   });
 });

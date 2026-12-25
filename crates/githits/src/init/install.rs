@@ -213,7 +213,7 @@ pub(super) struct Agent<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub manual_action: Option<Manual<'a>>,
     #[serde(skip)]
-    pub conflict: bool,
+    pub blocks_guidance: bool,
     #[serde(skip)]
     pub hosted: bool,
     #[serde(skip)]
@@ -225,6 +225,9 @@ pub(super) struct Agent<'a> {
     /// Host plugin that provides GitHits and owns sign-in.
     #[serde(skip)]
     pub plugin: Option<String>,
+    /// Sign-in step that replaces the host's standard one.
+    #[serde(skip)]
+    pub sign_in: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }
@@ -261,6 +264,17 @@ pub(super) struct Install<'a> {
 }
 
 impl Install<'_> {
+    pub fn copilot_notice(&self) -> Option<&'static str> {
+        if self.options.scope == Scope::Project
+            && self.agents.iter().flat_map(|agent| agent.changes.iter().flatten()).any(|change|
+                matches!(change, Change::File { path, change: "created", .. }
+                    if path.ends_with(".mcp.json") && path.with_file_name(".github").join("mcp.json").exists()))
+        {
+            return Some("Copilot CLI now reads .mcp.json instead of .github/mcp.json. Check the shared file for other servers you still need.");
+        }
+        None
+    }
+
     pub fn requested(&self) -> bool {
         self.agents.iter().any(|a| a.requested)
     }
@@ -358,6 +372,17 @@ fn check_failure(
     retry: String,
     json: bool,
 ) {
+    use super::status::FailedCheck;
+    if matches!(
+        check,
+        FailedCheck::CodexPluginTimeout { .. }
+            | FailedCheck::File {
+                detail: Some(file::Diagnostic::Locations(_)),
+                ..
+            }
+    ) {
+        agent.blocks_guidance = true;
+    }
     let mut detail =
         report::check_failure(agent.name, paths, check, after.then_some(Action::Install));
     if after && !matches!(check, super::status::FailedCheck::File { .. }) {
@@ -409,7 +434,7 @@ pub(super) enum Output {
     StagedJson,
 }
 
-pub(super) async fn install_agent<'a>(
+async fn install_agent<'a>(
     catalog: &'a Catalog,
     paths: &Paths<'_>,
     options: Options,
@@ -423,10 +448,7 @@ pub(super) async fn install_agent<'a>(
     let mut agent = Agent {
         id,
         name: &host.name,
-        conflict: matches!(
-            scan.file_error,
-            Some(file::Error::Duplicates(_) | file::Error::NonExactAlias(_))
-        ),
+        blocks_guidance: false,
         hosted: host.http(scan.profile),
         requested: false,
         unconfirmed: false,
@@ -437,6 +459,7 @@ pub(super) async fn install_agent<'a>(
         manual_action: None,
         checked: None,
         plugin: scan.plugin.clone(),
+        sign_in: scan.sign_in(),
         reason: None,
     };
     // The plugin owns the server: nothing to run, check or report as unchanged.
@@ -455,9 +478,20 @@ pub(super) async fn install_agent<'a>(
         return agent;
     }
     let route = catalog
-        .route(host, paths, options.scope, scan.profile)
+        .scanned_route(host, paths, options.scope, scan.profile, scan.pi_native)
         .expect("validated scope");
     agent.requested = scan.state != State::Checked(Check::Configured);
+    let mode = if options.profile.is_none() {
+        super::config::Selection::Preserve
+    } else {
+        super::config::Selection::Migrate
+    };
+    // Claude or adapter Pi may have created the higher-priority checkout entry.
+    let refreshed = (options.scope == Scope::Project
+        && id == "github-copilot-cli"
+        && scan.config_path.as_ref() != Some(&route.path))
+    .then(|| scan.recheck_project_file(id, &route, mode));
+    let scan = refreshed.as_ref().unwrap_or(scan);
     let retry = options.command(Some(id));
     let path = paths.display(&route.path);
     let unchanged = |conflict: bool| {
@@ -467,9 +501,12 @@ pub(super) async fn install_agent<'a>(
             "Nothing was changed."
         }
     };
-    if let Some(error) = &scan.file_error {
+    // Confirmation may have outlived the original file selection.
+    let conflict = route.conflicting_path.clone().map(file::Error::Locations);
+    if let Some(error) = scan.file_error.as_ref().or(conflict.as_ref()) {
+        agent.blocks_guidance = error.is_conflict();
         agent.status = Status::Failed;
-        if scan.state == State::Checked(Check::ProbeFailed) {
+        if conflict.is_some() || scan.state == State::Checked(Check::ProbeFailed) {
             agent.changes = Some(vec![]);
         }
         let (message, command) = file_failure(
@@ -477,7 +514,7 @@ pub(super) async fn install_agent<'a>(
             error,
             paths,
             retry,
-            unchanged(agent.conflict),
+            unchanged(agent.blocks_guidance),
             json,
         );
         agent.message = Some(message);
@@ -489,10 +526,7 @@ pub(super) async fn install_agent<'a>(
         check_failure(&mut agent, paths, check, false, retry, json);
         return agent;
     }
-    let Some(plan) = catalog
-        .plan(id, paths, options.scope, scan, Action::Install)
-        .await
-    else {
+    let Some(plan) = catalog.plan(id, paths, options.scope, scan, Action::Install) else {
         let problem = report::disabled(&path);
         let suffix = if json { " --json" } else { "" };
         agent.status = Status::Failed;
@@ -521,7 +555,7 @@ pub(super) async fn install_agent<'a>(
         };
         agent.checked = Some(format!("checked via {detail}"));
     }
-    if !agent.requested {
+    if scan.state == State::Checked(Check::Configured) {
         agent.changes = Some(
             plan.preview()
                 .map(|step| match step {
@@ -534,11 +568,6 @@ pub(super) async fn install_agent<'a>(
         );
         return agent;
     }
-    let mode = if options.profile.is_none() {
-        super::config::Selection::Preserve
-    } else {
-        super::config::Selection::Migrate
-    };
     let result = plan.execute(mode).await;
     agent.changes = Some(
         result
@@ -593,8 +622,8 @@ pub(super) async fn install_agent<'a>(
         }
         Outcome::VerificationFailed(state) => Some(verification(agent.name, state)),
         Outcome::FileFailed(error) => {
-            agent.conflict = matches!(error, file::Error::Duplicates(_));
-            if !agent.conflict
+            agent.blocks_guidance = error.is_conflict();
+            if !agent.blocks_guidance
                 && route.method == Method::ConfigFile
                 && agent.changes.as_ref().is_some_and(Vec::is_empty)
             {
@@ -608,17 +637,14 @@ pub(super) async fn install_agent<'a>(
             {
                 "The MCP configuration was left unchanged."
             } else {
-                unchanged(agent.conflict)
+                unchanged(agent.blocks_guidance)
             };
             let (message, command) =
                 file_failure(&route.path, &error, paths, retry, unchanged, json);
             agent.retry = command;
             Some(message)
         }
-        Outcome::Absent
-        | Outcome::Removed
-        | Outcome::PiStillInstalled(_)
-        | Outcome::PiUnchecked { .. } => unreachable!("install"),
+        Outcome::Absent | Outcome::Removed => unreachable!("install"),
     };
     if agent.message.is_some() {
         agent.status = Status::Failed;
@@ -721,7 +747,7 @@ pub(super) fn apply_guidance(
     json: bool,
 ) {
     let options = result.options;
-    let plan = guidance::Plan::new(targets, options.scope, result.base(paths), false);
+    let plan = guidance::Plan::new(targets, options.scope, paths, false);
     let mut guidance = guidance(
         plan.install(),
         paths,
@@ -738,19 +764,68 @@ pub(super) fn apply_guidance(
     );
     if guidance.status == Status::Skipped
         && result.agents.iter().any(|a| {
-            a.conflict
-                && guidance::Plan::new(
-                    &[(a.id, scans[a.id].profile)],
-                    options.scope,
-                    result.base(paths),
-                    false,
-                )
-                .has_targets()
+            a.blocks_guidance
+                && guidance::Plan::new(&[(a.id, scans[a.id].profile)], options.scope, paths, false)
+                    .has_targets()
         })
     {
-        guidance.message = report::CONFLICT_GUIDANCE.into();
+        guidance.message = if result.agents.iter().any(|a| {
+            matches!(
+                scans[a.id].failed_check,
+                Some(super::status::FailedCheck::CodexPluginTimeout { .. })
+            )
+        }) {
+            report::PLUGIN_TIMEOUT_GUIDANCE
+        } else {
+            report::CONFLICT_GUIDANCE
+        }
+        .into();
     }
     result.guidance = Some(guidance);
+}
+
+/// Write the checkout entry before Copilot resolves its committed fallback.
+/// Keep the requested order in reports, guidance and sign-in instructions.
+pub(super) async fn install_agents<'a>(
+    catalog: &'a Catalog,
+    paths: &Paths<'_>,
+    options: Options,
+    scans: &Scans<'_>,
+    automatic: &[&'a str],
+    remaining: &[&'a str],
+    output: Output,
+) -> Vec<Agent<'a>> {
+    let mut ids = automatic.to_vec();
+    let mut moved = None;
+    if options.scope == Scope::Project
+        && let Some(copilot) = ids.iter().position(|&id| id == "github-copilot-cli")
+        && let Some(writer) = ids
+            .iter()
+            .rposition(|&id| id == "claude-code" || (id == "pi" && !scans[id].pi_native))
+        && copilot < writer
+    {
+        ids[copilot..=writer].rotate_left(1);
+        moved = Some(copilot..=writer);
+    }
+    let mut agents = Vec::new();
+    for id in ids.into_iter().chain(remaining.iter().copied()) {
+        agents.push(
+            install_agent(
+                catalog,
+                paths,
+                options,
+                id,
+                &scans[id],
+                automatic.len() > 1,
+                output,
+            )
+            .await,
+        );
+    }
+    if let Some(range) = moved {
+        agents[range].rotate_right(1);
+    }
+    agents
 }
 
 pub(super) async fn run(
@@ -776,21 +851,17 @@ pub(super) async fn run(
     if !json && !automatic.is_empty() {
         println!("Installing GitHits MCP:\n");
     }
-    let multiple = automatic.len() > 1;
     let output = if json {
         Output::StagedJson
     } else {
         Output::StagedText
     };
-    for id in automatic.into_iter().chain(manual) {
-        result
-            .agents
-            .push(install_agent(catalog, paths, options, id, &scans[id], multiple, output).await);
-    }
+    result.agents =
+        install_agents(catalog, paths, options, scans, &automatic, &manual, output).await;
     let targets: Vec<_> = result
         .agents
         .iter()
-        .filter(|a| a.manual_action.is_none() && !a.conflict)
+        .filter(|a| a.manual_action.is_none() && !a.blocks_guidance)
         .map(|a| (a.id, scans[a.id].profile))
         .collect();
     if options.guidance {
@@ -834,7 +905,7 @@ mod tests {
         Agent {
             id,
             name: id,
-            conflict: false,
+            blocks_guidance: false,
             hosted,
             requested: status != Status::AlreadyConfigured,
             unconfirmed: false,
@@ -845,6 +916,7 @@ mod tests {
             manual_action: None,
             checked: None,
             plugin: None,
+            sign_in: None,
             reason: None,
         }
     }

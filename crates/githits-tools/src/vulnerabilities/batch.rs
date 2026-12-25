@@ -2,8 +2,8 @@ use super::{
     VulnerabilitySyntax, VulnerabilityTextOptions, malformed,
     project::severity_band,
     text::{
-        advisory_sources, batch_advisory_blocks, batch_bundled_lines, compact_coverage_gaps, prose,
-        upgrade_review_action, verbose_coverage_gaps,
+        advisory_sources, batch_advisory_blocks, batch_bundled_lines, compact_coverage_gaps,
+        keep_lookup_whole, prose, upgrade_review_action, verbose_coverage_gaps, verbose_flag,
     },
 };
 use crate::format::sanitize;
@@ -274,7 +274,7 @@ fn target_body(
     options: VulnerabilityTextOptions,
 ) -> Vec<String> {
     let body_width = body_width(options);
-    let wrap = |line: &str| wrap_terminal_prose(line, body_width);
+    let wrap = |line: &str| keep_lookup_whole(line, |line| wrap_terminal_prose(line, body_width));
     let mut lines = Vec::new();
     let requested = target.rsplit_once('@').map(|(_, version)| version.trim());
     match assessment.version.as_deref() {
@@ -291,6 +291,7 @@ fn target_body(
         body_width,
         options.verbose,
         false,
+        verbose_flag(options.syntax),
     );
     let summary_end = lines.len();
     let notice = super::reviewed_fix_notice(&assessment.assessment_reasons);
@@ -348,19 +349,33 @@ fn target_body(
         .iter()
         .map(|finding| batch_advisory(finding, notice.is_some() && matches(finding)))
         .collect();
-    let findings: Vec<_> = batch_advisory_blocks(links, &rows, options)
-        .into_iter()
-        .zip(&rows)
-        .zip(&assessment.findings)
-        .map(|((block, row), finding)| {
-            // The shared block cites every publication; the source URL covers the rest.
-            if primary(&row.osv_id, &row.advisory_publications).is_some() {
-                block
-            } else {
-                format!("{block}\n    {}", sanitize(&finding.source_url))
-            }
-        })
-        .collect();
+    let listed = batch_advisory_blocks(links, &rows, options);
+    // Rows are located by ID; full blocks also name a source without a publication.
+    let findings: Vec<String> = if listed.rows {
+        vec![
+            listed
+                .blocks
+                .into_iter()
+                .map(|(_, block)| block)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ]
+    } else {
+        listed
+            .blocks
+            .into_iter()
+            .map(|(index, block)| {
+                let row = &rows[index];
+                // The shared block cites every publication; the source URL covers the rest.
+                if primary(&row.osv_id, &row.advisory_publications).is_some() {
+                    block
+                } else {
+                    let url = &assessment.findings[index].source_url;
+                    format!("{block}\n    {}", sanitize(url))
+                }
+            })
+            .collect()
+    };
     let mut tail: Vec<_> = batch_bundled_lines(
         package_name,
         assessment,
@@ -418,14 +433,23 @@ fn target_body(
         ));
     }
     let mut body: Vec<String> = head.iter().flat_map(|text| indent(text)).collect();
+    // Upgrades lead the findings, as in a single report, unless bundled
+    // guidance names their target after the findings.
+    let lead = assessment.bundled_advisory_groups.is_empty() && !tail.is_empty();
+    if lead {
+        body.push(String::new());
+        body.extend(tail.iter().flat_map(|text| indent(text)));
+    }
     for block in &findings {
         body.push(String::new());
         body.push(block.clone());
     }
-    if !findings.is_empty() && !tail.is_empty() {
-        body.push(String::new());
+    if !lead {
+        if !findings.is_empty() && !tail.is_empty() {
+            body.push(String::new());
+        }
+        body.extend(tail.iter().flat_map(|text| indent(text)));
     }
-    body.extend(tail.iter().flat_map(|text| indent(text)));
     body
 }
 
@@ -666,17 +690,13 @@ mod tests {
         })
     }
 
-    /// Mirrors the TypeScript test: compact CLI names a group's IDs once, in a capped lookup.
+    /// Mirrors the TypeScript test: compact CLI names every grouped ID once, in one lookup.
     #[tokio::test]
-    async fn names_grouped_advisories_once_with_a_capped_cli_lookup() {
+    async fn names_every_grouped_advisory_once_in_one_cli_lookup() {
         let guidance = "GitHits needs release evidence. Check the publisher's affected releases.";
-        for (count, note) in [
-            (1, ""),
-            (3, ""),
-            (4, "\n    1 advisory not shown; --verbose lists all 4."),
-        ] {
+        for count in [1, 3, 4, 10] {
             let ids = (1..=count)
-                .map(|index| format!("CVE-{index}"))
+                .map(|index| format!("CVE-{index:02}"))
                 .collect::<Vec<_>>();
             let gaps = ids
                 .iter()
@@ -711,22 +731,24 @@ mod tests {
                 outcome.text(options, |_| String::new())
             };
             let cli = render(VulnerabilitySyntax::Cli, false);
-            let shown = ids.iter().take(3).cloned().collect::<Vec<_>>().join(" ");
             assert!(
-                cli.contains(&format!(
-                    "\n    {guidance}\n    Details: githits vulns {shown}{note}"
+                cli.ends_with(&format!(
+                    "\n    {guidance}\n    Details: githits vulns {}",
+                    ids.join(" ")
                 )),
                 "{cli}"
             );
-            assert_eq!(cli.matches("CVE-").count(), count.min(3));
-            let label = if count > 3 {
-                format!("{count} (CVE-1, CVE-2, CVE-3 +{} more)", count - 3)
-            } else {
-                ids.join(", ")
-            };
+            assert_eq!(cli.matches("CVE-").count(), count);
+            assert!(!cli.contains("not shown"), "{cli}");
             let mcp = render(VulnerabilitySyntax::Mcp, false);
-            assert!(mcp.contains(&format!("\n    {label}: {guidance}")), "{mcp}");
+            let flat = mcp.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(
+                flat.contains(&format!(" {}: {guidance}", ids.join(", "))),
+                "{mcp}"
+            );
+            assert_eq!(mcp.matches("CVE-").count(), count);
             assert!(!mcp.contains("Details:"));
+            assert!(!mcp.contains("not shown"));
             let verbose = render(VulnerabilitySyntax::Cli, true);
             let lookups = verbose
                 .lines()
@@ -740,15 +762,12 @@ mod tests {
         }
     }
 
-    /// Mirrors the TypeScript test: a narrow capped lookup wraps between IDs.
+    /// Mirrors the TypeScript test: a long lookup stays on one line.
     #[tokio::test]
-    async fn narrow_capped_lookup_wraps_between_ids_and_keeps_the_separator() {
-        let ids = [
-            "-GHSA-dash",
-            "CVE-2026-100001",
-            "CVE-2026-100002",
-            "CVE-2026-100003",
-        ];
+    async fn long_lookup_stays_on_one_line_and_keeps_the_separator() {
+        let ids = std::iter::once("-GHSA-dash".to_owned())
+            .chain((1..=9).map(|index| format!("CVE-2026-10000{index}")))
+            .collect::<Vec<_>>();
         let gaps = ids
             .iter()
             .map(|id| {
@@ -776,24 +795,22 @@ mod tests {
             syntax: VulnerabilitySyntax::Cli,
             verbose: false,
             color: false,
-            width: 40,
+            width: 80,
         };
         let text = outcome.text(options, |_| String::new());
         let lines: Vec<_> = text.lines().collect();
         let row = lines
             .iter()
-            .position(|line| *line == "  4 unresolved advisory checks")
+            .position(|line| *line == "  10 unresolved advisory checks")
             .unwrap_or_else(|| panic!("{text}"));
-        // A leading-dash ID keeps the `--` separator; wrapping breaks only between words.
+        // The command pastes as one line; a leading-dash ID keeps the `--` separator.
+        let command = format!("    Details: githits vulns -- {}", ids.join(" "));
+        assert!(command.len() > 80);
         assert_eq!(
             lines[row + 1..],
             [
-                "    The range is invalid. Check the",
-                "    publisher's ranges.",
-                "    Details: githits vulns -- -GHSA-dash",
-                "    CVE-2026-100001 CVE-2026-100002",
-                "    1 advisory not shown; --verbose",
-                "    lists all 4.",
+                "    The range is invalid. Check the publisher's ranges.",
+                command.as_str(),
             ],
             "{text}"
         );
@@ -862,6 +879,235 @@ mod tests {
     }
 
     /// Mirrors the TypeScript batch layout test so both hosts render the same text.
+    #[tokio::test]
+    async fn every_finding_renders_as_a_row_after_the_upgrade() {
+        let findings: Vec<_> = (0..12)
+            .map(|i| {
+                let mut row = finding(&format!("GHSA-row-{i:02}"), &format!("Finding {i}"), 9.9);
+                row["fixed_in_versions"] = json!(["2.0.0"]);
+                row
+            })
+            .collect();
+        let api = Fixture(json!({"results": [{
+            "version": "1.0.0", "assessment_status": "affected", "assessment_complete": true,
+            "assessment_reasons": [], "coverage_gaps": [], "affected_vulnerability_count": 12,
+            "non_affecting_vulnerability_count": 0, "upgrade_guidance": null,
+            "unknown_vulnerability_count": 0, "upgrade_paths": ["2.0.0"],
+            "findings": findings, "bundled": {"groups": []}
+        }]}));
+        let specs = ["npm:lib@1.0.0".to_owned()];
+        let outcome = VulnerabilityBatchQuery::prepare(&specs)
+            .unwrap()
+            .run(&api)
+            .await
+            .unwrap();
+        for syntax in [VulnerabilitySyntax::Cli, VulnerabilitySyntax::Mcp] {
+            let options = VulnerabilityTextOptions {
+                syntax,
+                verbose: false,
+                color: false,
+                width: 80,
+            };
+            let text = outcome.text(options, |_| String::new());
+            let lines: Vec<_> = text.lines().collect();
+            let first = lines
+                .iter()
+                .position(|line| *line == "  critical  GHSA-row-00  fixed in 2.0.0")
+                .unwrap();
+            assert!(lines[..first].iter().any(|line| line.contains("upgrade")));
+            assert_eq!(lines[first + 1], "    Finding 0");
+            assert!(lines[first + 2].starts_with("  critical  GHSA-row-01"));
+            for i in 0..12 {
+                assert!(text.contains(&format!("GHSA-row-{i:02}")), "{text}");
+            }
+            assert!(!text.contains("not shown"));
+            assert!(!text.contains("https://osv.example"));
+            let verbose = outcome.text(
+                VulnerabilityTextOptions {
+                    verbose: true,
+                    ..options
+                },
+                |_| String::new(),
+            );
+            assert!(verbose.contains("GHSA-row-11"));
+        }
+    }
+
+    /// Mirrors the TypeScript test: reordering keeps each block's own source link.
+    #[tokio::test]
+    async fn keeps_each_reordered_full_block_with_its_own_source_link() {
+        let mut critical = finding("GHSA-critical", "Title of GHSA-critical", 9.8);
+        critical["advisory_publications"] = json!([{"original_id": "GHSA-critical",
+            "source_publisher": "github_project", "url": "https://project.example/GHSA-critical"}]);
+        // Service order is the reverse of report order; one finding has a publication.
+        let findings = vec![
+            finding("GHSA-low", "Title of GHSA-low", 2.0),
+            finding("GHSA-medium", "Title of GHSA-medium", 5.0),
+            critical,
+        ];
+        let links = [
+            ("GHSA-critical", "https://project.example/GHSA-critical"),
+            ("GHSA-medium", "https://osv.example/GHSA-medium"),
+            ("GHSA-low", "https://osv.example/GHSA-low"),
+        ];
+        let api = Fixture(json!({"results": [{
+            "version": "1.0.0", "assessment_status": "affected", "assessment_complete": true,
+            "assessment_reasons": [], "coverage_gaps": [], "affected_vulnerability_count": 3,
+            "non_affecting_vulnerability_count": 0, "upgrade_guidance": null,
+            "unknown_vulnerability_count": 0, "upgrade_paths": ["2.0.0"],
+            "findings": findings, "bundled": {"groups": []}
+        }]}));
+        let specs = ["npm:lib@1.0.0".to_owned()];
+        let outcome = VulnerabilityBatchQuery::prepare(&specs)
+            .unwrap()
+            .run(&api)
+            .await
+            .unwrap();
+        for syntax in [VulnerabilitySyntax::Cli, VulnerabilitySyntax::Mcp] {
+            let text = outcome.text(
+                VulnerabilityTextOptions {
+                    syntax,
+                    verbose: false,
+                    color: false,
+                    width: 80,
+                },
+                |_| String::new(),
+            );
+            let lines: Vec<_> = text.lines().collect();
+            let mut previous = 0;
+            for (id, link) in links {
+                let start = lines
+                    .iter()
+                    .position(|line| {
+                        line.strip_prefix("  ")
+                            .is_some_and(|rest| rest.split_whitespace().nth(1) == Some(id))
+                    })
+                    .unwrap_or_else(|| panic!("{text}"));
+                assert!(start > previous, "{text}");
+                previous = start;
+                let end = lines[start..]
+                    .iter()
+                    .position(|line| line.is_empty())
+                    .map_or(lines.len(), |offset| start + offset);
+                let block = lines[start..end].join("\n");
+                assert!(block.contains(&format!("Title of {id}")), "{block}");
+                assert!(block.contains(link), "{block}");
+                for (other, url) in links {
+                    if other != id {
+                        assert!(!block.contains(url), "{block}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Mirrors the TypeScript test: findings follow report order, not service order.
+    #[tokio::test]
+    async fn lists_every_finding_in_report_order_each_disputed_one_with_its_warning() {
+        let order = [
+            ("GHSA-m-2", 5.0),
+            ("GHSA-c-2", 9.1),
+            ("GHSA-h-1", 7.5),
+            ("GHSA-c-1", 9.8),
+            ("GHSA-l-1", 2.0),
+            ("GHSA-m-1", 6.0),
+            ("GHSA-h-3", 8.0),
+            ("GHSA-l-2", 3.0),
+            ("GHSA-h-2", 7.0),
+            ("GHSA-c-3", 9.0),
+            ("GHSA-m-3", 4.5),
+            ("GHSA-l-3", 1.0),
+            ("GHSA-z-low", 0.5),
+        ];
+        let findings: Vec<_> = order
+            .iter()
+            .map(|(id, score)| {
+                let mut row = finding(id, "Finding", *score);
+                row["fixed_in_versions"] = if *id == "GHSA-z-low" {
+                    json!(["1.0.0"])
+                } else {
+                    json!(["2.0.0"])
+                };
+                row
+            })
+            .collect();
+        let api = Fixture(json!({"results": [{
+            "version": "1.0.0", "assessment_status": "affected", "assessment_complete": true,
+            "assessment_reasons": ["reviewed_fix_disagreement"], "coverage_gaps": [],
+            "affected_vulnerability_count": 13, "non_affecting_vulnerability_count": 0,
+            "upgrade_guidance": null, "unknown_vulnerability_count": 0,
+            "upgrade_paths": ["2.0.0"], "findings": findings, "bundled": {"groups": []}
+        }]}));
+        let specs = ["npm:lib@1.0.0".to_owned()];
+        let outcome = VulnerabilityBatchQuery::prepare(&specs)
+            .unwrap()
+            .run(&api)
+            .await
+            .unwrap();
+        for syntax in [VulnerabilitySyntax::Cli, VulnerabilitySyntax::Mcp] {
+            let text = outcome.text(
+                VulnerabilityTextOptions {
+                    syntax,
+                    verbose: false,
+                    color: false,
+                    width: 80,
+                },
+                |_| String::new(),
+            );
+            let lines: Vec<_> = text.lines().collect();
+            let shown: Vec<_> = lines
+                .iter()
+                .filter_map(|line| {
+                    let mut words = line.strip_prefix("  ")?.split_whitespace();
+                    words
+                        .next()
+                        .filter(|word| word.starts_with(char::is_lowercase))?;
+                    words.next().filter(|word| word.starts_with("GHSA-"))
+                })
+                .collect();
+            assert_eq!(
+                shown,
+                [
+                    "GHSA-c-1",
+                    "GHSA-c-2",
+                    "GHSA-c-3",
+                    "GHSA-h-1",
+                    "GHSA-h-2",
+                    "GHSA-h-3",
+                    "GHSA-m-1",
+                    "GHSA-m-2",
+                    "GHSA-m-3",
+                    "GHSA-l-1",
+                    "GHSA-l-2",
+                    "GHSA-l-3",
+                    "GHSA-z-low",
+                ]
+            );
+            let disputed = lines
+                .iter()
+                .position(|line| line.contains("GHSA-z-low"))
+                .unwrap();
+            // The warning follows the disputed row's title.
+            assert!(
+                lines[disputed + 1..disputed + 3]
+                    .iter()
+                    .any(|line| line.starts_with("    GitHub's reviewed advisory")),
+                "{text}"
+            );
+            assert!(!text.contains("not shown"));
+            assert!(!text.contains("See which"));
+        }
+        let json = outcome.json(false, |_| String::new());
+        let ids: Vec<_> = json["results"][0]["assessment"]["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|finding| finding["osvId"].as_str().unwrap())
+            .collect();
+        let expected: Vec<_> = order.iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids, expected);
+    }
+
     #[tokio::test]
     async fn indents_each_target_and_renders_direct_findings_as_advisory_blocks() {
         let mut high = finding(
@@ -943,6 +1189,9 @@ mod tests {
                 "[2] npm:lib@1.0.0",
                 "  2 affected | 1 high, 1 medium",
                 "",
+                "  Verified upgrade: 2.0.1",
+                "  githits pkg upgrade-review 'npm:lib@1.0.0' --to '2.0.1'",
+                "",
                 "  high    GHSA-high  CVE-high, CVE-high-2, +1 alias",
                 "    Code injection through templates in a deliberately long",
                 "    advisory title",
@@ -953,9 +1202,6 @@ mod tests {
                 "    ReDoS",
                 "    fix      none reported",
                 "    https://osv.example/GHSA-medium",
-                "",
-                "  Verified upgrade: 2.0.1",
-                "  githits pkg upgrade-review 'npm:lib@1.0.0' --to '2.0.1'",
             ]
             .join("\n"),
         );

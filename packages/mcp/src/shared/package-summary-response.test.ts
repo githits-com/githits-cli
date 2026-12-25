@@ -1365,14 +1365,13 @@ it("retains positives and groups repeated release limitations in overviews", () 
   }
 });
 
-it.each([
-  [1, ""],
-  [3, ""],
-  [4, "1 advisory not shown; --verbose lists all 4."],
-])(
-  "names a group of %i unresolved advisories once in overviews",
-  (count, note) => {
-    const ids = Array.from({ length: count }, (_, index) => `CVE-${index + 1}`);
+it.each([1, 3, 4, 10])(
+  "names all %i unresolved advisories of a group once in overviews",
+  (count) => {
+    const ids = Array.from(
+      { length: count },
+      (_, index) => `CVE-${String(index + 1).padStart(2, "0")}`,
+    );
     const fixture = happyFixture();
     fixture.security = {
       vulnerabilityCount: 0,
@@ -1396,22 +1395,18 @@ it.each([
         terminalWidth: 240,
       }).split("\n");
     const cli = render("cli");
-    // Overviews wrap at 80 columns; the guidance ends where the lookup starts.
-    const row = cli.findIndex((line) => line.startsWith("Details: "));
-    expect(cli.slice(0, row).join(" ")).toEndWith(guidance);
-    expect(cli[row]?.trim()).toBe(
-      `Details: githits vulns ${ids.slice(0, 3).join(" ")}`,
-    );
-    if (note) expect(cli[row + 1]?.trim()).toBe(note);
-    else expect(cli[row + 1]).not.toContain("not shown");
-    expect(cli.join("\n").match(/CVE-\d/g)).toHaveLength(Math.min(count, 3));
-    const label =
-      count > 3
-        ? `${count} (CVE-1, CVE-2, CVE-3 +${count - 3} more)`
-        : ids.join(", ");
+    const row = cli.findIndex((line) => line.trim() === guidance);
+    expect(row).toBeGreaterThan(0);
+    // One unwrapped lookup names every ID.
+    expect(cli[row + 1]).toBe(`Details: githits vulns ${ids.join(" ")}`);
+    expect(cli.join("\n").match(/CVE-\d/g)).toHaveLength(count);
+    expect(cli.join("\n")).not.toContain("not shown");
     const mcp = render("mcp").join("\n");
-    expect(mcp.replace(/\s+/g, " ")).toContain(`${label}: ${guidance}`);
+    expect(mcp.replace(/\s+/g, " ")).toContain(
+      `${ids.join(", ")}: ${guidance}`,
+    );
     expect(mcp).not.toContain("Details:");
+    expect(mcp).not.toContain("not shown");
     // Verbose overviews look up every unresolved advisory in one command.
     expect(render("cli", true)).toContain(
       `Details: githits vulns ${ids.join(" ")}`,
@@ -1424,7 +1419,7 @@ it.each([
   },
 );
 
-it("wraps a capped overview lookup and its note without splitting IDs", () => {
+it("keeps a long overview lookup on one line and keeps the separator", () => {
   const fixture = happyFixture();
   fixture.security = {
     vulnerabilityCount: 0,
@@ -1432,9 +1427,7 @@ it("wraps a capped overview lookup and its note without splitting IDs", () => {
     assessmentStatus: "UNKNOWN",
     coverageGaps: [
       "-GHSA-dash",
-      "CVE-2026-100001",
-      "CVE-2026-100002",
-      "CVE-2026-100003",
+      ...Array.from({ length: 9 }, (_, index) => `CVE-2026-10000${index + 1}`),
     ].map((advisoryId) => ({
       advisoryId,
       check: "shipped_components",
@@ -1445,19 +1438,20 @@ it("wraps a capped overview lookup and its note without splitting IDs", () => {
   };
   const lines = formatPackageSummaryTerminal(fixture, {
     surface: "cli",
-    terminalWidth: 40,
+    terminalWidth: 80,
   }).split("\n");
-  const row = lines.indexOf("4 unresolved advisory checks");
-  // A leading-dash ID keeps the `--` separator; wrapping breaks only between words.
-  expect(lines.slice(row + 1, row + 7)).toEqual([
-    "The range is invalid. Check the",
-    "publisher's ranges.",
-    "Details: githits vulns -- -GHSA-dash",
-    "CVE-2026-100001 CVE-2026-100002",
-    "1 advisory not shown; --verbose lists",
-    "all 4.",
+  const row = lines.indexOf("10 unresolved advisory checks");
+  // The command pastes as one line; a leading-dash ID keeps the `--` separator.
+  const command = `Details: githits vulns -- -GHSA-dash ${Array.from(
+    { length: 9 },
+    (_, index) => `CVE-2026-10000${index + 1}`,
+  ).join(" ")}`;
+  expect(command.length).toBeGreaterThan(80);
+  expect(lines.slice(row + 1, row + 3)).toEqual([
+    "The range is invalid. Check the publisher's ranges.",
+    command,
   ]);
-  expect(lines.join("\n")).not.toContain("CVE-2026-100003");
+  expect(lines.join("\n")).not.toContain("not shown");
 });
 
 it("shows security support near the selected identity even for a supported release", () => {
@@ -1650,6 +1644,17 @@ describe("undecided advisory counts in overviews", () => {
       "Undecided: libfoo 2.1.0 8, package 1",
     ],
     [{ undecidedOutsideComponentsCount: 2 }, "Undecided: package 2"],
+    [
+      {
+        componentCoverage: [
+          row("libfoo", "any", 8),
+          row("libfoo", "other", 0),
+          row("libbar", "any", 0),
+        ],
+        undecidedOutsideComponentsCount: 0,
+      },
+      "Undecided: libfoo 2.1.0 8",
+    ],
   ] satisfies [Parameters<typeof fixture>[0], string][])(
     "states component and package counts as separate items: %o",
     (counts, line) => {

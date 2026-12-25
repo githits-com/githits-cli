@@ -51,7 +51,8 @@ function label(labels: Record<string, string>, key: string): string {
   );
 }
 
-function clock(value: string): string {
+/** A backend timestamp as the report prints times, e.g. `2026-12-23 12:00Z`. */
+export function formatClock(value: string): string {
   return sanitizeTerminalText(value).replace(
     /T(\d\d:\d\d):\d\d(?:\.\d+)?Z$/,
     " $1Z",
@@ -117,9 +118,10 @@ export function formatCorpusChecks(
           )
             parts.push(label(refresh, acquisitionStatus));
           if (corpus !== "OSV_REPOSITORY") {
-            if (lastSuccessAt) parts.push(`success ${clock(lastSuccessAt)}`);
+            if (lastSuccessAt)
+              parts.push(`success ${formatClock(lastSuccessAt)}`);
             if (corpus === "OSV_PACKAGES" && lastFullSuccessAt)
-              parts.push(`full ${clock(lastFullSuccessAt)}`);
+              parts.push(`full ${formatClock(lastFullSuccessAt)}`);
           }
           return `${label(scopes, corpus)}: ${parts.join(", ")}`;
         },

@@ -10,6 +10,7 @@ import {
   verboseRetryNote,
   wrapCoverageLines,
 } from "./advisory-coverage.js";
+import { detailedOrigins } from "./distribution-origin.js";
 import { wrapTerminalProse } from "./terminal-text.js";
 
 /** Backend messages and next steps for the reasons that once had generic wording. */
@@ -107,6 +108,51 @@ describe("compact coverage gaps", () => {
       "  Details: githits vulns CVE-1",
       "  A Git scope for CVE-2 remains unresolved. Needs evidence. Check the publisher's affected releases.",
       "  Details: githits vulns CVE-2",
+    ]);
+  });
+
+  it("labels MCP guidance only with IDs it does not already name", () => {
+    const step = "Check the publisher's affected releases.";
+    const mcp = (gaps: ReturnType<typeof diverged>[]): string[] =>
+      formatCompactCoverageGaps(gaps, false).slice(1);
+    // The message names its advisory, so a label would repeat it.
+    expect(
+      mcp([
+        diverged(
+          "CVE-2020-14212",
+          "A Git scope for CVE-2020-14212 remains unresolved.",
+        ),
+      ]),
+    ).toEqual([`  A Git scope for CVE-2020-14212 remains unresolved. ${step}`]);
+    // A longer ID that merely contains the advisory ID does not name it.
+    expect(
+      mcp([
+        diverged(
+          "CVE-2024-1000",
+          "A Git scope for CVE-2024-10001 remains unresolved.",
+        ),
+      ]),
+    ).toEqual([
+      `  CVE-2024-1000: A Git scope for CVE-2024-10001 remains unresolved. ${step}`,
+    ]);
+    // A group keeps its label unless the guidance names every ID in it.
+    const shared = "The fix for CVE-1 is on another path.";
+    expect(mcp([diverged("CVE-1", shared), diverged("CVE-2", shared)])).toEqual(
+      [`  CVE-1, CVE-2: ${shared} ${step}`],
+    );
+    const both = "CVE-1 and CVE-2 share a fix on another path.";
+    expect(mcp([diverged("CVE-1", both), diverged("CVE-2", both)])).toEqual([
+      `  ${both} ${step}`,
+    ]);
+    // The CLI never labels guidance; its lookup row names the IDs.
+    expect(
+      formatCompactCoverageGaps(
+        [diverged("CVE-1", "The fix is on another path.")],
+        true,
+      ).slice(1),
+    ).toEqual([
+      `  The fix is on another path. ${step}`,
+      "  Details: githits vulns CVE-1",
     ]);
   });
 
@@ -407,6 +453,72 @@ describe("bundled component rows", () => {
     );
   });
 
+  it("never lists a row without unresolved advisories as unresolved", () => {
+    const origin = {
+      evidenceKind: "VERIFIED_BUILD",
+      distribution: "almalinux",
+      stream: "almalinux:8",
+      packageName: "libbaz",
+      release: "1.2-3.el8",
+      architecture: "x86_64",
+      memberPaths: ["pkg.libs/libbaz.so"],
+    };
+    const settled = {
+      ...libbar,
+      component: "libbaz",
+      unresolvedAdvisoryCount: 0,
+      reasons: [],
+      distributionOrigins: [origin],
+      memberCount: 2,
+      uncheckedVendorPatchMemberCount: 1,
+    };
+    const bare = { ...settled, component: "libqux", memberCount: 1 };
+    const checked = {
+      ...bare,
+      distributionOrigins: undefined,
+      uncheckedVendorPatchMemberCount: 0,
+    };
+    for (const surface of ["cli", "mcp"] as const) {
+      expect(formatCompactCoverage([], [settled, checked], surface)).toEqual(
+        [],
+      );
+      expect(formatCompactCoverage([], [libbar, settled], surface)).toEqual(
+        formatCompactCoverage([], [libbar], surface),
+      );
+    }
+    // Verbose text keeps the row's facts, apart from the unresolved rows.
+    const facts = [
+      "Bundled components without identified unresolved advisories",
+      "  libbaz 1.0.4",
+      "    Verified distribution build: almalinux:8 libbaz 1.2-3.el8 (x86_64)",
+      "      File: pkg.libs/libbaz.so",
+      "    Vendor patches not checked for libbaz 1.0.4 (1 of 2 files).",
+    ];
+    expect(
+      formatComponentCoverage([settled, checked], "cli", { verbose: true }),
+    ).toEqual(facts);
+    expect(
+      formatComponentCoverage([settled, libfoo], "cli", { verbose: true }),
+    ).toEqual(["Unresolved bundled advisories", ...libfooCli, ...facts]);
+    // An origin a group or gap already lists is not repeated.
+    expect(
+      formatComponentCoverage([settled], "cli", {
+        verbose: true,
+        listedOrigins: detailedOrigins([settled]),
+      }),
+    ).toEqual([facts[0]!, facts[1]!, facts[4]!]);
+    // Unresolved IDs of such a component still stand on their own.
+    expect(
+      formatComponentCoverage([settled], "mcp", {
+        verbose: false,
+        unlisted: new Map([["libbaz", ["CVE-2030-3001"]]]),
+      }).slice(1),
+    ).toEqual([
+      "  libbaz: 1 advisory without a per-advisory check",
+      "    CVE-2030-3001",
+    ]);
+  });
+
   it("marks a continuing reason and states counts, never a time", () => {
     const continuing = {
       ...libfoo,
@@ -666,13 +778,41 @@ describe("check progress", () => {
   });
 
   it("words a missing time by state", () => {
-    const { retryAt: _retryAt, ...untimed } = gap;
+    const { retryAt: _retryAt, nextStep: _nextStep, ...untimed } = gap;
     expect(verboseRetryNote({ ...untimed, progress: "CONTINUING" })).toBe(
       "GitHits is still checking; read again later.",
     );
     expect(verboseRetryNote({ ...untimed, progress: "REQUEST_AGAIN" })).toBe(
       "Request again to continue this check.",
     );
+  });
+
+  it("leaves an untimed new request to the backend's next step", () => {
+    // Production lxml 5.3.0.
+    const archive = {
+      reason: "artifact_schedule_failed",
+      message:
+        "GitHits could not schedule the selected archive for inspection.",
+      nextStep: "Retry the exact release to schedule the archive check.",
+      retryAt: null,
+      progress: "REQUEST_AGAIN",
+    };
+    const text = `${archive.message} ${archive.nextStep}`;
+    expect(formatCompactCoverageGaps([archive])).toEqual([text]);
+    expect(formatVerboseCoverageGaps([archive])).toEqual([
+      `artifact_schedule_failed: ${text}`,
+    ]);
+    expect(verboseRetryNote(archive)).toBe("");
+    // Without a next step the note is the only recovery advice.
+    expect(formatCompactCoverageGaps([{ ...archive, nextStep: "" }])).toEqual([
+      `${archive.message} Request again to continue this check.`,
+    ]);
+    // A known time is new information, so it stays.
+    expect(
+      formatCompactCoverageGaps([
+        { ...archive, retryAt: "2026-12-24T10:00:00Z" },
+      ]),
+    ).toEqual([`${text} Request again after 2026-12-24 10:00 UTC.`]);
   });
 
   it("keeps the scheduled retry when the view selected no progress", () => {

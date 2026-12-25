@@ -360,7 +360,10 @@ async fn compact_and_verbose_share_lifecycle_projection_and_use_distinct_groups(
     );
     assert!(text.starts_with("core-js @ 2.6.12 | MIT\n"));
     assert!(text.contains("Deprecated: core-js@<3.23.3"));
-    assert!(text.contains("Full publisher reason in verbose output."));
+    // The real 350-character reason is cut at its last sentence end within the limit.
+    let prose = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(prose.contains("even if nothing is polyfilled. Full reason: --verbose."));
+    assert!(!prose.contains("Some versions have"));
     let lifecycle = &format_json(&compact)["lifecycle"]["findings"][0];
     assert_eq!(lifecycle["kind"], "DEPRECATED");
     assert_eq!(lifecycle["reasonTruncated"], true);
@@ -930,21 +933,19 @@ async fn default_selection_explains_registry_latest_without_reselecting_a_versio
 }
 
 #[tokio::test]
-async fn narrow_overview_lookup_wraps_between_ids_and_keeps_the_separator() {
+async fn long_overview_lookup_stays_on_one_line_and_keeps_the_separator() {
     let mut fixture: Value = serde_json::from_str(MINIMAL).unwrap();
-    let gaps: Vec<_> = [
-        "-GHSA-dash",
-        "CVE-2026-100001",
-        "CVE-2026-100002",
-        "CVE-2026-100003",
-    ]
-    .into_iter()
-    .map(|id| {
-        json!({"check":"shipped_components","reason":"invalid_range",
+    let ids = std::iter::once("-GHSA-dash".to_owned())
+        .chain((1..=9).map(|index| format!("CVE-2026-10000{index}")))
+        .collect::<Vec<_>>();
+    let gaps: Vec<_> = ids
+        .iter()
+        .map(|id| {
+            json!({"check":"shipped_components","reason":"invalid_range",
                 "advisory_id":id,"message":format!("{id} — The range is invalid."),
                 "next_step":"Check the publisher's ranges.","retry_at":null})
-    })
-    .collect();
+        })
+        .collect();
     fixture["security"] = json!({
         "selected_version_affected":false,"affected_vulnerability_count":0,
         "assessment_status":"unknown","unknown_vulnerability_count":0,
@@ -966,7 +967,7 @@ async fn narrow_overview_lookup_wraps_between_ids_and_keeps_the_separator() {
     let text = format_text(
         &report,
         TextOptions {
-            width: 40,
+            width: 80,
             vulnerability_syntax: Some(githits_tools::VulnerabilitySyntax::Cli),
             ..Default::default()
         },
@@ -974,22 +975,20 @@ async fn narrow_overview_lookup_wraps_between_ids_and_keeps_the_separator() {
     let lines: Vec<_> = text.lines().collect();
     let row = lines
         .iter()
-        .position(|line| *line == "4 unresolved advisory checks")
+        .position(|line| *line == "10 unresolved advisory checks")
         .unwrap_or_else(|| panic!("{text}"));
-    // A leading-dash ID keeps the `--` separator; wrapping breaks only between words.
+    // The command pastes as one line; a leading-dash ID keeps the `--` separator.
+    let command = format!("Details: githits vulns -- {}", ids.join(" "));
+    assert!(command.len() > 80);
     assert_eq!(
-        lines[row + 1..row + 7],
+        lines[row + 1..row + 3],
         [
-            "The range is invalid. Check the",
-            "publisher's ranges.",
-            "Details: githits vulns -- -GHSA-dash",
-            "CVE-2026-100001 CVE-2026-100002",
-            "1 advisory not shown; --verbose lists",
-            "all 4.",
+            "The range is invalid. Check the publisher's ranges.",
+            command.as_str(),
         ],
         "{text}"
     );
-    assert!(!text.contains("CVE-2026-100003"));
+    assert!(!text.contains("not shown"));
 }
 
 #[tokio::test]
@@ -1042,12 +1041,12 @@ async fn overview_groups_gap_guidance_and_preserves_each_explanation_in_detailed
     );
     assert!(!single.contains("Check current maintainer"));
     // CLI readers get the advisory lookup; MCP and embedded text have no such command.
-    // Compact text looks up the first three and replaces the ID label; verbose looks up all.
+    // Compact text looks up every ID in place of the ID label; verbose does too.
     use githits_tools::VulnerabilitySyntax::{Cli, Mcp};
     for (report, details) in [
         (
             &compact,
-            "\nInvalid range. Check the release.\nDetails: githits vulns A B C\n1 advisory not shown; --verbose lists all 4.\n",
+            "\nInvalid range. Check the release.\nDetails: githits vulns A B C D\n",
         ),
         (&detailed, "\nDetails: githits vulns A B C D"),
     ] {
@@ -1069,9 +1068,11 @@ async fn overview_groups_gap_guidance_and_preserves_each_explanation_in_detailed
         Format::Text,
         TextOptions::default(),
     );
-    assert!(text.contains(
-        "4 unresolved advisory checks\n4 (A, B, C +1 more): Invalid range. Check the release."
-    ));
+    assert!(
+        text.contains(
+            "4 unresolved advisory checks\nA, B, C, D: Invalid range. Check the release."
+        )
+    );
     let verbose = format_text(&detailed, TextOptions::default());
     assert!(verbose.contains("D — Invalid range. Check the release."));
     let data = format_json(&detailed);
