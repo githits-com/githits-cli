@@ -454,7 +454,9 @@ describe("bundled origins in package vulnerability text (real dev records)", () 
     const at = lines.findIndex((line) =>
       line.includes("Verified distribution"),
     );
-    expect(lines[at - 1]).toBe("  MIT Kerberos 1.15.1: 14 advisories");
+    expect(lines[at - 1]).toBe(
+      "  MIT Kerberos 1.15.1: 14 advisories, some with several reasons",
+    );
     expect(lines[at]).toBe(`    ${VERIFIED_KERBEROS}`);
     expect(text).not.toContain("The SBOM declares");
   });
@@ -518,7 +520,9 @@ describe("bundled origins in package vulnerability text (real dev records)", () 
     expect(count(compact, VERIFIED_KERBEROS)).toBe(1);
     const verbose = render(value, { verbose: true });
     const lines = verbose.split("\n");
-    const row = lines.indexOf("  MIT Kerberos 1.15.1: 14 advisories");
+    const row = lines.indexOf(
+      "  MIT Kerberos 1.15.1: 14 advisories, some with several reasons",
+    );
     expect(lines[row + 1]).toBe(`    ${VERIFIED_KERBEROS}`);
     expect(count(verbose.replace(/\s+/g, " "), VERIFIED_KERBEROS)).toBe(1);
   });
@@ -999,7 +1003,7 @@ describe("vendor patch counts", () => {
       const verbose = await batch(value, surface, true);
       expect(count(verbose, VERIFIED_KERBEROS)).toBe(1);
       expect(verbose).toContain(
-        `MIT Kerberos 1.15.1: 14 advisories ${VERIFIED_KERBEROS} File: psycopg2_binary.libs/libkrb5-fcafa220.so.3.3 Source package: krb5`,
+        `MIT Kerberos 1.15.1: 14 advisories, some with several reasons ${VERIFIED_KERBEROS} File: psycopg2_binary.libs/libkrb5-fcafa220.so.3.3 Source package: krb5`,
       );
       expect(verbose).toContain(
         "MIT Kerberos 1.15.1: 12 advisories | highest medium 5 | Vendor patches not checked for 1 of 2 files OpenSSL",

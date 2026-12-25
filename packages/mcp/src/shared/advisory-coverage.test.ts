@@ -363,7 +363,7 @@ const packageGroupGap = {
 };
 
 const libfooCli = [
-  "  libfoo 2.1.0: 6 advisories",
+  "  libfoo 2.1.0: 6 advisories, some with several reasons",
   `    ${fixStep}`,
   "      3: The fix is on another branch.",
   "        Details: githits vulns CVE-2030-1001 CVE-2030-1002 CVE-2030-1003",
@@ -441,7 +441,7 @@ describe("bundled component rows", () => {
       verbose: false,
     }).filter((line) => /^ {2}\S/.test(line));
     expect(lines).toEqual([
-      "  libfoo 2.1.0: 6 advisories",
+      "  libfoo 2.1.0: 6 advisories, some with several reasons",
       "  libbar 1.0.4 (manylinux_2_28_x86_64): 1 advisory",
       "  libbar 1.0.4 (macosx_11_0_arm64): 1 advisory",
     ]);

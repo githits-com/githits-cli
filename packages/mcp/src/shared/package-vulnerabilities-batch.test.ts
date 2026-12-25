@@ -1,10 +1,11 @@
-import { expect, it } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import { PackageIntelligenceVersionNotFoundError } from "@githits/core-internal";
 import { createMockPackageIntelligenceService } from "../services/test-helpers.js";
 import {
   prepareVulnerabilityBatch,
   renderVulnerabilityBatch,
 } from "./package-vulnerabilities-batch.js";
+import { formatPackageVulnerabilitiesTerminal } from "./package-vulnerabilities-response.js";
 
 it("wraps narrow batch prose without splitting the single-pin retry", async () => {
   const service = createMockPackageIntelligenceService({
@@ -1225,7 +1226,7 @@ it("replaces component-scoped batch gaps with component rows and keeps the rest"
       "    The publisher limits the affected versions to JRuby. Check whether you run JRuby.",
       "    Details: githits vulns GHSA-jruby",
       "  Unresolved bundled advisories; --verbose shows evidence",
-      "    libfoo 1.15.1: 3 advisories, 1 still being checked",
+      "    libfoo 1.15.1: 3 advisories, 1 still being checked, some with several reasons",
       "      Check whether this release contains the fix.",
       "        2, still being checked: The fix is on another branch.",
       "          Details: githits vulns CVE-2030-0002 CVE-2030-0001",
@@ -1240,7 +1241,7 @@ it("replaces component-scoped batch gaps with component rows and keeps the rest"
   expect(await render("mcp", false)).toContain(
     [
       "  Unresolved bundled advisories; verbose=true shows evidence",
-      "    libfoo 1.15.1: 3 advisories, 1 still being checked",
+      "    libfoo 1.15.1: 3 advisories, 1 still being checked, some with several reasons",
       "      Check whether this release contains the fix.",
       "        2, still being checked: The fix is on another branch.",
       "          CVE-2030-0002, CVE-2030-0001",
@@ -1251,7 +1252,7 @@ it("replaces component-scoped batch gaps with component rows and keeps the rest"
   );
   const verbose = await render("cli", true);
   expect(verbose).toContain(
-    "  Unresolved bundled advisories\n    libfoo 1.15.1: 3 advisories, 1 still being checked",
+    "  Unresolved bundled advisories\n    libfoo 1.15.1: 3 advisories, 1 still being checked, some with several reasons",
   );
   expect(verbose).toContain(
     "diverged_git_fix_boundary: A Git scope for CVE-2030-0003 remains unresolved.",
@@ -1940,6 +1941,134 @@ it("names a candidate row's own origins and unchecked vendor patches", async () 
   const verbose = await render(4, true);
   expect(verbose).toContain("File: cv2.libs/libavcodec.so");
   expect(verbose).toContain("Vendor patches not checked for FFmpeg 9.0.2.");
+});
+
+describe("a compared upgrade", () => {
+  const compared = (over: object, component: object = {}) => ({
+    version: "5.1.0.95",
+    status: "STILL_AFFECTED",
+    requiredGlibcVersion: null,
+    packageCheck: "NON_AFFECTING",
+    coverageGaps: [],
+    componentCoverage: [],
+    ...over,
+    components: [
+      {
+        component: "FFmpeg",
+        fixesComponent: false,
+        candidateVersions: ["9.0.2"],
+        clearedAdvisoryCount: 0,
+        remainingAdvisoryIds: ["CVE-2023-6605"],
+        introducedAdvisoryIds: [],
+        unresolvedAdvisoryIds: [],
+        unresolvedCandidateAdvisoryIds: [],
+        ...component,
+      },
+    ],
+  });
+  // The single report's line for the same installed advisory and candidate.
+  const single = (candidate: ReturnType<typeof compared>) => {
+    const text = formatPackageVulnerabilitiesTerminal(
+      {
+        package: {
+          name: "opencv-python",
+          registry: "PYPI",
+          version: "4.10.0.84",
+        },
+        security: {
+          // Counts the bundled advisory, as the backend does.
+          affectedVulnerabilityCount: 1,
+          nonAffectingVulnerabilityCount: 0,
+          unknownVulnerabilityCount: 0,
+          currentVersionAffected: true,
+          vulnerabilities: [],
+          bundledAdvisoryGroups: [
+            {
+              component: "FFmpeg",
+              componentVersion: "5.1.4",
+              platform: "any",
+              uncertaintyFlags: [],
+              componentAdvisories: [
+                { advisoryId: "CVE-2023-6605", severityScore: 8.5 },
+              ],
+              artifactPath: "a.whl",
+              matchBasis: "VERIFIED_NATIVE_IDENTITY",
+              advisoryCount: 1,
+            },
+          ],
+          bundledUpgradeGuidance: {
+            status: "NO_VERIFIED_REPLACEMENT",
+            coverageGaps: [],
+            upstreamReleases: [],
+            candidates: [candidate],
+          },
+        },
+      } as never,
+      { surface: "cli", terminalWidth: 200 },
+    );
+    return text.split("\n").find((line) => line.includes("Upgrade: "));
+  };
+
+  it("states the single report's verdict and lists every new advisory unwrapped", async () => {
+    const added = Array.from({ length: 113 }, (_, i) => `CVE-2030-${1000 + i}`);
+    const candidate = compared({}, { introducedAdvisoryIds: added });
+    const verdict =
+      "Upgrade: opencv-python 5.1.0.95 does not help (1 still applies, 113 new)";
+    expect(single(candidate)).toBe(`  ${verdict}`);
+    for (const verbose of [false, true]) {
+      const cli = await renderCandidates([candidate], "cli", verbose);
+      expect(cli.replace(/\n {4}(?=\S)/g, " ")).toContain(verdict);
+      expect(cli.split("\n")).toContain("      113 new advisories");
+      expect(cli.split("\n")).toContain(
+        `        Details: githits vulns ${added.join(" ")}`,
+      );
+      const mcp = await renderCandidates([candidate], "mcp", verbose);
+      expect(mcp.replace(/\s+/g, " ")).toContain(verdict);
+      expect(mcp.replace(/\s+/g, " ")).toContain(
+        `113 new advisories ${added.join(", ")}`,
+      );
+      expect(mcp).not.toContain("Details:");
+      for (const text of [cli, mcp])
+        expect(text).not.toContain("still affected");
+    }
+  });
+
+  it.each([
+    [
+      "a verified upgrade",
+      compared(
+        { status: "VERIFIED" },
+        {
+          fixesComponent: true,
+          clearedAdvisoryCount: 1,
+          remainingAdvisoryIds: [],
+        },
+      ),
+      "(FFmpeg 9.0.2) fixes 1 of 1 | fixes 1 of 1 component | verified",
+    ],
+    [
+      "an affected package",
+      compared({ packageCheck: "AFFECTED" }),
+      "does not help (1 still applies, package itself affected)",
+    ],
+    [
+      "a running check",
+      compared({ status: "CHECKS_IN_PROGRESS" }),
+      "checks in progress",
+    ],
+  ])("keeps the shared verdict for %s", async (_, candidate, verdict) => {
+    const line = single(candidate)?.trim();
+    expect(line).toBe(
+      `Upgrade: opencv-python 5.1.0.95 ${verdict.split(" | ")[0]}`,
+    );
+    for (const verbose of [false, true]) {
+      const batch = (
+        await renderCandidates([candidate], "cli", verbose)
+      ).replace(/\s+/g, " ");
+      expect(batch).toContain(`Upgrade: opencv-python 5.1.0.95 ${verdict}`);
+      expect(batch).not.toMatch(/\d new advisor/);
+    }
+  });
 });
 
 it("keeps every candidate gap and unresolved ID when the response has no component rows field", async () => {

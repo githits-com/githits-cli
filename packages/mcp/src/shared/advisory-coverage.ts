@@ -527,8 +527,10 @@ export function formatComponentCoverage(
     const continuing = row.continuingAdvisoryCount
       ? `, ${row.continuingAdvisoryCount} still being checked`
       : "";
+    const listed = row.reasons.reduce((sum, r) => sum + r.advisoryCount, 0);
+    const repeated = listed > total ? ", some with several reasons" : "";
     lines.push(
-      `  ${identity}: ${total} ${total === 1 ? "advisory" : "advisories"}${continuing}`,
+      `  ${identity}: ${total} ${total === 1 ? "advisory" : "advisories"}${continuing}${repeated}`,
       // A row covers every member of its coordinate; groups can cover
       // fewer, so verbose rows keep their full list.
       ...(options.verbose
