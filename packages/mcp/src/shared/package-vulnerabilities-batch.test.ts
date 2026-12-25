@@ -2002,6 +2002,28 @@ it("lists the unresolved candidate IDs that no component reason names", async ()
   );
 });
 
+it("pairs a candidate's rows and components whatever their name case", async () => {
+  const { candidates, ids } = opencvCandidates();
+  const candidate = {
+    ...candidates[0],
+    components: [
+      {
+        component: "ffmpeg",
+        fixesComponent: false,
+        unresolvedAdvisoryIds: ids,
+        unresolvedCandidateAdvisoryIds: ["CVE-2030-0001"],
+      },
+    ],
+  };
+  const output = await renderCandidates([candidate], "cli");
+  for (const id of ids) expect(output.split(id)).toHaveLength(2);
+  expect(output).toContain(
+    "          1 more without a per-advisory check\n            Details: githits vulns CVE-2030-0001\n",
+  );
+  // The row names the component; no second entry repeats it.
+  expect(output).not.toContain("ffmpeg:");
+});
+
 it("keeps a component gap without an advisory and every ID on one candidate row", async () => {
   const { candidates, inventory } = opencvCandidates();
   const [first] = candidates;
