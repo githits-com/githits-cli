@@ -8,12 +8,22 @@ import { sanitizeTerminalText } from "./terminal-text.js";
 
 type GapGuidance = Omit<
   VulnerabilityCoverageGap,
-  "check" | "advisoryId" | "retryAt" | "progress" | "advisoryCount"
+  | "check"
+  | "advisoryId"
+  | "retryAt"
+  | "progress"
+  | "advisoryCount"
+  | "component"
 > & {
   advisoryId?: string | null;
   retryAt?: string | null;
   progress?: string | null;
   advisoryCount?: number | null;
+  component?: string | null;
+};
+
+type RetryGuidance = Pick<GapGuidance, "progress" | "retryAt"> & {
+  nextStep?: string;
 };
 
 type Progress = "CONTINUING" | "REQUEST_AGAIN" | "STOPPED";
@@ -35,11 +45,12 @@ export function coverageProgress(
 /**
  * What the caller can do next, read from `progress` before `retryAt`.
  * CONTINUING: GitHits is still checking, so read again later. REQUEST_AGAIN:
- * `retryAt` is when a new request can help. STOPPED: no retry. Undefined when
+ * `retryAt` is when a new request can help; without a time, the backend's
+ * `nextStep` already says what to do. STOPPED: no retry. Undefined when
  * progress was not selected.
  */
 function progressNote(
-  gap: Pick<GapGuidance, "progress" | "retryAt">,
+  gap: RetryGuidance,
   time: (retryAt: string) => string | undefined,
 ): string | undefined {
   const progress = coverageProgress(gap.progress);
@@ -49,8 +60,9 @@ function progressNote(
     case "CONTINUING":
       return `GitHits is still checking; read again ${at ? `after ${at}` : "later"}.`;
     case "REQUEST_AGAIN":
-      return at
-        ? `Request again after ${at}.`
+      if (at) return `Request again after ${at}.`;
+      return gap.nextStep?.trim()
+        ? ""
         : "Request again to continue this check.";
     default:
       return "";
@@ -61,9 +73,7 @@ function progressNote(
  * Verbose retry guidance for one gap: the exact time, worded by progress.
  * Empty when there is nothing to do.
  */
-export function verboseRetryNote(
-  gap: Pick<GapGuidance, "progress" | "retryAt">,
-): string {
+export function verboseRetryNote(gap: RetryGuidance): string {
   const note = progressNote(gap, (retryAt) => retryAt);
   if (note !== undefined) return note;
   return gap.retryAt ? `Scheduled retry: ${gap.retryAt}.` : "";
@@ -359,18 +369,20 @@ export function wrapCoverageLines(
   });
 }
 
+/** A gap that names an advisory, or counts a group, of one bundled component. */
+function isComponentAdvisoryGap(gap: GapGuidance): boolean {
+  return !!gap.component && (!!gap.advisoryId || gap.advisoryCount != null);
+}
+
 /**
- * Compact text gaps a component row replaces: gaps that name an advisory or
- * count a group of them, about a bundled component that has a row.
+ * Compact text gaps a component row replaces: component advisory gaps about a
+ * bundled component that has a row.
  */
 export function replacedByComponentRow(
   gap: GapGuidance,
   rows: readonly VulnerabilityComponentCoverage[],
 ): boolean {
-  return (
-    (!!gap.advisoryId || gap.advisoryCount != null) &&
-    !!componentRowFor(gap, rows)
-  );
+  return isComponentAdvisoryGap(gap) && !!componentRowFor(gap, rows);
 }
 
 /**
@@ -481,4 +493,28 @@ export function formatCompactCoverage(
       replaced,
     }),
   ];
+}
+
+/**
+ * Coverage of one suggested upgrade, as for a package report. The backend's
+ * rows cover every component advisory gap that is still unresolved, so compact
+ * text prints only the other gaps. `undecidedAdvisoryIds` is always null for a
+ * suggested upgrade, so no gap is dropped or narrowed by it.
+ */
+export function formatCandidateCoverage(
+  gaps: readonly GapGuidance[],
+  rows: readonly VulnerabilityComponentCoverage[] | undefined,
+  surface: "cli" | "mcp",
+  verbose: boolean,
+): string[] {
+  return verbose
+    ? [
+        ...formatComponentCoverage(rows ?? [], surface, { verbose }),
+        ...formatVerboseCoverageGaps(gaps, surface === "cli", rows),
+      ]
+    : formatCompactCoverage(
+        gaps.filter((gap) => !isComponentAdvisoryGap(gap)),
+        rows,
+        surface,
+      );
 }

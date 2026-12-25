@@ -711,13 +711,41 @@ describe("check progress", () => {
   });
 
   it("words a missing time by state", () => {
-    const { retryAt: _retryAt, ...untimed } = gap;
+    const { retryAt: _retryAt, nextStep: _nextStep, ...untimed } = gap;
     expect(verboseRetryNote({ ...untimed, progress: "CONTINUING" })).toBe(
       "GitHits is still checking; read again later.",
     );
     expect(verboseRetryNote({ ...untimed, progress: "REQUEST_AGAIN" })).toBe(
       "Request again to continue this check.",
     );
+  });
+
+  it("leaves an untimed new request to the backend's next step", () => {
+    // Production lxml 5.3.0.
+    const archive = {
+      reason: "artifact_schedule_failed",
+      message:
+        "GitHits could not schedule the selected archive for inspection.",
+      nextStep: "Retry the exact release to schedule the archive check.",
+      retryAt: null,
+      progress: "REQUEST_AGAIN",
+    };
+    const text = `${archive.message} ${archive.nextStep}`;
+    expect(formatCompactCoverageGaps([archive])).toEqual([text]);
+    expect(formatVerboseCoverageGaps([archive])).toEqual([
+      `artifact_schedule_failed: ${text}`,
+    ]);
+    expect(verboseRetryNote(archive)).toBe("");
+    // Without a next step the note is the only recovery advice.
+    expect(formatCompactCoverageGaps([{ ...archive, nextStep: "" }])).toEqual([
+      `${archive.message} Request again to continue this check.`,
+    ]);
+    // A known time is new information, so it stays.
+    expect(
+      formatCompactCoverageGaps([
+        { ...archive, retryAt: "2026-12-24T10:00:00Z" },
+      ]),
+    ).toEqual([`${text} Request again after 2026-12-24 10:00 UTC.`]);
   });
 
   it("keeps the scheduled retry when the view selected no progress", () => {

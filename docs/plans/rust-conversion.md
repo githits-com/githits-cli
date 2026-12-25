@@ -162,8 +162,8 @@ aligning the shared JSON contract.
    (`component`, `component_version`, `platform`,
    `unresolved_advisory_count`, `continuing_advisory_count` and `reasons`
    with `reason_code`, `summary`, `next_step`, `progress`, `advisory_count`
-   and `advisory_ids`) on the single report summary and on each batch
-   assessment, and `component`, `component_version`, `platform`, `progress`,
+   and `advisory_ids`) on the single report summary, each batch assessment
+   and each bundled upgrade candidate, and `component`, `component_version`, `platform`, `progress`,
    `advisory_ids` and `undecided_advisory_ids` on `PackageInfoCoverageGap`.
    Then apply the
    [TypeScript layout](../implementation/package-vulnerability-assessments.md)

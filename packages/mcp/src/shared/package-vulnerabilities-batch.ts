@@ -359,12 +359,9 @@ function assessmentLines(
         ...lines,
         ...sourceLines(a.findings[index] as BatchFinding),
       ]);
-  const tail = batchBundledLines(
-    target.name,
-    a,
-    verbose,
-    surface === "cli",
-  ).flatMap(wrap);
+  const tail = batchBundledLines(target.name, a, verbose, surface).flatMap(
+    wrap,
+  );
   const shownVerified = new Set(
     a.bundledUpgradeGuidance?.candidates
       .filter((candidate) => candidate.status.toLowerCase() === "verified")

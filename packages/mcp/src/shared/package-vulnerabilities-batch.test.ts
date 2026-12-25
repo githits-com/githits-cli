@@ -1694,3 +1694,245 @@ it("lists every batch finding as a row, as a single report does", async () => {
   );
   expect(verbose).toContain("GHSA-row-11");
 });
+
+/**
+ * Two upgrade candidates of opencv-python 4.10.0.84 as production reported
+ * them, cut to a few advisories per reason, in the shape with component rows.
+ */
+function opencvCandidates() {
+  const diverged =
+    "The advisory's fix commits are on another branch, and the release interval uses a version with fewer than three numeric parts, which this check cannot compare. GitHits cannot tell whether this release has an equivalent fix.";
+  const repository =
+    "GitHits cannot check the repository named in the advisory.";
+  const named = (
+    reason: string,
+    message: string,
+    nextStep: string,
+    advisoryId: string,
+  ) => ({
+    reason,
+    message,
+    nextStep,
+    retryAt: null,
+    progress: "STOPPED",
+    advisoryId,
+    advisoryCount: null,
+    component: "FFmpeg",
+  });
+  const standalone = (reason: string, message: string, nextStep: string) => ({
+    reason,
+    message,
+    nextStep,
+    retryAt: null,
+    progress: "STOPPED",
+    advisoryId: null,
+    advisoryCount: null,
+    component: null,
+  });
+  const boundary = (id: string) =>
+    named(
+      "diverged_git_fix_boundary",
+      `A Git scope for ${id} remains unresolved. ${diverged}`,
+      "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+      id,
+    );
+  const boundaryIds = ["CVE-2020-14212", "CVE-2023-49502"];
+  const repositoryIds = ["CVE-2019-12730", "CVE-2022-2566", "CVE-2022-3109"];
+  // Reported as affecting the candidate, so the backend's row leaves it out.
+  const confirmedId = "CVE-2026-135703";
+  const inventory = standalone(
+    "upgrade_installed_inventory_incomplete",
+    "GitHits could not identify all components in the installed package.",
+    "Check the installed package's component versions before comparing releases.",
+  );
+  const components = [{ component: "FFmpeg", fixesComponent: false }];
+  return {
+    ids: [...boundaryIds, ...repositoryIds],
+    boundaryIds,
+    repositoryIds,
+    confirmedId,
+    inventory,
+    candidates: [
+      {
+        version: "5.1.0.95",
+        status: "STILL_AFFECTED",
+        requiredGlibcVersion: null,
+        coverageGaps: [
+          ...boundaryIds.map(boundary),
+          boundary(confirmedId),
+          ...repositoryIds.map((id) =>
+            named(
+              "bundled_git_scope_unresolved",
+              `${id} \u2014 GitHits could not tell whether the bundled code is affected. ${repository}`,
+              "Check the publisher's affected releases for this component version.",
+              id,
+            ),
+          ),
+          inventory,
+          standalone(
+            "upgrade_candidate_advisories_unresolved",
+            "GitHits could not tell whether 5 advisories flagged for this release's components apply.",
+            "Check whether the listed advisories affect this release or the component versions it includes.",
+          ),
+        ],
+        componentCoverage: [
+          {
+            component: "FFmpeg",
+            componentVersion: "9.0.2",
+            platform: "manylinux_2_28_x86_64",
+            unresolvedAdvisoryCount: 5,
+            continuingAdvisoryCount: 0,
+            reasons: [
+              {
+                summary: repository,
+                nextStep:
+                  "Check which releases the publisher lists as affected.",
+                progress: "stopped",
+                advisoryCount: 3,
+                advisoryIds: repositoryIds,
+              },
+              {
+                summary: diverged,
+                nextStep:
+                  "Check whether this release contains the fix, for example in its source or release notes.",
+                progress: "stopped",
+                advisoryCount: 2,
+                advisoryIds: boundaryIds,
+              },
+            ],
+          },
+        ],
+      },
+      {
+        version: "4.11.0.86",
+        status: "STILL_AFFECTED",
+        requiredGlibcVersion: null,
+        // No row: the only component advisory is confirmed.
+        coverageGaps: [boundary(confirmedId), inventory],
+        componentCoverage: [],
+      },
+    ].map((candidate) => ({ ...candidate, components })),
+  };
+}
+
+async function renderCandidates(
+  candidates: unknown[],
+  surface: "cli" | "mcp",
+  verbose = false,
+): Promise<string> {
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilitiesBatch: async () => [
+      {
+        assessment: {
+          version: "4.10.0.84",
+          assessmentStatus: "affected",
+          assessmentComplete: true,
+          assessmentReasons: [],
+          coverageGaps: [],
+          affectedVulnerabilityCount: 0,
+          unknownVulnerabilityCount: 0,
+          upgradePaths: [],
+          findings: [],
+          bundledAdvisoryGroups: [
+            {
+              component: "FFmpeg",
+              componentVersion: "5.1.4",
+              platform: "any",
+              uncertaintyFlags: [],
+              advisoryIds: ["CVE-2023-6605"],
+              componentSeveritySummary: { highestScore: 8.5 },
+            },
+          ],
+          bundledUpgradeGuidance: {
+            status: "NO_VERIFIED_REPLACEMENT",
+            coverageGaps: [],
+            candidates: candidates as never,
+          },
+        },
+      },
+    ],
+  });
+  const { output } = await renderVulnerabilityBatch(
+    service,
+    prepareVulnerabilityBatch(["pypi:opencv-python@4.10.0.84"], { verbose }),
+    { surface, width: 80 },
+  );
+  return output;
+}
+
+it("groups a candidate's component advisories by reason and keeps its other gaps", async () => {
+  const { candidates, ids, confirmedId } = opencvCandidates();
+  const cli = await renderCandidates(candidates, "cli");
+  const lines = cli.split("\n");
+  const start = lines.findIndex((line) => line.includes("5.1.0.95"));
+  expect(lines.slice(start, -1)).toEqual([
+    "    Upgrade: opencv-python 5.1.0.95 still affected",
+    "      GitHits could not identify all components in the installed package. Check",
+    "      the installed package's component versions before comparing releases.",
+    "      GitHits could not tell whether 5 advisories flagged for this release's",
+    "      components apply. Check whether the listed advisories affect this release",
+    "      or the component versions it includes.",
+    "      Unresolved bundled advisories; --verbose shows evidence",
+    "        FFmpeg 9.0.2: 5 advisories",
+    "          Check which releases the publisher lists as affected.",
+    "            3: GitHits cannot check the repository named in the advisory.",
+    "              Details: githits vulns CVE-2019-12730 CVE-2022-2566 CVE-2022-3109",
+    "          Check whether this release contains the fix, for example in its source",
+    "          or release notes.",
+    "            2: The advisory's fix commits are on another branch, and the release",
+    "              interval uses a version with fewer than three numeric parts, which",
+    "              this check cannot compare. GitHits cannot tell whether this",
+    "              release has an equivalent fix.",
+    "              Details: githits vulns CVE-2020-14212 CVE-2023-49502",
+    "    Upgrade: opencv-python 4.11.0.86 still affected",
+    "      GitHits could not identify all components in the installed package. Check",
+    "      the installed package's component versions before comparing releases.",
+  ]);
+  const mcp = await renderCandidates(candidates, "mcp");
+  expect(mcp).not.toContain("Details:");
+  for (const text of [cli, mcp]) {
+    for (const id of ids) expect(text.split(id)).toHaveLength(2);
+    // Text never presents a confirmed advisory as unresolved.
+    expect(text).not.toContain(confirmedId);
+  }
+});
+
+it("keeps a component gap without an advisory and every ID on one candidate row", async () => {
+  const { candidates, inventory } = opencvCandidates();
+  const [first] = candidates;
+  if (!first) throw new Error("missing candidate");
+  const ids = Array.from({ length: 150 }, (_, i) => `CVE-2026-${120000 + i}`);
+  const [row] = first.componentCoverage;
+  const output = await renderCandidates(
+    [
+      {
+        ...first,
+        // No row reason names it, so hiding it would lose the check.
+        coverageGaps: [{ ...inventory, component: "FFmpeg" }],
+        componentCoverage: [
+          {
+            ...row,
+            unresolvedAdvisoryCount: 150,
+            reasons: [
+              { ...row?.reasons[0], advisoryCount: 150, advisoryIds: ids },
+            ],
+          },
+        ],
+      },
+    ],
+    "cli",
+  );
+  expect(output).toContain("could not identify all components");
+  expect(output.split("\n")).toContain(
+    `              Details: githits vulns ${ids.join(" ")}`,
+  );
+});
+
+it("lists a candidate's rows and every gap verbatim in verbose batch text", async () => {
+  const { candidates } = opencvCandidates();
+  const output = await renderCandidates(candidates, "cli", true);
+  const text = output.replace(/\s+/g, " ");
+  expect(text).toContain("Unresolved bundled advisories FFmpeg 9.0.2");
+  for (const gap of candidates.flatMap(({ coverageGaps }) => coverageGaps))
+    expect(text).toContain(`${gap.message} ${gap.nextStep}`);
+});

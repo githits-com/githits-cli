@@ -58,6 +58,7 @@ import {
   advisoryIdLines,
   advisoryLookupCommand,
   formatAdvisoryIds,
+  formatCandidateCoverage,
   formatCompactCoverage,
   formatCompactCoverageGaps,
   formatComponentCoverage,
@@ -1712,7 +1713,7 @@ export function batchBundledLines(
   name: string,
   assessment: VulnerabilityBatchAssessment,
   verbose: boolean,
-  lookup: boolean,
+  surface: VulnerabilitiesTextSurface,
 ): string[] {
   const { bundledAdvisoryGroups = [], bundledUpgradeGuidance } = assessment;
   const platforms = new Set(
@@ -1809,7 +1810,9 @@ export function batchBundledLines(
     )
   )
     lines.push(`  ${bundledChecksPending}`);
-  lines.push(...gapLines(coverageGaps, lookup).map((line) => `  ${line}`));
+  lines.push(
+    ...gapLines(coverageGaps, surface === "cli").map((line) => `  ${line}`),
+  );
   const installed = [...components.keys()];
   for (const candidate of candidates) {
     const candidateStatus = candidate.status.toLowerCase();
@@ -1853,7 +1856,12 @@ export function batchBundledLines(
       `  Upgrade: ${sanitizeIdentity(name)} ${sanitizeIdentity(candidate.version)} ${[fixes, status].filter(Boolean).join(" | ")}`,
     );
     lines.push(
-      ...gapLines(candidate.coverageGaps, lookup).map((line) => `    ${line}`),
+      ...formatCandidateCoverage(
+        candidate.coverageGaps,
+        candidate.componentCoverage,
+        surface,
+        verbose,
+      ).map((line) => `    ${line}`),
     );
   }
   return lines;
