@@ -1313,6 +1313,18 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       buildPackageVulnerabilitiesSuccessPayload(report).summary
         .componentCoverage,
     ).toEqual(rows);
+    // Without an undecided bundled section, the general pointer stays.
+    report.security!.coverageGaps = [
+      {
+        check: "advisory_sources",
+        reason: "fixture",
+        message: "Fixture message.",
+        nextStep: "Fixture action.",
+      },
+    ];
+    const text = formatPackageVulnerabilitiesTerminal(report);
+    expect(text).toContain("Use --verbose for complete evidence.");
+    expect(text).not.toContain("Files and evidence:");
   });
 
   it("names every ID of a grouped package gap on both surfaces", () => {

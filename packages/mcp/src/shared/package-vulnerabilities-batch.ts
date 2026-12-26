@@ -18,7 +18,6 @@ import {
   placeComponentChecks,
   replacedByComponentRow,
   splitReportChecks,
-  undecidedComponentRows,
   undecidedCoverageGaps,
   undecidedStatement,
   undecidedStatementLines,
@@ -29,6 +28,7 @@ import {
   primaryPublication,
 } from "./advisory-publication-links.js";
 import { severitySpread, vulnSeverityLabel } from "./bundled-severity.js";
+import { detailedOrigins } from "./distribution-origin.js";
 import { normaliseFindingAnalysis } from "./finding-analysis.js";
 import type { MappedError } from "./mapped-error.js";
 import { formatMappedErrorText } from "./mapped-error-text.js";
@@ -265,7 +265,7 @@ function assessmentLines(
     !a.affectedVulnerabilityCount;
   const breakdown = findingBreakdown(a.findings);
   const incomplete = !complete(a);
-  const rows = undecidedComponentRows(a.componentCoverage ?? []);
+  const rows = a.componentCoverage ?? [];
   const gaps = undecidedCoverageGaps(a.coverageGaps);
   const bundledIds =
     a.bundledAdvisoryGroups?.flatMap((group) => group.advisoryIds) ?? [];
@@ -377,7 +377,13 @@ function assessmentLines(
   }
   const undecided = verbose
     ? [
-        ...formatComponentCoverage(rows, [], checks.undecided, statement),
+        ...formatComponentCoverage(
+          rows,
+          [],
+          checks.undecided,
+          statement,
+          detailedOrigins(gaps),
+        ),
         ...formatVerboseCoverageGaps(advisoryGaps, surface === "cli", rows),
       ]
     : formatCompactCoverage(advisoryGaps, rows, surface);

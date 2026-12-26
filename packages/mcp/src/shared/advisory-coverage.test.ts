@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
   advisoryGapMessage,
   bundledOutcome,
+  componentCheckLines,
   formatCompactCoverage,
   formatCompactCoverageGaps,
   formatComponentCoverage,
@@ -15,6 +16,7 @@ import {
   verboseRetryNote,
   wrapCoverageLines,
 } from "./advisory-coverage.js";
+import { detailedOrigins } from "./distribution-origin.js";
 import { wrapTerminalProse } from "./terminal-text.js";
 
 /** Backend messages and next steps for the reasons that once had generic wording. */
@@ -571,6 +573,76 @@ describe("bundled component rows", () => {
     ]);
   });
 
+  it("never lists a row without unresolved advisories as unresolved", () => {
+    const origin = {
+      evidenceKind: "VERIFIED_BUILD",
+      distribution: "almalinux",
+      stream: "almalinux:8",
+      packageName: "libbaz",
+      release: "1.2-3.el8",
+      architecture: "x86_64",
+      memberPaths: ["pkg.libs/libbaz.so"],
+    };
+    const settled = {
+      ...libbar,
+      component: "libbaz",
+      unresolvedAdvisoryCount: 0,
+      reasons: [],
+      distributionOrigins: [origin],
+      memberCount: 2,
+      uncheckedVendorPatchMemberCount: 1,
+    };
+    const bare = { ...settled, component: "libqux", memberCount: 1 };
+    const checked = {
+      ...bare,
+      distributionOrigins: undefined,
+      uncheckedVendorPatchMemberCount: 0,
+    };
+    for (const surface of ["cli", "mcp"] as const) {
+      expect(formatCompactCoverage([], [settled, checked], surface)).toEqual(
+        [],
+      );
+      expect(formatCompactCoverage([], [libbar, settled], surface)).toEqual(
+        formatCompactCoverage([], [libbar], surface),
+      );
+    }
+    // Verbose text keeps the row's facts, apart from the unresolved rows.
+    const facts = [
+      "Bundled components without undecided advisories",
+      "  libbaz 1.0.4",
+      "    Verified distribution build: almalinux:8 libbaz 1.2-3.el8 (x86_64)",
+      "      File: pkg.libs/libbaz.so",
+      "    Vendor patches not checked for libbaz 1.0.4 (1 of 2 files).",
+    ];
+    expect(formatComponentCoverage([settled, checked])).toEqual(facts);
+    expect(formatComponentCoverage([settled, libfoo])).toEqual([
+      "GitHits could not determine whether 6 bundled advisories apply.",
+      ...libfooCli,
+      ...facts,
+    ]);
+    // An origin a group or gap already lists is not repeated.
+    expect(
+      formatComponentCoverage(
+        [settled],
+        [],
+        [],
+        undefined,
+        detailedOrigins([settled]),
+      ),
+    ).toEqual([facts[0]!, facts[1]!, facts[4]!]);
+    // Unresolved IDs of such a component still stand on their own.
+    expect(
+      formatComponentCoverage(
+        [settled],
+        [{ component: "libbaz", ids: ["CVE-2030-3001"] }],
+      ).slice(1),
+    ).toEqual([
+      "  libbaz: 1 advisory without a per-advisory check",
+      "    IDs: CVE-2030-3001",
+      ...facts,
+    ]);
+  });
+
   it("marks a continuing reason and states counts, never a time", () => {
     const continuing = {
       ...libfoo,
@@ -853,6 +925,37 @@ describe("check progress", () => {
       "Scheduled retry: 2026-12-24T10:00:00Z.",
     );
   });
+});
+
+it("keeps a component check's origin details wherever it stands in verbose text", () => {
+  const gap = {
+    check: "shipped_components",
+    reason: "fixture",
+    component: "libbar",
+    message: "Fixture message.",
+    nextStep: "Fixture action.",
+    distributionOrigins: [
+      {
+        evidenceKind: "DECLARED_SBOM",
+        distribution: "centos",
+        packageName: "libbar",
+        release: "1.0-1.el7",
+        declarationPath: "demo.dist-info/sboms/a.json",
+      },
+    ],
+  };
+  const lines = formatReportChecks([gap], true);
+  expect(lines[0]).toBe("Incomplete checks for bundled components");
+  expect(lines[1]).toBe("  libbar: Fixture message. Fixture action.");
+  expect(lines).toContain("    Declared in: demo.dist-info/sboms/a.json");
+  expect(formatReportChecks([gap], false)).toEqual(lines.slice(0, 2));
+
+  const placed = componentCheckLines([gap], true);
+  expect(placed[0]).toBe(
+    "    Check incomplete: Fixture message. Fixture action.",
+  );
+  expect(placed).toContain("      Declared in: demo.dist-info/sboms/a.json");
+  expect(componentCheckLines([gap], false)).toEqual(placed.slice(0, 1));
 });
 
 describe("bundled outcome", () => {

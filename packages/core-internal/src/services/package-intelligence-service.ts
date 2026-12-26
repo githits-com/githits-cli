@@ -54,6 +54,7 @@ import {
   isGraphQLSchemaMismatchError,
 } from "./client-update-required-error.js";
 import type { CodeIndexState } from "./code-navigation-service.js";
+import type { DistributionOrigin } from "./distribution-origin.js";
 import { executeWithTokenRefresh } from "./execute-with-token-refresh.js";
 import {
   analysisFieldError,
@@ -115,9 +116,11 @@ import {
   vulnerabilityCoverageGapSchema,
 } from "./vulnerability-coverage-gap.js";
 
+export type { DistributionOrigin } from "./distribution-origin.js";
 export {
   countVulnerabilityCoverageGaps,
   type VulnerabilityComponentCoverage,
+  type VulnerabilityComponentOrigins,
   type VulnerabilityComponentReason,
   type VulnerabilityCoverageGap,
   type VulnerabilityCoverageGapCount,
@@ -445,6 +448,8 @@ export interface BundledAdvisoryGroup {
   artifactDigest?: string;
   componentAdvisories: BundledComponentAdvisory[];
   componentSeveritySummary?: BundledComponentSeveritySummary;
+  /** Origins of the group's matched members; absent when none. */
+  distributionOrigins?: DistributionOrigin[];
 }
 
 export interface VulnerabilitySecurityDetails {

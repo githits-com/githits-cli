@@ -1681,7 +1681,7 @@ describe("unified findings parity and exit status", () => {
         expect(variables).toMatchObject(packageIdentity);
         const drilldown = query.includes("bundledAdvisories: advisories");
         const compactGaps = query.includes(
-          "compactGaps: coverageGaps { check reason advisoryId undecidedAdvisoryIds nextStep retryAt progress }",
+          "compactGaps: coverageGaps { check reason advisoryId undecidedAdvisoryIds nextStep retryAt progress component componentVersion platform distributionOrigins { evidenceKind distribution packageName release stream architecture memberPaths packageType sourcePackage purl declarationPath originalPath } }",
         );
         const compactGuidance = query.includes(
           "coverageGaps { check reason message nextStep retryAt progress advisoryId advisoryCount undecidedAdvisoryIds component componentVersion platform }",
@@ -1693,10 +1693,12 @@ describe("unified findings parity and exit status", () => {
         expect(query.includes("includeBundledOnly: false")).toBe(!drilldown);
         expect(query.includes("coverageGaps {")).toBe(!drilldown);
         if (drilldown) {
-          expect(query).not.toContain("memberPaths");
+          // Group member paths come with the first page; a member's origins
+          // name their own paths.
+          expect(query).not.toMatch(/memberPaths(?! packageType)/);
           expect(query).toContain("artifactDigest matchBasis uncertaintyFlags");
           expect(query).toContain(
-            "members { path version symbols upstreamCommit }",
+            "members { path version symbols upstreamCommit distributionOrigins { evidenceKind distribution packageName release stream architecture memberPaths packageType sourcePackage purl declarationPath originalPath } }",
           );
           expect(query).toContain("replacement { version path sha512 }");
         } else {
@@ -1723,9 +1725,14 @@ describe("unified findings parity and exit status", () => {
               /evidence\(|registryRepository|sourceModifiedNs/,
             );
           }
-          expect(detailedSeverity).toBe(
-            !compactGroups || query.includes("artifactDigest"),
-          );
+          // Compact JSON keeps per-band severity; compact text does not.
+          expect(detailedSeverity).toBe(!compactGroups || compactGaps);
+          // Compact text names origins from component rows, not groups.
+          expect(
+            /distributionOrigins|artifactDigest/.test(
+              query.split("bundledAdvisoryGroups {")[1]?.split("}")[0] ?? "",
+            ),
+          ).toBe(!compactGuidance);
         }
         const entries = [
           {
@@ -2383,7 +2390,7 @@ it("replaces component gaps with the same counts on both surfaces, with source d
       "coverageGaps { check reason message nextStep retryAt progress advisoryId advisoryCount undecidedAdvisoryIds component componentVersion platform }",
     );
     expect(query).toContain(
-      "componentCoverage { component componentVersion platform unresolvedAdvisoryCount continuingAdvisoryCount advisoryIds }",
+      "componentCoverage { component componentVersion platform unresolvedAdvisoryCount continuingAdvisoryCount advisoryIds distributionOrigins { evidenceKind distribution packageName release stream architecture } memberCount uncheckedVendorPatchMemberCount }",
     );
   }
   // Both surfaces share the layout.
@@ -2641,7 +2648,7 @@ it("keeps the backend's undecided gap IDs in compact JSON on both surfaces", asy
   expect(queries).toHaveLength(2);
   for (const query of queries)
     expect(query).toContain(
-      "compactGaps: coverageGaps { check reason advisoryId undecidedAdvisoryIds nextStep retryAt progress }",
+      "compactGaps: coverageGaps { check reason advisoryId undecidedAdvisoryIds nextStep retryAt progress component componentVersion platform distributionOrigins { evidenceKind distribution packageName release stream architecture memberPaths packageType sourcePackage purl declarationPath originalPath } }",
     );
   const counts = [
     {

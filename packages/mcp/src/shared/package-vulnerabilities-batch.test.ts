@@ -1914,6 +1914,54 @@ it("counts a candidate's component advisories, keeps its other gaps and groups r
   );
 });
 
+it("names a candidate row's own origins and unchecked vendor patches in verbose text", async () => {
+  const { candidates } = opencvCandidates();
+  const row = candidates[0]!.componentCoverage[0]!;
+  const origin = {
+    evidenceKind: "verified_build",
+    distribution: "almalinux",
+    stream: "almalinux:8",
+    packageName: "ffmpeg-libs",
+    release: "0:9.0.2-1.el8",
+    architecture: "x86_64",
+    memberPaths: ["cv2.libs/libavcodec.so"],
+  };
+  const render = (unchecked: number, verbose: boolean) =>
+    renderCandidates(
+      [
+        {
+          ...candidates[0]!,
+          componentCoverage: [
+            {
+              ...row,
+              distributionOrigins: [origin],
+              memberCount: 4,
+              uncheckedVendorPatchMemberCount: unchecked,
+            },
+          ],
+        },
+      ],
+      "cli",
+      verbose,
+    );
+  const label =
+    "        Verified distribution build: almalinux:8 ffmpeg-libs 0:9.0.2-1.el8";
+  // Compact text only counts the row's advisories.
+  expect(await render(1, false)).not.toMatch(
+    /Verified distribution build|Vendor patches/,
+  );
+  const partial = (await render(1, true)).split("\n");
+  const at = partial.indexOf("      FFmpeg 9.0.2: 5 advisories");
+  expect(partial.slice(at + 1, at + 3)).toEqual([label, "        (x86_64)"]);
+  expect(partial).toContain(
+    "        Vendor patches not checked for FFmpeg 9.0.2 (1 of 4 files).",
+  );
+  expect(await render(0, true)).not.toContain("Vendor patches");
+  const verbose = await render(4, true);
+  expect(verbose).toContain("File: cv2.libs/libavcodec.so");
+  expect(verbose).toContain("Vendor patches not checked for FFmpeg 9.0.2.");
+});
+
 describe("a compared upgrade", () => {
   const compared = (over: object, component: object = {}) => ({
     version: "5.1.0.95",
@@ -2238,7 +2286,12 @@ it("prints no batch section for report rows without unresolved advisories", asyn
         ]
       : [],
   });
-  const render = async (componentCoverage: ReturnType<typeof row>[]) => {
+  const render = async (
+    componentCoverage: (ReturnType<typeof row> & {
+      memberCount?: number;
+      uncheckedVendorPatchMemberCount?: number;
+    })[],
+  ) => {
     const service = createMockPackageIntelligenceService({
       packageVulnerabilitiesBatch: async () => [
         {
@@ -2272,6 +2325,20 @@ it("prints no batch section for report rows without unresolved advisories", asyn
   };
   for (const text of await render([row("OpenSSL", 0)]))
     expect(text).not.toMatch(/could not determine|OpenSSL/);
+  // Verbose text keeps such a row's own facts, apart from the unresolved ones.
+  const [compact, verbose] = await render([
+    {
+      ...row("OpenSSL", 0),
+      memberCount: 2,
+      uncheckedVendorPatchMemberCount: 1,
+    },
+  ]);
+  expect(compact).not.toContain("OpenSSL");
+  expect(verbose).toContain("Bundled components without undecided advisories");
+  expect(verbose).toContain(
+    "Vendor patches not checked for OpenSSL 1.1.1w (1 of 2 files).",
+  );
+  expect(verbose).not.toContain("could not determine");
   const texts = await render([row("OpenSSL", 0), row("libfoo", 1)]);
   for (const text of texts) {
     expect(text.replace(/\s+/g, " ")).toContain(

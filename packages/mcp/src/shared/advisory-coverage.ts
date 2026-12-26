@@ -4,6 +4,11 @@ import type {
   VulnerabilityComponentReason,
   VulnerabilityCoverageGap,
 } from "@githits/core-internal";
+import {
+  detailOriginLines,
+  gapOriginLines,
+  originKey,
+} from "./distribution-origin.js";
 import { quoteCliArg } from "./shell-quote.js";
 import { sanitizeTerminalText } from "./terminal-text.js";
 
@@ -161,6 +166,7 @@ export function formatVerboseCoverageGaps(
       ...(retry ? [retry] : []),
       ...lookupLines(gap.advisoryId, lookup, ""),
       ...checkIdLines(groupedGapIds(gap, rows), lookup, ""),
+      ...gapOriginLines(gap.distributionOrigins, "  "),
     ];
   });
 }
@@ -432,14 +438,16 @@ export function componentCheckLines(
   verbose: boolean,
   indent = "    ",
 ): string[] {
-  return [
-    ...new Set(
-      checks.map(
-        (check) =>
-          `${indent}Check incomplete: ${standaloneCheck(check, verbose)}`,
-      ),
-    ),
-  ];
+  const entries = checks.map((check) => {
+    const line = `${indent}Check incomplete: ${standaloneCheck(check, verbose)}`;
+    return verbose ? withOrigins(line, check, `${indent}  `) : line;
+  });
+  return [...new Set(entries)].flatMap((entry) => entry.split("\n"));
+}
+
+/** Verbose text adds the details of a check's own origins. */
+function withOrigins(line: string, gap: GapGuidance, indent = "  "): string {
+  return [line, ...gapOriginLines(gap.distributionOrigins, indent)].join("\n");
 }
 
 /** Verbose text keeps exact retry times. */
@@ -515,22 +523,26 @@ export function formatReportChecks(
   const about = gaps.filter((gap) => gap.component);
   const release = gaps.filter((gap) => !gap.component);
   const checks = verbose
-    ? release.map((gap) => standaloneCheck(gap, true))
+    ? release.map((gap) => withOrigins(standaloneCheck(gap, true), gap))
     : formatCompactCoverageGaps(release);
   const section = (heading: string, lines: readonly string[]): string[] =>
-    lines.length ? [heading, ...new Set(lines)] : [];
+    lines.length
+      ? [
+          heading,
+          ...[...new Set(lines)].flatMap((line) =>
+            line.split("\n").map((part) => `  ${part}`),
+          ),
+        ]
+      : [];
   return separated(
     section(
       COMPONENT_CHECKS_HEADING,
-      about.map(
-        (gap) =>
-          `  ${checkedComponent(gap, about)}: ${standaloneCheck(gap, verbose)}`,
-      ),
+      about.map((gap) => {
+        const line = `${checkedComponent(gap, about)}: ${standaloneCheck(gap, verbose)}`;
+        return verbose ? withOrigins(line, gap) : line;
+      }),
     ),
-    section(
-      REPORT_CHECKS_HEADING,
-      checks.map((line) => `  ${line}`),
-    ),
+    section(REPORT_CHECKS_HEADING, checks),
   );
 }
 
@@ -551,6 +563,27 @@ function checkedComponent(
   );
 }
 
+/** File rows keep each escaped path intact, including embedded spaces. */
+export function isFileRow(line: string): boolean {
+  return line.trimStart().startsWith("File: ");
+}
+
+/**
+ * The backend's count of a row's members whose vendor patches were not
+ * checked, as given: nothing when it counts none or is absent.
+ */
+function vendorPatchLines(
+  row: VulnerabilityComponentCoverage,
+  identity: string,
+): string[] {
+  const unchecked = row.uncheckedVendorPatchMemberCount;
+  const members = row.memberCount;
+  if (!unchecked || members === undefined) return [];
+  const files =
+    unchecked < members ? ` (${unchecked} of ${members} files)` : "";
+  return [`    Vendor patches not checked for ${identity}${files}.`];
+}
+
 /**
  * Wrap coverage text but keep every command row whole. A component reason's
  * summary continues under a hanging indent, beside its IDs.
@@ -560,7 +593,8 @@ export function wrapCoverageLines(
   wrap: (line: string, continuationIndent?: string) => string[],
 ): string[] {
   return text.split("\n").flatMap((line) => {
-    if (isCommandRow(line)) return [sanitizeTerminalText(line)];
+    if (isCommandRow(line) || isFileRow(line))
+      return [sanitizeTerminalText(line)];
     const reason = /^(\s+)\d+(?:, still being checked)?: /.exec(line);
     return wrap(line, reason ? `${reason[1]}  ` : undefined);
   });
@@ -752,18 +786,47 @@ export function undecidedStatementLines(
  * affected. `unlisted` holds unresolved IDs per component that no reason
  * names; they follow the component's last row, or stand alone when it has
  * none.
+ *
+ * The backend also sends a row for a component without an undecided advisory,
+ * for its origins and member counts. Those rows are listed apart from the
+ * unresolved ones.
  */
 export function formatComponentCoverage(
-  rows: readonly VulnerabilityComponentCoverage[],
+  all: readonly VulnerabilityComponentCoverage[],
   unlisted: readonly UnlistedAdvisories[] = [],
   /** Checks about a row's component that name no advisory. */
   checks: readonly GapGuidance[] = [],
   /** The report's undecided statement heads the rows. */
-  statement: string | undefined = undecidedStatement(rows, { unlisted }),
+  statement: string | undefined = undecidedStatement(all, { unlisted }),
+  /**
+   * Origins the text lists with a group or gap; a row without unresolved
+   * advisories does not repeat them.
+   */
+  listedOrigins?: ReadonlySet<string>,
 ): string[] {
-  if (!rows.length && !unlisted.length) return [];
+  const rows = undecidedComponentRows(all);
+  const settled = all
+    .filter((row) => !rows.includes(row))
+    .flatMap((row) => {
+      const identity = rowIdentity(row, all);
+      const facts = [
+        ...detailOriginLines(
+          row.distributionOrigins?.filter(
+            (origin) => !listedOrigins?.has(originKey(origin)),
+          ),
+          "    ",
+        ),
+        ...vendorPatchLines(row, identity),
+      ];
+      return facts.length ? [`  ${identity}`, ...facts] : [];
+    });
+  const settledLines = settled.length
+    ? ["Bundled components without undecided advisories", ...settled]
+    : [];
+  if (!rows.length && !unlisted.length) return settledLines;
   const lines = statement ? [statement] : [];
   for (const [index, row] of rows.entries()) {
+    const identity = rowIdentity(row, all);
     const total = row.unresolvedAdvisoryCount;
     const continuing = row.continuingAdvisoryCount
       ? `, ${row.continuingAdvisoryCount} still being checked`
@@ -771,7 +834,11 @@ export function formatComponentCoverage(
     const listed = row.reasons.reduce((sum, r) => sum + r.advisoryCount, 0);
     const repeated = listed > total ? ", some with several reasons" : "";
     lines.push(
-      `  ${rowIdentity(row, rows)}: ${advisoryCount(total)}${continuing}${repeated}`,
+      `  ${identity}: ${advisoryCount(total)}${continuing}${repeated}`,
+      // A row covers every member of its coordinate; groups can cover
+      // fewer, so rows keep their full list.
+      ...detailOriginLines(row.distributionOrigins, "    "),
+      ...vendorPatchLines(row, identity),
       ...componentCheckLines(checksOf(checks, rows, [row]), true),
     );
     const bySteps = new Map<string, VulnerabilityComponentReason[]>();
@@ -807,7 +874,7 @@ export function formatComponentCoverage(
       `  ${sanitizeTerminalText(component)}: ${advisoryCount(ids.length)} without a per-advisory check`,
       ...advisoryIdLines(ids, "    "),
     );
-  return lines;
+  return [...lines, ...settledLines];
 }
 
 /**
