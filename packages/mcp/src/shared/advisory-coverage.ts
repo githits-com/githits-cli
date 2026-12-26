@@ -198,7 +198,7 @@ export function formatCompactCoverageGaps(
   const lines =
     advisoryChecks > 0
       ? [
-          `${advisoryChecks} unresolved advisory ${advisoryChecks === 1 ? "check" : "checks"}`,
+          `${advisoryChecks} undecided advisory ${advisoryChecks === 1 ? "check" : "checks"}`,
         ]
       : [];
   const byGuidance = new Map<string, string[]>();
@@ -366,7 +366,53 @@ export function isReportWideGap(
   return !gap.advisoryId && gap.advisoryCount == null;
 }
 
+const REPORT_CHECKS_HEADING = "Incomplete checks for this release";
+
 /**
+ * Separate the checks that leave advisories undecided from the checks about
+ * the release, which name no advisory and print under their own label.
+ */
+export function splitReportChecks<T extends GapGuidance>(
+  gaps: readonly T[],
+): { advisoryGaps: T[]; reportChecks: T[] } {
+  const isReportCheck = (gap: T): boolean =>
+    isReportWideGap(gap) &&
+    !gap.advisoryIds?.length &&
+    !gap.undecidedAdvisoryIds?.length;
+  return {
+    advisoryGaps: gaps.filter((gap) => !isReportCheck(gap)),
+    reportChecks: gaps.filter(isReportCheck),
+  };
+}
+
+/**
+ * Checks about the release as a whole, under a label of their own so they
+ * never read as part of a component's advisories. Messages stay verbatim;
+ * verbose text keeps exact retry times.
+ */
+export function formatReportChecks(
+  gaps: readonly GapGuidance[],
+  verbose: boolean,
+): string[] {
+  if (!gaps.length) return [];
+  const checks = verbose
+    ? gaps.map((gap) =>
+        [
+          coverageProse(
+            [gap.message, gap.nextStep, verboseRetryNote(gap)].join(" "),
+          ),
+          ...gapOriginLines(gap.distributionOrigins, "  "),
+        ].join("\n"),
+      )
+    : formatCompactCoverageGaps(gaps);
+  return [
+    REPORT_CHECKS_HEADING,
+    ...[...new Set(checks)].flatMap((check) =>
+      check.split("\n").map((line) => `  ${line}`),
+    ),
+  ];
+}
+
 /** File rows keep each escaped path intact, including embedded spaces. */
 export function isFileRow(line: string): boolean {
   return line.trimStart().startsWith("File: ");
@@ -471,6 +517,8 @@ export function formatComponentCoverage(
      */
     listedOrigins?: ReadonlySet<string>;
     unlisted?: readonly UnlistedAdvisories[];
+    /** The caller prints its own pointer to the evidence. */
+    ownPointer?: boolean;
   },
 ): string[] {
   const { unlisted = [] } = options;
@@ -506,17 +554,14 @@ export function formatComponentCoverage(
         })
     : [];
   const settledLines = settled.length
-    ? [
-        "Bundled components without identified unresolved advisories",
-        ...settled,
-      ]
+    ? ["Bundled components without undecided advisories", ...settled]
     : [];
   if (!rows.length && !unlisted.length) return settledLines;
   const pointer = surface === "mcp" ? "verbose=true" : "--verbose";
   const lines = [
-    options.verbose
-      ? "Unresolved bundled advisories"
-      : `Unresolved bundled advisories; ${pointer} shows evidence`,
+    options.verbose || options.ownPointer
+      ? "Undecided bundled advisories"
+      : `Undecided bundled advisories; ${pointer} shows evidence`,
   ];
   let requestAgain = !!options.replaced?.some(
     (gap) => coverageProgress(gap.progress) === "REQUEST_AGAIN",
@@ -584,15 +629,19 @@ export function formatComponentCoverage(
 }
 
 /**
- * Compact coverage for a package report: the remaining gaps, then one row per
- * bundled component in place of the component-scoped advisory gaps. Callers
- * pass the gaps through `undecidedCoverageGaps` first.
+ * Compact undecided advisories of a package report: the remaining gaps, then
+ * one row per bundled component in place of the component-scoped advisory
+ * gaps. Callers pass the gaps through `undecidedCoverageGaps` and
+ * `splitReportChecks` first.
  */
 export function formatCompactCoverage(
   gaps: readonly GapGuidance[],
   rows: readonly VulnerabilityComponentCoverage[] | undefined,
   surface: "cli" | "mcp",
-  withGroups?: ReadonlySet<string>,
+  options: {
+    withGroups?: ReadonlySet<string>;
+    ownPointer?: boolean;
+  } = {},
 ): string[] {
   const all = rows ?? [];
   const replaced = gaps.filter((gap) => replacedByComponentRow(gap, all));
@@ -605,7 +654,7 @@ export function formatCompactCoverage(
     ...formatComponentCoverage(all, surface, {
       verbose: false,
       replaced,
-      withGroups,
+      ...options,
     }),
   ];
 }
@@ -672,7 +721,7 @@ export function formatCandidateCoverage(
         ? formatVerboseCoverageGaps(gaps, lookup)
         : formatCompactCoverageGaps(gaps, lookup)),
       ...unlisted.flatMap(({ component, ids }) => [
-        `${sanitizeTerminalText(component)}: ${ids.length} unresolved ${ids.length === 1 ? "advisory" : "advisories"}`,
+        `${sanitizeTerminalText(component)}: ${ids.length} undecided ${ids.length === 1 ? "advisory" : "advisories"}`,
         ...advisoryIdLines(ids, surface, "  "),
       ]),
     ];

@@ -372,9 +372,7 @@ describe("ordinary package and Related output", () => {
       "A",
       "D",
     ];
-    expect(render()).toContain(
-      "Upgrade: example 2 fixes 1 of 3 (1 unresolved)",
-    );
+    expect(render()).toContain("Upgrade: example 2 fixes 1 of 3 (1 undecided)");
     guidance.candidates = [candidate];
     expect(render()).toContain("comparison incomplete");
     expect(render()).toContain("Upstream: 2 fixed in 3.54.1");
@@ -426,13 +424,13 @@ describe("ordinary package and Related output", () => {
     expect(render()).toContain("other checks failed or incomplete");
     component.clearedAdvisoryCount = 1;
     component.unresolvedAdvisoryIds = ["B"];
-    expect(render()).toContain("fixes 1 of 2 (1 unresolved)");
+    expect(render()).toContain("fixes 1 of 2 (1 undecided)");
     component.clearedAdvisoryCount = 0;
     component.remainingAdvisoryIds = ["A"];
     component.introducedAdvisoryIds = ["C", "D"];
     candidate.status = "STILL_AFFECTED";
     expect(render()).toContain(
-      "Upgrade: example 2 does not help (1 still applies, 2 new, 1 unresolved)",
+      "Upgrade: example 2 does not help (1 still applies, 2 new, 1 undecided)",
     );
     component.remainingAdvisoryIds = [];
     component.introducedAdvisoryIds = [];
@@ -440,8 +438,8 @@ describe("ordinary package and Related output", () => {
     for (const verbose of [false, true]) {
       expect(render(verbose)).toContain(
         verbose
-          ? "Upgrade: example 2 still affected, SQLite fixes unverified (2 unresolved)"
-          : "Upgrade: example 2 no confirmed fixes (2 unresolved, still affected)",
+          ? "Upgrade: example 2 still affected, SQLite fixes unverified (2 undecided)"
+          : "Upgrade: example 2 no confirmed fixes (2 undecided, still affected)",
       );
       expect(render(verbose)).not.toContain("does not help");
     }

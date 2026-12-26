@@ -4,6 +4,7 @@ import {
   formatCompactCoverage,
   formatCompactCoverageGaps,
   formatComponentCoverage,
+  formatReportChecks,
   formatVerboseCoverageGaps,
   mentionsAdvisoryId,
   undecidedCoverageGaps,
@@ -103,7 +104,7 @@ describe("compact coverage gaps", () => {
       true,
     );
     expect(lines).toEqual([
-      "2 unresolved advisory checks",
+      "2 undecided advisory checks",
       "  A Git scope for CVE-1 remains unresolved. Needs evidence. Check the publisher's affected releases.",
       "  Details: githits vulns CVE-1",
       "  A Git scope for CVE-2 remains unresolved. Needs evidence. Check the publisher's affected releases.",
@@ -393,7 +394,7 @@ describe("bundled component rows", () => {
     expect(text).toContain(componentArchiveGap.message);
     expect(text).not.toContain("Sample:");
     expect(lines.slice(-16)).toEqual([
-      "Unresolved bundled advisories; --verbose shows evidence",
+      "Undecided bundled advisories; --verbose shows evidence",
       ...libfooCli,
       "  libbar 1.0.4: 1 advisory",
       `    ${listStep}`,
@@ -424,7 +425,7 @@ describe("bundled component rows", () => {
 
   it("names every ID as a list in MCP, which has no lookup tool", () => {
     expect(formatCompactCoverage([], [libbar], "mcp")).toEqual([
-      "Unresolved bundled advisories; verbose=true shows evidence",
+      "Undecided bundled advisories; verbose=true shows evidence",
       "  libbar 1.0.4: 1 advisory",
       `    ${listStep}`,
       "      1: The range is unusable.",
@@ -449,7 +450,7 @@ describe("bundled component rows", () => {
 
   it("verbose text keeps the rows without the pointer", () => {
     expect(formatComponentCoverage([libfoo], "cli", { verbose: true })).toEqual(
-      ["Unresolved bundled advisories", ...libfooCli],
+      ["Undecided bundled advisories", ...libfooCli],
     );
   });
 
@@ -488,7 +489,7 @@ describe("bundled component rows", () => {
     }
     // Verbose text keeps the row's facts, apart from the unresolved rows.
     const facts = [
-      "Bundled components without identified unresolved advisories",
+      "Bundled components without undecided advisories",
       "  libbaz 1.0.4",
       "    Verified distribution build: almalinux:8 libbaz 1.2-3.el8 (x86_64)",
       "      File: pkg.libs/libbaz.so",
@@ -499,7 +500,7 @@ describe("bundled component rows", () => {
     ).toEqual(facts);
     expect(
       formatComponentCoverage([settled, libfoo], "cli", { verbose: true }),
-    ).toEqual(["Unresolved bundled advisories", ...libfooCli, ...facts]);
+    ).toEqual(["Undecided bundled advisories", ...libfooCli, ...facts]);
     // An origin a group or gap already lists is not repeated.
     expect(
       formatComponentCoverage([settled], "cli", {
@@ -527,14 +528,11 @@ describe("bundled component rows", () => {
     };
     const caveat = "    Vendor patches not checked for libbar 1.0.4.";
     expect(formatCompactCoverage([], [counted], "cli")[2]).toBe(caveat);
-    // The group footer names them for a grouped row.
+    // The group's caveat names them for a grouped row.
     expect(
-      formatCompactCoverage(
-        [],
-        [counted],
-        "cli",
-        new Set([coordinateKey(counted)]),
-      ),
+      formatCompactCoverage([], [counted], "cli", {
+        withGroups: new Set([coordinateKey(counted)]),
+      }),
     ).not.toContain(caveat);
   });
 
@@ -842,4 +840,28 @@ describe("check progress", () => {
       "Scheduled retry: 2026-12-24T10:00:00Z.",
     );
   });
+});
+
+it("keeps a component check's origin details under the report-check label in verbose text", () => {
+  const gap = {
+    check: "shipped_components",
+    reason: "fixture",
+    component: "libbar",
+    message: "Fixture message.",
+    nextStep: "Fixture action.",
+    distributionOrigins: [
+      {
+        evidenceKind: "DECLARED_SBOM",
+        distribution: "centos",
+        packageName: "libbar",
+        release: "1.0-1.el7",
+        declarationPath: "demo.dist-info/sboms/a.json",
+      },
+    ],
+  };
+  const lines = formatReportChecks([gap], true);
+  expect(lines[0]).toBe("Incomplete checks for this release");
+  expect(lines[1]).toBe("  Fixture message. Fixture action.");
+  expect(lines).toContain("    Declared in: demo.dist-info/sboms/a.json");
+  expect(formatReportChecks([gap], false)).toEqual(lines.slice(0, 2));
 });

@@ -399,7 +399,7 @@ describe("bundled origins in package vulnerability text (real dev records)", () 
       for (const id of Object.keys(RECEIPTS)) expect(flat).not.toContain(id);
       // The row counts no unchecked member; OpenSSL has no row.
       expect(flat).toContain(
-        `Vendor patches not checked for OpenSSL. Use ${surface === "mcp" ? "verbose=true" : "--verbose"}`,
+        "Affected bundled components (manylinux_2_17_x86_64) Vendor patches not checked for OpenSSL. MIT Kerberos",
       );
     },
   );
@@ -412,7 +412,9 @@ describe("bundled origins in package vulnerability text (real dev records)", () 
       `MIT Kerberos 1.15.1: 12 advisories, 12 medium (highest 5) ${VERIFIED_KERBEROS} ${DECLARED_KERBEROS} IDs:`,
     );
     expect(count(flat, VERIFIED_KERBEROS)).toBe(1);
-    expect(flat).toContain("Vendor patches not checked. Use --verbose");
+    expect(flat).toContain(
+      "(manylinux_2_17_x86_64) Vendor patches not checked. MIT Kerberos",
+    );
   });
 
   it("names the verified build on psycopg-binary without a declaration", () => {
@@ -533,7 +535,9 @@ describe("bundled origins in package vulnerability text (real dev records)", () 
     const flat = render(value).replace(/\s+/g, " ");
     expect(flat).not.toContain("Verified distribution build");
     // The backend's flags keep the generic caveat.
-    expect(flat).toContain("Vendor patches not checked. Use --verbose");
+    expect(flat).toContain(
+      "(manylinux_2_17_x86_64) Vendor patches not checked. MIT Kerberos",
+    );
   });
 
   it("does not double the declaration a standalone gap message already states", () => {
@@ -1072,7 +1076,9 @@ describe("vendor patch counts", () => {
       const value = kerberos(cases.noRow);
       const text = flat(render(value, { surface }));
       expect(text).not.toContain("Verified distribution build");
-      expect(text).toContain("Vendor patches not checked. Use");
+      expect(text).toContain(
+        "(manylinux_2_17_x86_64) Vendor patches not checked. MIT Kerberos",
+      );
       const lines = await batch(value, surface);
       expect(lines).toContain(
         "MIT Kerberos 1.15.1: 12 advisories | highest medium 5 | Vendor patches not checked",
