@@ -105,10 +105,7 @@ export function byScope<T extends OriginCoordinate>(
  * Names a scope on its line: the version and the platform, each only when
  * the line spans more than one; empty when the line has a single scope.
  */
-export function scopeName(
-  scope: OriginScope,
-  line: readonly OriginScope[],
-): string {
+function scopeName(scope: OriginScope, line: readonly OriginScope[]): string {
   return [
     new Set(line.map((s) => s.version)).size > 1 ? scope.version : "",
     new Set(line.map((s) => s.platform)).size > 1 ? scope.platform : "",

@@ -1121,7 +1121,7 @@ it("names each advisory in verbose batch gaps whose message does not name it", a
   const verbose = await render(true);
   for (const id of ["CVE-1", "CVE-2"])
     expect(verbose).toContain(
-      `diverged_git_fix_boundary: ${id}. The recorded Git boundaries are not settled.`,
+      `${id}. The recorded Git boundaries are not settled.`,
     );
 });
 
@@ -1261,12 +1261,12 @@ it("replaces component-scoped batch gaps with component rows and keeps the rest"
     "  Undecided bundled advisories\n    libfoo 1.15.1: 3 advisories, 1 still being checked, some with several reasons",
   );
   expect(verbose).toContain(
-    "diverged_git_fix_boundary: A Git scope for CVE-2030-0003 remains unresolved.",
+    "A Git scope for CVE-2030-0003 remains unresolved.",
   );
   expect(verbose).not.toContain("CVE-2018-5729");
   expect(await render("mcp", true)).not.toContain("CVE-2018-5729");
   expect(verbose).toContain(
-    "additional_advisory_gaps: 10 more advisories have incomplete checks. Check the publisher's affected releases.\n  Request again after 2026-12-24T08:00:00Z.",
+    "10 more advisories have incomplete checks. Check the publisher's affected releases.\n  Request again after 2026-12-24T08:00:00Z.",
   );
 });
 

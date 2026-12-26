@@ -14,6 +14,7 @@ import {
   formatComponentCoverage,
   formatReportChecks,
   formatVerboseCoverageGaps,
+  packageAssessed,
   splitReportChecks,
   undecidedComponentRows,
   undecidedCoverageGaps,
@@ -246,11 +247,9 @@ function assessmentLines(
     !a.affectedVulnerabilityCount;
   const breakdown = findingBreakdown(a.findings);
   const incomplete = !complete(a);
-  const assessed =
-    a.assessmentStatus !== "unsupported" &&
-    a.assessmentStatus !== "not_assessed";
   const outcome = bundledOutcome({
-    direct: assessed ? a.affectedVulnerabilityCount : undefined,
+    direct: a.affectedVulnerabilityCount,
+    directChecked: packageAssessed(a.version, a.assessmentStatus),
     bundledIds:
       a.bundledAdvisoryGroups?.flatMap((group) => group.advisoryIds) ?? [],
     rows: undecidedComponentRows(a.componentCoverage ?? []),

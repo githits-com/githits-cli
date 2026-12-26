@@ -364,7 +364,10 @@ describe("ordinary package and Related output", () => {
       { ...candidate, version: "3", status: "INCOMPATIBLE_PLATFORM" },
     ];
     expect(render()).toContain("Upgrade: example 2 fixes 2 of 3");
-    expect(render()).toContain("Vendor patches not checked for Other.");
+    // The caveat opens the section; verdicts follow every component.
+    expect(render().replace(/\s+/g, " ")).toMatch(
+      /Affected bundled components Vendor patches not checked for Other\. .* Other .*IDs: B, C .*Upgrade: example 2 fixes 2 of 3/,
+    );
     expect(render()).not.toContain("example 3");
     guidance.candidates[1]!.status = "CHECKS_IN_PROGRESS";
     expect(render()).toContain("Upgrade: example 3 checks in progress");
@@ -637,6 +640,44 @@ describe("ordinary package and Related output", () => {
     expect(text).toContain("Go standard library 1.23.5:");
     expect(text.match(/1 advisory, 1 unscored/g)).toHaveLength(2);
     expect(text).not.toContain("2 vulnerabilities");
+
+    // Zero package findings say so only when the package was assessed.
+    const claim = "none are known to affect the package itself";
+    const bundledOnly = (
+      changes: Partial<typeof security>,
+      filter?: { minSeverity: "low" },
+    ) =>
+      formatPackageVulnerabilitiesTerminal(
+        {
+          ...report,
+          security: {
+            ...security,
+            regularAffectedVulnerabilityCount: 0,
+            ...changes,
+          },
+        },
+        { filter },
+      ).replace(/\s+/g, " ");
+    expect(bundledOnly({})).toContain(
+      `1 advisory affects bundled components; ${claim}.`,
+    );
+    for (const [status, limitation] of [
+      ["UNSUPPORTED", "Vulnerability data unavailable for this package"],
+      ["NOT_ASSESSED", "No concrete version assessed."],
+    ] as const) {
+      const output = bundledOnly({ assessmentStatus: status });
+      expect(output).toContain("1 advisory affects bundled components.");
+      expect(output).not.toContain(claim);
+      expect(output).toContain(limitation);
+    }
+    expect(bundledOnly({}, { minSeverity: "low" })).not.toContain(claim);
+    const unversioned = formatPackageVulnerabilitiesTerminal({
+      ...report,
+      package: { ...report.package, version: null },
+      security: { ...security, regularAffectedVulnerabilityCount: 0 },
+    } as typeof report);
+    expect(unversioned).toContain("(no release selected)");
+    expect(unversioned).not.toContain(claim);
     const verbose = formatPackageVulnerabilitiesTerminal(report, {
       verbose: true,
       terminalWidth: 40,
