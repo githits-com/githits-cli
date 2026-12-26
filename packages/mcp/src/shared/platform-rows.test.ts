@@ -1,0 +1,338 @@
+import { describe, expect, it } from "bun:test";
+import {
+  type BundledAdvisoryGroup,
+  type PackageIntelligenceService,
+  PackageIntelligenceServiceImpl,
+  type VulnerabilityReport,
+} from "@githits/core-internal";
+import { scopedUpgradeOutcome } from "./bundled-upgrades.js";
+import captures from "./fixtures/platform-rows.json" with { type: "json" };
+import {
+  prepareVulnerabilityBatch,
+  renderVulnerabilityBatch,
+} from "./package-vulnerabilities-batch.js";
+import { formatPackageVulnerabilitiesTerminal } from "./package-vulnerabilities-response.js";
+import { mergePlatforms, platformNames } from "./platform-rows.js";
+
+/** Real records of releases that ship a wheel per platform, text selection. */
+type Name = keyof typeof captures.compact;
+const X86 = "manylinux_2_28_x86_64";
+const X86_OLD = "manylinux_2_17_x86_64";
+const ARM = "manylinux_2_28_aarch64";
+const MUSL = "musllinux_1_2_x86_64";
+
+async function report(name: Name): Promise<VulnerabilityReport> {
+  const [packageName = "", version] = name.split("@");
+  const service = new PackageIntelligenceServiceImpl(
+    "https://service.example",
+    { getToken: async () => "test", forceRefresh: async () => "test" } as never,
+    (async () =>
+      Response.json({
+        data: captures.compact[name],
+      })) as unknown as typeof fetch,
+  );
+  return service.packageVulnerabilities({
+    registry: "PYPI",
+    packageName,
+    version,
+    bundledGuidanceView: "text",
+    compactEvidence: true,
+  });
+}
+
+const flat = (text: string): string => text.replace(/\s+/g, " ");
+
+async function single(
+  name: Name,
+  surface: "cli" | "mcp" = "cli",
+): Promise<string> {
+  return flat(
+    formatPackageVulnerabilitiesTerminal(await report(name), {
+      surface,
+      terminalWidth: 100,
+    }),
+  );
+}
+
+/** The same release as one target of a batch. */
+async function batch(name: Name, surface: "cli" | "mcp" = "cli") {
+  const { package: pkg, security } = await report(name);
+  const service = {
+    packageVulnerabilitiesBatch: async () => [
+      {
+        assessment: {
+          ...security,
+          version: pkg?.version,
+          assessmentStatus: security?.assessmentStatus?.toLowerCase(),
+          affectedVulnerabilityCount: 0,
+          findings: [],
+          upgradePaths: [],
+          bundledUpgradeGuidance: security?.bundledUpgradeGuidance && {
+            ...security.bundledUpgradeGuidance,
+            coverageGaps: [],
+            candidates: security.bundledUpgradeGuidance.candidates.map(
+              (candidate) => ({ ...candidate, coverageGaps: [] }),
+            ),
+          },
+          bundledAdvisoryGroups: security?.bundledAdvisoryGroups?.map((g) => ({
+            ...g,
+            advisoryIds: g.componentAdvisories.map((row) => row.advisoryId),
+            componentSeveritySummary: {
+              highestScore: Math.max(
+                ...g.componentAdvisories.map((row) => row.severityScore ?? 0),
+              ),
+            },
+          })),
+        },
+      },
+    ],
+  } as unknown as PackageIntelligenceService;
+  const { output } = await renderVulnerabilityBatch(
+    service,
+    prepareVulnerabilityBatch([`pypi:${name}`], {}),
+    { surface, width: 100 },
+  );
+  return flat(output);
+}
+
+describe("platform rows (real dev records)", () => {
+  it.each(["cli", "mcp"] as const)(
+    "%s: lxml counts the libraries of each wheel apart where they differ",
+    async (surface) => {
+      const others = `${ARM}, ${MUSL}`;
+      const text = await single("lxml@6.2.1", surface);
+      for (const row of [
+        `libxml2 2.14.6 (${others}): 20 advisories,`,
+        `libxml2 2.14.6 (${X86}): 19 advisories,`,
+        `libxslt 1.1.43 (${others}): 3 advisories, 1 high, 1 medium, 1 low (highest 7.5) IDs: CVE-2025-7424, CVE-2025-10911, CVE-2025-11731`,
+        `libxslt 1.1.43 (${X86}): 1 advisory, 1 medium (highest 5.5) IDs: CVE-2025-10911`,
+        // Alike on every wheel, so neither names a platform.
+        "Vendor patches not checked for libxml2 2.14.6, libxslt 1.1.43.",
+        "GitHits could not determine whether 4 bundled advisories apply. Reasons",
+        // No newer release holds for every wheel; nothing else is said.
+        "No upgrade is available: there is no newer stable lxml release. Advisory",
+      ])
+        expect(text).toContain(row);
+      expect(text).not.toContain("replacement checks");
+      const many = await batch("lxml@6.2.1", surface);
+      for (const row of [
+        `libxml2 2.14.6 (${others}): 20 advisories |`,
+        `libxslt 1.1.43 (${others}): 3 advisories |`,
+        `libxslt 1.1.43 (${X86}): 1 advisory |`,
+        "Vendor patches not checked for libxml2 2.14.6, libxslt 1.1.43.",
+      ])
+        expect(many).toContain(row);
+    },
+  );
+
+  it("memray names platforms only for the library that differs", async () => {
+    const text = await single("memray@1.21.0");
+    for (const row of [
+      `curl 8.14.1 (${MUSL}): 54 advisories,`,
+      `(highest 9.8) Verified distribution build: alpine:3.22 libcurl 8.14.1-r4 (x86_64) IDs:`,
+      `curl 8.23.0 (${X86}): 19 advisories,`,
+      "OpenSSL 3.5.9: 15 advisories,",
+      "Vendor patches not checked for curl 8.23.0, OpenSSL 3.5.9.",
+      `whether 3 more bundled advisories apply on ${X86}. Reasons`,
+    ])
+      expect(text).toContain(row);
+    // The wheel GitHits could not check has the backend's line, once.
+    expect(text.match(new RegExp(ARM, "g"))).toHaveLength(1);
+    expect(text).toContain(
+      `Incomplete checks for this release ${ARM}: This AArch64 wheel contains a bundled library`,
+    );
+    const many = await batch("memray@1.21.0");
+    expect(many).toContain(`curl 8.14.1 (${MUSL}): 54 advisories |`);
+    expect(many).toContain(`curl 8.23.0 (${X86}): 19 advisories |`);
+    expect(many).toContain("OpenSSL 3.5.9: 15 advisories |");
+  });
+
+  it("psycopg2-binary keeps each wheel's Kerberos build with its own row", async () => {
+    const text = await single("psycopg2-binary@2.9.13");
+    for (const row of [
+      `MIT Kerberos 1.21.3 (${MUSL}): 13 advisories, 4 high, 9 medium (highest 8.6) Verified distribution build: alpine:3.22 krb5-libs 1.21.3-r0 (x86_64)`,
+      `MIT Kerberos 1.15.1 (${X86_OLD}): 12 advisories, 3 high, 9 medium (highest 8.6) Verified distribution build: centos:7 krb5-libs 0:1.15.1-55.el7_9 (x86_64)`,
+      `whether 16 more bundled advisories apply: 14 on ${X86_OLD}; 6 on ${MUSL}.`,
+    ])
+      expect(text).toContain(row);
+  });
+
+  it("pyodbc, complete on every wheel, names none", async () => {
+    const text = await single("pyodbc@5.5.0");
+    expect(text).toContain("No known direct vulnerabilities found.");
+    expect(text).not.toContain("linux");
+  });
+
+  it.each([single, batch])(
+    "scopes the upgrade comparison to the wheel it was made with (%p)",
+    async (render) => {
+      expect(await render("psycopg2-binary@2.9.10")).toContain(
+        `${X86_OLD}: Upgrade to 2.9.13 fixes 26 of 48 bundled advisories and adds 17; 2.9.11 fixes 8 of 48 and adds 42. Same-platform replacement checks for linuxmusl-x64 are not available yet.`,
+      );
+    },
+  );
+
+  it("verbose folds identical wheels and keeps each one's artifact and files", () => {
+    const value = structuredClone(
+      captures["lxml libxslt evidence"],
+    ) as unknown as VulnerabilityReport;
+    const render = () =>
+      formatPackageVulnerabilitiesTerminal(value, {
+        verbose: true,
+        terminalWidth: 200,
+      });
+    const text = render();
+    const heads = text
+      .split("\n")
+      .filter((line) => /^ {2}libxslt .*\|/.test(line))
+      .map((line) => line.split(" | ").slice(0, 2).join(" | "));
+    expect(heads).toEqual([
+      `  libxslt 1.1.43 (${ARM}, ${MUSL}) | 3 advisories: 1 high, 1 medium, 1 low (highest 7.5), 1 matching file`,
+      `  libxslt 1.1.43 (${X86}) | 1 advisory: 1 medium (highest 5.5), 1 matching file`,
+    ]);
+    const joined = flat(text);
+    for (const group of value.security?.bundledAdvisoryGroups ?? [])
+      expect(joined.split(group.artifactPath!)).toHaveLength(2);
+    expect(joined).toContain(`Artifact (${ARM}): /packages/bb/97/`);
+    expect(joined).toContain(`Artifact (${MUSL}): /packages/0c/97/`);
+    expect(joined).toContain(
+      `File: lxml/etree.cpython-311-aarch64-linux-gnu.so (${ARM}) File: lxml/etree.cpython-311-x86_64-linux-musl.so (${MUSL})`,
+    );
+    // The coverage rows are alike on all three wheels.
+    expect(joined).toContain(
+      `libxslt 1.1.43 (${ARM}, ${X86}, ${MUSL}) Vendor patches not checked for libxslt 1.1.43.`,
+    );
+    // Another basis is another result.
+    value.security!.bundledAdvisoryGroups![0]!.matchBasis = "LINKED_CODE";
+    expect(render()).toContain(`  libxslt 1.1.43 (${ARM}) | 3 advisories`);
+  });
+});
+
+describe("platform rule", () => {
+  const entry = (platform: string, ids: string) => ({
+    component: "liba",
+    componentVersion: "1",
+    platform,
+    ids,
+  });
+
+  it("merges platforms only when all entries of each agree", () => {
+    const rows = mergePlatforms(
+      [entry("a", "1"), entry("b", "1"), entry("a", "2"), entry("c", "1")],
+      (scope) => scope.map(({ ids }) => ids),
+    );
+    expect(rows.map((row) => row.map((e) => e.platform + e.ids))).toEqual([
+      ["a1", "a2"],
+      ["b1", "c1"],
+    ]);
+  });
+
+  it("names platforms only when a checked one is missing", () => {
+    const row = [entry("a", "1"), entry("b", "1")];
+    expect(platformNames(row, new Set(["a", "b"]))).toBe("");
+    expect(platformNames(row, new Set(["a", "b", "c"]))).toBe("a, b");
+  });
+});
+
+describe("upgrade scope", () => {
+  const group = (
+    platform: string,
+    check?: Partial<NonNullable<BundledAdvisoryGroup["replacementCheck"]>>,
+    component = "liba",
+  ) => ({
+    component,
+    platform,
+    ids: ["A", "B"],
+    ...(check && {
+      replacementCheck: {
+        verifiedVersions: [],
+        verifiedProfiles: [],
+        unverifiedProfiles: [],
+        message: null,
+        ...check,
+      },
+    }),
+  });
+  const musl = group("musl", {
+    unverifiedProfiles: ["linuxmusl-x64"],
+    message: "Musl not checked.",
+  });
+  const candidate = {
+    version: "2",
+    status: "PARTIAL",
+    requiredGlibcVersion: null,
+    packageCheck: "NON_AFFECTING",
+    components: [
+      {
+        component: "liba",
+        candidateVersions: [],
+        clearedAdvisoryCount: 2,
+        remainingAdvisoryIds: [],
+        unresolvedAdvisoryIds: [],
+        introducedAdvisoryIds: [],
+        unresolvedCandidateAdvisoryIds: [],
+      },
+    ],
+  };
+  type Groups = ReturnType<typeof group>[];
+  const outcome = (groups: Groups, guidance?: object) =>
+    scopedUpgradeOutcome(
+      "pkg",
+      groups,
+      ({ ids }) => ids,
+      guidance as never,
+      false,
+    );
+  const offered = {
+    status: "NO_VERIFIED_REPLACEMENT",
+    candidates: [candidate],
+  };
+
+  it("keeps one wheel's proof the release as a whole lacks", () => {
+    const glibc = group("glibc", {
+      verifiedVersions: ["2"],
+      verifiedProfiles: ["linux-x64"],
+    });
+    expect(outcome([glibc, musl], offered)).toMatchObject({
+      sentence:
+        "glibc: Upgrade to 2 fixes both bundled advisories (verified). Musl not checked.",
+      // The report as a whole has no verified upgrade.
+      verified: false,
+    });
+    expect(outcome([glibc], offered)).toMatchObject({
+      sentence: "Upgrade to 2 fixes both bundled advisories (verified).",
+      verified: true,
+    });
+  });
+
+  it("reports the comparison unscoped where no group names its profiles", () => {
+    expect(outcome([group("a"), group("b")], offered)?.sentence).toBe(
+      "Upgrade to 2 fixes both bundled advisories (other checks failed or incomplete).",
+    );
+  });
+
+  it("gives the backend's reason where nothing was compared", () => {
+    expect(outcome([musl])?.sentence).toBe("Musl not checked.");
+    expect(outcome([musl], offered)?.sentence).toBe("Musl not checked.");
+    expect(outcome([group("a")])).toBeUndefined();
+    // No newer release holds for every platform.
+    expect(
+      outcome([musl], { status: "NO_NEWER_STABLE_RELEASE", candidates: [] })
+        ?.sentence,
+    ).toBe("No upgrade is available: there is no newer stable pkg release.");
+  });
+
+  it("says which platforms of one universal file have no proof", () => {
+    const any = group("any", {
+      verifiedVersions: ["2"],
+      verifiedProfiles: ["linux-x64"],
+      unverifiedProfiles: ["linux-arm64"],
+      message: "Arm not checked.",
+    });
+    expect(outcome([any], offered)).toMatchObject({
+      sentence:
+        "Upgrade to 2 fixes both bundled advisories (verified). Arm not checked.",
+      verified: false,
+    });
+  });
+});

@@ -1,4 +1,5 @@
 import type { DistributionOrigin } from "@githits/core-internal";
+import { checkedPlatforms, platformNames } from "./platform-rows.js";
 import { escapeLineValue, sanitizeTerminalText } from "./terminal-text.js";
 
 /**
@@ -73,75 +74,28 @@ export function compactOriginLabels(
   ];
 }
 
-/** One version and platform of a component line. */
-export interface OriginScope {
-  version: string;
-  platform: string;
-}
-
 /**
- * Entries of a component line by exact version and platform, in first
- * appearance order. A line can span several scopes.
+ * Compact origin lines for one component row: the origins of the coverage
+ * rows at its groups' coordinates. A label names its platforms unless it
+ * holds on every platform of the row, even where another has no coverage row.
  */
-export function byScope<T extends OriginCoordinate>(
-  entries: readonly T[],
-  platformLabel: (platform: string) => string,
-): (OriginScope & { entries: T[] })[] {
-  const scopes = new Map<string, OriginScope & { entries: T[] }>();
-  for (const entry of entries) {
-    const key = JSON.stringify([entry.componentVersion, entry.platform]);
-    const scope = scopes.get(key) ?? {
-      version: entry.componentVersion,
-      platform: platformLabel(entry.platform),
-      entries: [],
-    };
-    scope.entries.push(entry);
-    scopes.set(key, scope);
-  }
-  return [...scopes.values()];
-}
-
-/**
- * Names a scope on its line: the version and the platform, each only when
- * the line spans more than one; empty when the line has a single scope.
- */
-function scopeName(scope: OriginScope, line: readonly OriginScope[]): string {
-  return [
-    new Set(line.map((s) => s.version)).size > 1 ? scope.version : "",
-    new Set(line.map((s) => s.platform)).size > 1 ? scope.platform : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
-}
-
-/**
- * Compact origin lines for one component line: the origins of the rows at
- * its groups' coordinates. Scopes come from the groups the line shows, so a
- * row's labels are prefixed with its version and platform whenever the line
- * spans several, even where other scopes have no row. Only identical lines
- * merge.
- */
-export function scopedOriginLabels(
+export function rowOriginLabels(
   groups: readonly OriginCoordinate[],
   rows:
     | readonly (OriginCoordinate & {
         distributionOrigins?: DistributionOrigin[];
       })[]
     | undefined,
-  platformLabel: (platform: string) => string,
 ): string[] {
-  const scopes = byScope(groups, platformLabel);
-  const lines = new Set<string>();
-  for (const scope of scopes) {
-    const name = scopeName(scope, scopes);
-    const at = scope.entries[0] && coordinateKey(scope.entries[0]);
-    for (const row of rows ?? []) {
-      if (coordinateKey(row) !== at) continue;
-      for (const label of compactOriginLabels(row.distributionOrigins))
-        lines.add(sanitizeTerminalText(name ? `${name}: ${label}` : label));
-    }
-  }
-  return [...lines];
+  const labels = new Map<string, OriginCoordinate[]>();
+  for (const row of rowsAt(groups, rows))
+    for (const label of compactOriginLabels(row.distributionOrigins))
+      labels.set(label, [...(labels.get(label) ?? []), row]);
+  const platforms = checkedPlatforms(groups);
+  return [...labels].map(([label, entries]) => {
+    const names = platformNames(entries, platforms);
+    return names ? `${names}: ${label}` : label;
+  });
 }
 
 /**

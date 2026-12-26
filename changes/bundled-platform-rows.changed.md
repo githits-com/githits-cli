@@ -1,0 +1,6 @@
+---
+"githits": minor
+"@githits/mcp": minor
+---
+
+- **Bundled library counts that hold for every platform named** - `githits pkg vulns` and MCP `pkg_vulns`, including batches, now list a bundled library once per platform wheel when the wheels are affected differently, for example `libxslt 1.1.43 (manylinux_2_28_x86_64): 1 advisory` beside `libxslt 1.1.43 (manylinux_2_28_aarch64, musllinux_1_2_x86_64): 3 advisories`. Earlier output merged such wheels into one line with the advisories of all of them. Platforms with the same result still share a line, and no platform is named when every checked wheel has it. Batches also list each version of a library on its own line. The advisories GitHits could not decide are counted per platform where the platforms differ, and "Vendor patches not checked" and "Verified distribution build" name platforms only there. A suggested upgrade of a PyPI package now names the wheel it was compared with when wheels for other platforms are affected too, counts only that wheel's advisories, and says why the others have no result; it could say `could not be compared`, or credit a fix to a wheel nobody had checked. With `--verbose` (MCP `verbose=true`), wheels with the same advisories and checks share one entry that keeps each wheel's artifact path, origins and files. JSON output is unchanged.

@@ -9,6 +9,14 @@ import {
   gapOriginLines,
   originKey,
 } from "./distribution-origin.js";
+import {
+  bundledPlatform,
+  checkedPlatforms,
+  groupBy,
+  mergePlatforms,
+  perPlatformLines,
+  platformNames,
+} from "./platform-rows.js";
 import { quoteCliArg } from "./shell-quote.js";
 import { sanitizeTerminalText } from "./terminal-text.js";
 
@@ -572,16 +580,16 @@ export function isFileRow(line: string): boolean {
  * The backend's count of a row's members whose vendor patches were not
  * checked, as given: nothing when it counts none or is absent.
  */
-function vendorPatchLines(
-  row: VulnerabilityComponentCoverage,
-  identity: string,
-): string[] {
+function vendorPatchLines(row: VulnerabilityComponentCoverage): string[] {
   const unchecked = row.uncheckedVendorPatchMemberCount;
   const members = row.memberCount;
   if (!unchecked || members === undefined) return [];
   const files =
     unchecked < members ? ` (${unchecked} of ${members} files)` : "";
-  return [`    Vendor patches not checked for ${identity}${files}.`];
+  // The row above names the platforms.
+  return [
+    `    Vendor patches not checked for ${sanitizeTerminalText(`${row.component} ${row.componentVersion}`)}${files}.`,
+  ];
 }
 
 /**
@@ -676,7 +684,8 @@ function rowAdvisoryIds(row: VulnerabilityComponentCoverage): string[] {
  * counts each advisory once: rows for several platforms can share them.
  * `confirmed` holds the IDs of every reported advisory. One advisory can be
  * confirmed for the package or one component and undecided for another, so the
- * statement says "more" only if none is in both.
+ * statement says "more" only if none is in both. Where the checked platforms
+ * differ, it ends with the count of each.
  */
 export function undecidedStatement(
   rows: readonly VulnerabilityComponentCoverage[],
@@ -686,6 +695,8 @@ export function undecidedStatement(
     unknownConfirmed?: boolean;
     /** Unresolved advisories no row holds. */
     unlisted?: readonly UnlistedAdvisories[];
+    /** The reported groups: a platform with a group and no row has none. */
+    groups?: readonly { platform: string }[];
   } = {},
 ): string | undefined {
   const ids = new Set([
@@ -708,7 +719,37 @@ export function undecidedStatement(
     new Set(pendingIds).size === pendingIds.length
       ? pending.reduce((sum, row) => sum + row.continuingAdvisoryCount, 0)
       : "some";
-  return `GitHits could not determine whether ${ids.size}${more ? " more" : ""} bundled ${one ? "advisory applies" : "advisories apply"}${continuing ? ` (${continuing} still being checked; read again later)` : ""}.`;
+  return `GitHits could not determine whether ${ids.size}${more ? " more" : ""} bundled ${one ? "advisory applies" : "advisories apply"}${continuing ? ` (${continuing} still being checked; read again later)` : ""}${options.unlisted?.length ? "" : undecidedByPlatform(rows, options.groups)}.`;
+}
+
+/**
+ * ` on a` when one row of platforms holds them all, `: 4 on a; 14 on b` when
+ * they differ, or empty when every checked platform has the same.
+ */
+function undecidedByPlatform(
+  rows: readonly VulnerabilityComponentCoverage[],
+  groups: readonly { platform: string }[] | undefined,
+): string {
+  const checked = checkedPlatforms(groups, rows);
+  // A file for any platform is part of each platform's result.
+  if (checked.has("any")) return "";
+  const undecided = groupBy(
+    [...groupBy(undecidedComponentRows(rows), (row) => row.platform).values()],
+    distinctIds,
+  );
+  const counts = [...undecided.values()].map((entries) => ({
+    count: distinctIds(entries[0] ?? []).length,
+    names: platformNames(entries.flat(), checked),
+  }));
+  if (counts.length < 2)
+    return counts[0]?.names ? ` on ${counts[0].names}` : "";
+  return `: ${counts.map(({ count, names }) => `${count} on ${names}`).join("; ")}`;
+}
+
+function distinctIds(
+  rows: readonly VulnerabilityComponentCoverage[],
+): string[] {
+  return [...new Set(rows.flatMap(rowAdvisoryIds))].sort();
 }
 
 /** A gap that names an advisory, or counts a group, of one bundled component. */
@@ -731,19 +772,49 @@ function coverageProse(text: string): string {
   return sanitizeTerminalText(text.replace(/\s+/g, " ")).trim();
 }
 
-/** Names a row; the platform only when it tells two rows apart. */
+/**
+ * Component rows with the platforms that have the same undecided advisories,
+ * reasons, counts and checks together. Origins can differ within a row.
+ */
+export function mergeCoverageRows(
+  rows: readonly VulnerabilityComponentCoverage[],
+  checks: readonly GapGuidance[] = [],
+): VulnerabilityComponentCoverage[][] {
+  return mergePlatforms(rows, (entries) =>
+    entries.map((row) => {
+      const { platform: _, distributionOrigins: __, ...facts } = row;
+      return [facts, platformCheckLines(checks, rows, [row], true)];
+    }),
+  );
+}
+
+/** The lines of the checks about these entries that name their platform. */
+export function platformCheckLines(
+  checks: readonly GapGuidance[],
+  entries: readonly ComponentIdentity[],
+  own: readonly ComponentIdentity[],
+  verbose: boolean,
+): string[] {
+  return componentCheckLines(
+    checksOf(
+      checks.filter((check) => check.platform),
+      entries,
+      own,
+    ),
+    verbose,
+  );
+}
+
+/** Names a coverage row, with its platforms in a report that has several. */
 export function rowIdentity(
-  row: VulnerabilityComponentCoverage,
+  row: readonly VulnerabilityComponentCoverage[],
   rows: readonly VulnerabilityComponentCoverage[],
 ): string {
-  const shared = rows.some(
-    (other) =>
-      other !== row &&
-      other.component === row.component &&
-      other.componentVersion === row.componentVersion,
-  );
+  const [first] = row;
+  if (!first) return "";
+  const names = row.map((entry) => bundledPlatform(entry.platform)).join(", ");
   return sanitizeTerminalText(
-    `${row.component} ${row.componentVersion}${shared ? ` (${row.platform})` : ""}`,
+    `${first.component} ${first.componentVersion}${checkedPlatforms(rows).size > 1 ? ` (${names})` : ""}`,
   );
 }
 
@@ -777,8 +848,8 @@ export function undecidedStatementLines(
 }
 
 /**
- * Verbose text: one entry per bundled component, version and platform with
- * unresolved advisories, then each backend reason with every advisory it
+ * Verbose text: one entry per bundled component and version with unresolved
+ * advisories, split only where platforms differ, then each backend reason with every advisory it
  * covers. Reasons sharing a next step sit under it once, in the order the
  * step first appears; within a step they keep backend order. The row's
  * unresolved count stays independent of the reason counts, which can overlap,
@@ -805,28 +876,38 @@ export function formatComponentCoverage(
   listedOrigins?: ReadonlySet<string>,
 ): string[] {
   const rows = undecidedComponentRows(all);
-  const settled = all
-    .filter((row) => !rows.includes(row))
-    .flatMap((row) => {
-      const identity = rowIdentity(row, all);
-      const facts = [
-        ...detailOriginLines(
-          row.distributionOrigins?.filter(
-            (origin) => !listedOrigins?.has(originKey(origin)),
+  const settled = mergeCoverageRows(
+    all.filter((row) => !rows.includes(row)),
+  ).flatMap((merged) => {
+    const [row] = merged;
+    if (!row) return [];
+    const identity = rowIdentity(merged, all);
+    const facts = [
+      ...perPlatformLines(
+        merged,
+        (index) =>
+          detailOriginLines(
+            merged[index]?.distributionOrigins?.filter(
+              (origin) => !listedOrigins?.has(originKey(origin)),
+            ),
+            "    ",
           ),
-          "    ",
-        ),
-        ...vendorPatchLines(row, identity),
-      ];
-      return facts.length ? [`  ${identity}`, ...facts] : [];
-    });
+        "    ",
+      ),
+      ...vendorPatchLines(row),
+    ];
+    return facts.length ? [`  ${identity}`, ...facts] : [];
+  });
   const settledLines = settled.length
     ? ["Bundled components without undecided advisories", ...settled]
     : [];
   if (!rows.length && !unlisted.length) return settledLines;
   const lines = statement ? [statement] : [];
-  for (const [index, row] of rows.entries()) {
-    const identity = rowIdentity(row, all);
+  const mergedRows = mergeCoverageRows(rows, checks);
+  for (const [index, merged] of mergedRows.entries()) {
+    const [row] = merged;
+    if (!row) continue;
+    const identity = rowIdentity(merged, all);
     const total = row.unresolvedAdvisoryCount;
     const continuing = row.continuingAdvisoryCount
       ? `, ${row.continuingAdvisoryCount} still being checked`
@@ -837,9 +918,13 @@ export function formatComponentCoverage(
       `  ${identity}: ${advisoryCount(total)}${continuing}${repeated}`,
       // A row covers every member of its coordinate; groups can cover
       // fewer, so rows keep their full list.
-      ...detailOriginLines(row.distributionOrigins, "    "),
-      ...vendorPatchLines(row, identity),
-      ...componentCheckLines(checksOf(checks, rows, [row]), true),
+      ...perPlatformLines(
+        merged,
+        (i) => detailOriginLines(merged[i]?.distributionOrigins, "    "),
+        "    ",
+      ),
+      ...vendorPatchLines(row),
+      ...componentCheckLines(checksOf(checks, rows, merged), true),
     );
     const bySteps = new Map<string, VulnerabilityComponentReason[]>();
     for (const reason of row.reasons) {
@@ -859,7 +944,11 @@ export function formatComponentCoverage(
         );
       }
     }
-    if (rows.slice(index + 1).some((next) => sameComponent(next, row)))
+    if (
+      mergedRows
+        .slice(index + 1)
+        .some(([next]) => next && sameComponent(next, row))
+    )
       continue;
     for (const { ids } of unlisted.filter((rest) => sameComponent(rest, row)))
       lines.push(

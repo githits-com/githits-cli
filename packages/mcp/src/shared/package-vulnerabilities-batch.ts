@@ -279,6 +279,7 @@ function assessmentLines(
       ),
     ],
     unknownConfirmed: affected.length !== a.affectedVulnerabilityCount,
+    groups: a.bundledAdvisoryGroups ?? [],
   });
   const undecidedLines = undecidedStatementLines(
     statement,

@@ -1642,11 +1642,14 @@ describe("undecided advisory counts in overviews", () => {
       const text = vulnerabilityText(render(summary, { verbose }));
       // The 6 are among the 7 of the other platform.
       expect(text.replace(/\s+/g, " ")).toContain(
-        statement(10, " (2 still being checked; read again later)"),
+        statement(
+          10,
+          " (2 still being checked; read again later): 10 on linux_x86_64; 6 on win_amd64",
+        ),
       );
       expect(
         text.includes(
-          "By component: 7 in libfoo 2.1.0 (linux_x86_64), 6 in libfoo 2.1.0 (win_amd64), 3 in libbar 2.1.0",
+          "By component: 7 in libfoo 2.1.0 (linux_x86_64), 6 in libfoo 2.1.0 (win_amd64), 3 in libbar 2.1.0 (linux_x86_64)",
         ),
       ).toBe(verbose);
     }

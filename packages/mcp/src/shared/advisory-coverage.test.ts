@@ -550,19 +550,25 @@ describe("bundled component rows", () => {
     expect(undecidedStatementLines(undefined, "CALL", [], "cli")).toEqual([]);
   });
 
-  it("names the platform only when it tells two rows apart", () => {
+  it("folds identical platforms into one row and names them where the report has several", () => {
     const mac = { ...libbar, platform: "macosx_11_0_arm64" };
-    const rows = [
+    const heads = (rows: Parameters<typeof formatComponentCoverage>[0]) =>
+      formatComponentCoverage(rows).filter((line) => /^ {2}\S/.test(line));
+    expect(heads([libfoo, libbar])).toEqual([
+      "  libfoo 2.1.0: 6 advisories, some with several reasons",
+      "  libbar 1.0.4: 1 advisory",
+    ]);
+    const named =
+      "  libfoo 2.1.0 (manylinux_2_28_x86_64): 6 advisories, some with several reasons";
+    expect(heads([libfoo, libbar, mac])).toEqual([
+      named,
+      "  libbar 1.0.4 (manylinux_2_28_x86_64, macosx_11_0_arm64): 1 advisory",
+    ]);
+    // Another member count is another result.
+    expect(heads([libfoo, libbar, { ...mac, memberCount: 9 }])).toEqual([
+      named,
       "  libbar 1.0.4 (manylinux_2_28_x86_64): 1 advisory",
       "  libbar 1.0.4 (macosx_11_0_arm64): 1 advisory",
-    ];
-    expect(
-      formatComponentCoverage([libfoo, libbar, mac]).filter((line) =>
-        /^ {2}\S/.test(line),
-      ),
-    ).toEqual([
-      "  libfoo 2.1.0: 6 advisories, some with several reasons",
-      ...rows,
     ]);
   });
 

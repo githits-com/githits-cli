@@ -44,6 +44,7 @@ import {
   formatReportChecks,
   isCommandRow,
   isReportWideGap,
+  mergeCoverageRows,
   placeComponentChecks,
   reasonsRow,
   rowIdentity,
@@ -954,9 +955,14 @@ function undecidedLines(
   const outside = counts.undecidedOutsideComponentsCount;
   const rows = undecidedComponentRows(counts.componentCoverage);
   const lines = [
-    undecidedStatement(rows),
+    undecidedStatement(counts.componentCoverage),
     verbose && rows.length
-      ? `By component: ${rows.map((row) => `${row.unresolvedAdvisoryCount} in ${rowIdentity(row, rows)}`).join(", ")}`
+      ? `By component: ${mergeCoverageRows(rows)
+          .map(
+            (row) =>
+              `${row[0]?.unresolvedAdvisoryCount} in ${rowIdentity(row, counts.componentCoverage)}`,
+          )
+          .join(", ")}`
       : undefined,
     outside
       ? `GitHits could not determine whether ${outside} ${outside === 1 ? "advisory applies" : "advisories apply"} to the package itself.`

@@ -557,7 +557,8 @@ describe("ordinary package and Related output", () => {
       { ...group, platform: "windows", memberPaths: ["lib/other.dll"] },
     ];
     const merged = formatPackageVulnerabilitiesTerminal(report);
-    expect(merged).toContain("(Linux x64, macOS, windows)");
+    // Identical on every platform, so none is named.
+    expect(merged).toContain("  SQLite 3.46.1: 1 advisory, 1 unscored\n");
     expect(merged).not.toContain("File:");
     expect(merged.match(/No fix yet:/g)).toHaveLength(1);
     report.security!.bundledAdvisoryGroups = [other];
@@ -1012,7 +1013,6 @@ describe("ordinary package and Related output", () => {
       group,
       {
         ...group,
-        platform: "macOS",
         artifactPath: "b.whl",
         componentAdvisories: [{ advisoryId: "CVE-b", severityScore: null }],
       },
@@ -1124,7 +1124,7 @@ describe("ordinary package and Related output", () => {
       },
     ];
     const merged = render(80);
-    expect(merged).toContain("SQLite 3.51.0 (Linux x64, macOS arm64)");
+    expect(merged).toContain("SQLite 3.51.0: 6 advisories");
     expect(merged).toContain(
       "Upstream: 1 fixed in 3.54.1, 4 not fixed through 3.55.0, 1 unknown",
     );
@@ -1181,7 +1181,7 @@ describe("ordinary package and Related output", () => {
     };
     security.bundledAdvisoryGroups = [first, scored];
     const distinct = render(80);
-    expect(distinct).toContain("Linux x64, macOS arm64");
+    expect(distinct).toContain("SQLite 3.51.0: 6 advisories");
     expect(distinct).toContain("1 high, 5 unscored");
     expect(distinct).toContain(
       "IDs: CVE-f, CVE-a, CVE-c, CVE-d, CVE-e, CVE-other",
@@ -1264,7 +1264,7 @@ describe("ordinary package and Related output", () => {
     const noChecks = render(80);
     expect(noChecks.match(/IDs:/g)).toHaveLength(2);
     expect(noChecks).not.toContain("Upstream SQLite");
-    expect(noChecks).toContain("Linux x64, macOS");
+    expect(noChecks).toContain("SQLite 3.51.0: 6 advisories");
   });
   it("shows verified vcpkg source guidance only for the Related row carrying proof", () => {
     const report = fixture();
