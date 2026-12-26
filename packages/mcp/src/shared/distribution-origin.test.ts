@@ -389,12 +389,23 @@ describe("bundled origins in package vulnerability text (real dev records)", () 
       expect(flat).toContain(
         `MIT Kerberos 1.15.1: 12 advisories, 12 medium (highest 5) ${VERIFIED_KERBEROS} IDs:`,
       );
-      // The unresolved row keeps the backend's distribution reason and IDs.
-      expect(flat).toContain("MIT Kerberos 1.15.1: 14 advisories");
+      // The unresolved row counts; verbose text keeps the backend's
+      // distribution reason and IDs.
       expect(flat).toContain(
+        "MIT Kerberos 1.15.1: 14 advisories Reasons and IDs:",
+      );
+      expect(flat).not.toContain("no stored distribution fix record");
+      const verbose = render(verboseGroups(value), {
+        surface,
+        verbose: true,
+      }).replace(/\s+/g, " ");
+      expect(verbose).toContain(
         "14: Verified build centos:7 krb5-libs 0:1.15.1-55.el7_9: Advisory applicability remains unresolved because GitHits has no stored distribution fix record for the listed IDs.",
       );
-      for (const id of KERBEROS_UNDECIDED) expect(flat).toContain(id);
+      for (const id of KERBEROS_UNDECIDED) {
+        expect(flat).not.toContain(id);
+        expect(verbose).toContain(id);
+      }
       // Distribution-fixed advisories are neither affected nor undecided.
       for (const id of Object.keys(RECEIPTS)) expect(flat).not.toContain(id);
       // The row counts no unchecked member; OpenSSL has no row.
@@ -456,9 +467,7 @@ describe("bundled origins in package vulnerability text (real dev records)", () 
     const at = lines.findIndex((line) =>
       line.includes("Verified distribution"),
     );
-    expect(lines[at - 1]).toBe(
-      "  MIT Kerberos 1.15.1: 14 advisories, some with several reasons",
-    );
+    expect(lines[at - 1]).toBe("  MIT Kerberos 1.15.1: 14 advisories");
     expect(lines[at]).toBe(`    ${VERIFIED_KERBEROS}`);
     expect(text).not.toContain("The SBOM declares");
   });

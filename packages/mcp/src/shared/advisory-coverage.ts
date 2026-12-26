@@ -97,16 +97,16 @@ export function advisoryLookupCommand(ids: readonly string[]): string {
   return `githits vulns ${separator}${ids.map(quoteCliArg).join(" ")}`;
 }
 
-const EVIDENCE_LABEL = "Files and evidence: ";
-const CHECKED_EVIDENCE_LABEL = "Files and evidence of the checked advisories: ";
+const REASONS_LABEL = "Reasons and IDs: ";
+const CHECKED_REASONS_LABEL = "Reasons and IDs of the checked advisories: ";
 
 /** Callers never wrap a command row, as with `File:` rows, so it pastes whole. */
 export function isCommandRow(line: string): boolean {
   const row = line.trimStart();
   return (
     row.startsWith("Details: githits vulns ") ||
-    row.startsWith(EVIDENCE_LABEL) ||
-    row.startsWith(CHECKED_EVIDENCE_LABEL)
+    row.startsWith(REASONS_LABEL) ||
+    row.startsWith(CHECKED_REASONS_LABEL)
   );
 }
 
@@ -524,13 +524,16 @@ export function packageAssessed(
   return !!version && !/^(unsupported|not_assessed)$/i.test(status ?? "");
 }
 
+/** Every unresolved ID of a row, however the view selected them. */
+function rowAdvisoryIds(row: VulnerabilityComponentCoverage): string[] {
+  return row.advisoryIds ?? row.reasons.flatMap((reason) => reason.advisoryIds);
+}
+
 /** Counts each advisory once: a row's reasons together name all its IDs. */
 export function undecidedBundledSentence(
   rows: readonly VulnerabilityComponentCoverage[],
 ): string | undefined {
-  const count = new Set(
-    rows.flatMap((row) => row.reasons.flatMap((reason) => reason.advisoryIds)),
-  ).size;
+  const count = new Set(rows.flatMap(rowAdvisoryIds)).size;
   return count
     ? `${count} bundled ${count === 1 ? "advisory is" : "advisories are"} undecided.`
     : undefined;
@@ -556,87 +559,149 @@ function coverageProse(text: string): string {
   return sanitizeTerminalText(text.replace(/\s+/g, " ")).trim();
 }
 
+/** Names a row; the platform only when it tells two rows apart. */
+function rowIdentity(
+  row: VulnerabilityComponentCoverage,
+  rows: readonly VulnerabilityComponentCoverage[],
+): string {
+  const shared = rows.some(
+    (other) =>
+      other !== row &&
+      other.component === row.component &&
+      other.componentVersion === row.componentVersion,
+  );
+  return sanitizeTerminalText(
+    `${row.component} ${row.componentVersion}${shared ? ` (${row.platform})` : ""}`,
+  );
+}
+
+const advisoryCount = (n: number): string =>
+  `${n} ${n === 1 ? "advisory" : "advisories"}`;
+
 /**
- * One entry per bundled component, version and platform with unresolved
- * advisories, then each backend reason with every advisory it covers.
- * Reasons sharing a next step sit under it once, in the order the step first
- * appears; within a step they keep backend order. The row's unresolved count
- * stays independent of the reason counts, which can overlap, and of the gaps,
- * which can also cover advisories already reported as affected. `unlisted`
- * holds unresolved IDs per component that no reason names; they follow the
- * component's last row, or stand alone when it has none. Compact text ends
- * with `evidence`, one call for the whole release, as every component of it
- * needs the same call.
- *
- * The backend also sends a row for a component without an undecided advisory,
- * for its origins and member counts. Compact bundled groups name those;
- * verbose text lists them apart from the unresolved rows.
+ * Compact text: the number of undecided advisories per bundled component,
+ * version and platform, then the call that gives their reasons and IDs.
+ * `unlisted` holds a suggested upgrade's unresolved IDs that no check names.
+ * That call does not show them, so the section also says what does.
  */
-export function formatComponentCoverage(
+function formatComponentCounts(
   all: readonly VulnerabilityComponentCoverage[],
   surface: "cli" | "mcp",
   options: {
-    verbose: boolean;
-    replaced?: readonly GapGuidance[];
+    replaced: readonly GapGuidance[];
     /**
      * Coordinates shown with affected bundled groups, whose compact lines
-     * name the row's origins and unchecked vendor patches; a compact row
-     * there names neither. A suggested upgrade has no such groups.
+     * name the row's origins and unchecked vendor patches; a row there names
+     * neither. A suggested upgrade has no such groups.
      */
     withGroups?: ReadonlySet<string>;
-    /**
-     * Origins the verbose text lists with a group or gap; a row without
-     * unresolved advisories does not repeat them.
-     */
-    listedOrigins?: ReadonlySet<string>;
     unlisted?: readonly UnlistedAdvisories[];
-    /** The call that shows this release's evidence. */
+    /** The call that shows this release's reasons and IDs. */
     evidence?: string;
   },
 ): string[] {
-  const { unlisted = [] } = options;
+  const { unlisted = [], withGroups, evidence } = options;
   const rows = undecidedComponentRows(all);
-  const listed = options.verbose ? all : rows;
-  // The platform names a row only when it tells two rows apart.
-  const rowIdentity = (row: VulnerabilityComponentCoverage): string => {
-    const shared = listed.some(
-      (other) =>
-        other !== row &&
-        other.component === row.component &&
-        other.componentVersion === row.componentVersion,
-    );
-    return sanitizeTerminalText(
-      `${row.component} ${row.componentVersion}${shared ? ` (${row.platform})` : ""}`,
-    );
-  };
-  const settled = options.verbose
-    ? all
-        .filter((row) => !rows.includes(row))
-        .flatMap((row) => {
-          const identity = rowIdentity(row);
-          const facts = [
-            ...detailOriginLines(
-              row.distributionOrigins?.filter(
-                (origin) => !options.listedOrigins?.has(originKey(origin)),
-              ),
-              "    ",
+  if (!rows.length && !unlisted.length) return [];
+  const flag = surface === "mcp" ? "verbose=true" : "--verbose";
+  const lines = [
+    "Undecided bundled advisories (GitHits could not tell whether they apply)",
+  ];
+  for (const [index, row] of rows.entries()) {
+    const identity = rowIdentity(row, rows);
+    const continuing = row.continuingAdvisoryCount
+      ? ` (${row.continuingAdvisoryCount} still being checked)`
+      : "";
+    lines.push(
+      `  ${identity}: ${advisoryCount(row.unresolvedAdvisoryCount)}${continuing}`,
+      ...(withGroups?.has(coordinateKey(row))
+        ? []
+        : [
+            ...compactOriginLabels(row.distributionOrigins).map(
+              (label) => `    ${label}`,
             ),
             ...vendorPatchLines(row, identity),
-          ];
-          return facts.length ? [`  ${identity}`, ...facts] : [];
-        })
-    : [];
+          ]),
+    );
+    if (rows.slice(index + 1).some((next) => sameComponent(next, row)))
+      continue;
+    for (const { ids } of unlisted.filter((rest) => sameComponent(rest, row)))
+      lines.push(`    ${ids.length} more without a per-advisory check`);
+  }
+  for (const { component, ids } of unlisted.filter(
+    (rest) => !rows.some((row) => sameComponent(rest, row)),
+  ))
+    lines.push(
+      `  ${sanitizeTerminalText(component)}: ${advisoryCount(ids.length)} without a per-advisory check`,
+    );
+  // Verbose text gives each gap its own progress and time. Choosing one time
+  // for several checks is the backend's judgment, so compact text names none.
+  if (
+    options.replaced.some(
+      (gap) => coverageProgress(gap.progress) === "REQUEST_AGAIN",
+    )
+  )
+    lines.push(`  Some checks can be requested again; ${flag} shows when.`);
+  if (evidence && rows.length)
+    lines.push(
+      `  ${unlisted.length ? CHECKED_REASONS_LABEL : REASONS_LABEL}${evidence}`,
+    );
+  if (unlisted.length) lines.push(`  ${allIdsHint(flag)}`);
+  return lines;
+}
+
+/** Only the batch itself lists the advisories of an upgrade without a check. */
+function allIdsHint(flag: string): string {
+  return `All IDs: repeat this batch with ${flag}.`;
+}
+
+/**
+ * Verbose text: one entry per bundled component, version and platform with
+ * unresolved advisories, then each backend reason with every advisory it
+ * covers. Reasons sharing a next step sit under it once, in the order the
+ * step first appears; within a step they keep backend order. The row's
+ * unresolved count stays independent of the reason counts, which can overlap,
+ * and of the gaps, which can also cover advisories already reported as
+ * affected. `unlisted` holds unresolved IDs per component that no reason
+ * names; they follow the component's last row, or stand alone when it has
+ * none.
+ *
+ * The backend also sends a row for a component without an undecided advisory,
+ * for its origins and member counts. Those rows are listed apart from the
+ * unresolved ones.
+ */
+export function formatComponentCoverage(
+  all: readonly VulnerabilityComponentCoverage[],
+  unlisted: readonly UnlistedAdvisories[] = [],
+  /**
+   * Origins the text lists with a group or gap; a row without unresolved
+   * advisories does not repeat them.
+   */
+  listedOrigins?: ReadonlySet<string>,
+): string[] {
+  const rows = undecidedComponentRows(all);
+  const settled = all
+    .filter((row) => !rows.includes(row))
+    .flatMap((row) => {
+      const identity = rowIdentity(row, all);
+      const facts = [
+        ...detailOriginLines(
+          row.distributionOrigins?.filter(
+            (origin) => !listedOrigins?.has(originKey(origin)),
+          ),
+          "    ",
+        ),
+        ...vendorPatchLines(row, identity),
+      ];
+      return facts.length ? [`  ${identity}`, ...facts] : [];
+    });
   const settledLines = settled.length
     ? ["Bundled components without undecided advisories", ...settled]
     : [];
   if (!rows.length && !unlisted.length) return settledLines;
-  const pointer = surface === "mcp" ? "verbose=true" : "--verbose";
   const lines = ["Undecided bundled advisories"];
-  let requestAgain = !!options.replaced?.some(
-    (gap) => coverageProgress(gap.progress) === "REQUEST_AGAIN",
-  );
   for (const [index, row] of rows.entries()) {
-    const identity = rowIdentity(row);
+    const identity = rowIdentity(row, all);
     const total = row.unresolvedAdvisoryCount;
     const continuing = row.continuingAdvisoryCount
       ? `, ${row.continuingAdvisoryCount} still being checked`
@@ -644,19 +709,11 @@ export function formatComponentCoverage(
     const listed = row.reasons.reduce((sum, r) => sum + r.advisoryCount, 0);
     const repeated = listed > total ? ", some with several reasons" : "";
     lines.push(
-      `  ${identity}: ${total} ${total === 1 ? "advisory" : "advisories"}${continuing}${repeated}`,
+      `  ${identity}: ${advisoryCount(total)}${continuing}${repeated}`,
       // A row covers every member of its coordinate; groups can cover
-      // fewer, so verbose rows keep their full list.
-      ...(options.verbose
-        ? detailOriginLines(row.distributionOrigins, "    ")
-        : options.withGroups?.has(coordinateKey(row))
-          ? []
-          : compactOriginLabels(row.distributionOrigins).map(
-              (label) => `    ${label}`,
-            )),
-      ...(options.verbose || !options.withGroups?.has(coordinateKey(row))
-        ? vendorPatchLines(row, identity)
-        : []),
+      // fewer, so rows keep their full list.
+      ...detailOriginLines(row.distributionOrigins, "    "),
+      ...vendorPatchLines(row, identity),
     );
     const bySteps = new Map<string, VulnerabilityComponentReason[]>();
     for (const reason of row.reasons) {
@@ -666,9 +723,10 @@ export function formatComponentCoverage(
     for (const [step, reasons] of bySteps) {
       if (step) lines.push(`    ${step}`);
       for (const reason of reasons) {
-        const progress = coverageProgress(reason.progress);
-        if (progress === "REQUEST_AGAIN") requestAgain = true;
-        const still = progress === "CONTINUING" ? ", still being checked" : "";
+        const still =
+          coverageProgress(reason.progress) === "CONTINUING"
+            ? ", still being checked"
+            : "";
         lines.push(
           `      ${reason.advisoryCount}${still}: ${coverageProse(reason.summary)}`,
           ...advisoryIdLines(reason.advisoryIds, "        "),
@@ -687,24 +745,15 @@ export function formatComponentCoverage(
     (rest) => !rows.some((row) => sameComponent(rest, row)),
   ))
     lines.push(
-      `  ${sanitizeTerminalText(component)}: ${ids.length} ${ids.length === 1 ? "advisory" : "advisories"} without a per-advisory check`,
+      `  ${sanitizeTerminalText(component)}: ${advisoryCount(ids.length)} without a per-advisory check`,
       ...advisoryIdLines(ids, "    "),
-    );
-  // Verbose text gives each gap its own progress and time. Choosing one time
-  // for several checks is the backend's judgment, so compact text names none.
-  if (requestAgain && !options.verbose)
-    lines.push(`  Some checks can be requested again; ${pointer} shows when.`);
-  if (options.evidence && rows.length && !options.verbose)
-    // The call shows checks, so advisories listed without one are not in it.
-    lines.push(
-      `  ${unlisted.length ? CHECKED_EVIDENCE_LABEL : EVIDENCE_LABEL}${options.evidence}`,
     );
   return [...lines, ...settledLines];
 }
 
 /**
  * Compact undecided advisories of a package report: the remaining gaps, then
- * one row per bundled component in place of the component-scoped advisory
+ * one count per bundled component in place of the component-scoped advisory
  * gaps. Callers pass the gaps through `undecidedCoverageGaps` and
  * `splitReportChecks` first.
  */
@@ -722,11 +771,7 @@ export function formatCompactCoverage(
       surface === "cli",
       all,
     ),
-    formatComponentCoverage(all, surface, {
-      verbose: false,
-      replaced,
-      ...options,
-    }),
+    formatComponentCounts(all, surface, { replaced, ...options }),
   );
 }
 
@@ -801,28 +846,32 @@ export function formatCandidateCoverage(
         : formatCompactCoverageGaps(gaps, lookup)),
       ...unlisted.flatMap(({ component, ids }) => [
         `${sanitizeTerminalText(component)}: ${ids.length} undecided ${ids.length === 1 ? "advisory" : "advisories"}`,
-        ...advisoryIdLines(ids, "  "),
+        ...(verbose ? advisoryIdLines(ids, "  ") : []),
       ]),
+      ...(unlisted.length && !verbose
+        ? [allIdsHint(lookup ? "--verbose" : "verbose=true")]
+        : []),
     ];
   }
   const rows = undecidedComponentRows(componentCoverage);
-  const coverage = formatComponentCoverage(rows, surface, {
-    verbose,
-    evidence,
-    // Reasons and lists use the same backend IDs, so exact strings compare.
-    unlisted: unlistedAdvisoryIds(candidate.components, (component) =>
-      rows
-        .filter((row) => sameComponent(row, component))
-        .flatMap((row) => row.reasons.flatMap((reason) => reason.advisoryIds)),
+  // Reasons and lists use the same backend IDs, so exact strings compare.
+  const unlisted = unlistedAdvisoryIds(candidate.components, (component) =>
+    rows.filter((row) => sameComponent(row, component)).flatMap(rowAdvisoryIds),
+  );
+  if (verbose)
+    return [
+      ...formatComponentCoverage(rows, unlisted),
+      ...formatVerboseCoverageGaps(gaps, lookup, rows),
+    ];
+  return separated(
+    formatCompactCoverageGaps(
+      gaps.filter((gap) => !isComponentAdvisoryGap(gap)),
+      lookup,
     ),
-  });
-  return verbose
-    ? [...coverage, ...formatVerboseCoverageGaps(gaps, lookup, rows)]
-    : separated(
-        formatCompactCoverageGaps(
-          gaps.filter((gap) => !isComponentAdvisoryGap(gap)),
-          lookup,
-        ),
-        coverage,
-      );
+    formatComponentCounts(rows, surface, {
+      replaced: gaps.filter(isComponentAdvisoryGap),
+      unlisted,
+      evidence,
+    }),
+  );
 }

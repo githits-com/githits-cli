@@ -1012,11 +1012,11 @@ describe("undecided overview counts on both surfaces", () => {
   const sameReport = (text: string) =>
     text
       .replace(
-        /githits pkg vulns 'npm:express@4\.18\.2'/g,
+        /githits pkg vulns 'npm:express@4\.18\.2' --verbose/g,
         "REPORT npm:express@4.18.2",
       )
       .replace(
-        /pkg_vulns target="npm:express@4\.18\.2"/g,
+        /pkg_vulns target="npm:express@4\.18\.2" verbose=true/g,
         "REPORT npm:express@4.18.2",
       );
 
@@ -1033,10 +1033,10 @@ describe("undecided overview counts on both surfaces", () => {
       const mcp = result.content[0]?.text ?? "";
       expect(sameReport(cli)).toBe(sameReport(mcp));
       expect(cli).toMatch(
-        /Undecided: 3 in libfoo 2\.1\.0 \(1 still being checked\), 1 in the\s+package itself\n\s+githits pkg vulns 'npm:express@4\.18\.2' lists IDs and reasons\n/,
+        /Undecided: 3 in libfoo 2\.1\.0 \(1 still being checked\), 1 in the\s+package itself\n\s+githits pkg vulns 'npm:express@4\.18\.2' --verbose lists IDs and reasons\n/,
       );
       expect(mcp).toContain(
-        'pkg_vulns target="npm:express@4.18.2" lists IDs and reasons',
+        'pkg_vulns target="npm:express@4.18.2" verbose=true lists IDs and reasons',
       );
       expect(cli).toContain("An advisory source was unavailable. Retry later.");
       expect(cli).not.toContain("Three advisories");

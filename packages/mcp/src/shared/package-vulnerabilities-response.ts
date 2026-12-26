@@ -1466,11 +1466,11 @@ export function formatPackageVulnerabilitiesTerminal(
     wrapCoverage(
       verbose
         ? [
-            ...formatComponentCoverage(componentRows, surface, {
-              verbose,
-              withGroups,
-              listedOrigins: detailedOrigins([...shownGroups, ...gaps]),
-            }),
+            ...formatComponentCoverage(
+              componentRows,
+              [],
+              detailedOrigins([...shownGroups, ...gaps]),
+            ),
             ...formatVerboseAdvisoryGaps(advisoryGaps, componentRows, surface),
           ]
         : formatCompactCoverage(advisoryGaps, componentRows, surface, {

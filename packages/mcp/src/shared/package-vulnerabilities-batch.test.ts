@@ -1227,14 +1227,10 @@ it("replaces component-scoped batch gaps with component rows and keeps the rest"
       "    The publisher limits the affected versions to JRuby. Check whether you run JRuby.",
       "    Details: githits vulns GHSA-jruby",
       "",
-      "  Undecided bundled advisories",
-      "    libfoo 1.15.1: 3 advisories, 1 still being checked, some with several reasons",
-      "      Check whether this release contains the fix.",
-      "        2, still being checked: The fix is on another branch.",
-      "          IDs: CVE-2030-0002, CVE-2030-0001",
-      "        2: The range is unusable.",
-      "          IDs: CVE-2030-0001, CVE-2030-0003",
+      "  Undecided bundled advisories (GitHits could not tell whether they apply)",
+      "    libfoo 1.15.1: 3 advisories (1 still being checked)",
       "    Some checks can be requested again; --verbose shows when.",
+      "    Reasons and IDs: githits pkg vulns 'pypi:psycopg2-binary@2.9.13' --verbose",
     ].join("\n"),
   );
   expect(cli).not.toContain("CVE-2018-5729");
@@ -1243,8 +1239,17 @@ it("replaces component-scoped batch gaps with component rows and keeps the rest"
   expect(cli).toContain(
     "  No confirmed vulnerabilities affect this version. 3 bundled advisories are undecided.\n  Assessment incomplete\n",
   );
-  // MCP has the same layout, ID lists included.
+  // MCP has the same layout with its own call.
   expect(await render("mcp", false)).toContain(
+    [
+      "  Undecided bundled advisories (GitHits could not tell whether they apply)",
+      "    libfoo 1.15.1: 3 advisories (1 still being checked)",
+      "    Some checks can be requested again; verbose=true shows when.",
+      '    Reasons and IDs: pkg_vulns target="pypi:psycopg2-binary@2.9.13" verbose=true',
+    ].join("\n"),
+  );
+  const verbose = await render("cli", true);
+  expect(verbose).toContain(
     [
       "  Undecided bundled advisories",
       "    libfoo 1.15.1: 3 advisories, 1 still being checked, some with several reasons",
@@ -1253,12 +1258,7 @@ it("replaces component-scoped batch gaps with component rows and keeps the rest"
       "          IDs: CVE-2030-0002, CVE-2030-0001",
       "        2: The range is unusable.",
       "          IDs: CVE-2030-0001, CVE-2030-0003",
-      "    Some checks can be requested again; verbose=true shows when.",
     ].join("\n"),
-  );
-  const verbose = await render("cli", true);
-  expect(verbose).toContain(
-    "  Undecided bundled advisories\n    libfoo 1.15.1: 3 advisories, 1 still being checked, some with several reasons",
   );
   expect(verbose).toContain(
     "A Git scope for CVE-2030-0003 remains unresolved.",
@@ -1868,7 +1868,7 @@ async function renderCandidates(
   return output;
 }
 
-it("groups a candidate's component advisories by reason and keeps its other gaps", async () => {
+it("counts a candidate's component advisories, keeps its other gaps and groups reasons in verbose text", async () => {
   const { candidates, ids, confirmedId } = opencvCandidates();
   const cli = await renderCandidates(candidates, "cli");
   const lines = cli.split("\n");
@@ -1885,19 +1885,9 @@ it("groups a candidate's component advisories by reason and keeps its other gaps
     "    components apply. Check whether the listed advisories affect this release or",
     "    the component versions it includes.",
     "",
-    "    Undecided bundled advisories",
+    "    Undecided bundled advisories (GitHits could not tell whether they apply)",
     "      FFmpeg 9.0.2: 5 advisories",
-    "        Check which releases the publisher lists as affected.",
-    "          3: GitHits cannot check the repository named in the advisory.",
-    "            IDs: CVE-2019-12730, CVE-2022-2566, CVE-2022-3109",
-    "        Check whether this release contains the fix, for example in its source",
-    "        or release notes.",
-    "          2: The advisory's fix commits are on another branch, and the release",
-    "            interval uses a version with fewer than three numeric parts, which",
-    "            this check cannot compare. GitHits cannot tell whether this release",
-    "            has an equivalent fix.",
-    "            IDs: CVE-2020-14212, CVE-2023-49502",
-    "      Files and evidence: githits pkg vulns 'pypi:opencv-python@5.1.0.95' --verbose",
+    "      Reasons and IDs: githits pkg vulns 'pypi:opencv-python@5.1.0.95' --verbose",
     "",
     "  Upgrade to opencv-python 4.11.0.86",
     "    GitHits could not identify all components in the installed package. Check",
@@ -1905,11 +1895,31 @@ it("groups a candidate's component advisories by reason and keeps its other gaps
   ]);
   const mcp = await renderCandidates(candidates, "mcp");
   expect(mcp).not.toContain("Details:");
+  expect(mcp).toContain(
+    '      Reasons and IDs: pkg_vulns target="pypi:opencv-python@5.1.0.95" verbose=true',
+  );
   for (const text of [cli, mcp]) {
-    for (const id of ids) expect(text.split(id)).toHaveLength(2);
+    for (const id of ids) expect(text).not.toContain(id);
     // Text never presents a confirmed advisory as unresolved.
     expect(text).not.toContain(confirmedId);
   }
+  const verbose = await renderCandidates(candidates, "cli", true);
+  expect(verbose).toContain(
+    [
+      "    Undecided bundled advisories",
+      "      FFmpeg 9.0.2: 5 advisories",
+      "        Check which releases the publisher lists as affected.",
+      "          3: GitHits cannot check the repository named in the advisory.",
+      "            IDs: CVE-2019-12730, CVE-2022-2566, CVE-2022-3109",
+      "        Check whether this release contains the fix, for example in its source",
+      "        or release notes.",
+      "          2: The advisory's fix commits are on another branch, and the release",
+      "            interval uses a version with fewer than three numeric parts, which",
+      "            this check cannot compare. GitHits cannot tell whether this release",
+      "            has an equivalent fix.",
+      "            IDs: CVE-2020-14212, CVE-2023-49502",
+    ].join("\n"),
+  );
 });
 
 it("names a candidate row's own origins and unchecked vendor patches", async () => {
@@ -2113,12 +2123,19 @@ it("keeps every candidate gap and unresolved ID when the response has no compone
       const output = await renderCandidates([candidate], surface, verbose);
       for (const id of [...ids, confirmedId]) expect(output).toContain(id);
       expect(output).toContain(
-        [
-          "    FFmpeg: 2 undecided advisories",
-          "      IDs: GHSA-installed-only, GHSA-candidate-only",
-          "    libpng: 1 undecided advisory",
-          "      IDs: GHSA-libpng-only",
-        ].join("\n"),
+        (verbose
+          ? [
+              "    FFmpeg: 2 undecided advisories",
+              "      IDs: GHSA-installed-only, GHSA-candidate-only",
+              "    libpng: 1 undecided advisory",
+              "      IDs: GHSA-libpng-only",
+            ]
+          : [
+              "    FFmpeg: 2 undecided advisories",
+              "    libpng: 1 undecided advisory",
+              `    All IDs: repeat this batch with ${surface === "cli" ? "--verbose" : "verbose=true"}.`,
+            ]
+        ).join("\n"),
       );
       // Without reason data, text cannot say that no check covers them.
       expect(output).not.toContain("per-advisory check");
@@ -2162,36 +2179,51 @@ it("lists the unresolved candidate IDs that no component reason names", async ()
       },
     ],
   };
-  for (const verbose of [false, true]) {
-    const cli = (await renderCandidates([candidate], "cli", verbose)).split(
-      "\n",
-    );
-    const at = cli.indexOf("        57 more without a per-advisory check");
+  for (const surface of ["cli", "mcp"] as const) {
+    const verbose = await renderCandidates([candidate], surface, true);
+    const lines = verbose.split("\n");
+    const at = lines.indexOf("        57 more without a per-advisory check");
     expect(at).toBeGreaterThan(0);
     expect(
-      cli
+      lines
         .slice(at + 1)
         .map((line) => line.trim())
         .join(" "),
     ).toStartWith(
       `IDs: ${ffmpeg.join(", ")} libpng: 14 advisories without a per-advisory check IDs: ${libpng.join(", ")}`,
     );
-    expect(cli.join("\n")).not.toContain("OpenSSL");
-    const mcp = await renderCandidates([candidate], "mcp", verbose);
     for (const id of [...ffmpeg, ...libpng])
-      expect(mcp.split(new RegExp(`${id}\\b`))).toHaveLength(2);
+      expect(verbose.split(new RegExp(`${id}\\b`))).toHaveLength(2);
+    expect(verbose).not.toContain("OpenSSL");
+    // The upgrade's own report shows only the checked advisories, so compact
+    // text also says what lists the rest.
+    const compact = await renderCandidates([candidate], surface);
+    expect(compact).toContain(
+      [
+        "    Undecided bundled advisories (GitHits could not tell whether they apply)",
+        "      FFmpeg 9.0.2: 5 advisories",
+        "        57 more without a per-advisory check",
+        "      libpng: 14 advisories without a per-advisory check",
+        surface === "cli"
+          ? "      Reasons and IDs of the checked advisories: githits pkg vulns 'pypi:opencv-python@5.1.0.95' --verbose"
+          : '      Reasons and IDs of the checked advisories: pkg_vulns target="pypi:opencv-python@5.1.0.95" verbose=true',
+        `      All IDs: repeat this batch with ${surface === "cli" ? "--verbose" : "verbose=true"}.`,
+      ].join("\n"),
+    );
+    expect(compact).not.toMatch(/CVE-2030|OpenSSL/);
   }
-  // Without any row, the heading still introduces the IDs.
+  // Without any checked advisory, no call for reasons is offered.
   const bare = await renderCandidates(
     [{ ...candidate, componentCoverage: [] }],
     "cli",
   );
   expect(bare).toContain(
-    "Undecided bundled advisories\n      FFmpeg: 62 advisories without a per-advisory check\n",
+    "Undecided bundled advisories (GitHits could not tell whether they apply)\n      FFmpeg: 62 advisories without a per-advisory check\n      libpng: 14 advisories without a per-advisory check\n      All IDs: repeat this batch with --verbose.",
   );
+  expect(bare).not.toContain("Reasons and IDs");
 });
 
-it("lists no candidate row without unresolved advisories, but its component's IDs", async () => {
+it("shows no candidate row without unresolved advisories, but its component's unchecked ones", async () => {
   const { candidates } = opencvCandidates();
   const [row] = candidates[0]?.componentCoverage ?? [];
   const candidate = {
@@ -2225,11 +2257,11 @@ it("lists no candidate row without unresolved advisories, but its component's ID
     expect(cli).toContain("      FFmpeg 9.0.2: 5 advisories\n");
     expect(cli).not.toMatch(/OpenSSL|: 0 advisories|libpng 9/);
     expect(cli).toContain(
-      "      libpng: 2 advisories without a per-advisory check\n        IDs: CVE-2030-0001, CVE-2030-0002",
+      `      libpng: 2 advisories without a per-advisory check\n${verbose ? "        IDs: CVE-2030-0001, CVE-2030-0002" : "      Reasons and IDs of the checked"}`,
     );
     const mcp = await renderCandidates([candidate], "mcp", verbose);
     expect(mcp).toContain(
-      "      libpng: 2 advisories without a per-advisory check\n        IDs: CVE-2030-0001, CVE-2030-0002",
+      `      libpng: 2 advisories without a per-advisory check\n${verbose ? "        IDs: CVE-2030-0001, CVE-2030-0002" : "      Reasons and IDs of the checked"}`,
     );
     expect(mcp).not.toMatch(/OpenSSL|: 0 advisories/);
   }
@@ -2326,14 +2358,16 @@ it("pairs a candidate's rows and components whatever their name case", async () 
       },
     ],
   };
-  const output = await renderCandidates([candidate], "cli");
-  for (const id of ids) expect(output.split(id)).toHaveLength(2);
-  expect(output).toContain(
+  const verbose = await renderCandidates([candidate], "cli", true);
+  expect(verbose).toContain(
     "        1 more without a per-advisory check\n          IDs: CVE-2030-0001",
   );
+  expect(verbose).not.toContain("ffmpeg:");
+  const output = await renderCandidates([candidate], "cli");
+  expect(output).toContain("        1 more without a per-advisory check\n");
   // The release's report shows checks only, so the call does not promise more.
   expect(output).toMatch(
-    /Files and evidence of the checked advisories: githits pkg vulns '[^']+' --verbose/,
+    /Reasons and IDs of the checked advisories: githits pkg vulns '[^']+' --verbose/,
   );
   // The row names the component; no second entry repeats it.
   expect(output).not.toContain("ffmpeg:");
@@ -2345,27 +2379,33 @@ it("keeps a component gap without an advisory and every ID on one candidate row"
   if (!first) throw new Error("missing candidate");
   const ids = Array.from({ length: 150 }, (_, i) => `CVE-2026-${120000 + i}`);
   const [row] = first.componentCoverage;
-  const output = await renderCandidates(
-    [
-      {
-        ...first,
-        // No row reason names it, so hiding it would lose the check.
-        coverageGaps: [{ ...inventory, component: "FFmpeg" }],
-        componentCoverage: [
-          {
-            ...row,
-            unresolvedAdvisoryCount: 150,
-            reasons: [
-              { ...row?.reasons[0], advisoryCount: 150, advisoryIds: ids },
-            ],
-          },
-        ],
-      },
-    ],
-    "cli",
-  );
-  expect(output).toContain("could not identify all components");
-  expect(output.replace(/\s+/g, " ")).toContain(`IDs: ${ids.join(", ")}`);
+  const render = (verbose: boolean) =>
+    renderCandidates(
+      [
+        {
+          ...first,
+          // No row reason names it, so hiding it would lose the check.
+          coverageGaps: [{ ...inventory, component: "FFmpeg" }],
+          componentCoverage: [
+            {
+              ...row,
+              unresolvedAdvisoryCount: 150,
+              reasons: [
+                { ...row?.reasons[0], advisoryCount: 150, advisoryIds: ids },
+              ],
+            },
+          ],
+        },
+      ],
+      "cli",
+      verbose,
+    );
+  const compact = await render(false);
+  expect(compact).toContain("could not identify all components");
+  expect(compact).toContain("FFmpeg 9.0.2: 150 advisories");
+  const verbose = await render(true);
+  expect(verbose).toContain("could not identify all components");
+  expect(verbose.replace(/\s+/g, " ")).toContain(`IDs: ${ids.join(", ")}`);
 });
 
 it("lists a candidate's rows and every gap verbatim in verbose batch text", async () => {
@@ -2457,8 +2497,8 @@ it.each([
         ? []
         : [
             surface === "cli"
-              ? "    Files and evidence: githits pkg vulns 'pypi:demo@1.0.0' --verbose"
-              : '    Files and evidence: pkg_vulns target="pypi:demo@1.0.0" verbose=true',
+              ? "    Reasons and IDs: githits pkg vulns 'pypi:demo@1.0.0' --verbose"
+              : '    Reasons and IDs: pkg_vulns target="pypi:demo@1.0.0" verbose=true',
           ]),
       "  Incomplete checks for this release",
       "    Fixture release-wide message.",
