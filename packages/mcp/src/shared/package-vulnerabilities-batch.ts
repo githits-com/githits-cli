@@ -288,9 +288,11 @@ function assessmentLines(
   );
   if (outcome) lines.push(outcome);
   if (bundledText.upgrade) lines.push(bundledText.upgrade.sentence);
-  // The bundled lines already name these.
+  // The bundled sentence already names these.
   const stated = a.bundledUpgradeGuidance?.candidates.flatMap((candidate) =>
-    candidate.status.toLowerCase() === "verified" ? candidate.version : [],
+    bundledText.upgrade && candidate.status.toLowerCase() === "verified"
+      ? candidate.version
+      : [],
   );
   const packageUpgrade = packageUpgradeSentence({
     registry: target.registry,

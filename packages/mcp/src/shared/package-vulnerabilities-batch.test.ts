@@ -1856,6 +1856,7 @@ async function renderCandidates(
   candidates: unknown[],
   surface: "cli" | "mcp",
   verbose = false,
+  over: object = {},
 ): Promise<string> {
   const service = createMockPackageIntelligenceService({
     packageVulnerabilitiesBatch: async () => [
@@ -1885,6 +1886,7 @@ async function renderCandidates(
             coverageGaps: [],
             candidates: candidates as never,
           },
+          ...over,
         },
       },
     ],
@@ -1896,6 +1898,49 @@ async function renderCandidates(
   );
   return output;
 }
+
+it("reviews the version the opening names when an older service gives no comparison", async () => {
+  const candidate = {
+    version: "3",
+    status: "VERIFIED",
+    requiredGlibcVersion: null,
+    coverageGaps: [],
+    components: [
+      {
+        component: "FFmpeg",
+        candidateVersions: ["9.0.2"],
+        fixesComponent: true,
+        clearedAdvisoryCount: 1,
+        remainingAdvisoryIds: [],
+        unresolvedAdvisoryIds: [],
+        introducedAdvisoryIds: [],
+        unresolvedCandidateAdvisoryIds: [],
+      },
+    ],
+  };
+  const target = {
+    cli: (version: string) => `--to '${version}'`,
+    mcp: (version: string) => `target_version="${version}"`,
+  };
+  const over = { version: "1", upgradePaths: ["2", "3"] };
+  for (const surface of ["cli", "mcp"] as const)
+    for (const verbose of [false, true]) {
+      const older = await renderCandidates([candidate], surface, verbose, over);
+      expect(older).toContain(
+        "Upgrade to 2 or 3 fixes all of these advisories.",
+      );
+      expect(older).toContain(target[surface]("2"));
+      // With a comparison the bundled sentence comes first and names 3.
+      const compared = await renderCandidates(
+        [{ ...candidate, packageCheck: "NON_AFFECTING" }],
+        surface,
+        verbose,
+        over,
+      );
+      expect(compared).toMatch(/Upgrade to 3 [\s\S]*Upgrade to 2 fixes all/);
+      expect(compared).toContain(target[surface]("3"));
+    }
+});
 
 it("leaves what an upgrade adds or leaves undecided to verbose text", async () => {
   const { candidates, ids, confirmedId } = opencvCandidates();
