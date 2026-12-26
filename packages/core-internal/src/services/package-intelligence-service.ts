@@ -258,6 +258,14 @@ export interface GithubRepository {
   language?: string;
   topics?: string[];
   pushedAt?: string;
+  /** When the repository facts above were last read. */
+  observedAt?: string;
+  /**
+   * Last confirmed result: AVAILABLE, NOT_FOUND or REPLACED. Absent means
+   * unconfirmed, not gone. Kept open so a new value cannot fail the response.
+   */
+  availability?: string;
+  availabilityCheckedAt?: string;
 }
 
 export interface VulnerabilityOverview {
@@ -1469,6 +1477,9 @@ const githubRepositorySchema = z
     language: z.string().nullable().optional(),
     topics: z.array(z.string()).nullable().optional(),
     pushedAt: z.string().nullable().optional(),
+    observedAt: z.string().nullable().optional(),
+    availability: z.string().nullable().optional(),
+    availabilityCheckedAt: z.string().nullable().optional(),
   })
   .nullable()
   .optional();
@@ -1724,6 +1735,7 @@ query PackageInfoOverview(
         language @include(if: $includeVerboseFields)
         topics @include(if: $includeVerboseFields)
         pushedAt @include(if: $includeVerboseFields)
+        observedAt availability availabilityCheckedAt
       }
     }
     selectedVersion {
@@ -1797,7 +1809,11 @@ const packageInfoBatchGraphQLResponseSchema = z.object({
   errors: z.array(graphQLErrorSchema).optional(),
 });
 
-// Keep the qualified backend projection within the 30-target complexity limit.
+// The server caps query cost, which grows with fields times targets. Text and
+// compact JSON fit all 30 targets in one request. Full evidence does not, so
+// larger batches use a second request.
+const FULL_SUMMARY_REQUEST_TARGETS = 25;
+
 const packageInfoBatchQuery = (params: PackageSummaryBatchParams): string => `
 query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFields: Boolean!) {
   packageInfoBatch(targets: $targets) {
@@ -1821,6 +1837,9 @@ query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFiel
           language @include(if: $includeVerboseFields)
           topics @include(if: $includeVerboseFields)
           pushedAt @include(if: $includeVerboseFields)
+          observedAt
+          availability
+          availabilityCheckedAt
         }
       }
       selectedVersion {
@@ -4013,6 +4032,25 @@ export class PackageIntelligenceServiceImpl
       throw new PackageIntelligenceValidationError(
         `Package info batches accept 1 to ${PACKAGE_SUMMARY_MAX_TARGETS} targets.`,
       );
+    const size =
+      params.includeVerboseFields === false || params.compactJson
+        ? PACKAGE_SUMMARY_MAX_TARGETS
+        : FULL_SUMMARY_REQUEST_TARGETS;
+    const requests: Array<Promise<PackageSummaryBatchItem[]>> = [];
+    for (let start = 0; start < count; start += size)
+      requests.push(
+        this.requestSummaryBatch(
+          { ...params, targets: params.targets.slice(start, start + size) },
+          options,
+        ),
+      );
+    return (await Promise.all(requests)).flat();
+  }
+
+  private requestSummaryBatch(
+    params: PackageSummaryBatchParams,
+    options?: ServiceRequestOptions,
+  ): Promise<PackageSummaryBatchItem[]> {
     return this.requestPackageQuery(
       "pkg-intel.summary-batch.request",
       packageInfoBatchQuery(params),

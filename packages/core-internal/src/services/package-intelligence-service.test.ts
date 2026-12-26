@@ -154,6 +154,65 @@ describe("PackageIntelligenceServiceImpl", () => {
     globalThis.fetch = originalFetch;
   });
 
+  it.each([
+    ["NOT_FOUND", "NOT_FOUND"],
+    ["A_FUTURE_STATUS", "A_FUTURE_STATUS"],
+    [null, undefined],
+  ])(
+    "decodes repository availability %s in single and batch overviews",
+    async (availability, expected) => {
+      const observedAt = "2026-10-07T10:50:23.206841Z";
+      const availabilityCheckedAt = "2026-12-26T02:03:57.975680Z";
+      const body = structuredClone(HAPPY_BODY.data.packageInfo);
+      Object.assign(body.package.githubRepository, {
+        observedAt,
+        availability,
+        availabilityCheckedAt: availability && availabilityCheckedAt,
+      });
+      const queries: string[] = [];
+      const service = new PackageIntelligenceServiceImpl(
+        ENDPOINT,
+        createMockTokenProvider(),
+        asFetchFn(
+          mock((_url: unknown, init?: RequestInit) => {
+            const { query } = JSON.parse(String(init?.body));
+            queries.push(query);
+            return Promise.resolve(
+              jsonResponse({
+                data: query.includes("packageInfoBatch")
+                  ? { packageInfoBatch: [{ info: body }] }
+                  : { packageInfo: body },
+              }),
+            );
+          }),
+        ),
+      );
+      const target = { registry: "NPM", packageName: "express" } as const;
+      // Compact text renders the status, so it is selected in every mode.
+      const single = await service.packageSummary({
+        ...target,
+        includeVerboseFields: false,
+      });
+      const [item] = await service.packageSummaryBatch({
+        targets: [target],
+        includeVerboseFields: false,
+      });
+      if (!item || !("info" in item)) throw new Error("Expected batch info");
+      for (const { package: pkg } of [single, item.info]) {
+        expect(pkg.githubRepository).toMatchObject({ observedAt });
+        expect(pkg.githubRepository?.availability).toBe(expected);
+        expect(pkg.githubRepository?.availabilityCheckedAt).toBe(
+          expected && availabilityCheckedAt,
+        );
+      }
+      expect(queries).toHaveLength(2);
+      for (const query of queries)
+        expect(query).toMatch(
+          /githubRepository \{[^}]*\bobservedAt\s+availability\s+availabilityCheckedAt\s*\}/,
+        );
+    },
+  );
+
   it("maps a happy-path response to PackageSummary", async () => {
     const fetchFn = mock(() => Promise.resolve(jsonResponse(HAPPY_BODY)));
     const service = new PackageIntelligenceServiceImpl(
@@ -4539,9 +4598,9 @@ describe("packageSummaryBatch", () => {
   }
 
   it.each([
-    [false, false, 103],
-    [true, false, 148],
-    [true, true, 136],
+    [false, false, 106],
+    [true, false, 151],
+    [true, true, 139],
   ] as const)(
     "uses one qualified operation for ordered targets (detailed=%s, compact JSON=%s)",
     async (includeVerboseFields, compactJson, fieldBudget) => {
@@ -4647,6 +4706,46 @@ describe("packageSummaryBatch", () => {
       expect(
         results.map((item) => "info" in item && item.info.package.version),
       ).toEqual(["5.2.1", "4.21.2", "2.32.5", "4.21.2"]);
+    },
+  );
+
+  it.each([
+    ["text", { includeVerboseFields: false }, [30]],
+    ["compact JSON", { includeVerboseFields: true, compactJson: true }, [30]],
+    ["full evidence", { includeVerboseFields: true }, [25, 5]],
+  ] as const)(
+    "keeps 30 targets within the server's query cost for %s",
+    async (_mode, fields, requestSizes) => {
+      const sizes: number[] = [];
+      const wire = mock((_url: unknown, init?: RequestInit) => {
+        const { targets } = JSON.parse(String(init?.body)).variables;
+        sizes.push(targets.length);
+        return Promise.resolve(
+          jsonResponse({
+            data: {
+              packageInfoBatch: targets.map((target: { name: string }) => ({
+                info: info(target.name, "1.0.0"),
+              })),
+            },
+          }),
+        );
+      });
+      const names = Array.from(
+        { length: 30 },
+        (_, index) => `package-${index}`,
+      );
+      const results = await new PackageIntelligenceServiceImpl(
+        ENDPOINT,
+        createMockTokenProvider(),
+        asFetchFn(wire),
+      ).packageSummaryBatch({
+        targets: names.map((packageName) => ({ registry: "NPM", packageName })),
+        ...fields,
+      });
+      expect(sizes).toEqual([...requestSizes]);
+      expect(
+        results.map((item) => "info" in item && item.info.package.name),
+      ).toEqual(names);
     },
   );
 

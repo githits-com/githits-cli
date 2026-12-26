@@ -121,6 +121,22 @@ describe("buildPackageSummarySuccessPayload — omission rules", () => {
     expect(payload.github).toBeUndefined();
   });
 
+  it("keeps repository read and availability values unchanged, including unknown ones", () => {
+    const fixture = happyFixture();
+    const facts = {
+      observedAt: "2026-10-07T10:50:23.206841Z",
+      availability: "A_FUTURE_STATUS",
+      availabilityCheckedAt: "2026-12-26T02:03:57.975680Z",
+    };
+    Object.assign(fixture.package.githubRepository ?? {}, facts);
+    expect(buildPackageSummarySuccessPayload(fixture).github).toMatchObject(
+      facts,
+    );
+    expect(
+      buildPackageSummarySuccessPayload(happyFixture()).github,
+    ).not.toHaveProperty("availability");
+  });
+
   it("omits github.topics when empty array", () => {
     const fixture = happyFixture();
     if (fixture.package.githubRepository) {
@@ -621,6 +637,100 @@ describe("formatPackageSummaryTerminal", () => {
     });
     expect(output).toContain(
       "GitHub           63k stars, 14k forks, 123 issues",
+    );
+  });
+
+  describe("repository availability", () => {
+    const observedAt = "2026-10-07T10:50:23Z";
+    const availabilityCheckedAt = "2026-12-26T02:03:57Z";
+    const render = (
+      github: Record<string, string>,
+      options: { terminalWidth?: number; verbose?: boolean } = {},
+      repositoryUrl: string | undefined = "https://github.com/acme/tool",
+    ): string => {
+      const fixture = happyFixture();
+      fixture.package.repositoryUrl = repositoryUrl || undefined;
+      Object.assign(fixture.package.githubRepository ?? {}, github);
+      return formatPackageSummaryTerminal(fixture, {
+        useColors: false,
+        now: FIXED_NOW,
+        ...options,
+      });
+    };
+
+    it.each([false, true])(
+      "explains a missing repository below its facts (verbose=%s)",
+      (verbose) => {
+        expect(
+          render(
+            { observedAt, availability: "NOT_FOUND", availabilityCheckedAt },
+            { verbose },
+          ),
+        ).toContain(
+          [
+            "Repository       https://github.com/acme/tool (63k stars, 14k forks, 123 issues)",
+            "                 Not found on GitHub as of 2026-12-26 (made private or removed).",
+            "                 Repository facts last read 2026-10-07.",
+            "Homepage",
+          ].join("\n"),
+        );
+      },
+    );
+
+    it("explains a replaced repository below its facts", () => {
+      expect(
+        render({ observedAt, availability: "REPLACED", availabilityCheckedAt }),
+      ).toContain(
+        [
+          "                 Another project uses this address as of 2026-12-26. Repository",
+          "                 facts describe the original project, last read 2026-10-07.",
+          "Homepage",
+        ].join("\n"),
+      );
+    });
+
+    it("keeps the status when the repository URL is missing", () => {
+      expect(
+        render(
+          { observedAt, availability: "NOT_FOUND", availabilityCheckedAt },
+          {},
+          "",
+        ),
+      ).toMatch(/GitHub .*issues\n {17}Not found on GitHub as of 2026-12-26/);
+    });
+
+    it("wraps the status to a narrow terminal", () => {
+      const lines = render(
+        { observedAt, availability: "NOT_FOUND", availabilityCheckedAt },
+        { terminalWidth: 45 },
+      ).split("\n");
+      const start = lines.findIndex((line) => line.startsWith("Repository"));
+      const end = lines.findIndex((line) => line.startsWith("Homepage"));
+      const note = lines.slice(start + 1, end);
+      expect(note.length).toBeGreaterThan(2);
+      for (const line of note) expect(line.length).toBeLessThanOrEqual(45);
+    });
+
+    it.each([
+      ["NOT_FOUND", "Not found on GitHub (made private or removed).\n"],
+      [
+        "REPLACED",
+        "Another project uses this address. Repository facts describe\n                 the original project.\n",
+      ],
+    ])("omits absent dates for %s", (availability, expected) => {
+      expect(render({ availability })).toContain(expected);
+    });
+
+    it.each([undefined, "AVAILABLE", "A_FUTURE_STATUS"])(
+      "adds nothing for %s",
+      (availability) => {
+        expect(
+          render({
+            observedAt,
+            ...(availability ? { availability, availabilityCheckedAt } : {}),
+          }),
+        ).toBe(render({}));
+      },
     );
   });
 
