@@ -1103,15 +1103,20 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     );
 
     it.each(cases)(
-      "goes with the undecided row, else the affected component (%s, verbose=%s)",
+      "goes with the undecided row in verbose text, else the affected component (%s, verbose=%s)",
       (surface, verbose) => {
         const both = render(
           { ...affected, componentCoverage: [row] },
           surface,
           verbose,
         );
-        expect(both).toMatch(/\n {2}libfoo 2\.1\.0: 14 advisories\n/);
-        expect(both).toContain(`libfoo 2.1.0: 14 advisories\n${line}\n`);
+        // Verbose text lists the undecided rows; compact text only counts them.
+        expect(both).toContain(
+          verbose
+            ? `\n  libfoo 2.1.0: 14 advisories\n${line}\n`
+            : `    IDs: CVE-2030-0001\n${line}\n`,
+        );
+        expect(both).toContain("whether 14 more bundled advisories apply.");
         expect(both.split(check.message)).toHaveLength(2);
         expect(both).toContain(releaseSection);
 
@@ -1157,9 +1162,12 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
           surface,
           verbose,
         );
-        // Counted once in the opening sentence and in the component's row.
-        expect(text).toContain("14 bundled advisories are undecided.");
-        expect(text).toMatch(/\n {2}libfoo 2\.1\.0: 14 advisories\n/);
+        expect(text).toContain(
+          "GitHits could not determine whether 14 bundled advisories apply.",
+        );
+        expect(text.includes("\n  libfoo 2.1.0: 14 advisories\n")).toBe(
+          verbose,
+        );
         expect(text).not.toMatch(/\b28\b|14 undecided advisories/);
         expect(text.split(message)).toHaveLength(verbose ? 2 : 1);
         expect(text).not.toMatch(/Check incomplete|for bundled components/);
@@ -1237,17 +1245,17 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     const cli = render("cli");
     expect(cli).toContain(
       [
-        "Undecided bundled advisories (GitHits could not tell whether they apply)",
-        "  libfoo 2.1.0: 100 advisories",
-        "  Reasons and IDs: githits pkg vulns 'npm:clean@1.0.0' --verbose",
+        "No confirmed vulnerabilities affect this version; GitHits could not determine",
+        "whether 100 bundled advisories apply.",
+        "Reasons and IDs: githits pkg vulns 'npm:clean@1.0.0' --verbose",
       ].join("\n"),
     );
-    expect(cli).toContain("100 bundled advisories are");
+    expect(cli.split("could not determine")).toHaveLength(2);
     expect(cli).not.toContain("90 more advisories");
     expect(cli).not.toContain("10 libfoo advisories");
     const mcp = render("mcp");
     expect(mcp).toContain(
-      'Undecided bundled advisories (GitHits could not tell whether they apply)\n  libfoo 2.1.0: 100 advisories\n  Reasons and IDs: pkg_vulns target="npm:clean@1.0.0" verbose=true\n',
+      'whether 100 bundled advisories apply.\nReasons and IDs: pkg_vulns target="npm:clean@1.0.0" verbose=true\n',
     );
     for (const text of [cli, mcp])
       expect(text).not.toMatch(/CVE-2030|another branch/);
@@ -1255,7 +1263,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       const verbose = render(surface, true);
       expect(verbose.replace(/,\n {8}/g, ", ")).toContain(
         [
-          "Undecided bundled advisories",
+          "GitHits could not determine whether 100 bundled advisories apply.",
           "  libfoo 2.1.0: 100 advisories",
           "    Check which releases the publisher lists as affected.",
           "      100: The last affected commits in the advisory are on another branch, so",
@@ -1450,13 +1458,13 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       const at = [
         "Affected bundled components",
         "CVE-2030-0001",
-        "Undecided bundled advisories",
+        "GitHits could not determine whether 1 more bundled advisory applies.",
         ...(verbose
           ? ["CVE-2030-0002"]
           : [
               surface === "cli"
-                ? "  Reasons and IDs: githits pkg vulns 'npm:clean@1.0.0' --verbose"
-                : '  Reasons and IDs: pkg_vulns target="npm:clean@1.0.0" verbose=true',
+                ? "Reasons and IDs: githits pkg vulns 'npm:clean@1.0.0' --verbose"
+                : 'Reasons and IDs: pkg_vulns target="npm:clean@1.0.0" verbose=true',
             ]),
         "Incomplete checks for this release",
         "Fixture release-wide message. Fixture release-wide action.",
@@ -4588,7 +4596,7 @@ describe("release corpus evidence", () => {
           "No known direct vulnerabilities",
         );
         expect(text.replace(/\s+/g, " ")).toContain(
-          "Records: OSV registry, OSV repo | Empty: CVE (refresh failed), GitHub project (untracked)",
+          "Advisory sources: records found in OSV and OSV repository data; no records in CVE List (last update failed) or GitHub project advisories (project not tracked).",
         );
         expect(text).not.toContain("2026-");
         const verbose = formatPackageVulnerabilitiesTerminal(report, {
@@ -4610,14 +4618,26 @@ describe("release corpus evidence", () => {
     },
   );
   it.each([
-    ["PARTIAL", "PARTIAL", "Partial: OSV registry (refresh partial)"],
-    ["NOT_CHECKED", "NOT_STARTED", "Not checked: OSV registry (no poll yet)"],
+    [
+      "PARTIAL",
+      "PARTIAL",
+      "Advisory sources: only partly read: OSV (last update incomplete).",
+    ],
+    [
+      "NOT_CHECKED",
+      "NOT_STARTED",
+      "Advisory sources: not checked: OSV (not fetched yet).",
+    ],
     [
       "UNAVAILABLE",
       "UNAVAILABLE",
-      "Unavailable: OSV registry (refresh history unavailable)",
+      "Advisory sources: unavailable: OSV (update status unknown).",
     ],
-    ["EMPTY", "RUNNING", "Empty: OSV registry (refresh running)"],
+    [
+      "EMPTY",
+      "RUNNING",
+      "Advisory sources: no records in OSV (update in progress).",
+    ],
   ])(
     "retains %s limitations and actionable unknowns",
     (state, acquisitionStatus, label) => {
@@ -4683,7 +4703,7 @@ it("keeps a confirmed port finding and one actionable limitation per missing che
     terminalWidth: 200,
   });
   expect(text.split("\n")[1]).toContain("affect");
-  expect(text).toContain("Partial: vcpkg ports");
+  expect(text).toContain("Advisory sources: only partly read: vcpkg ports.");
   // Each limitation states its own reason once.
   expect(text.match(/covers selected known port findings/g)).toHaveLength(1);
   expect(text).toContain(`${recipe.message} ${recipe.nextStep}`);
@@ -5134,7 +5154,7 @@ it("keeps undecided bundled advisories in the headline of an empty severity filt
           surface,
         }).replace(/\s+/g, " "),
       ).toMatch(
-        /matches the severity filter\. 2 bundled advisories are undecided\. Lower/,
+        /matches the severity filter; GitHits could not determine whether 2 bundled advisories apply\. Lower/,
       );
   }
 });

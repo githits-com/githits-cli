@@ -969,6 +969,8 @@ describe("undecided overview counts on both surfaces", () => {
         platform: "linux_x86_64",
         unresolvedAdvisoryCount: 3,
         continuingAdvisoryCount: 1,
+        reasons: [],
+        advisoryIds: ["CVE-2030-1", "CVE-2030-2", "CVE-2030-3"],
       },
     ],
     undecidedOutsideComponentsCount: 1,
@@ -1021,7 +1023,7 @@ describe("undecided overview counts on both surfaces", () => {
       );
 
   it.each([false, true])(
-    "renders the same counts and report pointer in CLI and MCP text (verbose=%s)",
+    "renders the same statement and report pointer in CLI and MCP text (verbose=%s)",
     async (verbose) => {
       const packageSummary = mock(async () => summaryWithCounts());
       const service = createMockPackageIntelligenceService({ packageSummary });
@@ -1033,10 +1035,10 @@ describe("undecided overview counts on both surfaces", () => {
       const mcp = result.content[0]?.text ?? "";
       expect(sameReport(cli)).toBe(sameReport(mcp));
       expect(cli).toMatch(
-        /Undecided: 3 in libfoo 2\.1\.0 \(1 still being checked\), 1 in the\s+package itself\n\s+githits pkg vulns 'npm:express@4\.18\.2' --verbose lists IDs and reasons\n/,
+        /GitHits could not determine whether 3 bundled advisories\s+apply\s+\(1 still being checked; read again later\)\.[\s\S]*whether 1 advisory\s+applies to the\s+package itself\.\n\s+Reasons and IDs: githits pkg vulns 'npm:express@4\.18\.2' --verbose\n/,
       );
       expect(mcp).toContain(
-        'pkg_vulns target="npm:express@4.18.2" verbose=true lists IDs and reasons',
+        'Reasons and IDs: pkg_vulns target="npm:express@4.18.2" verbose=true',
       );
       expect(cli).toContain("An advisory source was unavailable. Retry later.");
       expect(cli).not.toContain("Three advisories");
@@ -1070,11 +1072,9 @@ describe("undecided overview counts on both surfaces", () => {
     const mcp = result.content[0]?.text ?? "";
     expect(sameReport(cli)).toBe(sameReport(mcp));
     expect(
-      cli.match(
-        /Undecided: 3 in libfoo 2\.1\.0 \(1 still being checked\), 1 in the\s+package itself/g,
-      ),
+      cli.match(/could not determine whether 3 bundled advisories\s+apply/g),
     ).toHaveLength(2);
-    expect(cli.match(/lists IDs and reasons/g)).toHaveLength(2);
+    expect(cli.match(/Reasons and IDs: /g)).toHaveLength(2);
     expect(packageSummaryBatch.mock.calls.map(([params]) => params)).toEqual([
       expect.objectContaining({ view: "text" }),
       expect.objectContaining({ view: "text" }),

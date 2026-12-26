@@ -389,10 +389,10 @@ describe("bundled origins in package vulnerability text (real dev records)", () 
       expect(flat).toContain(
         `MIT Kerberos 1.15.1: 12 advisories, 12 medium (highest 5) ${VERIFIED_KERBEROS} IDs:`,
       );
-      // The unresolved row counts; verbose text keeps the backend's
-      // distribution reason and IDs.
+      // Compact text counts the undecided advisories; verbose text keeps the
+      // backend's distribution reason and IDs.
       expect(flat).toContain(
-        "MIT Kerberos 1.15.1: 14 advisories Reasons and IDs:",
+        "GitHits could not determine whether 14 more bundled advisories apply. Reasons and IDs:",
       );
       expect(flat).not.toContain("no stored distribution fix record");
       const verbose = render(verboseGroups(value), {
@@ -410,7 +410,7 @@ describe("bundled origins in package vulnerability text (real dev records)", () 
       for (const id of Object.keys(RECEIPTS)) expect(flat).not.toContain(id);
       // The row counts no unchecked member; OpenSSL has no row.
       expect(flat).toContain(
-        "Affected bundled components (manylinux_2_17_x86_64) Vendor patches not checked for OpenSSL. MIT Kerberos",
+        "Affected bundled components (manylinux_2_17_x86_64) Vendor patches not checked for OpenSSL. OpenSSL 3.5.8",
       );
     },
   );
@@ -424,7 +424,7 @@ describe("bundled origins in package vulnerability text (real dev records)", () 
     );
     expect(count(flat, VERIFIED_KERBEROS)).toBe(1);
     expect(flat).toContain(
-      "(manylinux_2_17_x86_64) Vendor patches not checked. MIT Kerberos",
+      "(manylinux_2_17_x86_64) Vendor patches not checked. OpenSSL 3.5.8",
     );
   });
 
@@ -458,16 +458,21 @@ describe("bundled origins in package vulnerability text (real dev records)", () 
     expect(flat).toContain("Vendor patches not checked for SQLite 3.51.1.");
   });
 
-  it("shows origins on the component row when no affected group is shown", () => {
-    const text = render(
-      newShape(report("psycopg2-binary@2.9.13", "non_affecting"), {}),
-      { scope: "non_affecting" },
+  it("shows origins on the verbose component row when no affected group is shown", () => {
+    const value = newShape(
+      report("psycopg2-binary@2.9.13", "non_affecting"),
+      {},
     );
+    // Compact text only counts the row's advisories.
+    expect(render(value, { scope: "non_affecting" })).not.toContain(
+      "Verified distribution",
+    );
+    const text = render(value, { scope: "non_affecting", verbose: true });
     const lines = text.split("\n");
     const at = lines.findIndex((line) =>
       line.includes("Verified distribution"),
     );
-    expect(lines[at - 1]).toBe("  MIT Kerberos 1.15.1: 14 advisories");
+    expect(lines[at - 1]).toStartWith("  MIT Kerberos 1.15.1: 14 advisories");
     expect(lines[at]).toBe(`    ${VERIFIED_KERBEROS}`);
     expect(text).not.toContain("The SBOM declares");
   });
@@ -477,14 +482,14 @@ describe("bundled origins in package vulnerability text (real dev records)", () 
       (["cli", "mcp"] as const).map((surface) => [scope, surface] as const),
     ),
   )(
-    "keeps the row's vendor patch caveat in %s compact text (%s)",
+    "keeps the row's vendor patch caveat in %s verbose text (%s)",
     (scope, surface) => {
       const caveat = (unchecked: number, members: number) => {
         const text = render(
           newShape(report("psycopg2-binary@2.9.13", "non_affecting"), {
             "MIT Kerberos 1.15.1": [unchecked, members],
           }),
-          { scope, surface },
+          { scope, surface, verbose: true },
         );
         return text
           .split("\n")
@@ -545,7 +550,7 @@ describe("bundled origins in package vulnerability text (real dev records)", () 
     expect(flat).not.toContain("Verified distribution build");
     // The backend's flags keep the generic caveat.
     expect(flat).toContain(
-      "(manylinux_2_17_x86_64) Vendor patches not checked. MIT Kerberos",
+      "(manylinux_2_17_x86_64) Vendor patches not checked. OpenSSL 3.5.8",
     );
   });
 
@@ -1011,7 +1016,7 @@ describe("vendor patch counts", () => {
       const compact = await batch(value, surface);
       expect(count(compact, VERIFIED_KERBEROS)).toBe(1);
       expect(compact).toContain(
-        `Vendor patches not checked for MIT Kerberos 1.15.1 (1 of 2 files), OpenSSL. MIT Kerberos 1.15.1: 12 advisories | highest medium 5 ${VERIFIED_KERBEROS}`,
+        `Vendor patches not checked for OpenSSL, MIT Kerberos 1.15.1 (1 of 2 files). OpenSSL 3.5.8: 27 advisories | highest medium 5 MIT Kerberos 1.15.1: 12 advisories | highest medium 5 ${VERIFIED_KERBEROS}`,
       );
       // Verbose rows list the full origin; the summary line adds no label.
       const verbose = await batch(value, surface, true);
@@ -1020,17 +1025,17 @@ describe("vendor patch counts", () => {
         `MIT Kerberos 1.15.1: 14 advisories, some with several reasons ${VERIFIED_KERBEROS} File: psycopg2_binary.libs/libkrb5-fcafa220.so.3.3 Source package: krb5`,
       );
       expect(verbose).toContain(
-        "Vendor patches not checked for MIT Kerberos 1.15.1 (1 of 2 files), OpenSSL. MIT Kerberos 1.15.1: 12 advisories | highest medium 5 OpenSSL",
+        "Vendor patches not checked for OpenSSL, MIT Kerberos 1.15.1 (1 of 2 files). OpenSSL 3.5.8: 27 advisories | highest medium 5 MIT Kerberos 1.15.1: 12 advisories | highest medium 5 ",
       );
     });
 
     it(`${surface}: names the unchecked members the row counts`, async () => {
       const value = kerberos(cases.partial);
       expect(flat(render(value, { surface }))).toContain(
-        "Vendor patches not checked for MIT Kerberos 1.15.1 (1 of 2 files), OpenSSL.",
+        "Vendor patches not checked for OpenSSL, MIT Kerberos 1.15.1 (1 of 2 files).",
       );
       expect(await batch(value, surface)).toContain(
-        "Vendor patches not checked for MIT Kerberos 1.15.1 (1 of 2 files), OpenSSL.",
+        "Vendor patches not checked for OpenSSL, MIT Kerberos 1.15.1 (1 of 2 files).",
       );
     });
 
@@ -1040,17 +1045,17 @@ describe("vendor patch counts", () => {
         "Vendor patches not checked for OpenSSL.",
       );
       expect(await batch(value, surface)).toContain(
-        `Vendor patches not checked for OpenSSL. MIT Kerberos 1.15.1: 12 advisories | highest medium 5 ${VERIFIED_KERBEROS}`,
+        `Vendor patches not checked for OpenSSL. OpenSSL 3.5.8: 27 advisories | highest medium 5 MIT Kerberos 1.15.1: 12 advisories | highest medium 5 ${VERIFIED_KERBEROS}`,
       );
     });
 
     it(`${surface}: names a version without a file count when all its members are unchecked`, async () => {
       const value = kerberos(cases.unchecked);
       expect(flat(render(value, { surface }))).toContain(
-        "Vendor patches not checked for MIT Kerberos 1.15.1, OpenSSL.",
+        "Vendor patches not checked for OpenSSL, MIT Kerberos 1.15.1.",
       );
       expect(await batch(value, surface)).toContain(
-        "Vendor patches not checked for MIT Kerberos 1.15.1, OpenSSL.",
+        "Vendor patches not checked for OpenSSL, MIT Kerberos 1.15.1.",
       );
     });
 
@@ -1061,10 +1066,10 @@ describe("vendor patch counts", () => {
         `MIT Kerberos 1.15.1 (${x86}, ${arm}): 12 advisories, 12 medium (highest 5) ${x86}: ${VERIFIED_KERBEROS} IDs:`,
       );
       expect(text).toContain(
-        `Vendor patches not checked for MIT Kerberos 1.15.1 ${arm}, OpenSSL.`,
+        `Vendor patches not checked for OpenSSL, MIT Kerberos 1.15.1 ${arm}.`,
       );
       expect(await batch(value, surface)).toContain(
-        `Vendor patches not checked for MIT Kerberos 1.15.1 ${arm}, OpenSSL. MIT Kerberos 1.15.1 (${x86}, ${arm}): 12 advisories | highest medium 5 ${x86}: ${VERIFIED_KERBEROS}`,
+        `Vendor patches not checked for OpenSSL, MIT Kerberos 1.15.1 ${arm}. OpenSSL 3.5.8 (${x86}): 27 advisories | highest medium 5 MIT Kerberos 1.15.1 (${x86}, ${arm}): 12 advisories | highest medium 5 ${x86}: ${VERIFIED_KERBEROS}`,
       );
     });
 
@@ -1075,10 +1080,10 @@ describe("vendor patch counts", () => {
         `MIT Kerberos 1.15.1 (${x86}, ${arm}): 12 advisories, 12 medium (highest 5) ${x86}: ${VERIFIED_KERBEROS} IDs:`,
       );
       expect(text).toContain(
-        `Vendor patches not checked for MIT Kerberos 1.15.1 ${arm}, OpenSSL.`,
+        `Vendor patches not checked for OpenSSL, MIT Kerberos 1.15.1 ${arm}.`,
       );
       expect(await batch(value, surface)).toContain(
-        `Vendor patches not checked for MIT Kerberos 1.15.1 ${arm}, OpenSSL. MIT Kerberos 1.15.1 (${x86}, ${arm}): 12 advisories | highest medium 5 ${x86}: ${VERIFIED_KERBEROS}`,
+        `Vendor patches not checked for OpenSSL, MIT Kerberos 1.15.1 ${arm}. OpenSSL 3.5.8 (${x86}): 27 advisories | highest medium 5 MIT Kerberos 1.15.1 (${x86}, ${arm}): 12 advisories | highest medium 5 ${x86}: ${VERIFIED_KERBEROS}`,
       );
     });
 
@@ -1087,11 +1092,11 @@ describe("vendor patch counts", () => {
       const text = flat(render(value, { surface }));
       expect(text).not.toContain("Verified distribution build");
       expect(text).toContain(
-        "(manylinux_2_17_x86_64) Vendor patches not checked. MIT Kerberos",
+        "(manylinux_2_17_x86_64) Vendor patches not checked. OpenSSL 3.5.8",
       );
       const lines = await batch(value, surface);
       expect(lines).toContain(
-        "Vendor patches not checked. MIT Kerberos 1.15.1: 12 advisories | highest medium 5 OpenSSL",
+        "Vendor patches not checked. OpenSSL 3.5.8: 27 advisories | highest medium 5 MIT Kerberos 1.15.1: 12 advisories | highest medium 5",
       );
       expect(lines).not.toContain("Verified distribution build");
     });

@@ -44,7 +44,11 @@ import {
   formatReportChecks,
   isCommandRow,
   isReportWideGap,
+  placeComponentChecks,
+  reasonsRow,
+  rowIdentity,
   undecidedComponentRows,
+  undecidedStatement,
   verboseRetryNote,
 } from "./advisory-coverage.js";
 import { colorize, highlight } from "./colors.js";
@@ -681,7 +685,20 @@ function formatAdvisoryCoverage(
     )
       lines.push(wrapText(incompleteAssessment + ".", width));
   }
-  const reportChecks = formatReportChecks(all.filter(isReportWideGap), verbose);
+  const reportWide = all.filter(isReportWideGap);
+  // The Vulnerabilities field counts the undecided advisories of a component.
+  // Its checks are in the report that field names, and in verbose text here.
+  const reportChecks = formatReportChecks(
+    verbose
+      ? reportWide
+      : placeComponentChecks(
+          reportWide,
+          undecidedCounts(security)?.componentCoverage ?? [],
+          [],
+          false,
+        ).rest,
+    verbose,
+  );
   if (reportChecks.length && lines.length) lines.push("");
   lines.push(...reportChecks.flatMap((line) => wrapTerminalProse(line, width)));
   if (
@@ -844,7 +861,7 @@ function buildFieldList(
       lean.vulnerabilities,
       lean.advisoryHistory,
       assessesSelectedVersion(summary),
-      undecidedLines(lean, summary.security, surface),
+      undecidedLines(lean, summary.security, surface, verbose),
     ),
   });
 
@@ -862,8 +879,7 @@ function buildFieldList(
       field.label === "License context"
         ? field.value.split("\n").flatMap((value) =>
             // The report command stays whole so it pastes as one line.
-            field.label === "Vulnerabilities" &&
-            value.startsWith(REPORT_POINTER_INDENT)
+            field.label === "Vulnerabilities" && isCommandRow(value)
               ? [value]
               : wrapText(value, valueWidth).split("\n"),
           )
@@ -921,41 +937,33 @@ function undecidedCounts(
   };
 }
 
-const REPORT_POINTER_INDENT = "  ";
-
 /**
- * Undecided advisories per bundled component and outside them, each as the
- * backend counts it. Rows can share advisories across platforms, and an
- * advisory can be undecided for the package and a component, so counts are
- * never added together. The next line gives the verbose report,
- * because the default one counts bundled advisories without IDs or reasons.
+ * What GitHits could not determine, with the call that lists the advisories
+ * and reasons. An advisory can be undecided for the package and a component,
+ * so the two counts are never added together. The overview selects no
+ * confirmed bundled IDs, so it cannot say "more" as the report does.
  */
 function undecidedLines(
   lean: LeanPackageSummary,
   security: PackageSecurityOverview | undefined,
   surface: "cli" | "mcp",
+  verbose: boolean,
 ): string[] {
   const counts = undecidedCounts(security);
   if (!counts) return [];
+  const outside = counts.undecidedOutsideComponentsCount;
   const rows = undecidedComponentRows(counts.componentCoverage);
-  const items = rows.map((row) => {
-    const notes = [
-      ...(rows.filter((other) => other.component === row.component).length > 1
-        ? [sanitizeTerminalText(row.platform)]
-        : []),
-      ...(row.continuingAdvisoryCount
-        ? [`${row.continuingAdvisoryCount} still being checked`]
-        : []),
-    ];
-    return `${row.unresolvedAdvisoryCount} in ${sanitizeTerminalText(row.component)} ${sanitizeTerminalText(row.componentVersion)}${notes.length ? ` (${notes.join("; ")})` : ""}`;
-  });
-  if (counts.undecidedOutsideComponentsCount)
-    items.push(
-      `${counts.undecidedOutsideComponentsCount} in the package itself`,
-    );
-  if (!items.length) return [];
-  const lines = [`Undecided: ${items.join(", ")}`];
+  const lines = [
+    undecidedStatement(rows),
+    verbose && rows.length
+      ? `By component: ${rows.map((row) => `${row.unresolvedAdvisoryCount} in ${rowIdentity(row, rows)}`).join(", ")}`
+      : undefined,
+    outside
+      ? `GitHits could not determine whether ${outside} ${outside === 1 ? "advisory applies" : "advisories apply"} to the package itself.`
+      : undefined,
+  ].filter((line) => line !== undefined);
   if (
+    lines.length &&
     lean.version &&
     SUPPORTED_VULN_REGISTRY_ARGS.some((registry) => registry === lean.registry)
   ) {
@@ -964,9 +972,7 @@ function undecidedLines(
       name: lean.name,
       version: lean.version,
     };
-    lines.push(
-      `${REPORT_POINTER_INDENT}${verboseReportCall(target, surface)} lists IDs and reasons`,
-    );
+    lines.push(reasonsRow(verboseReportCall(target, surface)));
   }
   return lines;
 }

@@ -2263,7 +2263,7 @@ it("requires inline publisher links and exact ranges", () => {
 
 it("requires compact and detailed source checks in both reports", () => {
   for (const checks of [
-    "Records: OSV registry, CVE, OSV repo | Empty: GitHub project\n  (untracked)",
+    "Advisory sources: records found in OSV, CVE List and OSV repository data; no\n  records in GitHub project advisories (project not tracked).",
     "OSV registry: no records, success 2026-12-01 10:15Z",
   ]) {
     expect(

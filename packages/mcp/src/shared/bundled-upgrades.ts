@@ -35,6 +35,27 @@ export function isComparedUpgrade<T extends { packageCheck?: string }>(
   return candidate.packageCheck !== undefined;
 }
 
+export interface UpgradeComparison {
+  fixed: number;
+  verified: boolean;
+  added: string[];
+  /** The verdict as a row of the evidence. */
+  line: string;
+  /** Advisories of the installed components, each once. */
+  total: number;
+  /** The upgrade is known to leave or add confirmed advisories and fix none. */
+  worse: boolean;
+  /** The verdict in the report's upgrade sentence; `noun` follows the count fixed. */
+  phrase: (noun?: string) => string;
+}
+
+const blockedPhrases = new Map([
+  ["checks in progress", "is still being checked"],
+  ["unverified", "is unverified"],
+  ["verdict unknown", "has an unknown verdict"],
+  ["comparison incomplete", "could not be compared"],
+]);
+
 /**
  * Compare a suggested upgrade with the advisory IDs of each installed bundled
  * component. An upgrade clears an ID only if it clears every affected copy.
@@ -44,8 +65,11 @@ export function compareUpgrade(
   name: string,
   installed: ReadonlyMap<string, ReadonlySet<string>>,
   candidate: UpgradeCandidate,
-): { fixed: number; verified: boolean; added: string[]; line: string } {
-  const prefix = `  Upgrade: ${sanitizeTerminalText(name)} ${sanitizeTerminalText(candidate.version)}`;
+  /** The package itself is affected, so say if the upgrade clears it. */
+  direct = false,
+): UpgradeComparison {
+  const version = sanitizeTerminalText(candidate.version);
+  const prefix = `  Upgrade: ${sanitizeTerminalText(name)} ${version}`;
   const glibc = candidate.requiredGlibcVersion;
   const platform = glibc ? `, ${bundledUpgradePlatform(glibc)}` : "";
   const ids = new Set([...installed.values()].flatMap((set) => [...set]));
@@ -58,6 +82,10 @@ export function compareUpgrade(
     verified: false,
     added: [...added],
     line: `${prefix} ${reason}${platform}`,
+    total: ids.size,
+    worse: false,
+    phrase: () =>
+      `${version} ${blockedPhrases.get(reason) ?? reason}${platform}`,
   });
   const blocker = bundledUpgradeBlocker(candidate.status);
   if (blocker) return blocked(blocker);
@@ -96,15 +124,21 @@ export function compareUpgrade(
       ? ` (${sanitizeProse(versions.component)} ${versions.candidateVersions.map((v) => sanitizeTerminalText(v)).join(", ")})`
       : "";
   const details: string[] = [];
+  // The details other than what remains or is new, which the sentence states.
+  const notes: string[] = [];
+  const add = (text: string): void => {
+    details.push(text);
+    notes.push(text);
+  };
   if (!fixed && remaining.size)
     details.push(
       `${remaining.size} still ${remaining.size === 1 ? "applies" : "apply"}`,
     );
   if (!fixed && added.size) details.push(`${added.size} new`);
-  if (unresolved.size) details.push(`${unresolved.size} undecided`);
+  if (unresolved.size) add(`${unresolved.size} undecided`);
   if (fixed && added.size) details.push(`${added.size} new`);
   if (candidate.packageCheck && candidate.packageCheck !== "NON_AFFECTING")
-    details.push(
+    add(
       candidate.packageCheck === "AFFECTED"
         ? "package itself affected"
         : "package check incomplete",
@@ -114,21 +148,146 @@ export function compareUpgrade(
     !remaining.size &&
     !added.size
   )
-    details.push("still affected");
+    add("still affected");
   else if (candidate.status === "PARTIAL" && fixed === ids.size && !added.size)
-    details.push("other checks failed or incomplete");
+    add("other checks failed or incomplete");
   if (candidate.status === "CONDITIONAL_PLATFORM" && !platform)
-    details.push("platform requirements apply");
+    add("platform requirements apply");
   const verdict = fixed
     ? `fixes ${fixed} of ${ids.size}`
     : remaining.size || added.size
       ? "does not help"
       : "no confirmed fixes";
+  const note = (parts: readonly string[]): string =>
+    parts.length ? ` (${parts.join(", ")})` : "";
+  const verified =
+    candidate.status === "VERIFIED" && fixed === ids.size && !details.length;
+  const worse = !fixed && remaining.size + added.size > 0;
+  const outcome = [
+    remaining.size ? `leaves ${remaining.size}` : "",
+    added.size ? `adds ${added.size}` : "",
+  ].filter(Boolean);
+  // The sentence says what an upgrade fixes, leaves and adds, then the rest.
+  const remarks = [
+    ...(direct && candidate.packageCheck === "NON_AFFECTING"
+      ? ["package itself not affected"]
+      : []),
+    ...(verified ? ["verified"] : []),
+    ...notes,
+  ];
+  const result = (noun: string): string => {
+    if (!fixed) return outcome.join(" and ") || "has no confirmed fixes";
+    const every = fixed === 2 ? "both" : `all ${fixed}`;
+    const all = fixed === 1 ? (noun ? "the" : "it") : every;
+    const count = fixed === ids.size ? all : `${fixed} of ${ids.size}`;
+    return `fixes ${count}${noun}${added.size ? ` and adds ${added.size}` : ""}`;
+  };
   return {
     fixed,
-    verified:
-      candidate.status === "VERIFIED" && fixed === ids.size && !details.length,
+    verified,
     added: [...added],
-    line: `${prefix}${bundle} ${verdict}${details.length ? ` (${details.join(", ")})` : ""}${platform}`,
+    line: `${prefix}${bundle} ${verdict}${note(details)}${platform}`,
+    total: ids.size,
+    worse,
+    phrase: (noun = "") =>
+      `${version}${bundle} ${result(noun)}${note(remarks)}${platform}`,
   };
+}
+
+export const bundledChecksPending =
+  "GitHits has not finished checking newer package releases for these fixes.";
+
+/** Why GitHits offers no upgrade yet, by the backend's reason code. */
+const packageChecks = new Map([
+  [
+    "artifact_reader_refresh_pending",
+    "GitHits still needs to recheck the files shipped in this package version.",
+  ],
+  [
+    "upgrade_catalog_unavailable",
+    "GitHits could not check which newer versions of this package are available.",
+  ],
+]);
+
+interface UpgradeGuidance {
+  status: string;
+  candidates: readonly UpgradeCandidate[];
+  /** Given where the report does not print these checks itself. */
+  coverageGaps?: readonly { reason?: string }[];
+}
+
+export interface UpgradeOutcome {
+  /** One sentence for the opening. */
+  sentence: string;
+  /** Some upgrade is verified to fix every bundled advisory. */
+  verified: boolean;
+  /** The one upgrade worth a review, if exactly one is. */
+  reviewTarget?: string;
+}
+
+/**
+ * The upgrade outcome of a report's bundled advisories, from the backend's
+ * verdicts and counts. `direct` tells whether the package itself is affected.
+ */
+export function upgradeOutcome(
+  name: string,
+  installed: ReadonlyMap<string, ReadonlySet<string>>,
+  guidance: UpgradeGuidance,
+  direct: boolean,
+): UpgradeOutcome {
+  const choices = guidance.candidates.map((candidate) =>
+    compareUpgrade(name, installed, candidate, direct),
+  );
+  const reviewable = guidance.candidates.filter(
+    (candidate, index) =>
+      (choices[index]?.fixed ?? 0) > 0 &&
+      candidate.packageCheck === "NON_AFFECTING" &&
+      (candidate.status === "VERIFIED" || candidate.status === "PARTIAL") &&
+      !candidate.requiredGlibcVersion,
+  );
+  return {
+    sentence: upgradeSentence(name, guidance, choices, direct),
+    verified: choices.some((choice) => choice.verified),
+    ...(reviewable.length === 1 && { reviewTarget: reviewable[0]?.version }),
+  };
+}
+
+/** Upgrades that fix something come first. */
+function upgradeSentence(
+  name: string,
+  guidance: UpgradeGuidance,
+  choices: readonly UpgradeComparison[],
+  direct: boolean,
+): string {
+  const status = guidance.status.toLowerCase();
+  const [check] = (guidance.coverageGaps ?? []).flatMap(
+    ({ reason = "" }) => packageChecks.get(reason) ?? [],
+  );
+  const running =
+    status === "checks_in_progress" &&
+    !guidance.candidates.some(
+      (candidate) => candidate.status.toLowerCase() === "checks_in_progress",
+    );
+  const pending = check ?? (running ? bundledChecksPending : undefined);
+  // "Them" would be ambiguous after the package's own advisories.
+  const them = direct ? "the bundled advisories" : "them";
+  if (!choices.length) {
+    if (status === "no_newer_stable_release")
+      return `No upgrade is available: there is no newer stable ${sanitizeTerminalText(name)} release.`;
+    return pending ?? `No upgrade is confirmed to fix ${them}.`;
+  }
+  const helpful = choices.filter((choice) => choice.fixed > 0);
+  const others = choices.filter((choice) => !choice.fixed);
+  const [first] = helpful;
+  const noun = first?.total === 1 ? " bundled advisory" : " bundled advisories";
+  const phrases = [...helpful, ...others]
+    .map((choice) => choice.phrase(choice === first ? noun : ""))
+    .join("; ");
+  const definite =
+    status === "no_verified_replacement" &&
+    choices.every((choice) => choice.worse);
+  const lead = first
+    ? `Upgrade to ${phrases}`
+    : `No upgrade ${definite ? "fixes" : "is confirmed to fix"} ${them}: ${phrases}`;
+  return pending ? `${lead}. ${pending}` : `${lead}.`;
 }

@@ -4894,15 +4894,16 @@ describe("packageSummaryBatch", () => {
 describe("package overview undecided counts", () => {
   const ENDPOINT = "https://pkgseer.dev";
   const text =
-    "coverageGaps { check reason message nextStep retryAt progress advisoryId advisoryCount component componentVersion platform } componentCoverage { component componentVersion platform unresolvedAdvisoryCount continuingAdvisoryCount } undecidedOutsideComponentsCount";
+    "coverageGaps { check reason message nextStep retryAt progress advisoryId advisoryCount component componentVersion platform } componentCoverage { component componentVersion platform unresolvedAdvisoryCount continuingAdvisoryCount advisoryIds } undecidedOutsideComponentsCount";
   const counts = {
     componentCoverage: [
       {
         component: "libfoo",
         componentVersion: "2.1.0",
         platform: "manylinux_2_28_x86_64",
-        unresolvedAdvisoryCount: 7,
-        continuingAdvisoryCount: 2,
+        unresolvedAdvisoryCount: 2,
+        continuingAdvisoryCount: 1,
+        advisoryIds: ["CVE-2030-0001", "CVE-2030-0002"],
       },
     ],
     undecidedOutsideComponentsCount: 1,
@@ -4930,7 +4931,7 @@ describe("package overview undecided counts", () => {
   };
 
   it.each([false, true])(
-    "selects the counts, never reasons or IDs, for overview text only (verbose=%s)",
+    "selects the counts and their IDs, never reasons, for overview text only (verbose=%s)",
     async (includeVerboseFields) => {
       for (const view of ["text", "json", undefined] as const) {
         const { service, query } = capture(body({}));
@@ -4942,7 +4943,8 @@ describe("package overview undecided counts", () => {
         });
         const selection = query().replace(/\s+/g, " ");
         expect(selection.includes(text), String(view)).toBe(view === "text");
-        expect(selection).not.toMatch(/reasons|advisoryIds/);
+        expect(selection).not.toContain("reasons");
+        expect(selection.includes("advisoryIds")).toBe(view === "text");
       }
     },
   );
@@ -4970,7 +4972,8 @@ describe("package overview undecided counts", () => {
         expect(selection.includes("componentCoverage"), view).toBe(
           view === "text",
         );
-        expect(selection).not.toMatch(/reasons|advisoryIds/);
+        expect(selection).not.toContain("reasons");
+        expect(selection.includes("advisoryIds")).toBe(view === "text");
       }
     },
   );
