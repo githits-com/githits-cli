@@ -629,7 +629,9 @@ describe("ordinary package and Related output", () => {
     report.related = undefined;
 
     const text = formatPackageVulnerabilitiesTerminal(report);
-    expect(text).toContain("1 regular package advisory affects this version");
+    expect(text).toContain(
+      "1 advisory affects the package itself; 1 affects bundled components.",
+    );
     expect(text).toContain("GHSA-package");
     expect(text).toContain("Go standard library 1.22.10:");
     expect(text).toContain("Go standard library 1.23.5:");

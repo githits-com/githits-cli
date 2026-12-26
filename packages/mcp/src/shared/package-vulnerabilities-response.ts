@@ -57,6 +57,7 @@ import {
   advisoryGapMessage,
   advisoryIdLines,
   advisoryLookupCommand,
+  bundledOutcome,
   checkIdLines,
   formatCandidateCoverage,
   formatCompactCoverage,
@@ -67,6 +68,7 @@ import {
   gapIsAbout,
   groupedGapIds,
   splitReportChecks,
+  undecidedBundledSentence,
   undecidedComponentRows,
   undecidedCoverageGaps,
   verboseRetryNote,
@@ -1528,7 +1530,12 @@ export function formatPackageVulnerabilitiesTerminal(
     } else
       lines.push(
         ...wrapTerminalProse(
-          formatNoAffectedVulnerabilitiesLine(payload),
+          [
+            formatNoAffectedVulnerabilitiesLine(payload),
+            undecidedBundledSentence(componentRows),
+          ]
+            .filter(Boolean)
+            .join(" "),
           width,
         ),
       );
@@ -2728,13 +2735,24 @@ function formatSummaryLine(
         ? "regular package advisory"
         : "regular package advisories";
   const verb = n === 1 ? "affects" : "affect";
+  const outcome = bundledOutcome({
+    // A severity filter counts only the package advisories it matches.
+    direct: n || (payload.filter?.minSeverity ? undefined : n),
+    bundledIds:
+      payload.bundledAdvisoryGroups?.flatMap((group) =>
+        "advisories" in group
+          ? (group.advisories?.map(({ id }) => id) ?? [])
+          : [],
+      ) ?? [],
+    rows: undecidedComponentRows(payload.summary.componentCoverage ?? []),
+  });
   const base = wrapTerminalProse(
-    `${n} ${noun} ${verb} this version (direct package)`,
+    outcome ?? `${n} ${noun} ${verb} this version (direct package)`,
     width,
   ).join("\n");
   // Colour reflects caller risk: yellow/warn when the inspected version
   // is affected; plain text when clean.
-  if (n > 0 && payload.summary.affected === true) {
+  if (payload.summary.total > 0 && payload.summary.affected === true) {
     return colorize(base, "yellow", useColors);
   }
   return base;
@@ -2801,21 +2819,49 @@ function formatScopeTotals(
     summary.total > 0,
   );
   if (unknown === 0 && uncertainty === undefined) return [];
-  const noun = (count: number): string =>
-    count === 1 ? "advisory" : "advisories";
+  return totalsLines({
+    nonAffecting,
+    unknown,
+    total:
+      summary.regularAffectedVulnerabilityCount === undefined
+        ? summary.allVulnerabilityCount
+        : undefined,
+    nouns: ["advisory", "advisories"],
+    subject: "this version",
+    listing: payload.filter?.advisoryScope === "unknown",
+    uncertainty:
+      unknown && summary.assessmentStatus === "UNKNOWN"
+        ? undefined
+        : uncertainty,
+    surface,
+    width: normaliseTerminalWidth(terminalWidth),
+  });
+}
+
+/** Totals outside the listed findings, the undecided and how to list them. */
+function totalsLines(options: {
+  nonAffecting: number;
+  unknown: number;
+  total?: number;
+  nouns: readonly [singular: string, plural: string];
+  subject: string;
+  /** The report already lists the undecided. */
+  listing: boolean;
+  uncertainty?: string;
+  surface: VulnerabilitiesTextSurface;
+  width: number;
+}): string[] {
+  const { nonAffecting, unknown, total } = options;
+  const noun = (count: number): string => options.nouns[count === 1 ? 0 : 1];
   const counts: string[] = [];
   if (nonAffecting)
     counts.push(
-      `${nonAffecting} ${noun(nonAffecting)} ${nonAffecting === 1 ? "does" : "do"} not affect this version`,
+      `${nonAffecting} ${noun(nonAffecting)} ${nonAffecting === 1 ? "does" : "do"} not affect ${options.subject}`,
     );
   if (unknown)
     counts.push(
       `${unknown}${nonAffecting ? "" : ` ${noun(unknown)}`} undecided`,
     );
-  const total =
-    summary.regularAffectedVulnerabilityCount === undefined
-      ? summary.allVulnerabilityCount
-      : undefined;
   // A total equal to the one count shown adds nothing.
   const totals =
     total !== undefined && (unknown || total !== nonAffecting)
@@ -2824,21 +2870,15 @@ function formatScopeTotals(
   const sentences = counts.length ? [`${counts.join(", ")}${totals}.`] : [];
   if (unknown)
     sentences.push(
-      payload.filter?.advisoryScope === "unknown"
+      options.listing
         ? "The reasons are below."
-        : `Use ${surface === "mcp" ? 'advisory_scope="unknown"' : "--scope unknown"} to list the undecided.`,
+        : `Use ${options.surface === "mcp" ? 'advisory_scope="unknown"' : "--scope unknown"} to list the undecided.`,
     );
-  if (
-    uncertainty !== undefined &&
-    !(unknown && summary.assessmentStatus === "UNKNOWN")
-  ) {
-    const text = sanitizeProse(uncertainty);
+  if (options.uncertainty !== undefined) {
+    const text = sanitizeProse(options.uncertainty);
     sentences.push(`${text.charAt(0).toUpperCase()}${text.slice(1)}.`);
   }
-  return wrapFreeText(
-    sentences.join(" "),
-    normaliseTerminalWidth(terminalWidth),
-  );
+  return wrapFreeText(sentences.join(" "), options.width);
 }
 
 /** Scope totals and unknown follow-up for dependency reports. */
@@ -2860,31 +2900,21 @@ function formatAssessmentHintLines(
     counts.affectedCount > 0,
   );
   if (unknown === 0 && uncertainty === undefined) return [];
-  const parts: string[] = [];
-  if (counts.nonAffectingCount !== undefined)
-    parts.push(`${counts.nonAffectingCount} non-affecting`);
-  if (counts.unknownCount !== undefined)
-    parts.push(`${counts.unknownCount} unknown`);
-  if (counts.totalCount !== undefined) parts.push(`${counts.totalCount} all`);
-  const explanations: string[] = [];
-  if (unknown > 0) {
-    const action =
-      surface === "mcp" ? 'advisory_scope="unknown"' : "--scope unknown";
-    explanations.push(
-      scope === "unknown"
-        ? "unknown = not evaluable; reasons below"
-        : `unknown = not evaluable, list with ${action}`,
-    );
-  }
-  if (
-    uncertainty !== undefined &&
-    !(unknown > 0 && counts.assessmentStatus === "UNKNOWN")
-  )
-    explanations.push(sanitizeProse(uncertainty));
-  return wrapFreeText(
-    [parts.join(" | "), ...explanations].filter(Boolean).join("; "),
+  return totalsLines({
+    nonAffecting: counts.nonAffectingCount ?? 0,
+    unknown,
+    total: counts.totalCount,
+    // One advisory counts once for each resolved version it was checked for.
+    nouns: ["advisory occurrence", "advisory occurrences"],
+    subject: "the resolved versions",
+    listing: scope === "unknown",
+    uncertainty:
+      unknown && counts.assessmentStatus === "UNKNOWN"
+        ? undefined
+        : uncertainty,
+    surface,
     width,
-  );
+  });
 }
 
 const portAssessmentWarning =
@@ -3779,7 +3809,7 @@ function formatTransitiveSummaryLine(
   const summary = audit.summary;
   const scopeLabel =
     audit.advisoryScope === "unknown"
-      ? "unknown"
+      ? "undecided"
       : audit.advisoryScope === "affected"
         ? "affected"
         : "non-affecting";
@@ -3797,7 +3827,7 @@ function formatTransitiveSummaryLine(
   }
   if (audit.advisoryScope === "all") {
     const unknownText =
-      summary.unknownCount > 0 ? `, ${summary.unknownCount} unknown` : "";
+      summary.unknownCount > 0 ? `, ${summary.unknownCount} undecided` : "";
     const noun = summary.occurrenceCount === 1 ? "occurrence" : "occurrences";
     return `${summary.occurrenceCount} advisory ${noun} (${summary.affectedCount} affected, ${summary.nonAffectingCount} non-affecting${unknownText}) in ${summary.packageCount} ${packageNoun}; ${summary.totalPackagesAnalyzed} ${versionNoun} checked.`;
   }
@@ -3808,7 +3838,7 @@ function formatTransitiveSummaryLine(
 function formatTransitiveCounts(
   counts: TransitiveVulnerabilityAuditCounts,
 ): string {
-  return `${counts.affectedCount} affected | ${counts.nonAffectingCount} non-affecting | ${counts.unknownCount} unknown | ${counts.totalCount} all`;
+  return `${counts.affectedCount} affected, ${counts.nonAffectingCount} not affecting, ${counts.unknownCount} undecided (${counts.totalCount} in total)`;
 }
 
 const TRANSITIVE_ROW_MARGIN = "  ";

@@ -9,6 +9,7 @@ import {
   type VulnerabilityBatchParams,
 } from "@githits/core-internal";
 import {
+  bundledOutcome,
   formatCompactCoverage,
   formatComponentCoverage,
   formatReportChecks,
@@ -197,7 +198,7 @@ function findingBreakdown(findings: readonly BatchFinding[]): string {
   const parts = BREAKDOWN_ORDER.flatMap((key) =>
     counts.get(key) ? [`${counts.get(key)} ${key}`] : [],
   );
-  return ` | ${parts.join(", ")}`;
+  return parts.join(", ");
 }
 
 /**
@@ -242,39 +243,51 @@ function assessmentLines(
     a.assessmentStatus === "affected" &&
     bundled &&
     !a.affectedVulnerabilityCount;
-  // These counts leave out bundled components and open checks, which follow,
-  // so a zero never reads as nothing undecided.
-  const direct =
-    bundled || undecidedComponentRows(a.componentCoverage ?? []).length
-      ? " direct"
-      : "";
-  const affected = `${a.affectedVulnerabilityCount}${direct} affected`;
-  const undecidedCount = a.unknownVulnerabilityCount
-    ? `, ${a.unknownVulnerabilityCount}${direct} undecided`
-    : "";
   const breakdown = findingBreakdown(a.findings);
   const incomplete = !complete(a);
+  const assessed =
+    a.assessmentStatus !== "unsupported" &&
+    a.assessmentStatus !== "not_assessed";
+  const outcome = bundledOutcome({
+    direct: assessed ? a.affectedVulnerabilityCount : undefined,
+    bundledIds:
+      a.bundledAdvisoryGroups?.flatMap((group) => group.advisoryIds) ?? [],
+    rows: undecidedComponentRows(a.componentCoverage ?? []),
+  });
+  if (outcome) lines.push(outcome);
   if (bundledOnly) {
     const optional = a.bundledAdvisoryGroups?.every((group) =>
       group.uncertaintyFlags.includes(OPTIONAL_BUNDLED_FEATURE),
     );
-    lines.push(
-      optional
-        ? "Affected through bundled code if an affected optional feature is enabled."
-        : "Affected through bundled code.",
-    );
+    if (optional)
+      lines.push(
+        "Affected through bundled code if an affected optional feature is enabled.",
+      );
   }
   if (a.assessmentStatus === "unsupported")
     lines.push("Direct vulnerability assessment unsupported.");
   else if (a.assessmentStatus === "not_assessed")
     lines.push("Direct vulnerability assessment unavailable.");
-  else if (incomplete)
-    lines.push(
-      `Assessment incomplete | ${affected}${undecidedCount}${breakdown}`,
-    );
-  else if (a.assessmentStatus === "non_affecting" && !a.findings.length)
+  else if (outcome || incomplete) {
+    // The outcome above already counts the affected.
+    const counts = [
+      outcome ? undefined : `${a.affectedVulnerabilityCount} affected`,
+      a.unknownVulnerabilityCount
+        ? `${a.unknownVulnerabilityCount} undecided${outcome ? " in the package itself" : ""}`
+        : undefined,
+    ].filter(Boolean);
+    const summary = [
+      incomplete ? "Assessment incomplete" : "",
+      counts.join(", "),
+      breakdown,
+    ].filter(Boolean);
+    if (summary.length) lines.push(summary.join(" | "));
+  } else if (a.assessmentStatus === "non_affecting" && !a.findings.length)
     lines.push("No known direct vulnerabilities found.");
-  else if (!bundledOnly) lines.push(`${affected}${breakdown}`);
+  else
+    lines.push(
+      `${a.affectedVulnerabilityCount} affected${breakdown && ` | ${breakdown}`}`,
+    );
   const raw = a.lifecycle ?? undefined;
   const notice = formatVulnerabilityLifecycle(
     raw,
