@@ -160,9 +160,7 @@ it("keeps support with its own position even for zero findings and incomplete co
   expect(text).toContain(
     "No known direct vulnerabilities found. WARNING: Django 4.2 security support ended 2026-04-07.",
   );
-  expect(text).toContain(
-    "Assessment incomplete | 0 affected, 0 undecided WARNING:",
-  );
+  expect(text).toContain("Assessment incomplete | 0 affected WARNING:");
   expect(text.split("[2]")[1]?.split("[3]")[0]).not.toContain("support");
   const json = await renderVulnerabilityBatch(
     service,
@@ -593,6 +591,7 @@ it("ties each reviewed fix to an affected exact match only with the package reas
       );
       const text = output.replace(/\s+/g, " ");
       expect(text.match(/GitHub's reviewed advisory/g)).toHaveLength(2);
+      expect(text).toContain("| 3 affected, 1 undecided");
       for (const id of ["GHSA-right", "GHSA-other"])
         expect(text).toMatch(
           new RegExp(
@@ -699,8 +698,7 @@ it("indents each target and renders direct findings as advisory blocks", async (
       "",
       "[1] npm:tool@3.0.0",
       "  Affected through bundled code.",
-      "  Assessment incomplete | 0 direct affected, 0 direct",
-      "  undecided",
+      "  Assessment incomplete | 0 direct affected",
       "  Affected bundled components",
       "    tar 6.2.1: 1 advisory | highest critical 9.2",
       "  githits pkg upgrade-review 'npm:tool@3.0.0' --to TARGET",
@@ -1240,6 +1238,8 @@ it("replaces component-scoped batch gaps with component rows and keeps the rest"
   );
   expect(cli).not.toContain("CVE-2018-5729");
   expect(cli).not.toContain("10 more advisories");
+  // A zero for the package itself must not read as nothing undecided.
+  expect(cli).toContain("  Assessment incomplete | 0 direct affected\n");
   // MCP has the same layout, ID lists included.
   expect(await render("mcp", false)).toContain(
     [

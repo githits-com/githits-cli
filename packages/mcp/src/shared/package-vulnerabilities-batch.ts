@@ -242,8 +242,16 @@ function assessmentLines(
     a.assessmentStatus === "affected" &&
     bundled &&
     !a.affectedVulnerabilityCount;
-  const affected = `${a.affectedVulnerabilityCount}${bundled ? " direct" : ""} affected`;
-  const unknown = `${a.unknownVulnerabilityCount}${bundled ? " direct" : ""} undecided`;
+  // These counts leave out bundled components and open checks, which follow,
+  // so a zero never reads as nothing undecided.
+  const direct =
+    bundled || undecidedComponentRows(a.componentCoverage ?? []).length
+      ? " direct"
+      : "";
+  const affected = `${a.affectedVulnerabilityCount}${direct} affected`;
+  const undecidedCount = a.unknownVulnerabilityCount
+    ? `, ${a.unknownVulnerabilityCount}${direct} undecided`
+    : "";
   const breakdown = findingBreakdown(a.findings);
   const incomplete = !complete(a);
   if (bundledOnly) {
@@ -261,7 +269,9 @@ function assessmentLines(
   else if (a.assessmentStatus === "not_assessed")
     lines.push("Direct vulnerability assessment unavailable.");
   else if (incomplete)
-    lines.push(`Assessment incomplete | ${affected}, ${unknown}${breakdown}`);
+    lines.push(
+      `Assessment incomplete | ${affected}${undecidedCount}${breakdown}`,
+    );
   else if (a.assessmentStatus === "non_affecting" && !a.findings.length)
     lines.push("No known direct vulnerabilities found.");
   else if (!bundledOnly) lines.push(`${affected}${breakdown}`);
