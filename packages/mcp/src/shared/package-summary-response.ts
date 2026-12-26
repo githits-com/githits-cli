@@ -105,6 +105,11 @@ export interface LeanGithub {
   language?: string;
   topics?: string[];
   lastPushedAt?: string;
+  /** Full timestamp of the last successful read of these facts. */
+  observedAt?: string;
+  /** Last confirmed result. Absent means unconfirmed, not gone. */
+  availability?: string;
+  availabilityCheckedAt?: string;
 }
 
 export interface LeanVulnerability {
@@ -327,6 +332,13 @@ function buildGithub(
   }
   const lastPushedAt = toIsoDate(github.pushedAt);
   if (lastPushedAt) result.lastPushedAt = lastPushedAt;
+  assignIfDefined(result, "observedAt", github.observedAt);
+  assignIfDefined(result, "availability", github.availability);
+  assignIfDefined(
+    result,
+    "availabilityCheckedAt",
+    github.availabilityCheckedAt,
+  );
   return Object.keys(result).length > 0 ? result : undefined;
 }
 
@@ -762,6 +774,8 @@ function resolveWidth(explicit: number | undefined): number {
 interface LabelledField {
   label: string;
   value: string;
+  /** Prose wrapped below the value, or in its place when the value is empty. */
+  note?: string;
 }
 
 function buildFieldList(
@@ -795,6 +809,7 @@ function buildFieldList(
       value: lean.licenseInfo.displayValue,
     });
 
+  const repositoryNote = formatRepositoryAvailability(lean.github);
   if (lean.repository) {
     const repositoryParts = [
       colorize(sanitizeTerminalText(lean.repository), "cyan", useColors),
@@ -804,11 +819,16 @@ function buildFieldList(
     fields.push({
       label: "Repository",
       value: repositoryParts.join(" "),
+      note: repositoryNote,
     });
   } else {
     const githubPopularity = formatGithubPopularity(lean.github);
-    if (githubPopularity) {
-      fields.push({ label: "GitHub", value: githubPopularity });
+    if (githubPopularity || repositoryNote) {
+      fields.push({
+        label: "GitHub",
+        value: githubPopularity ?? "",
+        note: repositoryNote,
+      });
     }
   }
   if (lean.registryRepository) {
@@ -883,7 +903,11 @@ function buildFieldList(
               ? [value]
               : wrapText(value, valueWidth).split("\n"),
           )
-        : [field.value];
+        : field.value
+          ? [field.value]
+          : [];
+    if (field.note)
+      valueLines.push(...wrapText(field.note, valueWidth).split("\n"));
     return valueLines.map((value, index) =>
       index === 0
         ? `${field.label.padEnd(labelWidth)}  ${value}`
@@ -892,6 +916,27 @@ function buildFieldList(
   });
 
   return lines;
+}
+
+/**
+ * Explain a repository that is gone or replaced. GitHub answers the same for
+ * private and removed projects, so the text must not claim deletion. Other
+ * values, including ones this client does not know, add nothing.
+ */
+function formatRepositoryAvailability(
+  github: LeanGithub | undefined,
+): string | undefined {
+  const checked = toIsoDate(github?.availabilityCheckedAt);
+  const read = toIsoDate(github?.observedAt);
+  const asOf = checked ? ` as of ${checked}` : "";
+  switch (github?.availability) {
+    case "NOT_FOUND":
+      return `Not found on GitHub${asOf} (made private or removed).${read ? ` Repository facts last read ${read}.` : ""}`;
+    case "REPLACED":
+      return `Another project uses this address${asOf}. Repository facts describe the original project${read ? `, last read ${read}` : ""}.`;
+    default:
+      return undefined;
+  }
 }
 
 function formatGithubPopularity(
