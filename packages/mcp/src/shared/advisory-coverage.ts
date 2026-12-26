@@ -674,16 +674,16 @@ function rowAdvisoryIds(row: VulnerabilityComponentCoverage): string[] {
 /**
  * The one statement about bundled advisories GitHits could not decide. It
  * counts each advisory once: rows for several platforms can share them.
- * `confirmed` holds the reported bundled advisories. One advisory can be
- * confirmed in one component and undecided in another, so the statement says
- * "more" only if none is in both.
+ * `confirmed` holds the IDs of every reported advisory. One advisory can be
+ * confirmed for the package or one component and undecided for another, so the
+ * statement says "more" only if none is in both.
  */
 export function undecidedStatement(
   rows: readonly VulnerabilityComponentCoverage[],
   options: {
     confirmed?: Iterable<string>;
-    /** Something is confirmed, in the package itself or a component. */
-    affected?: boolean;
+    /** Some confirmed advisory is not in `confirmed`, so nothing rules out both. */
+    unknownConfirmed?: boolean;
     /** Unresolved advisories no row holds. */
     unlisted?: readonly UnlistedAdvisories[];
   } = {},
@@ -695,7 +695,8 @@ export function undecidedStatement(
   if (!ids.size) return undefined;
   const confirmed = [...(options.confirmed ?? [])];
   const more =
-    (options.affected || confirmed.length > 0) &&
+    !options.unknownConfirmed &&
+    confirmed.length > 0 &&
     !confirmed.some((id) => ids.has(id));
   const one = ids.size === 1;
   const pending = rows.filter((row) => row.continuingAdvisoryCount);
@@ -946,6 +947,7 @@ export function formatCandidateCoverage(
     coverageGaps: readonly GapGuidance[];
     componentCoverage?: readonly VulnerabilityComponentCoverage[];
     components: readonly CandidateComponent[];
+    packageCheck?: string;
   },
   surface: "cli" | "mcp",
   verbose: boolean,
@@ -995,6 +997,8 @@ export function formatCandidateCoverage(
       ...(component.remainingAdvisoryIds ?? []),
       ...(component.introducedAdvisoryIds ?? []),
     ]),
+    // The advisories of the upgrade's own package are not selected.
+    unknownConfirmed: candidate.packageCheck === "AFFECTED",
   });
   if (verbose)
     return [

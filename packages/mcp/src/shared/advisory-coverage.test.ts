@@ -500,17 +500,18 @@ describe("bundled component rows", () => {
   });
 
   it("says more only when nothing undecided is also confirmed", () => {
-    const more = (confirmed: string[], affected = false) =>
-      undecidedStatement([libbar], { confirmed, affected });
+    const more = (confirmed: string[], unknownConfirmed = false) =>
+      undecidedStatement([libbar], { confirmed, unknownConfirmed });
     const [id = ""] = libbar.reasons.flatMap((row) => row.advisoryIds);
     expect(more(["CVE-2030-9999"])).toContain(
       "whether 1 more bundled advisory applies.",
     );
-    expect(more([], true)).toContain(
-      "whether 1 more bundled advisory applies.",
+    // A confirmed advisory the view did not select could be the same one.
+    expect(more(["CVE-2030-9999"], true)).toContain(
+      "whether 1 bundled advisory applies.",
     );
     // Confirmed in one component and undecided in another.
-    expect(more(["CVE-2030-9999", id], true)).toContain(
+    expect(more(["CVE-2030-9999", id])).toContain(
       "whether 1 bundled advisory applies.",
     );
     expect(more([])).toContain("whether 1 bundled advisory applies.");

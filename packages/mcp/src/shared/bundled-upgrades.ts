@@ -35,6 +35,16 @@ export function isComparedUpgrade<T extends { packageCheck?: string }>(
   return candidate.packageCheck !== undefined;
 }
 
+/**
+ * How many of the `total` installed advisories the upgrade may or may not fix.
+ * The upgrade can also have undecided advisories of its own, so this does not
+ * call these undecided.
+ */
+export function unknownOutcome(count: number, total: number): string {
+  if (total === 1) return "outcome unknown";
+  return `outcome unknown for ${count === total ? "all" : `${count} of the`} ${total}`;
+}
+
 export interface UpgradeComparison {
   fixed: number;
   verified: boolean;
@@ -135,7 +145,7 @@ export function compareUpgrade(
       `${remaining.size} still ${remaining.size === 1 ? "applies" : "apply"}`,
     );
   if (!fixed && added.size) details.push(`${added.size} new`);
-  if (unresolved.size) add(`${unresolved.size} undecided`);
+  if (unresolved.size) add(unknownOutcome(unresolved.size, ids.size));
   if (fixed && added.size) details.push(`${added.size} new`);
   if (candidate.packageCheck && candidate.packageCheck !== "NON_AFFECTING")
     add(

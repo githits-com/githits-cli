@@ -136,6 +136,7 @@ function report(name: string, scope?: "non_affecting"): VulnerabilityReport {
       assessmentReasons: ["SHIPPED_COMPONENTS_INCOMPLETE"],
       assessmentStatus: "AFFECTED",
       affectedVulnerabilityCount: 0,
+      regularAffectedVulnerabilityCount: 0,
       nonAffectingVulnerabilityCount: 0,
       unknownVulnerabilityCount: 0,
       ...capture.counts,
@@ -954,7 +955,7 @@ describe("vendor patch counts", () => {
                   })),
                 }),
               ),
-              affectedVulnerabilityCount: 39,
+              affectedVulnerabilityCount: 0,
               unknownVulnerabilityCount: 0,
               nonAffectingDisagreementCount: 0,
               upgradePaths: [],
@@ -981,7 +982,10 @@ describe("vendor patch counts", () => {
       prepareVulnerabilityBatch(["pypi:psycopg2-binary@2.9.13"], { verbose }),
       { surface, width: 100 },
     );
-    return output.replace(/\s+/g, " ");
+    // The affected IDs between the lines under test are covered elsewhere.
+    return output
+      .replace(/\s+/g, " ")
+      .replace(/(highest medium 5.*?) IDs: CVE-[\d-]+(?:, CVE-[\d-]+)*/g, "$1");
   }
   const flat = (text: string) => text.replace(/\s+/g, " ");
   const rowCaveat = (value: VulnerabilityReport, surface: "cli" | "mcp") =>

@@ -104,6 +104,7 @@ import {
   compareUpgrade,
   isComparedUpgrade,
   type UpgradeOutcome,
+  unknownOutcome,
   upgradeOutcome,
 } from "./bundled-upgrades.js";
 import { colorize, dim } from "./colors.js";
@@ -931,7 +932,10 @@ function compareStrings(a: string, b: string): number {
  * advisories with no score count under `unrated`.
  */
 export function computeBySeverity(
-  advisories: readonly VulnerabilityDetail[],
+  advisories: readonly Pick<
+    VulnerabilityDetail,
+    "isMalicious" | "severityScore"
+  >[],
 ): Record<VulnBucket, number> {
   const histogram: Record<VulnBucket, number> = {
     malware: 0,
@@ -1347,9 +1351,10 @@ export function formatPackageVulnerabilitiesTerminal(
     (group) => group.advisories?.map(({ id }) => id) ?? [],
   );
   const confirmed = payload.summary.total > 0;
+  const affectedRows = affectedPackageRows(payload);
   const statement = undecidedStatement(componentRows, {
-    confirmed: bundledIds,
-    affected: confirmed,
+    confirmed: [...bundledIds, ...(affectedRows ?? []).flatMap(advisoryNames)],
+    unknownConfirmed: !affectedRows,
   });
   const undecidedLines = undecidedStatementLines(
     statement,
@@ -1361,8 +1366,7 @@ export function formatPackageVulnerabilitiesTerminal(
     payload,
     affectedGroups,
     // The package's own count can be zero while a component is affected.
-    (payload.summary.regularAffectedVulnerabilityCount ??
-      payload.summary.total) > 0,
+    affectedPackageCount(payload) > 0,
   );
   const bundledBlock = formatBundledGroups(
     payload,
@@ -1957,7 +1961,7 @@ export function batchBundledLines(
       bundledComponentsHeading(platforms),
       ...vendorPatchCaveat(byComponent, assessment.componentCoverage),
     );
-  for (const component of byComponent.keys()) {
+  for (const [component, groups] of byComponent) {
     const summary = components.get(component);
     if (!summary) continue;
     const { versions, ids, highest, flags, allOptional } = summary;
@@ -1984,14 +1988,18 @@ export function batchBundledLines(
     if (!verbose)
       lines.push(
         ...scopedOriginLabels(
-          byComponent.get(component) ?? [],
+          groups,
           assessment.componentCoverage,
           bundledPlatform,
         ).map((label) => `    ${label}`),
       );
     lines.push(
+      ...advisoryIdLines(
+        rankAdvisories(groups.flatMap(groupSeverities)).map(({ id }) => id),
+        "    ",
+      ),
       ...componentCheckLines(
-        checksOf(checks, bundledAdvisoryGroups, byComponent.get(component)),
+        checksOf(checks, bundledAdvisoryGroups, groups),
         verbose,
       ),
     );
@@ -2150,7 +2158,7 @@ function upgradeLines(
           ? [`${remaining} still ${remaining === 1 ? "applies" : "apply"}`]
           : []),
         ...(added ? [`${added} new`] : []),
-        ...(unknown ? [`${unknown} undecided`] : []),
+        ...(unknown ? [unknownOutcome(unknown, total)] : []),
       ];
       // The package or another component can be affected before this one is checked.
       const verdict =
@@ -2166,7 +2174,7 @@ function upgradeLines(
       ? ` bundles ${sanitizeProse(component)} ${versions.join(", ")},`
       : "";
     const details = [
-      ...(unknown ? [`${unknown} undecided`] : []),
+      ...(unknown ? [unknownOutcome(unknown, total)] : []),
       ...(added
         ? [`${added} new ${added === 1 ? "advisory" : "advisories"}`]
         : []),
@@ -2458,7 +2466,7 @@ function formatBundledArtifacts(
     for (const path of group.memberPaths ?? [])
       if (!matchedFiles.has(path))
         lines.push(`    File: ${escapeLineValue(path)}`);
-    for (const advisory of group.advisories ?? []) {
+    for (const advisory of rankAdvisories(group.advisories ?? [])) {
       const { id } = advisory;
       const reference = publications.references(
         id,
@@ -2901,6 +2909,31 @@ function formatAdvisoryScope(scope: string): string {
   return scope;
 }
 
+/** Advisories that affect the package itself. */
+function affectedPackageCount({ summary }: LeanVulnerabilityReport): number {
+  return summary.regularAffectedVulnerabilityCount ?? summary.total;
+}
+
+/**
+ * The rows behind `affectedPackageCount`, or none when the scope or a filter
+ * left some out: a scope can also list advisories that do not affect it.
+ */
+function affectedPackageRows(
+  payload: LeanVulnerabilityReport,
+): LeanAdvisory[] | undefined {
+  // Only affected rows carry fix evidence.
+  const rows = (payload.advisories ?? []).filter((row) => row.fixEvidence);
+  return rows.length === affectedPackageCount(payload) ? rows : undefined;
+}
+
+/** Every ID of an advisory, to compare it with another source's. */
+export function advisoryNames(row: {
+  id?: string;
+  aliases?: readonly string[];
+}): string[] {
+  return [...(row.id ? [row.id] : []), ...(row.aliases ?? [])];
+}
+
 /** What is affected, when bundled components are involved. */
 function bundledOpening(
   payload: LeanVulnerabilityReport,
@@ -2909,15 +2942,21 @@ function bundledOpening(
 ): string | undefined {
   const { summary } = payload;
   const advisories = groups.flatMap((group) => group.advisories ?? []);
+  const buckets = computeBySeverity(
+    (affectedPackageRows(payload) ?? []).map((row) => ({
+      isMalicious: row.isMalicious,
+      severityScore: row.severity,
+    })),
+  );
   return bundledOutcome({
-    direct: summary.regularAffectedVulnerabilityCount ?? summary.total,
+    direct: affectedPackageCount(payload),
     directChecked:
       packageAssessed(payload.version, summary.assessmentStatus) &&
       summary.affectedVulnerabilityCount !== undefined &&
       // A severity filter counts only the package advisories it matches.
       !payload.filter?.minSeverity,
     directSpread: BUCKET_ORDER.flatMap((key) => {
-      const count = summary.bySeverity?.[key];
+      const count = buckets[key];
       return count ? [`${count} ${key}`] : [];
     }).join(", "),
     bundledIds: advisories.map(({ id }) => id),

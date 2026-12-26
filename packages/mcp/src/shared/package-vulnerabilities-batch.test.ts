@@ -702,6 +702,7 @@ it("indents each target and renders direct findings as advisory blocks", async (
       "  Assessment incomplete",
       "  Affected bundled components",
       "    tar 6.2.1: 1 advisory | highest critical 9.2",
+      "      IDs: GHSA-tar",
       "  githits pkg upgrade-review 'npm:tool@3.0.0' --to TARGET",
       "",
       "  1 undecided advisory",
@@ -2623,7 +2624,10 @@ it.each(
         "    libbar 3.0: 2 advisories",
       );
     else expect(output).not.toContain("Undecided row check.");
-    expect(before("Check incomplete: Affected component check.")).toStartWith(
+    expect(before("Check incomplete: Affected component check.")).toBe(
+      "      IDs: CVE-2023-6605",
+    );
+    expect(before("      IDs: CVE-2023-6605")).toStartWith(
       "    libaff 5.1.4: 1 advisory",
     );
     expect(before("    libnone: Unlisted component check.")).toBe(
@@ -2732,6 +2736,8 @@ describe("bundled libraries by severity", () => {
       const caveat = "Vendor patches not checked for libb, liba.";
       expect(output).toContain(caveat);
       expectOrder(output);
+      expect(output).toContain("      IDs: CVE-2030-9, CVE-2030-3\n");
+      expect(output).toContain("      IDs: CVE-2030-2, CVE-2030-1\n");
 
       const single = formatPackageVulnerabilitiesTerminal(
         {
@@ -2782,7 +2788,10 @@ describe("bundled libraries by severity", () => {
       if (!verbose) {
         expect(single).toContain("IDs: CVE-2030-9, CVE-2030-3\n");
         expect(single).toContain(caveat);
-      }
+      } else
+        expect(single).toMatch(
+          /CVE-2030-9[^\n]*\n[\s\S]*CVE-2030-3[\s\S]*CVE-2030-2[^\n]*\n[\s\S]*CVE-2030-1 /,
+        );
     },
   );
 });
