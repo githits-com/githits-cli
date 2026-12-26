@@ -1321,7 +1321,8 @@ export function formatPackageVulnerabilitiesTerminal(
     ? undefined
     : placeListedChecks(split.advisoryGaps, relatedRows.map(advisoryNames));
   const advisoryGaps = related?.rest ?? split.advisoryGaps;
-  const relatedChecked = !!related?.shared || !!related?.reasons.some(Boolean);
+  const relatedChecked =
+    !!related?.shared.length || !!related?.reasons.some(Boolean);
   const checks = placeComponentChecks(
     reportChecks,
     componentRows,
@@ -1413,9 +1414,13 @@ export function formatPackageVulnerabilitiesTerminal(
   const relatedBlock = payload.related?.advisories.length
     ? [
         "Related vulnerabilities (package applicability unproved)",
-        ...(related?.shared
-          ? [...wrapTerminalProse(`  ${related.shared}`, width, "  "), ""]
-          : []),
+        ...(related?.shared ?? []).flatMap(({ guidance, ids }) => [
+          ...wrapTerminalProse(`  ${guidance}`, width, "  "),
+          ...advisoryIdLines(ids, "    ").flatMap((line) =>
+            wrapTerminalProse(line, width, "    "),
+          ),
+          "",
+        ]),
         formatAdvisoryList(
           related
             ? relatedRows.map((row, index) => ({
@@ -1471,23 +1476,6 @@ export function formatPackageVulnerabilitiesTerminal(
     ),
     [...gaps, ...componentRows],
   );
-  const gapCount = gaps.length;
-  const assessmentNotice = [
-    ...notices,
-    ...(report.paginationComplete === false
-      ? [
-          "Results changed during pagination; shown findings are incomplete. Run the report again for a complete list.",
-        ]
-      : []),
-    ...(payload.summary.assessmentComplete === false &&
-    (verbose || gapCount === 0) &&
-    (reasons.length > 0 ||
-      (gapCount === 0 && payload.summary.assessmentStatus !== "UNSUPPORTED"))
-      ? [reasons.length ? reasons.join(". ") + "." : incompleteAssessment + "."]
-      : []),
-  ]
-    .flatMap((line) => wrapTerminalProse(line, width))
-    .join("\n");
   // Findings lead. What GitHits could not decide follows them, then checks
   // about the release itself.
   const wrapCoverage = (lines: string[]): string =>
@@ -1518,6 +1506,32 @@ export function formatPackageVulnerabilitiesTerminal(
   ]
     .filter(Boolean)
     .join("\n\n");
+  if (report.paginationComplete === false)
+    notices.push(
+      "Results changed during pagination; shown findings are incomplete. Run the report again for a complete list.",
+    );
+  if (payload.summary.assessmentComplete === false) {
+    if (reasons.length && (verbose || !gaps.length))
+      notices.push(`${reasons.join(". ")}.`);
+    // Some line has to say what the missing part of an incomplete result is.
+    else if (
+      !["UNSUPPORTED", "NOT_ASSESSED"].includes(
+        payload.summary.assessmentStatus ?? "",
+      ) &&
+      !notice &&
+      !notices.length &&
+      !payload.summary.unknownVulnerabilityCount &&
+      !directRows.some((row) => row.assessmentComplete === false) &&
+      !statement &&
+      !undecidedBlock &&
+      !relatedChecked &&
+      !checks.affected.length
+    )
+      notices.push(`${incompleteAssessment}.`);
+  }
+  const assessmentNotice = notices
+    .flatMap((line) => wrapTerminalProse(line, width))
+    .join("\n");
   const explained = !!(
     statement ||
     assessmentNotice ||
@@ -1935,7 +1949,7 @@ export function batchBundledLines(
       ? upgradeOutcome(
           name,
           installedIds,
-          { status: bundledUpgradeGuidance.status, candidates },
+          { status: bundledUpgradeGuidance.status, candidates, coverageGaps },
           assessment.affectedVulnerabilityCount > 0,
         )
       : undefined;
@@ -1956,7 +1970,7 @@ export function batchBundledLines(
     }
   }
   if (
-    verdictLines &&
+    !upgrade &&
     status === "checks_in_progress" &&
     candidates.length &&
     !candidates.some(

@@ -1288,6 +1288,38 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     }
   });
 
+  it("adds the general incomplete line only where nothing else explains it", () => {
+    const general = "Some advisory results could not be determined.";
+    const render = (over: object, verbose = false) => {
+      const report = zeroVulnsFixture();
+      Object.assign(report.security!, { assessmentComplete: false, ...over });
+      return formatPackageVulnerabilitiesTerminal(report, {
+        verbose,
+        terminalWidth: 200,
+      });
+    };
+    const row = {
+      component: "libfoo",
+      componentVersion: "1",
+      platform: "any",
+      unresolvedAdvisoryCount: 1,
+      continuingAdvisoryCount: 0,
+      advisoryIds: ["CVE-2030-0001"],
+      reasons: [],
+    };
+    for (const verbose of [false, true]) {
+      expect(render({}, verbose).split(general)).toHaveLength(2);
+      const counted = render({ componentCoverage: [row] }, verbose);
+      expect(counted).toContain(
+        "GitHits could not determine whether 1 bundled advisory applies",
+      );
+      expect(counted).not.toContain(general);
+      const undecided = render({ unknownVulnerabilityCount: 1 }, verbose);
+      expect(undecided).toContain("1 advisory undecided");
+      expect(undecided).not.toContain(general);
+    }
+  });
+
   it("prints no section for component rows without unresolved advisories, but keeps them in JSON", () => {
     const plain = zeroVulnsFixture();
     const report = zeroVulnsFixture();
