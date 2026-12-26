@@ -379,7 +379,7 @@ describe("ordinary package and Related output", () => {
       "D",
     ];
     expect(render()).toContain(
-      "Upgrade to 2 fixes 1 of 3 bundled advisories (1 undecided);",
+      "Upgrade to 2 fixes 1 of 3 bundled advisories (outcome unknown for 1 of the 3);",
     );
     guidance.candidates = [candidate];
     expect(render()).toContain(
@@ -439,14 +439,14 @@ describe("ordinary package and Related output", () => {
     component.clearedAdvisoryCount = 1;
     component.unresolvedAdvisoryIds = ["B"];
     expect(render()).toContain(
-      "fixes 1 of 2 bundled advisories (1 undecided).",
+      "fixes 1 of 2 bundled advisories (outcome unknown for 1 of the 2).",
     );
     component.clearedAdvisoryCount = 0;
     component.remainingAdvisoryIds = ["A"];
     component.introducedAdvisoryIds = ["C", "D"];
     candidate.status = "STILL_AFFECTED";
     expect(render()).toContain(
-      "No upgrade is confirmed to fix the bundled advisories: 2 leaves 1 and adds 2 (1 undecided).",
+      "No upgrade is confirmed to fix the bundled advisories: 2 leaves 1 and adds 2 (outcome unknown for 1 of the 2).",
     );
     component.remainingAdvisoryIds = [];
     component.introducedAdvisoryIds = [];
@@ -454,8 +454,8 @@ describe("ordinary package and Related output", () => {
     for (const verbose of [false, true]) {
       expect(render(verbose)).toContain(
         verbose
-          ? "Upgrade: example 2 still affected, SQLite fixes unverified (2 undecided)"
-          : "2 has no confirmed fixes (2 undecided, still affected).",
+          ? "Upgrade: example 2 still affected, SQLite fixes unverified (outcome unknown for all 2)"
+          : "2 has no confirmed fixes (outcome unknown for all 2, still affected).",
       );
       expect(render(verbose)).not.toContain("does not help");
     }

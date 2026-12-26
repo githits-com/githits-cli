@@ -39,6 +39,7 @@ import {
 } from "./package-lifecycle-response.js";
 import { InvalidPackageSpecError, parsePackageSpec } from "./package-spec.js";
 import {
+  advisoryNames,
   batchBundledLines,
   formatAdvisoryBlocks,
   groupSeverities,
@@ -269,9 +270,15 @@ function assessmentLines(
   const bundledIds =
     a.bundledAdvisoryGroups?.flatMap((group) => group.advisoryIds) ?? [];
   const confirmed = a.affectedVulnerabilityCount > 0 || bundledIds.length > 0;
+  const affected = a.findings.filter((f) => f.assessmentStatus === "affected");
   const statement = undecidedStatement(rows, {
-    confirmed: bundledIds,
-    affected: confirmed,
+    confirmed: [
+      ...bundledIds,
+      ...affected.flatMap((f) =>
+        advisoryNames({ id: f.osvId, aliases: f.aliases }),
+      ),
+    ],
+    unknownConfirmed: affected.length !== a.affectedVulnerabilityCount,
   });
   const undecidedLines = undecidedStatementLines(
     statement,
@@ -282,10 +289,7 @@ function assessmentLines(
   const outcome = bundledOutcome({
     direct: a.affectedVulnerabilityCount,
     directChecked: packageAssessed(a.version, a.assessmentStatus),
-    directSpread: findingBreakdown(
-      a.findings.filter((f) => f.assessmentStatus === "affected"),
-      1,
-    ),
+    directSpread: findingBreakdown(affected, 1),
     bundledIds,
     bundledSpread: batchSpread(a.bundledAdvisoryGroups ?? []),
     undecided: verbose || confirmed ? statement : undecidedLines[0],

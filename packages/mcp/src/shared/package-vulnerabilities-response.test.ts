@@ -1094,6 +1094,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       assessmentStatus: "AFFECTED",
       currentVersionAffected: true,
       affectedVulnerabilityCount: 1,
+      regularAffectedVulnerabilityCount: 0,
       bundledAdvisoryGroups: [group],
     };
     const line = `    Check incomplete: ${check.message} ${check.nextStep}`;
@@ -1387,6 +1388,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
         assessmentStatus: "AFFECTED",
         assessmentComplete: false,
         affectedVulnerabilityCount: 1,
+        regularAffectedVulnerabilityCount: 0,
         currentVersionAffected: true,
         bundledAdvisoryGroups: [
           {
@@ -5211,4 +5213,82 @@ it("only names filters that hide affected advisories", () => {
             );
           else expect(text).not.toContain("See which:");
         }
+});
+
+describe("the opening about the package itself and its bundled components", () => {
+  const affected = {
+    osvId: "GHSA-affected",
+    severityScore: 7.5,
+    assessmentStatus: "AFFECTED",
+    aliases: ["CVE-2030-0005"],
+  };
+  const settled = {
+    osvId: "GHSA-settled",
+    severityScore: 9.8,
+    assessmentStatus: "NON_AFFECTING",
+    affectsInspectedVersion: false,
+  };
+  const open = (
+    advisoryScope: "all" | "non_affecting" | "unknown" | undefined,
+    vulnerabilities: object[],
+    undecided = "CVE-2030-0009",
+  ): string => {
+    const report = zeroVulnsFixture();
+    Object.assign(report.security!, {
+      assessmentStatus: "AFFECTED",
+      currentVersionAffected: true,
+      affectedVulnerabilityCount: 2,
+      regularAffectedVulnerabilityCount: 1,
+      vulnerabilities,
+      bundledAdvisoryGroups: [
+        {
+          component: "libfoo",
+          componentVersion: "2.1.0",
+          platform: "any",
+          uncertaintyFlags: [],
+          componentAdvisories: [
+            { advisoryId: "CVE-2030-0001", severityScore: 8.5 },
+          ],
+        },
+      ],
+      componentCoverage: [
+        {
+          component: "libbar",
+          componentVersion: "3.0",
+          platform: "any",
+          unresolvedAdvisoryCount: 1,
+          continuingAdvisoryCount: 0,
+          reasons: [],
+          advisoryIds: [undecided],
+        },
+      ],
+    });
+    return formatPackageVulnerabilitiesTerminal(report, {
+      terminalWidth: 200,
+      ...(advisoryScope && { filter: { advisoryScope } }),
+    });
+  };
+
+  it("counts the severities of affected advisories only", () => {
+    const spread =
+      "1 advisory affects the package itself (1 high); 1 affects bundled components (1 high).";
+    expect(open(undefined, [affected])).toContain(spread);
+    expect(open("all", [affected, settled])).toContain(spread);
+    // These scopes do not select the affected advisory.
+    for (const scope of ["non_affecting", "unknown"] as const)
+      expect(open(scope, [settled])).toContain(
+        "1 advisory affects the package itself; 1 affects bundled components (1 high).",
+      );
+  });
+
+  it("says more only when every confirmed advisory is known to be another one", () => {
+    const more = "whether 1 more bundled advisory applies.";
+    const plain = "whether 1 bundled advisory applies.";
+    expect(open(undefined, [affected])).toContain(more);
+    expect(open("all", [settled, affected])).toContain(more);
+    // The package's own advisory, by ID and by alias.
+    expect(open(undefined, [affected], "GHSA-affected")).toContain(plain);
+    expect(open(undefined, [affected], "CVE-2030-0005")).toContain(plain);
+    expect(open("non_affecting", [settled])).toContain(plain);
+  });
 });

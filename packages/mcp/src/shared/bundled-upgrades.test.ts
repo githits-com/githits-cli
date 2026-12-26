@@ -127,7 +127,7 @@ describe("upgradeOutcome", () => {
         ),
       ]).sentence,
     ).toBe(
-      "Upgrade to 2.0.0 fixes 4 of 5 bundled advisories (1 undecided), requires glibc 2.34+.",
+      "Upgrade to 2.0.0 fixes 4 of 5 bundled advisories (outcome unknown for 1 of the 5), requires glibc 2.34+.",
     );
   });
 
