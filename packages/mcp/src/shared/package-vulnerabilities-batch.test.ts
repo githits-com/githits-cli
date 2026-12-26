@@ -2822,6 +2822,27 @@ describe("an incomplete batch result", () => {
     });
     expect(shared).toContain("  2 undecided advisories\n    Fixture check.");
     expect(shared.split("Fixture check.")).toHaveLength(2);
+    // An advisory's own check stands apart from the one it shares.
+    const mixed = await render({
+      ...over,
+      unknownVulnerabilityCount: 3,
+      findings: [],
+      coverageGaps: [
+        gap("CVE-2030-0002", "Own check."),
+        ...["CVE-2030-0001", "CVE-2030-0002", "CVE-2030-0003"].map((id) =>
+          gap(id, "Fixture check."),
+        ),
+      ],
+    });
+    expect(mixed).toContain(
+      [
+        "  3 undecided advisories",
+        "    Fixture check. Check the release notes.",
+        "    IDs: CVE-2030-0001, CVE-2030-0002, CVE-2030-0003",
+        "    Own check. Check the release notes.",
+        "    Details: githits vulns CVE-2030-0002",
+      ].join("\n"),
+    );
   });
 
   it("offers no review without an upgrade that helps", async () => {
