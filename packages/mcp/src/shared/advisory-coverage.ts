@@ -511,6 +511,52 @@ export function splitReportChecks<T extends GapGuidance>(
 }
 
 /**
+ * Compact text: where the checks of undecided advisories print when a list
+ * shows them, so that each appears once. `listed` holds each entry's names. A
+ * check goes under its entry; one that explains several is `shared` and heads
+ * the list, which reads right only if every entry has a check. `rest` keeps
+ * the checks of advisories the report does not list.
+ */
+export function placeListedChecks<T extends GapGuidance>(
+  gaps: readonly T[],
+  listed: readonly (readonly string[])[],
+): { shared?: string; reasons: (string | undefined)[]; rest: T[] } {
+  const own = listed.map((): T[] => []);
+  const rest: T[] = [];
+  for (const gap of gaps) {
+    const ids = gap.component
+      ? []
+      : gap.advisoryId
+        ? [gap.advisoryId]
+        : groupedGapIds(gap, []);
+    const entries = own.filter((_, index) =>
+      ids.some((id) => listed[index]?.includes(id)),
+    );
+    for (const checks of entries) checks.push(gap);
+    const left = ids.filter(
+      (id) => !listed.some((names) => names.includes(id)),
+    );
+    if (!entries.length) rest.push(gap);
+    else if (left.length) rest.push({ ...gap, undecidedAdvisoryIds: left });
+  }
+  const reasons = own.map((checks) =>
+    checks.length ? formatGapGuidance(checks) : undefined,
+  );
+  const uses = new Map<string, number>();
+  for (const reason of reasons)
+    if (reason) uses.set(reason, (uses.get(reason) ?? 0) + 1);
+  const [most] = [...uses].sort(([, a], [, b]) => b - a);
+  if (!most || most[1] < 2) return { reasons, rest };
+  const [shared] = most;
+  if (reasons.includes(undefined)) return { reasons: [], rest: [...gaps] };
+  return {
+    shared,
+    reasons: reasons.map((reason) => (reason === shared ? undefined : reason)),
+    rest,
+  };
+}
+
+/**
  * Checks about the release as a whole, under a label of their own so they
  * never read as part of a component's advisories. Checks about a component
  * without an entry in the report come first, under theirs. Messages stay
@@ -935,11 +981,9 @@ function unlistedAdvisoryIds(
 }
 
 /**
- * Coverage of one suggested upgrade, as for a package report. Its component
- * advisory gaps are either in the backend's rows or about advisories already
- * confirmed for the candidate, so compact text prints only the other gaps.
- * Without the rows every gap stays, followed by the unresolved IDs no gap
- * names. `undecidedAdvisoryIds` is always null here, so it neither drops nor
+ * Verbose coverage of one suggested upgrade, as for a package report. Without
+ * the backend's component rows the unresolved IDs no gap names follow the
+ * gaps. `undecidedAdvisoryIds` is always null here, so it neither drops nor
  * narrows a gap.
  */
 export function formatCandidateCoverage(
@@ -950,33 +994,24 @@ export function formatCandidateCoverage(
     packageCheck?: string;
   },
   surface: "cli" | "mcp",
-  verbose: boolean,
-  evidence: string,
 ): string[] {
   const { coverageGaps: gaps, componentCoverage } = candidate;
   const lookup = surface === "cli";
-  // Only the batch itself lists the advisories of an upgrade without a check.
-  const repeatBatch = `repeat this batch with ${lookup ? "--verbose" : "verbose=true"}.`;
   if (!componentCoverage) {
     // A gap can name an alias of a listed ID, which then appears twice:
     // repeating an advisory is better than hiding one.
     const gapIds = gaps.flatMap((gap) => gap.advisoryId ?? []);
     const unlisted = unlistedAdvisoryIds(candidate.components, () => gapIds);
     const statement = undecidedStatement([], { unlisted });
-    if (verbose)
-      return [
-        ...formatVerboseCoverageGaps(gaps, lookup),
-        ...(statement ? [statement] : []),
-        // Without the rows, text cannot say whether a check covers them.
-        ...unlisted.flatMap(({ component, ids }) => [
-          `  ${sanitizeTerminalText(component)}: ${advisoryCount(ids.length)}`,
-          ...advisoryIdLines(ids, "    "),
-        ]),
-      ];
-    return separated(
-      formatCompactCoverageGaps(gaps, lookup),
-      undecidedStatementLines(statement, repeatBatch, [], surface),
-    );
+    return [
+      ...formatVerboseCoverageGaps(gaps, lookup),
+      ...(statement ? [statement] : []),
+      // Without the rows, text cannot say whether a check covers them.
+      ...unlisted.flatMap(({ component, ids }) => [
+        `  ${sanitizeTerminalText(component)}: ${advisoryCount(ids.length)}`,
+        ...advisoryIdLines(ids, "    "),
+      ]),
+    ];
   }
   const rows = undecidedComponentRows(componentCoverage);
   // Reasons and lists use the same backend IDs, so exact strings compare.
@@ -988,7 +1023,7 @@ export function formatCandidateCoverage(
     about,
     rows,
     [],
-    verbose,
+    true,
   );
   const others = gaps.filter((gap) => !about.includes(gap));
   const statement = undecidedStatement(rows, {
@@ -1000,33 +1035,9 @@ export function formatCandidateCoverage(
     // The advisories of the upgrade's own package are not selected.
     unknownConfirmed: candidate.packageCheck === "AFFECTED",
   });
-  if (verbose)
-    return [
-      ...formatComponentCoverage(rows, unlisted, checks, statement),
-      ...formatVerboseCoverageGaps(others, lookup, rows),
-      ...formatReportChecks(rest, true),
-    ];
-  return separated(
-    separated(
-      formatCompactCoverageGaps(
-        others.filter((gap) => !isComponentAdvisoryGap(gap)),
-        lookup,
-      ),
-      undecidedStatementLines(
-        statement,
-        unlisted.length ? repeatBatch : evidence,
-        others.filter(isComponentAdvisoryGap),
-        surface,
-      ),
-    ),
-    formatReportChecks(
-      rest.filter(
-        (gap) =>
-          !unlisted.some(({ component }) =>
-            sameComponent({ component }, { component: gap.component ?? "" }),
-          ),
-      ),
-      false,
-    ),
-  );
+  return [
+    ...formatComponentCoverage(rows, unlisted, checks, statement),
+    ...formatVerboseCoverageGaps(others, lookup, rows),
+    ...formatReportChecks(rest, true),
+  ];
 }

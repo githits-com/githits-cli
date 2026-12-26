@@ -10,6 +10,7 @@ import {
   formatVerboseCoverageGaps,
   mentionsAdvisoryId,
   placeComponentChecks,
+  placeListedChecks,
   undecidedCoverageGaps,
   undecidedStatement,
   undecidedStatementLines,
@@ -1124,5 +1125,45 @@ describe("checks that name no advisory", () => {
       `  libfoo 2.1.0 (manylinux_2_28_x86_64): ${text}`,
       `  libfoo 2.1.0 (win_amd64): ${text}`,
     ]);
+  });
+});
+
+describe("placeListedChecks", () => {
+  const gap = (message: string, ids: string | string[]) => ({
+    check: "advisory_sources",
+    reason: "fixture",
+    message,
+    nextStep: "Act.",
+    ...(typeof ids === "string"
+      ? { advisoryId: ids }
+      : { advisoryCount: ids.length, undecidedAdvisoryIds: ids }),
+  });
+
+  it("puts a check under its listed advisory, by any name, and keeps the rest", () => {
+    const other = gap("Two.", "CVE-2");
+    expect(
+      placeListedChecks([gap("One.", "GHSA-1"), other], [["CVE-1", "GHSA-1"]]),
+    ).toEqual({ reasons: ["One. Act."], rest: [other] });
+    // A bundled advisory is never the listed one.
+    const bundled = { ...gap("Three.", "CVE-1"), component: "libfoo" };
+    expect(placeListedChecks([bundled], [["CVE-1"]])).toEqual({
+      reasons: [undefined],
+      rest: [bundled],
+    });
+  });
+
+  it("states a reason several share once and narrows a group to unlisted IDs", () => {
+    const group = gap("Many.", ["CVE-1", "CVE-2", "CVE-9"]);
+    const listed = [["CVE-1"], ["CVE-2"], ["CVE-3"]];
+    expect(placeListedChecks([group, gap("Own.", "CVE-3")], listed)).toEqual({
+      shared: "Many. Act.",
+      reasons: [undefined, undefined, "Own. Act."],
+      rest: [{ ...group, undecidedAdvisoryIds: ["CVE-9"] }],
+    });
+    // Over a list with an entry of unknown reason it would claim too much.
+    expect(placeListedChecks([group], listed)).toEqual({
+      reasons: [],
+      rest: [group],
+    });
   });
 });
