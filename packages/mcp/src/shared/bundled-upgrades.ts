@@ -1,6 +1,6 @@
 import type { VulnerabilityReport } from "@githits/core-internal";
 import { sanitizeProse, sanitizeTerminalText } from "./terminal-text.js";
-import { isPrerelease, precedesRelease } from "./version-order.js";
+import { isPrerelease, releaseDirection } from "./version-order.js";
 
 type UpgradeCandidate = NonNullable<
   NonNullable<VulnerabilityReport["security"]>["bundledUpgradeGuidance"]
@@ -309,12 +309,21 @@ function list(versions: readonly string[], conjunction: "and" | "or"): string {
   return names.length ? `${names.join(", ")} ${conjunction} ${last}` : last;
 }
 
+function named(noun: string, versions: readonly string[]): string[] {
+  if (!versions.length) return [];
+  const names = list(versions, "and");
+  return [
+    versions.length === 1 ? `${noun} ${names} fixes` : `${noun}s ${names} fix`,
+  ];
+}
+
 /**
  * What the backend's `upgradePaths` do for the package. Each listed version is
  * verified as not affected by any known advisory of the package or by a
  * reported bundled one, so it fixes all of them. An empty list means that no
  * version was verified, not that no fix exists. Without a newer stable
- * release the backend can list a prerelease or an older version.
+ * release the backend can list a prerelease or an older version. A version
+ * whose direction is unclear is called neither an upgrade nor a downgrade.
  */
 export function packageUpgradeSentence(options: {
   registry: string;
@@ -337,10 +346,16 @@ export function packageUpgradeSentence(options: {
       : `No upgrade is confirmed to fix ${direct === 1 ? "it" : "them"}.`;
   const unstated = paths.filter((path) => !stated.includes(path));
   if (!unstated.length) return undefined;
-  const older = unstated.filter((path) => precedesRelease(path, version));
-  const newer = unstated.filter((path) => !older.includes(path));
-  const prereleases = newer.filter((path) => isPrerelease(registry, path));
-  const stable = newer.filter((path) => !prereleases.includes(path));
+  const direction = (path: string) => releaseDirection(registry, version, path);
+  const older = unstated.filter((path) => direction(path) === "older");
+  const prereleases = unstated.filter(
+    (path) => !older.includes(path) && isPrerelease(registry, path),
+  );
+  const stable = unstated.filter(
+    (path) => !older.includes(path) && !prereleases.includes(path),
+  );
+  const newer = stable.filter((path) => direction(path) === "newer");
+  const unordered = stable.filter((path) => !newer.includes(path));
   const all = bundled
     ? "all of these advisories"
     : direct === 1
@@ -349,14 +364,9 @@ export function packageUpgradeSentence(options: {
         ? "both advisories"
         : `all ${direct} advisories`;
   const [first = "", ...others] = [
-    ...(stable.length ? [`Upgrade to ${list(stable, "or")} fixes`] : []),
-    ...(prereleases.length
-      ? [
-          prereleases.length === 1
-            ? `Prerelease ${list(prereleases, "and")} fixes`
-            : `Prereleases ${list(prereleases, "and")} fix`,
-        ]
-      : []),
+    ...(newer.length ? [`Upgrade to ${list(newer, "or")} fixes`] : []),
+    ...named("Version", unordered),
+    ...named("Prerelease", prereleases),
     ...(older.length ? [`Downgrade to ${list(older, "or")} fixes`] : []),
   ];
   return `${[

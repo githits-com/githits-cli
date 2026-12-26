@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { packageUpgradeSentence } from "./bundled-upgrades.js";
-import { isPrerelease, precedesRelease } from "./version-order.js";
+import { isPrerelease, releaseDirection } from "./version-order.js";
 
 describe("isPrerelease", () => {
   it.each([
@@ -24,11 +24,42 @@ describe("isPrerelease", () => {
   });
 });
 
-it("orders releases by their numbers only", () => {
-  expect(precedesRelease("4.9.0", "4.10.0")).toBe(true);
-  // Suffix order depends on the registry, so these count as the same release.
-  expect(precedesRelease("5.0.0-rc.9", "5.0.0-rc.10")).toBe(false);
-  expect(precedesRelease("5.0.0-rc.10", "5.0.0-rc.9")).toBe(false);
+describe("releaseDirection", () => {
+  it.each([
+    ["npm", "4.9.0", "4.10.0", "newer"],
+    ["npm", "5.0.0-rc.1", "5.0.0", "newer"],
+    ["go", "v1.2.0", "v1.1.9", "older"],
+    ["pypi", "5.0", "5.1.post1", "newer"],
+    ["vcpkg", "2024-12-01", "2024-01-05", "older"],
+    ["vcpkg", "2024-01-05", "2024-12-01", "newer"],
+    ["vcpkg", "2024-01-05#1", "2024-01-05#3", "newer"],
+    ["vcpkg", "20240105.2", "20240105.1", "older"],
+    ["vcpkg", "3.6.1#2", "3.6.1#1", "older"],
+    ["vcpkg", "3.6.1#9", "3.6.1#10", "newer"],
+    ["vcpkg", "3.6.1#2", "3.6.2#0", "newer"],
+    ["vcpkg", "1.1.1n#2", "1.1.1n#1", "older"],
+  ])("%s %s to %s: %s", (registry, installed, version, expected) => {
+    expect(releaseDirection(registry, installed, version)).toBe(
+      expected as "newer" | "older",
+    );
+  });
+
+  it.each([
+    // Suffix order depends on the registry.
+    ["npm", "5.0.0-rc.9", "5.0.0-rc.10"],
+    ["maven", "31.1-android", "31.1-jre"],
+    ["pypi", "5.0", "5.0.post1"],
+    ["pypi", "1!2.0", "3.0"],
+    // Other schemes, other letters, or a revision only one side states.
+    ["vcpkg", "2024-01-05", "1.2.0"],
+    ["vcpkg", "20240105.1", "1.2.0"],
+    ["vcpkg", "1.1.1n#2", "1.1.1w#0"],
+    ["vcpkg", "3.6.1", "3.6.1#1"],
+    ["vcpkg", "alpine", "3.6.1"],
+  ])("%s %s to %s stays open", (registry, installed, version) => {
+    expect(releaseDirection(registry, installed, version)).toBeUndefined();
+    expect(releaseDirection(registry, version, installed)).toBeUndefined();
+  });
 });
 
 describe("packageUpgradeSentence", () => {
@@ -70,6 +101,33 @@ describe("packageUpgradeSentence", () => {
     [[], "No upgrade is confirmed to fix them."],
   ])("%j", (paths, expected) => {
     expect(sentence(paths)).toBe(expected);
+  });
+
+  it("names an older vcpkg date or port revision as a downgrade", () => {
+    const vcpkg = (version: string, path: string) =>
+      sentence([path], { registry: "vcpkg", version });
+    expect(vcpkg("2024-12-01", "2024-01-05")).toBe(
+      "Downgrade to 2024-01-05 fixes all 4 advisories; no newer stable release is verified.",
+    );
+    expect(vcpkg("3.6.1#2", "3.6.1#1")).toBe(
+      "Downgrade to 3.6.1#1 fixes all 4 advisories; no newer stable release is verified.",
+    );
+    expect(vcpkg("3.6.1#1", "3.6.1#2")).toBe(
+      "Upgrade to 3.6.1#2 fixes all 4 advisories.",
+    );
+  });
+
+  it("claims no direction it cannot establish", () => {
+    const maven = { registry: "maven", version: "31.1-android" };
+    expect(sentence(["31.1-jre"], maven)).toBe(
+      "Version 31.1-jre fixes all 4 advisories.",
+    );
+    expect(sentence(["31.1-jre", "31.1-redhat"], maven)).toBe(
+      "Versions 31.1-jre and 31.1-redhat fix all 4 advisories.",
+    );
+    expect(sentence(["31.1-jre", "32.0-jre"], maven)).toBe(
+      "Upgrade to 32.0-jre fixes all 4 advisories; version 31.1-jre fixes them too.",
+    );
   });
 
   it("fits one or two advisories", () => {
