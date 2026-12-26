@@ -2521,7 +2521,9 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
   it.each([
     { paths: ["3.3.10"], cli: "'3.3.10'", mcp: '"3.3.10"' },
     { paths: ["3.3.10", "3.3.10"], cli: "'3.3.10'", mcp: '"3.3.10"' },
-    { paths: ["3.3.10", "4.0.0"], cli: "TARGET", mcp: '"TARGET"' },
+    { paths: ["4.20.0", "5.0.0"], cli: "'4.20.0'", mcp: '"4.20.0"' },
+    // The version the opening names first, not the first one listed.
+    { paths: ["4.0.0", "5.0.0"], cli: "'5.0.0'", mcp: '"5.0.0"' },
     { paths: [], cli: "TARGET", mcp: '"TARGET"' },
     { paths: [`3'rc"1`], cli: `'3'"'"'rc"1'`, mcp: String.raw`"3'rc\"1"` },
   ])("formats the upgrade-review target for $paths", ({ paths, cli, mcp }) => {

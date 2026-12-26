@@ -1,6 +1,10 @@
 import type { VulnerabilityReport } from "@githits/core-internal";
 import { sanitizeProse, sanitizeTerminalText } from "./terminal-text.js";
-import { isPrerelease, releaseDirection } from "./version-order.js";
+import {
+  compareVersionsAscending,
+  isPrerelease,
+  releaseDirection,
+} from "./version-order.js";
 
 type UpgradeCandidate = NonNullable<
   NonNullable<VulnerabilityReport["security"]>["bundledUpgradeGuidance"]
@@ -309,6 +313,48 @@ function list(versions: readonly string[], conjunction: "and" | "or"): string {
   return names.length ? `${names.join(", ")} ${conjunction} ${last}` : last;
 }
 
+/** Verified versions by what they are, in the order the sentence names them. */
+function groupPaths(
+  registry: string,
+  version: string,
+  paths: readonly string[],
+): Record<"newer" | "unordered" | "prereleases" | "older", string[]> {
+  const groups = {
+    newer: [] as string[],
+    unordered: [] as string[],
+    prereleases: [] as string[],
+    older: [] as string[],
+  };
+  for (const path of [...paths].sort(compareVersionsAscending)) {
+    const direction = releaseDirection(registry, version, path);
+    if (direction === "older") groups.older.push(path);
+    else if (isPrerelease(registry, path)) groups.prereleases.push(path);
+    else groups[direction ?? "unordered"].push(path);
+  }
+  return groups;
+}
+
+/**
+ * The verified version a report names first, for its upgrade review. The
+ * bundled sentence, which names `stated`, precedes `packageUpgradeSentence`.
+ */
+export function firstVerifiedVersion(
+  registry: string,
+  version: string,
+  paths: readonly string[],
+  stated: readonly string[] = [],
+): string | undefined {
+  const { newer, unordered, prereleases, older } = groupPaths(
+    registry,
+    version,
+    paths,
+  );
+  return (
+    stated.find((path) => paths.includes(path)) ??
+    [...newer, ...unordered, ...prereleases, ...older][0]
+  );
+}
+
 function named(noun: string, versions: readonly string[]): string[] {
   if (!versions.length) return [];
   const names = list(versions, "and");
@@ -346,16 +392,11 @@ export function packageUpgradeSentence(options: {
       : `No upgrade is confirmed to fix ${direct === 1 ? "it" : "them"}.`;
   const unstated = paths.filter((path) => !stated.includes(path));
   if (!unstated.length) return undefined;
-  const direction = (path: string) => releaseDirection(registry, version, path);
-  const older = unstated.filter((path) => direction(path) === "older");
-  const prereleases = unstated.filter(
-    (path) => !older.includes(path) && isPrerelease(registry, path),
+  const { newer, unordered, prereleases, older } = groupPaths(
+    registry,
+    version,
+    unstated,
   );
-  const stable = unstated.filter(
-    (path) => !older.includes(path) && !prereleases.includes(path),
-  );
-  const newer = stable.filter((path) => direction(path) === "newer");
-  const unordered = stable.filter((path) => !newer.includes(path));
   const all = bundled
     ? "all of these advisories"
     : direct === 1
@@ -375,7 +416,7 @@ export function packageUpgradeSentence(options: {
       (other) =>
         `${other.charAt(0).toLowerCase()}${other.slice(1)} ${!bundled && direct === 1 ? "it" : "them"} too`,
     ),
-    ...(stable.length
+    ...(newer.length || unordered.length
       ? []
       : [
           older.length

@@ -106,6 +106,7 @@ import {
   bundledUpgradePlatform,
   bundledUpgradeVerdicts,
   compareUpgrade,
+  firstVerifiedVersion,
   isComparedUpgrade,
   packageUpgradeSentence,
   type UpgradeOutcome,
@@ -1728,14 +1729,16 @@ export function formatPackageVulnerabilitiesTerminal(
     formatOpening(payload, affectedGroups, statement, useColors, width),
   );
   if (upgrade) headerBlock.push(...wrapTerminalProse(upgrade.sentence, width));
+  // The bundled sentence already names these.
+  const stated = payload.bundledUpgradeGuidance?.candidates.flatMap(
+    (candidate) =>
+      upgrade && candidate.status === "VERIFIED" ? candidate.version : [],
+  );
   const packageUpgrade = packageUpgradeSentence({
     registry: payload.registry,
     version: payload.version,
     paths: report.security?.upgradePaths && (payload.upgradePaths ?? []),
-    // The bundled sentence already names these.
-    stated: payload.bundledUpgradeGuidance?.candidates.flatMap((candidate) =>
-      upgrade && candidate.status === "VERIFIED" ? candidate.version : [],
-    ),
+    stated,
     direct: affectedPackageCount(payload),
     bundled: bundledIds.length > 0,
   });
@@ -1766,7 +1769,7 @@ export function formatPackageVulnerabilitiesTerminal(
     payload.upgradePaths?.length ||
     upgrade?.reviewTarget ||
     payload.advisories?.some((a) => a.fixEvidence)
-      ? upgradeReviewAction(payload, surface, upgrade?.reviewTarget)
+      ? upgradeReviewAction(payload, surface, upgrade?.reviewTarget, stated)
       : undefined;
   // The upgrade review leads the findings.
   if (actionBlock) blocks.push(actionBlock);
@@ -4430,7 +4433,10 @@ function resolveAffectedRangesLimit(terminalWidth: number | undefined): number {
 // Upgrade footer
 // --------------------------------------------------------------------
 
-/** Prefer explicit package paths. A sole useful bundled candidate is a review target only. */
+/**
+ * Review the verified version the report names first (`stated` by the bundled
+ * sentence), else a sole useful bundled candidate, which is a review target only.
+ */
 export function upgradeReviewAction(
   payload: Pick<
     LeanVulnerabilityReport,
@@ -4438,14 +4444,13 @@ export function upgradeReviewAction(
   >,
   surface: VulnerabilitiesTextSurface,
   reviewTarget?: string,
+  stated?: readonly string[],
 ): string | undefined {
-  const { registry, name, version, upgradePaths } = payload;
+  const { registry, name, version, upgradePaths = [] } = payload;
   if (!registry || !version) return undefined;
-  const target = !upgradePaths?.length
-    ? reviewTarget
-    : upgradePaths.length === 1
-      ? upgradePaths[0]
-      : undefined;
+  const target =
+    firstVerifiedVersion(registry, version, upgradePaths, stated) ??
+    reviewTarget;
   if (surface === "cli")
     return `githits pkg upgrade-review ${shellQuoteExact(`${registry}:${name}@${version}`)} --to ${target === undefined ? "TARGET" : shellQuoteExact(target)}`;
   return sanitizeTerminalText(

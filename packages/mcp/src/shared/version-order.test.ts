@@ -1,5 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { packageUpgradeSentence } from "./bundled-upgrades.js";
+import {
+  firstVerifiedVersion,
+  packageUpgradeSentence,
+} from "./bundled-upgrades.js";
 import { isPrerelease, releaseDirection } from "./version-order.js";
 
 describe("isPrerelease", () => {
@@ -157,5 +160,22 @@ describe("packageUpgradeSentence", () => {
     expect(sentence(undefined)).toBeUndefined();
     expect(sentence(["4.1.0"], { version: null })).toBeUndefined();
     expect(sentence(["4.1.0"], { direct: 0 })).toBeUndefined();
+  });
+});
+
+describe("firstVerifiedVersion", () => {
+  it.each([
+    [["4.20.0", "5.0.0"], undefined, "4.20.0"],
+    [["5.0.0", "4.20.0"], undefined, "4.20.0"],
+    [["3.0.0", "5.0.0-rc.1"], undefined, "5.0.0-rc.1"],
+    [["3.0.0", "3.1.0"], undefined, "3.0.0"],
+    // The bundled sentence comes first, but only verified versions count.
+    [["4.20.0", "5.0.0"], ["5.0.0"], "5.0.0"],
+    [["4.20.0"], ["6.0.0"], "4.20.0"],
+    [[], ["6.0.0"], undefined],
+  ])("%j after %j: %s", (paths, stated, expected) => {
+    expect(firstVerifiedVersion("npm", "4.17.1", paths, stated)).toBe(
+      expected as string,
+    );
   });
 });

@@ -288,14 +288,15 @@ function assessmentLines(
   );
   if (outcome) lines.push(outcome);
   if (bundledText.upgrade) lines.push(bundledText.upgrade.sentence);
+  // The bundled lines already name these.
+  const stated = a.bundledUpgradeGuidance?.candidates.flatMap((candidate) =>
+    candidate.status.toLowerCase() === "verified" ? candidate.version : [],
+  );
   const packageUpgrade = packageUpgradeSentence({
     registry: target.registry,
     version: a.version,
     paths: a.upgradePaths,
-    // The bundled lines already name these.
-    stated: a.bundledUpgradeGuidance?.candidates.flatMap((candidate) =>
-      candidate.status.toLowerCase() === "verified" ? candidate.version : [],
-    ),
+    stated,
     direct: a.affectedVulnerabilityCount,
     bundled: bundledIds.length > 0,
   });
@@ -459,6 +460,7 @@ function assessmentLines(
           },
           surface,
           reviewTarget,
+          stated,
         )
       : undefined;
   return [

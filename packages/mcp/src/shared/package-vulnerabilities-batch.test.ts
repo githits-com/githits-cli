@@ -794,7 +794,7 @@ it("indents each target and renders direct findings as advisory blocks", async (
   ]);
 });
 
-it("names every verified upgrade and leaves the review target open", async () => {
+it("names every verified upgrade and reviews the first one named", async () => {
   const service = createMockPackageIntelligenceService({
     packageVulnerabilitiesBatch: async () => [
       {
@@ -806,7 +806,7 @@ it("names every verified upgrade and leaves the review target open", async () =>
           coverageGaps: [],
           affectedVulnerabilityCount: 1,
           unknownVulnerabilityCount: 0,
-          upgradePaths: ["1.5", "2"],
+          upgradePaths: ["2", "1.5"],
           findings: [
             {
               osvId: "MAL-1",
@@ -835,7 +835,7 @@ it("names every verified upgrade and leaves the review target open", async () =>
       "  1 advisory affects this version (1 malware).",
       "  Upgrade to 1.5 or 2 fixes it.",
       "",
-      "  githits pkg upgrade-review 'npm:demo@1' --to TARGET",
+      "  githits pkg upgrade-review 'npm:demo@1' --to '1.5'",
       "",
       "  MALWARE  MAL-1",
       "    fix      none reported",
