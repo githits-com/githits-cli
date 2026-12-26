@@ -51,6 +51,7 @@ import {
   incompleteAssessment,
   reviewedFixNotice,
   reviewedFixPointer,
+  verboseReportCall,
 } from "./vulnerability-assessment.js";
 
 interface Batch {
@@ -310,7 +311,13 @@ function assessmentLines(
         }),
         ...formatVerboseCoverageGaps(advisoryGaps, surface === "cli", rows),
       ]
-    : formatCompactCoverage(advisoryGaps, rows, surface, { withGroups });
+    : formatCompactCoverage(advisoryGaps, rows, surface, {
+        withGroups,
+        evidence: verboseReportCall(
+          { ...target, version: a.version ?? requested },
+          surface,
+        ),
+      });
   const wrap = (line: string): string[] =>
     wrapCoverageLines(line, (part, hang) =>
       wrapTerminalProse(sanitizeTerminalText(part), bodyWidth, hang),
@@ -369,7 +376,7 @@ function assessmentLines(
         ...lines,
         ...sourceLines(a.findings[index] as BatchFinding),
       ]);
-  const bundledText = batchBundledLines(target.name, a, verbose, surface);
+  const bundledText = batchBundledLines(target, a, verbose, surface);
   const tail = bundledText.findings.flatMap(wrap);
   const shownVerified = new Set(
     a.bundledUpgradeGuidance?.candidates

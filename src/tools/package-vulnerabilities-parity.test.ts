@@ -1943,11 +1943,13 @@ describe("unified findings parity and exit status", () => {
               expect(text).toContain(
                 `${importingGap.message} Retry when the import finishes (retry after 2026-12-10 16:30 UTC).`,
               );
-              // MCP labels groups with their IDs; the CLI names them once, in the lookup.
+              // Several advisories are one list; one is a lookup, or an MCP label.
               const group = (ids: string, guidance: string) =>
-                surface === "cli"
-                  ? `${guidance} Details: githits vulns ${ids.replaceAll(", ", " ")}`
-                  : `${ids}: ${guidance}`;
+                ids.includes(", ")
+                  ? `${guidance} IDs: ${ids}`
+                  : surface === "cli"
+                    ? `${guidance} Details: githits vulns ${ids}`
+                    : `${ids}: ${guidance}`;
               expect(text).toContain(
                 group(
                   "CVE-fixture-future, CVE-fixture-other",
@@ -2398,24 +2400,19 @@ it("replaces component gaps with the same reason layout on both surfaces, with s
       "componentCoverage { component componentVersion platform unresolvedAdvisoryCount continuingAdvisoryCount reasons { summary nextStep progress advisoryCount advisoryIds } distributionOrigins { evidenceKind distribution packageName release stream architecture } memberCount uncheckedVendorPatchMemberCount }",
     );
   }
-  // Both surfaces share the layout; each spells the IDs its own way.
-  const layout = (ids: string) =>
-    [
-      "MIT Kerberos 1.15.1: 2 advisories",
-      "    Check the publisher's affected releases.",
-      "      2: The fix is on another branch.",
-      `        ${ids}`,
-    ].join("\n");
-  for (const [surface, output, ids] of [
-    [
-      "cli",
-      writes.join(""),
-      "Details: githits vulns CVE-2030-0001 CVE-2030-0002",
-    ],
-    ["mcp", mcp.content[0]?.text ?? "", "CVE-2030-0001, CVE-2030-0002"],
+  // Both surfaces share the layout.
+  const layout = [
+    "MIT Kerberos 1.15.1: 2 advisories",
+    "    Check the publisher's affected releases.",
+    "      2: The fix is on another branch.",
+    "        IDs: CVE-2030-0001, CVE-2030-0002",
+  ].join("\n");
+  for (const [surface, output] of [
+    ["cli", writes.join("")],
+    ["mcp", mcp.content[0]?.text ?? ""],
   ] as const) {
     const text = stripVTControlCharacters(output);
-    expect(text, surface).toContain(layout(ids));
+    expect(text, surface).toContain(layout);
     expect(text, surface).not.toContain("CVE-2018-5729");
   }
 });
@@ -2559,13 +2556,13 @@ it("names the backend's undecided gap IDs on both surfaces", async () => {
     }).handler({ target, verbose }, {});
     for (const [surface, output, ids] of [
       ["cli", writes.join(""), "githits vulns CVE-2030-0501"],
-      ["mcp", mcp.content[0]?.text ?? "", "\n  CVE-2030-0501"],
+      ["mcp", mcp.content[0]?.text ?? "", "\n  IDs: CVE-2030-0501"],
     ] as const) {
       const text = stripVTControlCharacters(output);
       const label = `${surface} verbose=${verbose}`;
       expect(text, label).toContain("2 advisories dispute this release.");
       expect(text, label).toContain(
-        verbose && surface === "mcp" ? "\nCVE-2030-0501" : ids,
+        verbose && surface === "mcp" ? "\nIDs: CVE-2030-0501" : ids,
       );
       // The affected finding stays a finding, never an undecided gap ID.
       expect(text, label).toContain("CVE-2030-0500");

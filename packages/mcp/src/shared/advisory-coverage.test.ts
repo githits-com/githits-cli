@@ -136,16 +136,17 @@ describe("compact coverage gaps", () => {
     ).toEqual([
       `  CVE-2024-1000: A Git scope for CVE-2024-10001 remains unresolved. ${step}`,
     ]);
-    // A group keeps its label unless the guidance names every ID in it.
+    // A group lists its IDs on a row of their own.
     const shared = "The fix for CVE-1 is on another path.";
     expect(mcp([diverged("CVE-1", shared), diverged("CVE-2", shared)])).toEqual(
-      [`  CVE-1, CVE-2: ${shared} ${step}`],
+      [`  ${shared} ${step}`, "  IDs: CVE-1, CVE-2"],
     );
     const both = "CVE-1 and CVE-2 share a fix on another path.";
     expect(mcp([diverged("CVE-1", both), diverged("CVE-2", both)])).toEqual([
       `  ${both} ${step}`,
+      "  IDs: CVE-1, CVE-2",
     ]);
-    // The CLI never labels guidance; its lookup row names the IDs.
+    // The CLI never labels guidance; one advisory gets a lookup row.
     expect(
       formatCompactCoverageGaps(
         [diverged("CVE-1", "The fix is on another path.")],
@@ -181,7 +182,8 @@ describe("compact coverage gaps", () => {
       false,
     );
     expect(lines.slice(1)).toEqual([
-      "  CVE-1, CVE-2: Needs release evidence. Check the publisher's affected releases.",
+      "  Needs release evidence. Check the publisher's affected releases.",
+      "  IDs: CVE-1, CVE-2",
       "  CVE-3: Needs release evidence. Check the fix history.",
     ]);
   });
@@ -367,14 +369,14 @@ const libfooCli = [
   "  libfoo 2.1.0: 6 advisories, some with several reasons",
   `    ${fixStep}`,
   "      3: The fix is on another branch.",
-  "        Details: githits vulns CVE-2030-1001 CVE-2030-1002 CVE-2030-1003",
+  "        IDs: CVE-2030-1001, CVE-2030-1002, CVE-2030-1003",
   "      1: The range names one commit.",
-  "        Details: githits vulns CVE-2030-1005",
+  "        IDs: CVE-2030-1005",
   `    ${listStep}`,
   "      2: The last affected commit is on another branch.",
-  "        Details: githits vulns CVE-2030-1003 CVE-2030-1004",
+  "        IDs: CVE-2030-1003, CVE-2030-1004",
   "      1: GitHits does not support the Git host.",
-  "        Details: githits vulns CVE-2030-1006",
+  "        IDs: CVE-2030-1006",
 ];
 
 describe("bundled component rows", () => {
@@ -394,12 +396,12 @@ describe("bundled component rows", () => {
     expect(text).toContain(componentArchiveGap.message);
     expect(text).not.toContain("Sample:");
     expect(lines.slice(-16)).toEqual([
-      "Undecided bundled advisories; --verbose shows evidence",
+      "Undecided bundled advisories",
       ...libfooCli,
       "  libbar 1.0.4: 1 advisory",
       `    ${listStep}`,
       "      1: The range is unusable.",
-      "        Details: githits vulns CVE-2030-2001",
+      "        IDs: CVE-2030-2001",
     ]);
   });
 
@@ -423,17 +425,17 @@ describe("bundled component rows", () => {
     expect(text).not.toMatch(/\b(7|12|13)\b/);
   });
 
-  it("names every ID as a list in MCP, which has no lookup tool", () => {
+  it("names every ID as the same list in MCP", () => {
     expect(formatCompactCoverage([], [libbar], "mcp")).toEqual([
-      "Undecided bundled advisories; verbose=true shows evidence",
+      "Undecided bundled advisories",
       "  libbar 1.0.4: 1 advisory",
       `    ${listStep}`,
       "      1: The range is unusable.",
-      "        CVE-2030-2001",
+      "        IDs: CVE-2030-2001",
     ]);
     expect(
       formatComponentCoverage([libfoo], "mcp", { verbose: false })[4],
-    ).toBe("        CVE-2030-1001, CVE-2030-1002, CVE-2030-1003");
+    ).toBe("        IDs: CVE-2030-1001, CVE-2030-1002, CVE-2030-1003");
   });
 
   it("names the platform only when it tells two rows apart", () => {
@@ -516,7 +518,7 @@ describe("bundled component rows", () => {
       }).slice(1),
     ).toEqual([
       "  libbaz: 1 advisory without a per-advisory check",
-      "    CVE-2030-3001",
+      "    IDs: CVE-2030-3001",
     ]);
   });
 
@@ -599,7 +601,7 @@ describe("bundled component rows", () => {
       "  Some checks can be requested again; --verbose shows when.",
     );
     expect(formatCompactCoverage([], [libbar], "cli").at(-1)).toBe(
-      "        Details: githits vulns CVE-2030-2001",
+      "        IDs: CVE-2030-2001",
     );
   });
 
@@ -607,10 +609,10 @@ describe("bundled component rows", () => {
     const cli = formatCompactCoverage([packageGroupGap], [], "cli");
     expect(cli).toEqual([
       "120 advisories dispute this release. Check the publisher's release notes.\n" +
-        `  Details: githits vulns ${ids(3001, 120).join(" ")}`,
+        `  IDs: ${ids(3001, 120).join(", ")}`,
     ]);
     const mcp = formatCompactCoverage([packageGroupGap], [], "mcp");
-    expect(mcp[0]).toEndWith(`\n  ${ids(3001, 120).join(", ")}`);
+    expect(mcp[0]).toEndWith(`\n  IDs: ${ids(3001, 120).join(", ")}`);
     // A report-wide check has no IDs and keeps its current text.
     const reportWide = { ...packageGroupGap, advisoryIds: undefined };
     expect(formatCompactCoverage([reportWide], [], "cli")).toEqual([
@@ -618,18 +620,18 @@ describe("bundled component rows", () => {
     ]);
     // Verbose output names them too, except where a component row does.
     expect(formatVerboseCoverageGaps([packageGroupGap], true).at(-1)).toBe(
-      `Details: githits vulns ${ids(3001, 120).join(" ")}`,
+      `IDs: ${ids(3001, 120).join(", ")}`,
     );
     expect(
       formatVerboseCoverageGaps([libfooGroupGap], true, [libfoo]),
     ).toHaveLength(1);
     // Without a matching row the component gap names its own IDs.
     expect(formatVerboseCoverageGaps([libfooGroupGap], true).at(-1)).toBe(
-      `Details: githits vulns ${ids(1001, 3).join(" ")}`,
+      `IDs: ${ids(1001, 3).join(", ")}`,
     );
   });
 
-  it("keeps a 100-ID lookup whole while summaries wrap under a hanging indent", () => {
+  it("wraps 100 IDs as a list, wraps summaries under a hanging indent and keeps the evidence call whole", () => {
     const wide = {
       ...libbar,
       unresolvedAdvisoryCount: 100,
@@ -643,16 +645,25 @@ describe("bundled component rows", () => {
     };
     const lines = formatComponentCoverage([wide], "cli", {
       verbose: false,
+      evidence: `githits pkg vulns 'npm:${"long-name-".repeat(8)}@1.0.0' --verbose`,
     }).flatMap((line) =>
       wrapCoverageLines(line, (part, hang) =>
         wrapTerminalProse(part, 60, hang),
       ),
     );
-    expect(lines.slice(3)).toEqual([
+    expect(lines.slice(3, 5)).toEqual([
       "      100: The advisory's fix commits are on another branch,",
       "        and it gives no affected release range.",
-      `        Details: githits vulns ${ids(4001, 100).join(" ")}`,
     ]);
+    const list = lines.slice(5, -1);
+    expect(list.length).toBeGreaterThan(1);
+    expect(list.every((line) => /^ {8}\S/.test(line))).toBe(true);
+    expect(list.every((line) => line.length <= 60)).toBe(true);
+    expect(list.map((line) => line.trim()).join(" ")).toBe(
+      `IDs: ${ids(4001, 100).join(", ")}`,
+    );
+    expect(lines.at(-1)).toStartWith("  Files and evidence: githits pkg vulns");
+    expect(lines.at(-1)).toEndWith("--verbose");
   });
 
   it("keeps each replaced gap's own progress and time in verbose text", () => {
@@ -687,11 +698,11 @@ describe("undecided gap IDs", () => {
     const gap = undecided(compact, ["CVE-2030-3119", "CVE-2030-3120"]);
     expect(formatCompactCoverage([gap], [], "cli")).toEqual([
       "120 advisories dispute this release. Check the publisher's release notes.\n" +
-        "  Details: githits vulns CVE-2030-3119 CVE-2030-3120",
+        "  IDs: CVE-2030-3119, CVE-2030-3120",
     ]);
     expect(formatCompactCoverage([gap], [], "mcp")).toEqual([
       "120 advisories dispute this release. Check the publisher's release notes.\n" +
-        "  CVE-2030-3119, CVE-2030-3120",
+        "  IDs: CVE-2030-3119, CVE-2030-3120",
     ]);
     // Verbose also has every ID, for bundled rows, and still names the undecided.
     const verbose = undecided(packageGroupGap, [
@@ -699,7 +710,7 @@ describe("undecided gap IDs", () => {
       "CVE-2030-3120",
     ]);
     expect(formatVerboseCoverageGaps([verbose], false).at(-1)).toBe(
-      "CVE-2030-3119, CVE-2030-3120",
+      "IDs: CVE-2030-3119, CVE-2030-3120",
     );
   });
 
@@ -722,7 +733,7 @@ describe("undecided gap IDs", () => {
       releaseGap,
     ]);
     expect(formatVerboseCoverageGaps([packageGroupGap], true).at(-1)).toBe(
-      `Details: githits vulns ${ids(3001, 120).join(" ")}`,
+      `IDs: ${ids(3001, 120).join(", ")}`,
     );
     // Compact views select no ID list, so the gap keeps its message alone.
     const { advisoryIds: _all, ...compact } = packageGroupGap;
@@ -742,13 +753,13 @@ describe("undecided gap IDs", () => {
       );
       expect(lines[0]).toEndWith(
         surface === "cli"
-          ? "  Details: githits vulns CVE-2030-1001 CVE-2030-1002"
-          : "  CVE-2030-1001, CVE-2030-1002",
+          ? "  IDs: CVE-2030-1001, CVE-2030-1002"
+          : "  IDs: CVE-2030-1001, CVE-2030-1002",
       );
     }
     // The row lists the matching gap's advisories; verbose does not repeat them.
     expect(formatVerboseCoverageGaps([linux], true, [libfoo])).not.toContain(
-      "Details: githits vulns CVE-2030-1001 CVE-2030-1002",
+      "IDs: CVE-2030-1001, CVE-2030-1002",
     );
   });
 });

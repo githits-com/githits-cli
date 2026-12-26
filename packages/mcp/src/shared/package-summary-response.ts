@@ -39,10 +39,10 @@ import {
 } from "./advisory-corpus.js";
 import {
   advisoryGapMessage,
-  advisoryLookupCommand,
+  checkIdLines,
   formatCompactCoverageGaps,
   formatReportChecks,
-  isAdvisoryLookupRow,
+  isCommandRow,
   isReportWideGap,
   undecidedComponentRows,
   verboseRetryNote,
@@ -640,7 +640,7 @@ function formatAdvisoryCoverage(
     for (const line of formatCompactCoverageGaps(gaps, surface === "cli"))
       lines.push(
         // Overview rows are flush left, as wrapText leaves them.
-        isAdvisoryLookupRow(line)
+        isCommandRow(line)
           ? sanitizeTerminalText(line.trim())
           : wrapText(line, width),
       );
@@ -653,10 +653,14 @@ function formatAdvisoryCoverage(
     );
     for (const explanation of explanations)
       lines.push(wrapText(explanation, width));
-    // CLI readers can open each unresolved advisory; MCP has no lookup tool.
+    // CLI text names the advisories to look up; MCP has no lookup tool.
     const ids = [...new Set(gaps.flatMap((gap) => gap.advisoryId ?? []))];
-    if (surface === "cli" && ids.length)
-      lines.push(`Details: ${advisoryLookupCommand(ids)}`);
+    if (surface === "cli")
+      lines.push(
+        ...checkIdLines(ids, true, "").map((line) =>
+          isCommandRow(line) ? line : wrapText(line, width),
+        ),
+      );
   } else if (
     !assessment.coverageGaps?.length &&
     assessment.assessmentComplete === false

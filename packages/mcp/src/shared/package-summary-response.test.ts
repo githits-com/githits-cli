@@ -1364,7 +1364,7 @@ it("retains positives and groups repeated release limitations in overviews", () 
   for (const verbose of [false, true]) {
     expect(
       formatPackageSummaryTerminal(fixture, { verbose, surface: "cli" }),
-    ).toContain("\nDetails: githits vulns CVE-A CVE-B\n");
+    ).toContain("\nIDs: CVE-A, CVE-B\n");
     expect(
       formatPackageSummaryTerminal(fixture, { verbose, surface: "mcp" }),
     ).not.toContain("Details:");
@@ -1403,20 +1403,21 @@ it.each([1, 3, 4, 10])(
     const cli = render("cli");
     const row = cli.findIndex((line) => line.trim() === guidance);
     expect(row).toBeGreaterThan(0);
-    // One unwrapped lookup names every ID.
-    expect(cli[row + 1]).toBe(`Details: githits vulns ${ids.join(" ")}`);
+    // One advisory is a lookup; several are one list.
+    const named =
+      count === 1
+        ? `Details: githits vulns ${ids[0]}`
+        : `IDs: ${ids.join(", ")}`;
+    expect(cli.slice(row + 1).join(" ")).toStartWith(named);
     expect(cli.join("\n").match(/CVE-\d/g)).toHaveLength(count);
     expect(cli.join("\n")).not.toContain("not shown");
     const mcp = render("mcp").join("\n");
     expect(mcp.replace(/\s+/g, " ")).toContain(
-      `${ids.join(", ")}: ${guidance}`,
+      count === 1 ? `${ids[0]}: ${guidance}` : `${guidance} ${named}`,
     );
     expect(mcp).not.toContain("Details:");
     expect(mcp).not.toContain("not shown");
-    // Verbose overviews look up every unresolved advisory in one command.
-    expect(render("cli", true)).toContain(
-      `Details: githits vulns ${ids.join(" ")}`,
-    );
+    expect(render("cli", true).join(" ")).toContain(named);
     // Each verbose line names its advisory beside the cause.
     for (const surface of ["cli", "mcp"] as const) {
       const verbose = render(surface, true).join(" ");
@@ -1425,7 +1426,7 @@ it.each([1, 3, 4, 10])(
   },
 );
 
-it("keeps a long overview lookup on one line and keeps the separator", () => {
+it("wraps a long overview ID list", () => {
   const fixture = happyFixture();
   fixture.security = {
     vulnerabilityCount: 0,
@@ -1447,16 +1448,16 @@ it("keeps a long overview lookup on one line and keeps the separator", () => {
     terminalWidth: 80,
   }).split("\n");
   const row = lines.indexOf("10 undecided advisory checks");
-  // The command pastes as one line; a leading-dash ID keeps the `--` separator.
-  const command = `Details: githits vulns -- -GHSA-dash ${Array.from(
-    { length: 9 },
-    (_, index) => `CVE-2026-10000${index + 1}`,
-  ).join(" ")}`;
-  expect(command.length).toBeGreaterThan(80);
-  expect(lines.slice(row + 1, row + 3)).toEqual([
+  expect(lines[row + 1]).toBe(
     "The range is invalid. Check the publisher's ranges.",
-    command,
-  ]);
+  );
+  expect(lines.slice(row).every((line) => line.length <= 80)).toBe(true);
+  expect(lines.slice(row + 2).join(" ")).toContain(
+    `IDs: -GHSA-dash, ${Array.from(
+      { length: 9 },
+      (_, index) => `CVE-2026-10000${index + 1}`,
+    ).join(", ")}`,
+  );
   expect(lines.join("\n")).not.toContain("not shown");
 });
 
