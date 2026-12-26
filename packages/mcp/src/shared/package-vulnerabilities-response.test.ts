@@ -1014,7 +1014,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     }
   });
 
-  it("replaces component-scoped gaps with every reason and ID per bundled component", () => {
+  it("replaces component-scoped gaps with a count per bundled component, and reasons and IDs in verbose text", () => {
     const report = zeroVulnsFixture();
     const ids = Array.from({ length: 100 }, (_, at) => `CVE-2030-${1000 + at}`);
     Object.assign(report.security!, {
@@ -1080,35 +1080,37 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
         terminalWidth: 80,
       });
     const cli = render("cli");
-    expect(cli.replace(/,\n {8}/g, ", ")).toContain(
+    expect(cli).toContain(
       [
-        "Undecided bundled advisories",
+        "Undecided bundled advisories (GitHits could not tell whether they apply)",
         "  libfoo 2.1.0: 100 advisories",
-        "    Check which releases the publisher lists as affected.",
-        "      100: The last affected commits in the advisory are on another branch, so",
-        "        Git history cannot show whether this release is affected.",
-        `        IDs: ${ids.join(", ")}`,
-        "  Files and evidence: githits pkg vulns 'npm:clean@1.0.0' --verbose",
+        "  Reasons and IDs: githits pkg vulns 'npm:clean@1.0.0' --verbose",
       ].join("\n"),
     );
+    expect(cli).toContain("100 bundled advisories are");
     expect(cli).not.toContain("90 more advisories");
     expect(cli).not.toContain("10 libfoo advisories");
     const mcp = render("mcp");
     expect(mcp).toContain(
-      "Undecided bundled advisories\n  libfoo 2.1.0: 100 advisories\n    Check which releases the publisher lists as affected.\n      100: The last affected commits",
+      'Undecided bundled advisories (GitHits could not tell whether they apply)\n  libfoo 2.1.0: 100 advisories\n  Reasons and IDs: pkg_vulns target="npm:clean@1.0.0" verbose=true\n',
     );
-    for (const id of ids) expect(mcp).toContain(id);
-    expect(mcp).toContain(
-      '\n  Files and evidence: pkg_vulns target="npm:clean@1.0.0" verbose=true\n',
-    );
+    for (const text of [cli, mcp])
+      expect(text).not.toMatch(/CVE-2030|another branch/);
     for (const surface of ["cli", "mcp"] as const) {
       const verbose = render(surface, true);
-      expect(verbose).toContain(
-        "Undecided bundled advisories\n  libfoo 2.1.0: 100 advisories",
+      expect(verbose.replace(/,\n {8}/g, ", ")).toContain(
+        [
+          "Undecided bundled advisories",
+          "  libfoo 2.1.0: 100 advisories",
+          "    Check which releases the publisher lists as affected.",
+          "      100: The last affected commits in the advisory are on another branch, so",
+          "        Git history cannot show whether this release is affected.",
+          `        IDs: ${ids.join(", ")}`,
+        ].join("\n"),
       );
       expect(verbose).toContain("10 libfoo advisories. The branches diverge.");
       expect(verbose).toContain("90 more advisories have incomplete checks");
-      expect(verbose).not.toContain("Files and evidence:");
+      expect(verbose).not.toContain("Reasons and IDs");
       // The rows list the IDs, so the grouped gaps do not repeat them.
       expect(verbose.match(/CVE-2030-1050\b/g)).toHaveLength(1);
     }
@@ -1282,13 +1284,12 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
         "Affected bundled components",
         "CVE-2030-0001",
         "Undecided bundled advisories",
-        "CVE-2030-0002",
         ...(verbose
-          ? []
+          ? ["CVE-2030-0002"]
           : [
               surface === "cli"
-                ? "  Files and evidence: githits pkg vulns 'npm:clean@1.0.0' --verbose"
-                : '  Files and evidence: pkg_vulns target="npm:clean@1.0.0" verbose=true',
+                ? "  Reasons and IDs: githits pkg vulns 'npm:clean@1.0.0' --verbose"
+                : '  Reasons and IDs: pkg_vulns target="npm:clean@1.0.0" verbose=true',
             ]),
         "Incomplete checks for this release",
         "Fixture release-wide message. Fixture release-wide action.",

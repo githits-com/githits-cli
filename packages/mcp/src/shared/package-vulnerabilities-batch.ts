@@ -322,7 +322,7 @@ function assessmentLines(
   const { advisoryGaps, reportChecks } = splitReportChecks(gaps);
   const undecided = verbose
     ? [
-        ...formatComponentCoverage(rows, surface, { verbose }),
+        ...formatComponentCoverage(rows),
         ...formatVerboseCoverageGaps(advisoryGaps, surface === "cli", rows),
       ]
     : formatCompactCoverage(

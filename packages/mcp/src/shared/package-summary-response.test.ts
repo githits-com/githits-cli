@@ -1616,8 +1616,8 @@ describe("undecided advisory counts in overviews", () => {
       terminalWidth: options.width ?? 120,
     });
   const pointer = {
-    cli: "githits pkg vulns 'npm:express@4.18.2' lists IDs and reasons",
-    mcp: 'pkg_vulns target="npm:express@4.18.2" lists IDs and reasons',
+    cli: "githits pkg vulns 'npm:express@4.18.2' --verbose lists IDs and reasons",
+    mcp: 'pkg_vulns target="npm:express@4.18.2" verbose=true lists IDs and reasons',
   } as const;
 
   it("names the platform only for a component with several rows, and never adds rows", () => {

@@ -2290,7 +2290,7 @@ it("keeps a reviewed fix disagreement affected and successful across CLI and MCP
   }
 });
 
-it("replaces component gaps with the same reason layout on both surfaces, with source details", async () => {
+it("replaces component gaps with the same counts on both surfaces, with source details", async () => {
   const queries: string[] = [];
   const emptyPage = {
     entries: [],
@@ -2340,15 +2340,7 @@ it("replaces component gaps with the same reason layout on both surfaces, with s
                 platform: "manylinux_2_17_x86_64",
                 unresolvedAdvisoryCount: 2,
                 continuingAdvisoryCount: 0,
-                reasons: [
-                  {
-                    summary: "The fix is on another branch.",
-                    nextStep: "Check the publisher's affected releases.",
-                    progress: "STOPPED",
-                    advisoryCount: 2,
-                    advisoryIds: ["CVE-2030-0001", "CVE-2030-0002"],
-                  },
-                ],
+                advisoryIds: ["CVE-2030-0001", "CVE-2030-0002"],
               },
             ],
             bundledAdvisoryGroups: [],
@@ -2391,15 +2383,13 @@ it("replaces component gaps with the same reason layout on both surfaces, with s
       "coverageGaps { check reason message nextStep retryAt progress advisoryId advisoryCount undecidedAdvisoryIds component componentVersion platform }",
     );
     expect(query).toContain(
-      "componentCoverage { component componentVersion platform unresolvedAdvisoryCount continuingAdvisoryCount reasons { summary nextStep progress advisoryCount advisoryIds } }",
+      "componentCoverage { component componentVersion platform unresolvedAdvisoryCount continuingAdvisoryCount advisoryIds }",
     );
   }
   // Both surfaces share the layout.
   const layout = [
-    "MIT Kerberos 1.15.1: 2 advisories",
-    "    Check the publisher's affected releases.",
-    "      2: The fix is on another branch.",
-    "        IDs: CVE-2030-0001, CVE-2030-0002",
+    "  MIT Kerberos 1.15.1: 2 advisories",
+    "  Reasons and IDs: ",
   ].join("\n");
   for (const [surface, output] of [
     ["cli", writes.join("")],
@@ -2407,7 +2397,8 @@ it("replaces component gaps with the same reason layout on both surfaces, with s
   ] as const) {
     const text = stripVTControlCharacters(output);
     expect(text, surface).toContain(layout);
-    expect(text, surface).not.toContain("CVE-2018-5729");
+    expect(text, surface).toMatch(/2 bundled advisories are\s+undecided/);
+    expect(text, surface).not.toMatch(/CVE-2018-5729|CVE-2030/);
   }
 });
 

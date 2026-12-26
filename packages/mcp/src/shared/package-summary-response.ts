@@ -78,6 +78,7 @@ import {
   incompleteAssessment,
   reviewedFixNotice,
   reviewedFixPointer,
+  verboseReportCall,
 } from "./vulnerability-assessment.js";
 
 // --------------------------------------------------------------------
@@ -926,7 +927,8 @@ const REPORT_POINTER_INDENT = "  ";
  * Undecided advisories per bundled component and outside them, each as the
  * backend counts it. Rows can share advisories across platforms, and an
  * advisory can be undecided for the package and a component, so counts are
- * never added together. The next line names the report with IDs and reasons.
+ * never added together. The next line gives the verbose report,
+ * because the default one counts bundled advisories without IDs or reasons.
  */
 function undecidedLines(
   lean: LeanPackageSummary,
@@ -957,13 +959,13 @@ function undecidedLines(
     lean.version &&
     SUPPORTED_VULN_REGISTRY_ARGS.some((registry) => registry === lean.registry)
   ) {
-    const target = `${lean.registry}:${lean.name}@${lean.version}`;
+    const target = {
+      registry: lean.registry,
+      name: lean.name,
+      version: lean.version,
+    };
     lines.push(
-      `${REPORT_POINTER_INDENT}${
-        surface === "cli"
-          ? `githits pkg vulns ${shellQuoteExact(target)}`
-          : `pkg_vulns target=${JSON.stringify(target)}`
-      } lists IDs and reasons`,
+      `${REPORT_POINTER_INDENT}${verboseReportCall(target, surface)} lists IDs and reasons`,
     );
   }
   return lines;

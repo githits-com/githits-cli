@@ -1436,7 +1436,7 @@ export function formatPackageVulnerabilitiesTerminal(
     wrapCoverage(
       verbose
         ? [
-            ...formatComponentCoverage(componentRows, surface, { verbose }),
+            ...formatComponentCoverage(componentRows),
             ...formatVerboseAdvisoryGaps(advisoryGaps, componentRows, surface),
           ]
         : formatCompactCoverage(advisoryGaps, componentRows, surface, evidence),
