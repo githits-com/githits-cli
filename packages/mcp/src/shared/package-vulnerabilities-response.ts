@@ -57,7 +57,7 @@ import {
   advisoryGapMessage,
   advisoryIdLines,
   advisoryLookupCommand,
-  formatAdvisoryIds,
+  checkIdLines,
   formatCandidateCoverage,
   formatCompactCoverage,
   formatCompactCoverageGaps,
@@ -126,6 +126,7 @@ import {
   noSeverityMatch,
   reviewedFixNotice,
   severityFilterHint,
+  verboseReportCall,
 } from "./vulnerability-assessment.js";
 
 export type VulnSeverityLabel = "critical" | "high" | "medium" | "low";
@@ -1425,6 +1426,9 @@ export function formatPackageVulnerabilitiesTerminal(
         ),
       )
       .join("\n");
+  // The undecided bundled section ends with this call; reports without that
+  // section keep the general pointer.
+  const evidence = verboseReportCall(payload, surface);
   const undecidedBlock = [
     wrapCoverage(
       verbose
@@ -1432,14 +1436,14 @@ export function formatPackageVulnerabilitiesTerminal(
             ...formatComponentCoverage(componentRows, surface, { verbose }),
             ...formatVerboseAdvisoryGaps(advisoryGaps, componentRows, surface),
           ]
-        : formatCompactCoverage(advisoryGaps, componentRows, surface, true),
+        : formatCompactCoverage(advisoryGaps, componentRows, surface, evidence),
     ),
     wrapCoverage(formatReportChecks(reportChecks, verbose)),
   ]
     .filter(Boolean)
     .join("\n\n");
   const verboseHint =
-    !verbose && (undecidedBlock || bundledBlock)
+    !verbose && !componentRows.length && (undecidedBlock || bundledBlock)
       ? `Use ${surface === "mcp" ? "verbose=true" : "--verbose"} for ${bundledBlock ? "files and evidence" : "complete evidence"}.`
       : undefined;
   const corpus = formatCorpusChecks(
@@ -1707,7 +1711,7 @@ function formatVerboseAdvisoryGaps(
           ...(surface === "cli" && gap.advisoryId
             ? [`Details: ${advisoryLookupCommand([gap.advisoryId])}`]
             : []),
-          ...advisoryIdLines(groupedGapIds(gap, rows), surface, ""),
+          ...checkIdLines(groupedGapIds(gap, rows), surface === "cli", ""),
         ].join("\n"),
       ),
     ),
@@ -1741,11 +1745,12 @@ function bundledComponentHeader(identity: string, count: number): string {
  * separates the verdicts.
  */
 export function batchBundledLines(
-  name: string,
+  target: { registry: string; name: string },
   assessment: VulnerabilityBatchAssessment,
   verbose: boolean,
   surface: VulnerabilitiesTextSurface,
 ): { findings: string[]; upgradeChecks: string[][] } {
+  const { name } = target;
   const { bundledAdvisoryGroups = [], bundledUpgradeGuidance } = assessment;
   const platforms = new Set(
     bundledAdvisoryGroups.map((group) => bundledPlatform(group.platform)),
@@ -1900,17 +1905,24 @@ export function batchBundledLines(
       if (added.length)
         checks.push(
           `${added.length} new ${added.length === 1 ? "advisory" : "advisories"}`,
-          ...advisoryIdLines(added, surface, "  "),
+          ...advisoryIdLines(added, "  "),
         );
     } else
       lines.push(
         `  Upgrade: ${sanitizeIdentity(name)} ${sanitizeIdentity(candidate.version)} ${[fixes, status].filter(Boolean).join(" | ")}`,
       );
-    checks.push(...formatCandidateCoverage(candidate, surface, verbose));
+    checks.push(
+      ...formatCandidateCoverage(
+        candidate,
+        surface,
+        verbose,
+        verboseReportCall({ ...target, version: candidate.version }, surface),
+      ),
+    );
     if (checks.length)
       upgradeChecks.push([
         `Upgrade to ${sanitizeIdentity(name)} ${sanitizeIdentity(candidate.version)}`,
-        ...checks.map((line) => `  ${line}`),
+        ...checks.map((line) => line && `  ${line}`),
       ]);
   }
   return { findings: lines, upgradeChecks };
@@ -2217,7 +2229,7 @@ function compactComponent(
     ? upstreamCounts(ids, releases, incomplete)
     : "";
   if (upstream) lines.push(`    Upstream: ${upstream}`);
-  if (ids.length) lines.push(`    IDs: ${formatAdvisoryIds(ids)}`);
+  lines.push(...advisoryIdLines(ids, "    "));
   const caveats = bundledComponentCaveats(
     flags,
     ids.length > 0 && !unconditional.size,
