@@ -1809,11 +1809,7 @@ const packageInfoBatchGraphQLResponseSchema = z.object({
   errors: z.array(graphQLErrorSchema).optional(),
 });
 
-// The server caps query cost, which grows with fields times targets. Text and
-// compact JSON fit all 30 targets in one request. Full evidence does not, so
-// larger batches use a second request.
-const FULL_SUMMARY_REQUEST_TARGETS = 25;
-
+// Keep the qualified backend projection within the 30-target complexity limit.
 const packageInfoBatchQuery = (params: PackageSummaryBatchParams): string => `
 query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFields: Boolean!) {
   packageInfoBatch(targets: $targets) {
@@ -4032,25 +4028,6 @@ export class PackageIntelligenceServiceImpl
       throw new PackageIntelligenceValidationError(
         `Package info batches accept 1 to ${PACKAGE_SUMMARY_MAX_TARGETS} targets.`,
       );
-    const size =
-      params.includeVerboseFields === false || params.compactJson
-        ? PACKAGE_SUMMARY_MAX_TARGETS
-        : FULL_SUMMARY_REQUEST_TARGETS;
-    const requests: Array<Promise<PackageSummaryBatchItem[]>> = [];
-    for (let start = 0; start < count; start += size)
-      requests.push(
-        this.requestSummaryBatch(
-          { ...params, targets: params.targets.slice(start, start + size) },
-          options,
-        ),
-      );
-    return (await Promise.all(requests)).flat();
-  }
-
-  private requestSummaryBatch(
-    params: PackageSummaryBatchParams,
-    options?: ServiceRequestOptions,
-  ): Promise<PackageSummaryBatchItem[]> {
     return this.requestPackageQuery(
       "pkg-intel.summary-batch.request",
       packageInfoBatchQuery(params),

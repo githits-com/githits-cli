@@ -475,8 +475,8 @@ version, observed registry latest and available registry releases when supplied.
 The SDK rejects non-string MCP targets. The handler requires a `target` or a
 nonempty `targets` array.
 
-Standalone text uses one strict GraphQL `packageInfo` request. JSON uses
-`packageInfoBatch` for 1–30 targets. Its `results` array contains a
+Standalone text uses one strict GraphQL `packageInfo` request. JSON uses one
+`packageInfoBatch` operation for 1–30 targets. Its `results` array contains a
 `target` and `info` or a typed lookup error at each submitted position.
 A successful response contains a concrete `selectedVersion` for both an
 omitted selector and an explicit one. JSON `requestedVersion` appears for an
@@ -512,10 +512,8 @@ This can request missing NuGet originals for every applicable target, even
 with a known license. Use verbose JSON for the archive URL, original availability
 and `files[].retrieval` coordinates. Use the parent registry, name and resolved
 version together with the raw member path, archive SHA-256 and, in TypeScript only, reader revision. The native client omits the internal reader revision from text and JSON. Neither query selects license file bodies.
-Text and compact JSON selections must fit one 30-target operation. Full verbose
-batches exceed the server's query cost limit at 30 targets, so the service sends
-at most 25 per operation, in parallel, and joins the results in input order.
-Verify changes with the maximum mixed batch in the CLI smoke suite.
+The shared selection must fit one 30-target operation. Verify changes with the
+maximum mixed batch in the CLI smoke suite.
 
 **Advisory scope.** `vulnerabilities.total`, affectedness, assessment completeness
 and reasons describe the selected release, using combined package-attributed

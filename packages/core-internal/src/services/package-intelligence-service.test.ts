@@ -4710,16 +4710,17 @@ describe("packageSummaryBatch", () => {
   );
 
   it.each([
-    ["text", { includeVerboseFields: false }, [30]],
-    ["compact JSON", { includeVerboseFields: true, compactJson: true }, [30]],
-    ["full evidence", { includeVerboseFields: true }, [25, 5]],
+    ["text", { includeVerboseFields: false }],
+    ["compact JSON", { includeVerboseFields: true, compactJson: true }],
+    ["full evidence", { includeVerboseFields: true }],
   ] as const)(
-    "keeps 30 targets within the server's query cost for %s",
-    async (_mode, fields, requestSizes) => {
-      const sizes: number[] = [];
+    "sends 30 targets in one request with repository availability for %s",
+    async (_mode, fields) => {
+      const requests: Array<{ query: string; size: number }> = [];
       const wire = mock((_url: unknown, init?: RequestInit) => {
-        const { targets } = JSON.parse(String(init?.body)).variables;
-        sizes.push(targets.length);
+        const { query, variables } = JSON.parse(String(init?.body));
+        const { targets } = variables;
+        requests.push({ query, size: targets.length });
         return Promise.resolve(
           jsonResponse({
             data: {
@@ -4742,7 +4743,10 @@ describe("packageSummaryBatch", () => {
         targets: names.map((packageName) => ({ registry: "NPM", packageName })),
         ...fields,
       });
-      expect(sizes).toEqual([...requestSizes]);
+      expect(requests.map(({ size }) => size)).toEqual([30]);
+      expect(requests[0]?.query).toMatch(
+        /githubRepository \{[^}]*\bobservedAt\s+availability\s+availabilityCheckedAt\s*\}/,
+      );
       expect(
         results.map((item) => "info" in item && item.info.package.name),
       ).toEqual(names);
