@@ -1033,7 +1033,7 @@ describe("undecided overview counts on both surfaces", () => {
       const mcp = result.content[0]?.text ?? "";
       expect(sameReport(cli)).toBe(sameReport(mcp));
       expect(cli).toMatch(
-        /Undecided: libfoo 2\.1\.0 3 \(1 still being checked\), package 1\n\s+githits pkg vulns 'npm:express@4\.18\.2' lists IDs and reasons\n/,
+        /Undecided: 3 in libfoo 2\.1\.0 \(1 still being checked\), 1 in the\s+package itself\n\s+githits pkg vulns 'npm:express@4\.18\.2' lists IDs and reasons\n/,
       );
       expect(mcp).toContain(
         'pkg_vulns target="npm:express@4.18.2" lists IDs and reasons',
@@ -1071,7 +1071,7 @@ describe("undecided overview counts on both surfaces", () => {
     expect(sameReport(cli)).toBe(sameReport(mcp));
     expect(
       cli.match(
-        /Undecided: libfoo 2\.1\.0 3 \(1 still being checked\), package 1/g,
+        /Undecided: 3 in libfoo 2\.1\.0 \(1 still being checked\), 1 in the\s+package itself/g,
       ),
     ).toHaveLength(2);
     expect(cli.match(/lists IDs and reasons/g)).toHaveLength(2);

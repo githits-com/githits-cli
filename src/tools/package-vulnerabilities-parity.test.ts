@@ -1863,8 +1863,8 @@ describe("unified findings parity and exit status", () => {
           );
           expect(text).toContain(
             verbose
-              ? "Potentially applicable advisories for bundled components"
-              : "Potentially affected bundled components",
+              ? "Affected bundled components"
+              : "Affected bundled components",
           );
           expect(text).not.toContain("1 vulnerability affects this version");
           expect(text).toContain(evidence.sourceId);
@@ -1923,13 +1923,16 @@ describe("unified findings parity and exit status", () => {
             );
           if (coverageGaps.length) {
             if (verbose) {
-              expect(text.split(nextStep)).toHaveLength(3);
+              // Twice for listed advisories, once for the release-wide check.
+              expect(text.split(nextStep)).toHaveLength(4);
               expect(text).toContain(
                 `${nextStep} Scheduled retry: ${advisoryRetryAt}.`,
               );
             } else {
-              expect(text).toContain("7 unresolved advisory checks");
-              expect(plain).toContain("\nGitHits is still importing ");
+              expect(text).toContain("7 undecided advisory checks");
+              expect(plain).toContain(
+                "\n\nIncomplete checks for this release\n  GitHits is still importing ",
+              );
               expect(text).toContain(
                 `${importingGap.message} Retry when the import finishes (retry after 2026-12-10 16:30 UTC).`,
               );
@@ -2233,7 +2236,9 @@ it("keeps excluded evidence separate from findings on both surfaces", async () =
     const text = stripVTControlCharacters(writes.join("")).trim();
     expect(text).toBe(result.content[0]?.text ?? "");
     expect(text).toContain("No known direct vulnerabilities found");
-    expect(text).toContain("Publishers in sample: GITHUB_PROJECT, CVE_LIST");
+    expect(text).toContain(
+      "Publishers of non-affecting examples: GitHub, CVE List",
+    );
     expect(text).toContain("Latest advisory edit: 2026-12-09");
     expect(text).toContain(url);
     expect(text.includes("https://example.org/other")).toBe(verbose);

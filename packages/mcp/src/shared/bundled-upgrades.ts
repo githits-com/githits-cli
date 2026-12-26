@@ -101,7 +101,7 @@ export function compareUpgrade(
       `${remaining.size} still ${remaining.size === 1 ? "applies" : "apply"}`,
     );
   if (!fixed && added.size) details.push(`${added.size} new`);
-  if (unresolved.size) details.push(`${unresolved.size} unresolved`);
+  if (unresolved.size) details.push(`${unresolved.size} undecided`);
   if (fixed && added.size) details.push(`${added.size} new`);
   if (candidate.packageCheck && candidate.packageCheck !== "NON_AFFECTING")
     details.push(

@@ -3682,10 +3682,10 @@ export function compareVulnerabilityText(
   const known: string[] = [];
   // REST lacks the whole sample. Its optional publishers and prose may wrap
   // without indentation. Keep the edit date and coverage caveat independent.
-  const sampleHeading = /^(?:Excluded example:|Non-affecting examples:)/m;
+  const sampleHeading = /^(?:Non-affecting examples?:)/m;
   if (!sampleHeading.test(actual) && sampleHeading.test(expected)) {
     const sample = expected.match(
-      /^(?:Excluded example:|Non-affecting examples:)[\s\S]*?\n(?=Latest advisory edit:|Source coverage and feed freshness)/m,
+      /^(?:Non-affecting examples?:)[\s\S]*?\n(?=Latest advisory edit:|Source coverage and feed freshness)/m,
     )?.[0];
     if (sample) {
       known.push("excluded advisory sample");
@@ -4387,8 +4387,8 @@ async function runVulnerabilityCliSubset(
         )
       )
         assert(
-          text.includes("unresolved advisory check"),
-          `${context}: missing unresolved check`,
+          text.includes("undecided advisory check"),
+          `${context}: missing undecided check`,
         );
       for (const finding of assessment.findings) {
         if (options.target.kind === "native") {

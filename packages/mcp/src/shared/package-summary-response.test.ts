@@ -1220,7 +1220,7 @@ describe("effective overview assessment facts", () => {
     expect(text).toContain(
       "1 advisory could not be evaluated for this release.",
     );
-    expect(text).not.toContain("Inspect unresolved advisories:");
+    expect(text).not.toContain("Inspect undecided advisories:");
   });
   it("renders a resolved zero as the result without caveats or manual remedies", () => {
     const fixture = happyFixture();
@@ -1300,8 +1300,14 @@ it("reports a scheduled coverage check even without unresolved advisory rows", (
     unknownVulnerabilityCount: 0,
   };
   const text = formatPackageSummaryTerminal(fixture).replace(/\s+/g, " ");
-  expect(text).toContain(gap.message);
-  expect(text).toContain(`Scheduled retry: ${gap.retryAt}.`);
+  expect(text).toContain(`Incomplete checks for this release ${gap.message}`);
+  expect(text).toContain("(retry after 2026-12-08 15:00 UTC)");
+  expect(
+    formatPackageSummaryTerminal(fixture, { verbose: true }).replace(
+      /\s+/g,
+      " ",
+    ),
+  ).toContain(`Scheduled retry: ${gap.retryAt}.`);
   expect(text).not.toContain("Some advisory results could not be determined");
   expect(text).not.toContain("--scope unknown");
   expect(
@@ -1440,7 +1446,7 @@ it("keeps a long overview lookup on one line and keeps the separator", () => {
     surface: "cli",
     terminalWidth: 80,
   }).split("\n");
-  const row = lines.indexOf("10 unresolved advisory checks");
+  const row = lines.indexOf("10 undecided advisory checks");
   // The command pastes as one line; a leading-dash ID keeps the `--` separator.
   const command = `Details: githits vulns -- -GHSA-dash ${Array.from(
     { length: 9 },
@@ -1625,7 +1631,7 @@ describe("undecided advisory counts in overviews", () => {
     for (const verbose of [false, true]) {
       const text = vulnerabilityText(render(summary, { verbose }));
       expect(text).toContain(
-        "Undecided: libfoo 2.1.0 (linux_x86_64) 7, libfoo 2.1.0 (win_amd64) 6 (2 still being checked), libbar 2.1.0 3",
+        "Undecided: 7 in libfoo 2.1.0 (linux_x86_64), 6 in libfoo 2.1.0 (win_amd64; 2 still being checked), 3 in libbar 2.1.0",
       );
       expect(text).not.toMatch(/\b(?:13|16)\b|package \d/);
     }
@@ -1634,16 +1640,19 @@ describe("undecided advisory counts in overviews", () => {
   it.each([
     [
       { componentCoverage: [], undecidedOutsideComponentsCount: 1 },
-      "Undecided: package 1",
+      "Undecided: 1 in the package itself",
     ],
     [
       {
         componentCoverage: [row("libfoo", "any", 8)],
         undecidedOutsideComponentsCount: 1,
       },
-      "Undecided: libfoo 2.1.0 8, package 1",
+      "Undecided: 8 in libfoo 2.1.0, 1 in the package itself",
     ],
-    [{ undecidedOutsideComponentsCount: 2 }, "Undecided: package 2"],
+    [
+      { undecidedOutsideComponentsCount: 2 },
+      "Undecided: 2 in the package itself",
+    ],
     [
       // A row with nothing undecided is no item and tells no platforms apart.
       {
@@ -1654,7 +1663,7 @@ describe("undecided advisory counts in overviews", () => {
         ],
         undecidedOutsideComponentsCount: 0,
       },
-      "Undecided: libfoo 2.1.0 8",
+      "Undecided: 8 in libfoo 2.1.0",
     ],
   ] satisfies [Parameters<typeof fixture>[0], string][])(
     "states component and package counts as separate items: %o",
@@ -1684,7 +1693,7 @@ describe("undecided advisory counts in overviews", () => {
         "An advisory source was unavailable. Retry later.",
       );
       expect(text).not.toMatch(
-        /CVE-A|published range|Four advisories|Details:|unresolved advisory checks/,
+        /CVE-A|published range|Four advisories|Details:|undecided advisory checks/,
       );
     }
   });

@@ -102,7 +102,7 @@ describe("compact coverage gaps", () => {
       true,
     );
     expect(lines).toEqual([
-      "2 unresolved advisory checks",
+      "2 undecided advisory checks",
       "  A Git scope for CVE-1 remains unresolved. Needs evidence. Check the publisher's affected releases.",
       "  Details: githits vulns CVE-1",
       "  A Git scope for CVE-2 remains unresolved. Needs evidence. Check the publisher's affected releases.",
@@ -392,7 +392,7 @@ describe("bundled component rows", () => {
     expect(text).toContain(componentArchiveGap.message);
     expect(text).not.toContain("Sample:");
     expect(lines.slice(-16)).toEqual([
-      "Unresolved bundled advisories; --verbose shows evidence",
+      "Undecided bundled advisories; --verbose shows evidence",
       ...libfooCli,
       "  libbar 1.0.4: 1 advisory",
       `    ${listStep}`,
@@ -423,7 +423,7 @@ describe("bundled component rows", () => {
 
   it("names every ID as a list in MCP, which has no lookup tool", () => {
     expect(formatCompactCoverage([], [libbar], "mcp")).toEqual([
-      "Unresolved bundled advisories; verbose=true shows evidence",
+      "Undecided bundled advisories; verbose=true shows evidence",
       "  libbar 1.0.4: 1 advisory",
       `    ${listStep}`,
       "      1: The range is unusable.",
@@ -448,7 +448,7 @@ describe("bundled component rows", () => {
 
   it("verbose text keeps the rows without the pointer", () => {
     expect(formatComponentCoverage([libfoo], "cli", { verbose: true })).toEqual(
-      ["Unresolved bundled advisories", ...libfooCli],
+      ["Undecided bundled advisories", ...libfooCli],
     );
   });
 

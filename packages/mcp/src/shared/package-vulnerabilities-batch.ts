@@ -11,7 +11,9 @@ import {
 import {
   formatCompactCoverage,
   formatComponentCoverage,
+  formatReportChecks,
   formatVerboseCoverageGaps,
+  splitReportChecks,
   undecidedComponentRows,
   undecidedCoverageGaps,
   wrapCoverageLines,
@@ -240,7 +242,7 @@ function assessmentLines(
     bundled &&
     !a.affectedVulnerabilityCount;
   const affected = `${a.affectedVulnerabilityCount}${bundled ? " direct" : ""} affected`;
-  const unknown = `${a.unknownVulnerabilityCount}${bundled ? " direct" : ""} unknown`;
+  const unknown = `${a.unknownVulnerabilityCount}${bundled ? " direct" : ""} undecided`;
   const breakdown = findingBreakdown(a.findings);
   const incomplete = !complete(a);
   if (bundledOnly) {
@@ -294,14 +296,13 @@ function assessmentLines(
     )
       lines.push(incompleteAssessment + ".");
   }
-  lines.push(
-    ...(verbose
-      ? [
-          ...formatComponentCoverage(rows, surface, { verbose }),
-          ...formatVerboseCoverageGaps(gaps, surface === "cli", rows),
-        ]
-      : formatCompactCoverage(gaps, rows, surface)),
-  );
+  const { advisoryGaps, reportChecks } = splitReportChecks(gaps);
+  const undecided = verbose
+    ? [
+        ...formatComponentCoverage(rows, surface, { verbose }),
+        ...formatVerboseCoverageGaps(advisoryGaps, surface === "cli", rows),
+      ]
+    : formatCompactCoverage(advisoryGaps, rows, surface);
   const wrap = (line: string): string[] =>
     wrapCoverageLines(line, (part, hang) =>
       wrapTerminalProse(sanitizeTerminalText(part), bodyWidth, hang),
@@ -360,9 +361,8 @@ function assessmentLines(
         ...lines,
         ...sourceLines(a.findings[index] as BatchFinding),
       ]);
-  const tail = batchBundledLines(target.name, a, verbose, surface).flatMap(
-    wrap,
-  );
+  const bundledText = batchBundledLines(target.name, a, verbose, surface);
+  const tail = bundledText.findings.flatMap(wrap);
   const shownVerified = new Set(
     a.bundledUpgradeGuidance?.candidates
       .filter((candidate) => candidate.status.toLowerCase() === "verified")
@@ -405,6 +405,14 @@ function assessmentLines(
     ...findings.flatMap((block) => ["", ...block]),
     ...(!lead && findings.length && tail.length ? [""] : []),
     ...(lead ? [] : tail.flatMap(indent)),
+    // Undecided advisories follow every finding and upgrade verdict.
+    ...[
+      undecided,
+      formatReportChecks(reportChecks, verbose),
+      ...bundledText.upgradeChecks,
+    ].flatMap((section) =>
+      section.length ? ["", ...section.flatMap(wrap).flatMap(indent)] : [],
+    ),
   ];
 }
 

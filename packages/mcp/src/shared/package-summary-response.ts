@@ -41,6 +41,7 @@ import {
   advisoryGapMessage,
   advisoryLookupCommand,
   formatCompactCoverageGaps,
+  formatReportChecks,
   isAdvisoryLookupRow,
   isReportWideGap,
   undecidedComponentRows,
@@ -631,9 +632,10 @@ function formatAdvisoryCoverage(
   // With undecided counts, the Vulnerabilities field counts the checks about
   // advisories and points to their report; report-wide checks stay verbatim.
   // A backend without the counts keeps every gap here.
+  const all = assessment.coverageGaps ?? [];
   const gaps = undecidedCounts(security)
-    ? (assessment.coverageGaps ?? []).filter(isReportWideGap)
-    : (assessment.coverageGaps ?? []);
+    ? []
+    : all.filter((gap) => !isReportWideGap(gap));
   if (!verbose && gaps.some((gap) => gap.advisoryId || !gap.retryAt)) {
     for (const line of formatCompactCoverageGaps(gaps, surface === "cli"))
       lines.push(
@@ -674,6 +676,9 @@ function formatAdvisoryCoverage(
     )
       lines.push(wrapText(incompleteAssessment + ".", width));
   }
+  const reportChecks = formatReportChecks(all.filter(isReportWideGap), verbose);
+  if (reportChecks.length && lines.length) lines.push("");
+  lines.push(...reportChecks.flatMap((line) => wrapTerminalProse(line, width)));
   if (
     assessment.unknownVulnerabilityCount &&
     lean.version &&
@@ -684,7 +689,7 @@ function formatAdvisoryCoverage(
       surface === "cli"
         ? `githits pkg vulns ${shellQuoteExact(target)} --scope unknown`
         : `pkg_vulns target=${JSON.stringify(target)} advisory_scope="unknown"`;
-    lines.push(`Inspect unresolved advisories: ${call}`);
+    lines.push(`Inspect undecided advisories: ${call}`);
   }
   return lines.join("\n");
 }
@@ -928,17 +933,20 @@ function undecidedLines(
   if (!counts) return [];
   const rows = undecidedComponentRows(counts.componentCoverage);
   const items = rows.map((row) => {
-    const platform =
-      rows.filter((other) => other.component === row.component).length > 1
-        ? ` (${sanitizeTerminalText(row.platform)})`
-        : "";
-    const continuing = row.continuingAdvisoryCount
-      ? ` (${row.continuingAdvisoryCount} still being checked)`
-      : "";
-    return `${sanitizeTerminalText(row.component)} ${sanitizeTerminalText(row.componentVersion)}${platform} ${row.unresolvedAdvisoryCount}${continuing}`;
+    const notes = [
+      ...(rows.filter((other) => other.component === row.component).length > 1
+        ? [sanitizeTerminalText(row.platform)]
+        : []),
+      ...(row.continuingAdvisoryCount
+        ? [`${row.continuingAdvisoryCount} still being checked`]
+        : []),
+    ];
+    return `${row.unresolvedAdvisoryCount} in ${sanitizeTerminalText(row.component)} ${sanitizeTerminalText(row.componentVersion)}${notes.length ? ` (${notes.join("; ")})` : ""}`;
   });
   if (counts.undecidedOutsideComponentsCount)
-    items.push(`package ${counts.undecidedOutsideComponentsCount}`);
+    items.push(
+      `${counts.undecidedOutsideComponentsCount} in the package itself`,
+    );
   if (!items.length) return [];
   const lines = [`Undecided: ${items.join(", ")}`];
   if (
