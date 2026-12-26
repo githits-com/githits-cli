@@ -15,6 +15,7 @@ import {
   formatReportChecks,
   formatVerboseCoverageGaps,
   packageAssessed,
+  placeComponentChecks,
   splitReportChecks,
   undecidedComponentRows,
   undecidedCoverageGaps,
@@ -325,9 +326,19 @@ function assessmentLines(
     (a.bundledAdvisoryGroups ?? []).map(coordinateKey),
   );
   const { advisoryGaps, reportChecks } = splitReportChecks(gaps);
+  const checks = placeComponentChecks(
+    reportChecks,
+    rows,
+    a.bundledAdvisoryGroups ?? [],
+  );
   const undecided = verbose
     ? [
-        ...formatComponentCoverage(rows, [], detailedOrigins(gaps)),
+        ...formatComponentCoverage(
+          rows,
+          [],
+          checks.undecided,
+          detailedOrigins(gaps),
+        ),
         ...formatVerboseCoverageGaps(advisoryGaps, surface === "cli", rows),
       ]
     : formatCompactCoverage(advisoryGaps, rows, surface, {
@@ -336,6 +347,7 @@ function assessmentLines(
           { ...target, version: a.version ?? requested },
           surface,
         ),
+        checks: checks.undecided,
       });
   const wrap = (line: string): string[] =>
     wrapCoverageLines(line, (part, hang) =>
@@ -395,7 +407,13 @@ function assessmentLines(
         ...lines,
         ...sourceLines(a.findings[index] as BatchFinding),
       ]);
-  const bundledText = batchBundledLines(target, a, verbose, surface);
+  const bundledText = batchBundledLines(
+    target,
+    a,
+    verbose,
+    surface,
+    checks.affected,
+  );
   const tail = bundledText.findings.flatMap(wrap);
   const shownVerified = new Set(
     a.bundledUpgradeGuidance?.candidates
@@ -442,7 +460,7 @@ function assessmentLines(
     // Undecided advisories follow every finding and upgrade verdict.
     ...[
       undecided,
-      formatReportChecks(reportChecks, verbose),
+      formatReportChecks(checks.rest, verbose),
       ...bundledText.upgradeChecks,
     ].flatMap((section) =>
       section.length ? ["", ...section.flatMap(wrap).flatMap(indent)] : [],

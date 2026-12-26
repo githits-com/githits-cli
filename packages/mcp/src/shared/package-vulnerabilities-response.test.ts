@@ -1014,6 +1014,161 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     }
   });
 
+  describe("a distribution check about one bundled component", () => {
+    const check = {
+      check: "shipped_components",
+      reason: "distribution_fix_unresolved",
+      message: "GitHits found no stored fix record for this verified build.",
+      nextStep: "Check the distribution advisories.",
+      progress: "STOPPED",
+      undecidedAdvisoryIds: null as string[] | null,
+      component: "libfoo",
+      componentVersion: "2.1.0",
+      platform: "linux-x64",
+    };
+    const release = {
+      check: "release_source",
+      reason: "release_ref_not_found",
+      message: "GitHits could not match this release to a public ref.",
+      nextStep: "Check the publisher's source declaration.",
+      progress: "STOPPED",
+      undecidedAdvisoryIds: null,
+    };
+    const ids = Array.from({ length: 14 }, (_, at) => `CVE-2030-${1000 + at}`);
+    const row = {
+      component: "libfoo",
+      componentVersion: "2.1.0",
+      platform: "linux-x64",
+      unresolvedAdvisoryCount: 14,
+      continuingAdvisoryCount: 0,
+      reasons: [
+        {
+          summary: "No fix record matches.",
+          nextStep: "Check the distribution advisories.",
+          progress: "STOPPED",
+          advisoryCount: 14,
+          advisoryIds: ids,
+        },
+      ],
+    };
+    const group = {
+      component: "libfoo",
+      componentVersion: "2.1.0",
+      platform: "linux-x64",
+      uncertaintyFlags: [],
+      componentAdvisories: [
+        { advisoryId: "CVE-2030-0001", severityScore: 8.5 },
+      ],
+      artifactPath: "a.whl",
+      matchBasis: "VERIFIED_NATIVE_IDENTITY",
+      advisoryCount: 1,
+      componentSeveritySummary: {
+        critical: 0,
+        high: 1,
+        medium: 0,
+        low: 0,
+        unscored: 0,
+        highestScore: 8.5,
+      },
+    };
+    const render = (
+      security: object,
+      surface: "cli" | "mcp",
+      verbose: boolean,
+      advisoryScope?: "non_affecting",
+    ) => {
+      const report = zeroVulnsFixture();
+      Object.assign(report.security!, {
+        assessmentComplete: false,
+        coverageGaps: [check, release],
+        ...security,
+      });
+      return formatPackageVulnerabilitiesTerminal(report, {
+        surface,
+        verbose,
+        terminalWidth: 200,
+        ...(advisoryScope && { filter: { advisoryScope } }),
+      });
+    };
+    const affected = {
+      assessmentStatus: "AFFECTED",
+      currentVersionAffected: true,
+      affectedVulnerabilityCount: 1,
+      bundledAdvisoryGroups: [group],
+    };
+    const line = `    Check incomplete: ${check.message} ${check.nextStep}`;
+    const releaseSection = `Incomplete checks for this release\n  ${release.message} ${release.nextStep}\n`;
+    const cases = (["cli", "mcp"] as const).flatMap((surface) =>
+      [false, true].map((verbose) => [surface, verbose] as const),
+    );
+
+    it.each(cases)(
+      "goes with the undecided row, else the affected component (%s, verbose=%s)",
+      (surface, verbose) => {
+        const both = render(
+          { ...affected, componentCoverage: [row] },
+          surface,
+          verbose,
+        );
+        expect(both).toMatch(/\n {2}libfoo 2\.1\.0: 14 advisories\n/);
+        expect(both).toContain(`libfoo 2.1.0: 14 advisories\n${line}\n`);
+        expect(both.split(check.message)).toHaveLength(2);
+        expect(both).toContain(releaseSection);
+
+        const only = render(affected, surface, verbose);
+        const at = only.indexOf(line);
+        expect(at).toBeGreaterThan(only.indexOf("Affected bundled components"));
+        expect(at).toBeLessThan(only.indexOf("Incomplete checks"));
+        expect(only.split(check.message)).toHaveLength(2);
+        expect(only).toContain(releaseSection);
+        expect(only).not.toContain("for bundled components");
+      },
+    );
+
+    it.each(cases)(
+      "names its component when the scope hides the affected ones (%s, verbose=%s)",
+      (surface, verbose) => {
+        expect(render(affected, surface, verbose, "non_affecting")).toContain(
+          `Incomplete checks for bundled components\n  libfoo 2.1.0: ${check.message} ${check.nextStep}\n\n${releaseSection}`,
+        );
+      },
+    );
+
+    it.each(cases)(
+      "folds into the row once it counts its advisories (%s, verbose=%s)",
+      (surface, verbose) => {
+        const message =
+          "GitHits checked the verified build and found no stored distribution fix record for 14 libfoo advisories (CVE-2030-1000, CVE-2030-1001, CVE-2030-1002, +11 more).";
+        const text = render(
+          {
+            coverageGaps: [
+              {
+                ...check,
+                message,
+                advisoryId: null,
+                advisoryCount: 14,
+                advisoryIds: ids,
+                undecidedAdvisoryIds: ids,
+              },
+              release,
+            ],
+            componentCoverage: [row],
+          },
+          surface,
+          verbose,
+        );
+        // Counted once in the opening sentence and in the component's row.
+        expect(text).toContain("14 bundled advisories are undecided.");
+        expect(text).toMatch(/\n {2}libfoo 2\.1\.0: 14 advisories\n/);
+        expect(text).not.toMatch(/\b28\b|14 undecided advisories/);
+        expect(text.split(message)).toHaveLength(verbose ? 2 : 1);
+        expect(text).not.toMatch(/Check incomplete|for bundled components/);
+        if (!verbose) expect(text).not.toContain("CVE-2030-1");
+        expect(text).toContain(releaseSection);
+      },
+    );
+  });
+
   it("replaces component-scoped gaps with a count per bundled component, and reasons and IDs in verbose text", () => {
     const report = zeroVulnsFixture();
     const ids = Array.from({ length: 100 }, (_, at) => `CVE-2030-${1000 + at}`);

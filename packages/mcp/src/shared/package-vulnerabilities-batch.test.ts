@@ -2508,3 +2508,134 @@ it.each([
     expect(at).toEqual([...at].sort((a, b) => a - b));
   },
 );
+
+it.each(
+  (["cli", "mcp"] as const).flatMap((surface) =>
+    [false, true].map((verbose) => [surface, verbose] as const),
+  ),
+)(
+  "places a check about one bundled component with it in batches and upgrades (%s, verbose=%s)",
+  async (surface, verbose) => {
+    const { candidates } = opencvCandidates();
+    const [first] = candidates;
+    const [ffmpeg] = first?.componentCoverage ?? [];
+    if (!first || !ffmpeg) throw new Error("missing candidate");
+    const about = (component: string | null, message: string) => ({
+      check: "shipped_components",
+      reason: "distribution_fix_unresolved",
+      message,
+      nextStep: "Fixture action.",
+      retryAt: null,
+      progress: "stopped",
+      advisoryId: null,
+      advisoryCount: null,
+      component,
+      componentVersion: null,
+      platform: null,
+    });
+    const ids = ["CVE-2030-0001", "CVE-2030-0002"];
+    const service = createMockPackageIntelligenceService({
+      packageVulnerabilitiesBatch: async () => [
+        {
+          assessment: {
+            version: "1.0.0",
+            assessmentStatus: "affected",
+            assessmentComplete: false,
+            assessmentReasons: [],
+            coverageGaps: [
+              about("libbar", "Undecided row check."),
+              about("libaff", "Affected component check."),
+              about("libnone", "Unlisted component check."),
+              about(null, "Release check."),
+              {
+                ...about("libbar", "No record for 2 libbar advisories."),
+                componentVersion: "3.0",
+                platform: "any",
+                advisoryCount: 2,
+                undecidedAdvisoryIds: ids,
+              },
+            ] as never,
+            componentCoverage: [
+              {
+                component: "libbar",
+                componentVersion: "3.0",
+                platform: "any",
+                unresolvedAdvisoryCount: 2,
+                continuingAdvisoryCount: 0,
+                reasons: [
+                  {
+                    summary: "Fixture reason.",
+                    nextStep: "Fixture component action.",
+                    progress: "stopped",
+                    advisoryCount: 2,
+                    advisoryIds: ids,
+                  },
+                ],
+              },
+            ],
+            affectedVulnerabilityCount: 0,
+            unknownVulnerabilityCount: 0,
+            upgradePaths: [],
+            findings: [],
+            bundledAdvisoryGroups: [
+              {
+                component: "libaff",
+                componentVersion: "5.1.4",
+                platform: "any",
+                uncertaintyFlags: [],
+                advisoryIds: ["CVE-2023-6605"],
+                componentSeveritySummary: { highestScore: 8.5 },
+              },
+            ],
+            bundledUpgradeGuidance: {
+              status: "NO_VERIFIED_REPLACEMENT",
+              coverageGaps: [],
+              candidates: [
+                {
+                  ...first,
+                  coverageGaps: [
+                    about(ffmpeg.component, "Upgrade row check."),
+                    about("libnew", "Upgrade component check."),
+                  ],
+                },
+              ] as never,
+            },
+          },
+        },
+      ],
+    });
+    const { output } = await renderVulnerabilityBatch(
+      service,
+      prepareVulnerabilityBatch(["pypi:demo@1.0.0"], { verbose }),
+      { surface, width: 120 },
+    );
+    const lines = output.split("\n");
+    const before = (text: string) => {
+      const at = lines.findIndex((line) => line.includes(text));
+      expect(at).toBeGreaterThan(0);
+      expect(output.split(text)).toHaveLength(2);
+      return lines[at - 1];
+    };
+    expect(before("Check incomplete: Undecided row check. Fixture")).toBe(
+      "    libbar 3.0: 2 advisories",
+    );
+    expect(before("Check incomplete: Affected component check.")).toStartWith(
+      "    libaff 5.1.4: 1 advisory",
+    );
+    expect(before("    libnone: Unlisted component check.")).toBe(
+      "  Incomplete checks for bundled components",
+    );
+    expect(before("    Release check. Fixture action.")).toBe(
+      "  Incomplete checks for this release",
+    );
+    expect(before("Check incomplete: Upgrade row check.")).toStartWith(
+      "      FFmpeg 9.0.2: 5 advisories",
+    );
+    expect(before("      libnew: Upgrade component check.")).toBe(
+      "    Incomplete checks for bundled components",
+    );
+    // A check that counts its advisories is in the row and in verbose text.
+    expect(output).toMatch(/2 bundled advisories are\s+undecided\./);
+    expect(output.includes("No record for 2 libbar advisories.")).toBe(verbose);
+  },
+);
