@@ -4387,7 +4387,7 @@ async function runVulnerabilityCliSubset(
         )
       )
         assert(
-          text.includes("undecided advisory check"),
+          /undecided advisor(?:y|ies)\b/i.test(text),
           `${context}: missing undecided check`,
         );
       for (const finding of assessment.findings) {

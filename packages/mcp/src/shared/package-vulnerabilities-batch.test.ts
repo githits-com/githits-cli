@@ -703,7 +703,7 @@ it("indents each target and renders direct findings as advisory blocks", async (
       "    tar 6.2.1: 1 advisory | highest critical 9.2",
       "  githits pkg upgrade-review 'npm:tool@3.0.0' --to TARGET",
       "",
-      "  1 undecided advisory check",
+      "  1 undecided advisory",
       "    The advisory gives no usable commits. Ask the publisher",
       "    for ranges.",
       "    Details: githits vulns CVE-gap",
@@ -1222,7 +1222,7 @@ it("replaces component-scoped batch gaps with component rows and keeps the rest"
   const cli = await render("cli", false);
   expect(cli).toContain(
     [
-      "  1 undecided advisory check",
+      "  1 undecided advisory",
       "    The publisher limits the affected versions to JRuby. Check whether you run JRuby.",
       "    Details: githits vulns GHSA-jruby",
       "",
@@ -1396,7 +1396,7 @@ it("wraps a long batch ID list under its indent", async () => {
       { surface: "cli", width: 80 },
     )
   ).output.split("\n");
-  const row = lines.indexOf("  10 undecided advisory checks");
+  const row = lines.indexOf("  10 undecided advisories");
   expect(lines[row + 1]).toBe(
     "    The range is invalid. Check the publisher's ranges.",
   );

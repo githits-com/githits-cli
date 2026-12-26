@@ -997,7 +997,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       }).split("\n");
     const cli = compact("cli");
     const row = cli.indexOf(`  ${guidance}`);
-    expect(cli[row - 1]).toBe("2 undecided advisory checks");
+    expect(cli[row - 1]).toBe("2 undecided advisories");
     expect(cli[row + 1]).toBe("  IDs: CVE-2024-25062, CVE-2024-34459");
     expect(cli.filter((line) => line.includes(guidance))).toHaveLength(1);
     expect(compact("mcp").slice(0, row + 2)).toEqual(cli.slice(0, row + 2));
@@ -1195,7 +1195,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     const lines = formatPackageVulnerabilitiesTerminal(report, {
       terminalWidth: 80,
     }).split("\n");
-    const row = lines.indexOf("10 undecided advisory checks");
+    const row = lines.indexOf("10 undecided advisories");
     expect(lines.slice(row + 1, row + 9)).toEqual([
       "  The range is invalid. Check the publisher's ranges.",
       "  IDs: -GHSA-dash, CVE-2026-100001, CVE-2026-100002, CVE-2026-100003,",
@@ -4214,7 +4214,7 @@ it("groups identical bundled checks regardless of their arrival order", () => {
   const text = formatPackageVulnerabilitiesTerminal(report, {
     surface: "mcp",
   }).replace(/\s+/g, " ");
-  expect(text).toContain("4 undecided advisory checks");
+  expect(text).toContain("2 undecided advisories");
   expect(text).toContain(" IDs: A, B ");
   expect(formatPackageVulnerabilitiesTerminal(report)).toContain(
     "\n  IDs: A, B\n",
@@ -4287,7 +4287,7 @@ it("groups only matching bundled source checks and preserves complete evidence",
           : named
             ? guidance
             : `${label}: ${guidance}`;
-    expect(text).toContain("11 undecided advisory checks");
+    expect(text).toContain("11 undecided advisories");
     expect(text).toContain(
       group(
         "A, B, B1, B2, G",

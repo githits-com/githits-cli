@@ -62,6 +62,64 @@ const reasons = [
 ];
 
 describe("compact coverage gaps", () => {
+  describe("undecided advisory count", () => {
+    const single = (advisoryId: string) => ({
+      reason: "fixture_single",
+      advisoryId,
+      message: "Fixture single message.",
+      nextStep: "Fixture action.",
+    });
+    const group = {
+      reason: "fixture_group",
+      advisoryId: null,
+      advisoryCount: 3,
+      advisoryIds: ["CVE-2030-1", "CVE-2030-2", "CVE-2030-3"],
+      message: "Fixture group message.",
+      nextStep: "Fixture action.",
+    };
+    const reportWide = {
+      reason: "fixture_report",
+      message: "Fixture report message.",
+      nextStep: "Fixture action.",
+    };
+
+    it.each([true, false])(
+      "counts each advisory of single and grouped rows once (lookup=%s)",
+      (lookup) => {
+        // CVE-2030-3 is in both rows; the report check names no advisory.
+        const lines = formatCompactCoverageGaps(
+          [single("CVE-2030-3"), single("CVE-2030-4"), group, reportWide],
+          lookup,
+        );
+        expect(lines).toEqual([
+          "4 undecided advisories",
+          "  Fixture single message. Fixture action.",
+          "  IDs: CVE-2030-3, CVE-2030-4",
+          "  Fixture group message. Fixture action.\n  IDs: CVE-2030-1, CVE-2030-2, CVE-2030-3",
+          "Fixture report message. Fixture action.",
+        ]);
+      },
+    );
+
+    it("leaves confirmed advisories of a group out", () => {
+      const lines = formatCompactCoverageGaps([
+        { ...group, undecidedAdvisoryIds: ["CVE-2030-2"] },
+      ]);
+      expect(lines[0]).toBe("1 undecided advisory");
+    });
+
+    it("gives no number when a group's IDs were not selected", () => {
+      const { advisoryIds: _ids, ...counted } = group;
+      expect(
+        formatCompactCoverageGaps([single("CVE-2030-3"), counted])[0],
+      ).toBe("Undecided advisories");
+      expect(formatCompactCoverageGaps([counted, reportWide])).toEqual([
+        "Fixture group message. Fixture action.",
+        "Fixture report message. Fixture action.",
+      ]);
+    });
+  });
+
   it.each(
     reasons.flatMap((gap) => [
       [gap.reason, "CVE-2024-25062", gap] as const,
@@ -102,7 +160,7 @@ describe("compact coverage gaps", () => {
       true,
     );
     expect(lines).toEqual([
-      "2 undecided advisory checks",
+      "2 undecided advisories",
       "  A Git scope for CVE-1 remains unresolved. Needs evidence. Check the publisher's affected releases.",
       "  Details: githits vulns CVE-1",
       "  A Git scope for CVE-2 remains unresolved. Needs evidence. Check the publisher's affected releases.",
@@ -524,11 +582,12 @@ describe("bundled component rows", () => {
   it("names every ID of a grouped gap no row lists, or keeps the gap's text without them", () => {
     const cli = formatCompactCoverage([packageGroupGap], [], "cli");
     expect(cli).toEqual([
-      "120 advisories dispute this release. Check the publisher's release notes.\n" +
+      "120 undecided advisories",
+      "  120 advisories dispute this release. Check the publisher's release notes.\n" +
         `  IDs: ${ids(3001, 120).join(", ")}`,
     ]);
     const mcp = formatCompactCoverage([packageGroupGap], [], "mcp");
-    expect(mcp[0]).toEndWith(`\n  IDs: ${ids(3001, 120).join(", ")}`);
+    expect(mcp[1]).toEndWith(`\n  IDs: ${ids(3001, 120).join(", ")}`);
     // A report-wide check has no IDs and keeps its current text.
     const reportWide = { ...packageGroupGap, advisoryIds: undefined };
     expect(formatCompactCoverage([reportWide], [], "cli")).toEqual([
@@ -613,11 +672,13 @@ describe("undecided gap IDs", () => {
     const { advisoryIds: _all, ...compact } = packageGroupGap;
     const gap = undecided(compact, ["CVE-2030-3119", "CVE-2030-3120"]);
     expect(formatCompactCoverage([gap], [], "cli")).toEqual([
-      "120 advisories dispute this release. Check the publisher's release notes.\n" +
+      "2 undecided advisories",
+      "  120 advisories dispute this release. Check the publisher's release notes.\n" +
         "  IDs: CVE-2030-3119, CVE-2030-3120",
     ]);
     expect(formatCompactCoverage([gap], [], "mcp")).toEqual([
-      "120 advisories dispute this release. Check the publisher's release notes.\n" +
+      "2 undecided advisories",
+      "  120 advisories dispute this release. Check the publisher's release notes.\n" +
         "  IDs: CVE-2030-3119, CVE-2030-3120",
     ]);
     // Verbose also has every ID, for bundled rows, and still names the undecided.
@@ -667,7 +728,7 @@ describe("undecided gap IDs", () => {
       expect(lines.filter((line) => line.includes(mac.message))).toHaveLength(
         1,
       );
-      expect(lines[0]).toEndWith(
+      expect(lines[1]).toEndWith(
         surface === "cli"
           ? "  IDs: CVE-2030-1001, CVE-2030-1002"
           : "  IDs: CVE-2030-1001, CVE-2030-1002",

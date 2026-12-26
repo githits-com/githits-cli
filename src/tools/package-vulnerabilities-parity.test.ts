@@ -1929,7 +1929,8 @@ describe("unified findings parity and exit status", () => {
                 `${nextStep} Scheduled retry: ${advisoryRetryAt}.`,
               );
             } else {
-              expect(text).toContain("7 undecided advisory checks");
+              // One advisory has two checks and counts once.
+              expect(text).toContain("6 undecided advisories");
               expect(plain).toContain(
                 "\n\nIncomplete checks for this release\n  GitHits is still importing ",
               );
