@@ -1865,13 +1865,13 @@ export function batchBundledLines(
       allOptional: boolean;
     }
   >();
-  const byComponent = new Map<
+  const grouped = new Map<
     string,
     NonNullable<VulnerabilityBatchAssessment["bundledAdvisoryGroups"]>
   >();
   for (const group of bundledAdvisoryGroups) {
-    byComponent.set(group.component, [
-      ...(byComponent.get(group.component) ?? []),
+    grouped.set(group.component, [
+      ...(grouped.get(group.component) ?? []),
       group,
     ]);
     const component = components.get(group.component) ?? {
@@ -1899,10 +1899,10 @@ export function batchBundledLines(
     components.set(group.component, component);
   }
   // The library with the most severe advisory leads.
-  const severities = (component: string): BundledSeverity[] =>
-    (byComponent.get(component) ?? []).flatMap(groupSeverities);
-  const ordered = [...components].sort(([a], [b]) =>
-    compareLibraries(severities(a), severities(b)),
+  const byComponent = new Map(
+    [...grouped].sort(([, a], [, b]) =>
+      compareLibraries(a.flatMap(groupSeverities), b.flatMap(groupSeverities)),
+    ),
   );
   const lines: string[] = [];
   const upgradeChecks: string[][] = [];
@@ -1911,10 +1911,10 @@ export function batchBundledLines(
       bundledComponentsHeading(platforms),
       ...vendorPatchCaveat(byComponent),
     );
-  for (const [
-    component,
-    { versions, ids, highest, flags, allOptional },
-  ] of ordered) {
+  for (const component of byComponent.keys()) {
+    const summary = components.get(component);
+    if (!summary) continue;
+    const { versions, ids, highest, flags, allOptional } = summary;
     const versionsText = [...versions]
       .map(
         ([version, platform]) =>

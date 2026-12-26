@@ -2637,7 +2637,8 @@ describe("bundled libraries by severity", () => {
                   component,
                   componentVersion: "1.0",
                   platform,
-                  uncertaintyFlags: [],
+                  uncertaintyFlags:
+                    component === "libc" ? [] : ["DOWNSTREAM_PATCH_STATE"],
                   advisoryIds: advisories.map(([id]) => id),
                   componentSeveritySummary: {
                     highestScore: Math.max(...advisories.map(([, n]) => n)),
@@ -2661,6 +2662,8 @@ describe("bundled libraries by severity", () => {
         { surface, width: 200 },
       );
       expect(output).toContain(opening);
+      const caveat = "Vendor patches not checked for libb, liba.";
+      expect(output).toContain(caveat);
       expectOrder(output);
 
       const single = formatPackageVulnerabilitiesTerminal(
@@ -2678,7 +2681,8 @@ describe("bundled libraries by severity", () => {
                 component,
                 componentVersion: "1.0",
                 platform,
-                uncertaintyFlags: [],
+                uncertaintyFlags:
+                  component === "libc" ? [] : ["DOWNSTREAM_PATCH_STATE"],
                 componentAdvisories: advisories.map(
                   ([advisoryId, severityScore, severityBand]) => ({
                     advisoryId,
@@ -2708,7 +2712,10 @@ describe("bundled libraries by severity", () => {
       expect(single).toContain(opening);
       expectOrder(single);
       // Every ID, most severe first.
-      if (!verbose) expect(single).toContain("IDs: CVE-2030-9, CVE-2030-3\n");
+      if (!verbose) {
+        expect(single).toContain("IDs: CVE-2030-9, CVE-2030-3\n");
+        expect(single).toContain(caveat);
+      }
     },
   );
 });
