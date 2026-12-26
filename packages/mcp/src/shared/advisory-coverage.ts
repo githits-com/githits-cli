@@ -193,6 +193,51 @@ export function checkIdLines(
 }
 
 /**
+ * Each distinct guidance once, with every member it is about: an advisory ID
+ * or a list position. Guidance about the same members reads as one. The widest
+ * comes first; equal widths keep the order of the members.
+ */
+function groupGuidance<T extends string | number>(
+  checks: readonly { gap: GapGuidance; members: readonly T[] }[],
+): { guidance: string; members: T[] }[] {
+  const uses = new Map<string, { gap: GapGuidance; members: Set<T> }>();
+  for (const { gap, members } of checks) {
+    const guidance = formatGapGuidance([gap]);
+    const use = uses.get(guidance) ?? { gap, members: new Set<T>() };
+    for (const member of members) use.members.add(member);
+    uses.set(guidance, use);
+  }
+  const compare = (a: T, b: T): number => (a < b ? -1 : a > b ? 1 : 0);
+  const groups = new Map<
+    string,
+    { gaps: GapGuidance[]; members: T[]; first: T | undefined }
+  >();
+  for (const { gap, members } of uses.values()) {
+    const sorted = [...members].sort(compare);
+    const key = JSON.stringify(sorted);
+    const group = groups.get(key) ?? {
+      gaps: [],
+      members: [...members],
+      first: sorted[0],
+    };
+    group.gaps.push(gap);
+    groups.set(key, group);
+  }
+  return [...groups.values()]
+    .sort(
+      (a, b) =>
+        b.members.length - a.members.length ||
+        (a.first !== undefined && b.first !== undefined
+          ? compare(a.first, b.first)
+          : 0),
+    )
+    .map(({ gaps, members }) => ({
+      guidance: formatGapGuidance(gaps),
+      members,
+    }));
+}
+
+/**
  * Checks grouped by guidance under the number of distinct advisories they
  * leave undecided. Checks overlap, so the header counts IDs, never rows or
  * row counts, and gives no number when a group's IDs were not selected.
@@ -203,31 +248,28 @@ export function formatCompactCoverageGaps(
   lookup = false,
   rows: readonly VulnerabilityComponentCoverage[] = [],
 ): string[] {
-  const byAdvisory = new Map<string, GapGuidance[]>();
-  const undecided = new Set<string>();
-  const grouped = new Set<string>();
+  const checks: { gap: GapGuidance; members: readonly string[] }[] = [];
   const unnamed = new Set<string>();
   let countable = true;
   for (const gap of gaps) {
-    if (!gap.advisoryId) {
-      const ids = groupedGapIds(gap, rows);
-      const guidance = formatGapGuidance([gap]);
-      if (ids.length)
-        grouped.add(
-          [`  ${guidance}`, ...checkIdLines(ids, lookup, "  ")].join("\n"),
-        );
-      else {
-        unnamed.add(guidance);
-        if (gap.advisoryCount && !componentRowFor(gap, rows)) countable = false;
-      }
-      for (const id of ids) undecided.add(id);
+    const members = gap.advisoryId
+      ? [gap.advisoryId]
+      : groupedGapIds(gap, rows);
+    if (members.length) {
+      checks.push({ gap, members });
       continue;
     }
-    undecided.add(gap.advisoryId);
-    const checks = byAdvisory.get(gap.advisoryId) ?? [];
-    checks.push(gap);
-    byAdvisory.set(gap.advisoryId, checks);
+    unnamed.add(formatGapGuidance([gap]));
+    if (gap.advisoryCount && !componentRowFor(gap, rows)) countable = false;
   }
+  // Groups keep the backend's ID order; single advisories follow by ID.
+  const id = ({ gap }: { gap: GapGuidance }): string => gap.advisoryId ?? "";
+  checks.sort((a, b) => (id(a) < id(b) ? -1 : id(a) > id(b) ? 1 : 0));
+  const undecided = new Set(checks.flatMap(({ members }) => members));
+  // A grouped message can name some of its advisories, so its IDs stay a row.
+  const grouped = new Set(
+    checks.flatMap(({ gap, members }) => (gap.advisoryId ? [] : members)),
+  );
   const lines: string[] = [];
   if (undecided.size)
     lines.push(
@@ -235,20 +277,10 @@ export function formatCompactCoverageGaps(
         ? `${undecided.size} undecided ${undecided.size === 1 ? "advisory" : "advisories"}`
         : "Undecided advisories",
     );
-  const byGuidance = new Map<string, string[]>();
-  const advisories = [...byAdvisory].sort(([left], [right]) =>
-    left < right ? -1 : left > right ? 1 : 0,
-  );
-  for (const [id, gaps] of advisories) {
-    const guidance = formatGapGuidance(gaps);
-    const ids = byGuidance.get(guidance) ?? [];
-    ids.push(id);
-    byGuidance.set(guidance, ids);
-  }
-  for (const [guidance, ids] of byGuidance) {
-    const [id] = ids;
-    if (lookup || ids.length > 1 || !id)
-      lines.push(`  ${guidance}`, ...checkIdLines(ids, lookup, "  "));
+  for (const { guidance, members } of groupGuidance(checks)) {
+    const [id] = members;
+    if (lookup || members.length > 1 || !id || grouped.has(id))
+      lines.push(`  ${guidance}`, ...checkIdLines(members, lookup, "  "));
     // Without a lookup, one ID labels its guidance unless that names it.
     else
       lines.push(
@@ -257,7 +289,7 @@ export function formatCompactCoverageGaps(
           : `  ${sanitizeTerminalText(id)}: ${guidance}`,
       );
   }
-  return lines.concat([...grouped].sort(), [...unnamed].sort());
+  return lines.concat([...unnamed].sort());
 }
 
 /**
@@ -529,8 +561,7 @@ export function placeListedChecks<T extends GapGuidance>(
   listed: readonly (readonly string[])[],
 ): { shared: SharedGuidance[]; reasons: (string | undefined)[]; rest: T[] } {
   const rest: T[] = [];
-  // Each distinct guidance, with the positions of the entries it is about.
-  const uses = new Map<string, { gap: T; entries: Set<number> }>();
+  const checks: { gap: T; members: number[] }[] = [];
   for (const gap of gaps) {
     const ids = gap.component
       ? []
@@ -548,40 +579,25 @@ export function placeListedChecks<T extends GapGuidance>(
       continue;
     }
     if (left.length) rest.push({ ...gap, undecidedAdvisoryIds: left });
-    const guidance = formatGapGuidance([gap]);
-    const use = uses.get(guidance) ?? { gap, entries: new Set() };
-    for (const entry of entries) use.entries.add(entry);
-    uses.set(guidance, use);
+    checks.push({ gap, members: entries });
   }
-  const own = listed.map((): T[] => []);
-  // Checks about the same advisories read as one.
-  const groups = new Map<string, { gaps: T[]; entries: number[] }>();
-  for (const { gap, entries } of uses.values()) {
-    const members = [...entries].sort((a, b) => a - b);
-    if (members.length < 2) {
-      for (const entry of members) own[entry]?.push(gap);
-      continue;
-    }
-    const key = members.join();
-    const group = groups.get(key) ?? { gaps: [], entries: members };
-    group.gaps.push(gap);
-    groups.set(key, group);
-  }
-  return {
-    shared: [...groups.values()]
-      .sort((a, b) => b.entries.length - a.entries.length)
-      .map(({ gaps, entries }) => ({
-        guidance: formatGapGuidance(gaps),
+  const reasons = listed.map((): string | undefined => undefined);
+  const shared: SharedGuidance[] = [];
+  for (const { guidance, members } of groupGuidance(checks)) {
+    const [entry] = members;
+    if (members.length === 1 && entry !== undefined) reasons[entry] = guidance;
+    else
+      shared.push({
+        guidance,
         ids:
-          entries.length === listed.length
+          members.length === listed.length
             ? []
-            : entries.flatMap((entry) => listed[entry]?.[0] ?? []),
-      })),
-    reasons: own.map((checks) =>
-      checks.length ? formatGapGuidance(checks) : undefined,
-    ),
-    rest,
-  };
+            : members
+                .sort((a, b) => a - b)
+                .flatMap((index) => listed[index]?.[0] ?? []),
+      });
+  }
+  return { shared, reasons, rest };
 }
 
 /**

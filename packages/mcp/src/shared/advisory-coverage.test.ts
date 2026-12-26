@@ -101,9 +101,10 @@ describe("compact coverage gaps", () => {
         );
         expect(lines).toEqual([
           "4 undecided advisories",
+          "  Fixture group message. Fixture action.",
+          "  IDs: CVE-2030-1, CVE-2030-2, CVE-2030-3",
           "  Fixture single message. Fixture action.",
           "  IDs: CVE-2030-3, CVE-2030-4",
-          "  Fixture group message. Fixture action.\n  IDs: CVE-2030-1, CVE-2030-2, CVE-2030-3",
           "Fixture report message. Fixture action.",
         ]);
       },
@@ -251,6 +252,33 @@ describe("compact coverage gaps", () => {
       "  CVE-3: Needs release evidence. Check the fix history.",
     ]);
   });
+
+  it.each([true, false])(
+    "states guidance several share once and an advisory's own check apart (lookup=%s)",
+    (lookup) => {
+      const shared = "The component is not proved to ship.";
+      const step = "Check the publisher's affected releases.";
+      const gaps = [
+        diverged("CVE-3", "The range is unusable."),
+        ...["CVE-3", "CVE-1", "CVE-2"].map((id) => diverged(id, shared)),
+      ];
+      const lines = [
+        "3 undecided advisories",
+        `  ${shared} ${step}`,
+        "  IDs: CVE-1, CVE-2, CVE-3",
+        ...(lookup
+          ? [
+              `  The range is unusable. ${step}`,
+              "  Details: githits vulns CVE-3",
+            ]
+          : [`  CVE-3: The range is unusable. ${step}`]),
+      ];
+      expect(formatCompactCoverageGaps(gaps, lookup)).toEqual(lines);
+      expect(formatCompactCoverageGaps(gaps.toReversed(), lookup)).toEqual(
+        lines,
+      );
+    },
+  );
 
   it("states one advisory's reasons with a shared next step once", () => {
     const [text] = formatCompactCoverageGaps([
@@ -681,11 +709,11 @@ describe("bundled component rows", () => {
     const cli = formatCompactCoverage([packageGroupGap], [], "cli");
     expect(cli).toEqual([
       "120 undecided advisories",
-      "  120 advisories dispute this release. Check the publisher's release notes.\n" +
-        `  IDs: ${ids(3001, 120).join(", ")}`,
+      "  120 advisories dispute this release. Check the publisher's release notes.",
+      `  IDs: ${ids(3001, 120).join(", ")}`,
     ]);
     const mcp = formatCompactCoverage([packageGroupGap], [], "mcp");
-    expect(mcp[1]).toEndWith(`\n  IDs: ${ids(3001, 120).join(", ")}`);
+    expect(mcp[2]).toBe(`  IDs: ${ids(3001, 120).join(", ")}`);
     // A report-wide check has no IDs and keeps its current text.
     const reportWide = { ...packageGroupGap, advisoryIds: undefined };
     expect(formatCompactCoverage([reportWide], [], "cli")).toEqual([
@@ -773,13 +801,13 @@ describe("undecided gap IDs", () => {
     const gap = undecided(compact, ["CVE-2030-3119", "CVE-2030-3120"]);
     expect(formatCompactCoverage([gap], [], "cli")).toEqual([
       "2 undecided advisories",
-      "  120 advisories dispute this release. Check the publisher's release notes.\n" +
-        "  IDs: CVE-2030-3119, CVE-2030-3120",
+      "  120 advisories dispute this release. Check the publisher's release notes.",
+      "  IDs: CVE-2030-3119, CVE-2030-3120",
     ]);
     expect(formatCompactCoverage([gap], [], "mcp")).toEqual([
       "2 undecided advisories",
-      "  120 advisories dispute this release. Check the publisher's release notes.\n" +
-        "  IDs: CVE-2030-3119, CVE-2030-3120",
+      "  120 advisories dispute this release. Check the publisher's release notes.",
+      "  IDs: CVE-2030-3119, CVE-2030-3120",
     ]);
     // Verbose also has every ID, for bundled rows, and still names the undecided.
     const verbose = undecided(packageGroupGap, [
@@ -828,11 +856,7 @@ describe("undecided gap IDs", () => {
       expect(lines.filter((line) => line.includes(mac.message))).toHaveLength(
         1,
       );
-      expect(lines[1]).toEndWith(
-        surface === "cli"
-          ? "  IDs: CVE-2030-1001, CVE-2030-1002"
-          : "  IDs: CVE-2030-1001, CVE-2030-1002",
-      );
+      expect(lines[2]).toBe("  IDs: CVE-2030-1001, CVE-2030-1002");
     }
     // The row lists the matching gap's advisories; verbose does not repeat them.
     expect(formatVerboseCoverageGaps([linux], true, [libfoo])).not.toContain(
