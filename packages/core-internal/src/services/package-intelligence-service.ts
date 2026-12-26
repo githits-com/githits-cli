@@ -116,6 +116,11 @@ import {
   vulnerabilityComponentCoverageSchema,
   vulnerabilityCoverageGapSchema,
 } from "./vulnerability-coverage-gap.js";
+import {
+  WHEEL_FINDINGS_QUERY,
+  wheelFindingsSchema,
+  withWheelFindings,
+} from "./wheel-findings.js";
 
 export type { DistributionOrigin } from "./distribution-origin.js";
 export {
@@ -4038,7 +4043,7 @@ export class PackageIntelligenceServiceImpl
     params: PackageSummaryParams,
     options?: ServiceRequestOptions,
   ): Promise<PackageSummary> {
-    return this.requestPackageQuery(
+    const summary = await this.requestPackageQuery(
       "pkg-intel.summary.request",
       packageInfoOverviewQuery(params),
       {
@@ -4050,6 +4055,8 @@ export class PackageIntelligenceServiceImpl
       options?.signal,
       (body) => this.decodePackageSummary(body, params.version !== undefined),
     );
+    if (params.view === "text") await this.addWheelFindings([summary], options);
+    return summary;
   }
 
   /** Fetch all requested positions under the backend's shared admission budget. */
@@ -4062,7 +4069,7 @@ export class PackageIntelligenceServiceImpl
       throw new PackageIntelligenceValidationError(
         `Package info batches accept 1 to ${PACKAGE_SUMMARY_MAX_TARGETS} targets.`,
       );
-    return this.requestPackageQuery(
+    const items = await this.requestPackageQuery(
       "pkg-intel.summary-batch.request",
       packageInfoBatchQuery(params),
       {
@@ -4076,6 +4083,61 @@ export class PackageIntelligenceServiceImpl
       options?.signal,
       (body) => this.decodePackageSummaryBatch(body, params.targets),
     );
+    if (params.view === "text")
+      await this.addWheelFindings(
+        items.flatMap((item) => ("info" in item ? [item.info] : [])),
+        options,
+      );
+    return items;
+  }
+
+  /**
+   * Overview text counts a PyPI release over every checked wheel, as its
+   * vulnerability report does. A release whose report fails has no count, as
+   * the one of the reference wheel would be too low; the rest of its overview
+   * stands.
+   */
+  private async addWheelFindings(
+    summaries: readonly PackageSummary[],
+    options?: ServiceRequestOptions,
+  ): Promise<void> {
+    const releases = summaries.flatMap((summary) => {
+      const { security } = summary;
+      const { registry, name, version } = summary.package;
+      return registry === "pypi" &&
+        version &&
+        security?.vulnerabilityCount !== undefined
+        ? [
+            {
+              summary,
+              security,
+              target: { registry: "PYPI", name, version } as const,
+            },
+          ]
+        : [];
+    });
+    if (!releases.length) return;
+    const reports = await this.requestVulnerabilityBatch(
+      "pkg-intel.wheel-findings.request",
+      WHEEL_FINDINGS_QUERY,
+      wheelFindingsSchema,
+      releases.map(({ target }) => target),
+      options,
+    ).catch((error: Error) => {
+      if (options?.signal?.aborted || isPackageAdmissionError(error))
+        throw error;
+      return [];
+    });
+    for (const [index, { summary, security }] of releases.entries()) {
+      const report = reports[index];
+      summary.security =
+        report && "assessment" in report
+          ? withWheelFindings(security, report.assessment)
+          : {
+              allVulnerabilityCount: security.allVulnerabilityCount,
+              recentVulnerabilities: security.recentVulnerabilities,
+            };
+    }
   }
 
   async packageVulnerabilitiesBatch(
@@ -4088,6 +4150,31 @@ export class PackageIntelligenceServiceImpl
         `Vulnerability batches accept 1 to ${VULNERABILITY_BATCH_LIMIT} targets.`,
       );
     const { query, assessment } = vulnerabilityBatchProjection(params);
+    return this.requestVulnerabilityBatch(
+      "pkg-intel.vulnerabilities-batch.request",
+      query,
+      assessment,
+      targets,
+      options,
+    );
+  }
+
+  /** One outcome per target, for any selection of the batch assessment. */
+  private async requestVulnerabilityBatch<
+    T extends {
+      findings: {
+        osvId: string;
+        analysis?: unknown;
+        analysisError?: FindingAnalysisError;
+      }[];
+    },
+  >(
+    operation: string,
+    query: string,
+    assessment: z.ZodType<T>,
+    targets: VulnerabilityBatchParams["targets"],
+    options?: ServiceRequestOptions,
+  ): Promise<({ assessment: T } | { error: Error })[]> {
     const envelope = z.object({
       data: z
         .object({
@@ -4099,7 +4186,7 @@ export class PackageIntelligenceServiceImpl
       errors: z.array(graphQLErrorSchema).optional(),
     });
     return this.requestPackageQuery(
-      "pkg-intel.vulnerabilities-batch.request",
+      operation,
       query,
       { targets },
       options?.signal,

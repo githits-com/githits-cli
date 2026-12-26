@@ -349,6 +349,23 @@ function serviceFor(body: unknown): {
   const fetchFn = mock(
     async (_url: unknown, init?: RequestInit): Promise<Response> => {
       const request = JSON.parse(String(init?.body));
+      // Text of a PyPI release also reads its findings over every wheel.
+      if (request.query.includes("query PackageWheelFindings"))
+        return Response.json({
+          data: {
+            packageVulnerabilitiesBatch: [
+              {
+                assessment: {
+                  assessmentStatus: "NON_AFFECTING",
+                  assessmentComplete: true,
+                  findings: [],
+                  bundledAdvisoryGroups: [],
+                  componentCoverage: [],
+                },
+              },
+            ],
+          },
+        });
       requests.push(request);
       if (!request.query.includes("query PackageInfoBatch"))
         return Response.json(body);
