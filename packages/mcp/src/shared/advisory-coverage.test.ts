@@ -5,8 +5,10 @@ import {
   formatCompactCoverage,
   formatCompactCoverageGaps,
   formatComponentCoverage,
+  formatReportChecks,
   formatVerboseCoverageGaps,
   mentionsAdvisoryId,
+  placeComponentChecks,
   undecidedBundledSentence,
   undecidedCoverageGaps,
   verboseRetryNote,
@@ -925,5 +927,87 @@ describe("bundled outcome", () => {
   it("leaves packages without bundled findings to their own wording", () => {
     expect(outcome(3, [])).toBeUndefined();
     expect(outcome(3, [], [row("liba", [])])).toBeUndefined();
+  });
+});
+
+describe("checks that name no advisory", () => {
+  const check = {
+    reason: "distribution_fix_unresolved",
+    message: "GitHits has no fix record for this build.",
+    nextStep: "Check the distribution advisories.",
+    progress: "STOPPED",
+    component: "libfoo",
+    componentVersion: "2.1.0",
+    platform: "manylinux_2_28_x86_64",
+  };
+  const at = (component: string, platform = check.platform) => ({
+    component,
+    componentVersion: "2.1.0",
+    platform,
+  });
+  const text = `${check.message} ${check.nextStep}`;
+
+  it("go with the component's undecided row, else its affected group", () => {
+    const placed = (
+      gap: object,
+      rows = [libfoo],
+      groups = [at("libfoo"), at("libfoo", "win_amd64")],
+    ) => {
+      const { undecided, affected, rest } = placeComponentChecks(
+        [{ ...check, ...gap }],
+        rows,
+        groups,
+      );
+      return [undecided.length, affected.length, rest.length];
+    };
+    expect(placed({})).toEqual([1, 0, 0]);
+    expect(placed({ component: "LibFoo" })).toEqual([1, 0, 0]);
+    // A missing version or platform matches any of the component.
+    expect(placed({ componentVersion: null, platform: null })).toEqual([
+      1, 0, 0,
+    ]);
+    // Another platform or version is another entry.
+    expect(placed({ platform: "win_amd64" })).toEqual([0, 1, 0]);
+    expect(placed({ componentVersion: "9" })).toEqual([0, 0, 1]);
+    // A row with nothing undecided is no entry.
+    expect(placed({}, [{ ...libfoo, unresolvedAdvisoryCount: 0 }])).toEqual([
+      0, 1, 0,
+    ]);
+    expect(placed({}, [], [])).toEqual([0, 0, 1]);
+    expect(placed({ component: null })).toEqual([0, 0, 1]);
+  });
+
+  it("print once, verbatim, under the row in compact and verbose text", () => {
+    const twin = { ...libfoo, platform: "win_amd64" };
+    const untied = { ...check, platform: null };
+    for (const lines of [
+      formatCompactCoverage([], [libfoo, twin], "cli", undefined, [
+        untied,
+        untied,
+      ]),
+      formatComponentCoverage([libfoo, twin], [], [untied, untied]),
+    ]) {
+      expect(lines[2]).toBe(`    Check incomplete: ${text}`);
+      expect(lines.filter((line) => line.includes(text))).toHaveLength(1);
+    }
+  });
+
+  it("name a component the report shows nowhere, apart from release checks", () => {
+    for (const verbose of [false, true])
+      expect(formatReportChecks([releaseGap, check], verbose)).toEqual([
+        "Incomplete checks for bundled components",
+        `  libfoo 2.1.0: ${text}`,
+        "",
+        "Incomplete checks for this release",
+        `  ${releaseGap.message} ${releaseGap.nextStep}`,
+      ]);
+    // The platform tells two apart.
+    expect(
+      formatReportChecks([check, { ...check, platform: "win_amd64" }], false),
+    ).toEqual([
+      "Incomplete checks for bundled components",
+      `  libfoo 2.1.0 (manylinux_2_28_x86_64): ${text}`,
+      `  libfoo 2.1.0 (win_amd64): ${text}`,
+    ]);
   });
 });

@@ -4894,7 +4894,7 @@ describe("packageSummaryBatch", () => {
 describe("package overview undecided counts", () => {
   const ENDPOINT = "https://pkgseer.dev";
   const text =
-    "coverageGaps { check reason message nextStep retryAt progress advisoryId advisoryCount } componentCoverage { component componentVersion platform unresolvedAdvisoryCount continuingAdvisoryCount } undecidedOutsideComponentsCount";
+    "coverageGaps { check reason message nextStep retryAt progress advisoryId advisoryCount component componentVersion platform } componentCoverage { component componentVersion platform unresolvedAdvisoryCount continuingAdvisoryCount } undecidedOutsideComponentsCount";
   const counts = {
     componentCoverage: [
       {

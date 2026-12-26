@@ -59,6 +59,8 @@ import {
   advisoryLookupCommand,
   bundledOutcome,
   checkIdLines,
+  checksOf,
+  componentCheckLines,
   formatCandidateCoverage,
   formatCompactCoverage,
   formatCompactCoverageGaps,
@@ -68,6 +70,7 @@ import {
   gapIsAbout,
   groupedGapIds,
   packageAssessed,
+  placeComponentChecks,
   splitReportChecks,
   undecidedBundledSentence,
   undecidedComponentRows,
@@ -1292,10 +1295,27 @@ export function formatPackageVulnerabilitiesTerminal(
       )
     : undefined;
   const scope = payload.filter?.advisoryScope;
-  const bundledBlock =
+  const shownGroups =
     isNonAffectingScope(scope) || scope === "unknown"
-      ? undefined
-      : formatBundledGroups(payload, verbose, surface, width, publicationLinks);
+      ? []
+      : (payload.bundledAdvisoryGroups ?? []).filter(
+          (group): group is LeanBundledAdvisoryGroup => "advisories" in group,
+        );
+  const componentRows = undecidedComponentRows(
+    payload.summary.componentCoverage ?? [],
+  );
+  const gaps = undecidedCoverageGaps(payload.summary.coverageGaps ?? []);
+  const { advisoryGaps, reportChecks } = splitReportChecks(gaps);
+  const checks = placeComponentChecks(reportChecks, componentRows, shownGroups);
+  const bundledBlock = formatBundledGroups(
+    payload,
+    shownGroups,
+    checks.affected,
+    verbose,
+    surface,
+    width,
+    publicationLinks,
+  );
   const hasRelatedRows = Boolean(payload.related?.advisories.length);
   const fullReportScope = hasRelatedRows
     ? "selected package and Related advisories"
@@ -1389,10 +1409,6 @@ export function formatPackageVulnerabilitiesTerminal(
         : notice,
     );
   }
-  const componentRows = undecidedComponentRows(
-    payload.summary.componentCoverage ?? [],
-  );
-  const gaps = undecidedCoverageGaps(payload.summary.coverageGaps ?? []);
   const reasons = assessmentExplanations(
     (payload.summary.assessmentReasons ?? []).filter(
       (reason) =>
@@ -1420,7 +1436,6 @@ export function formatPackageVulnerabilitiesTerminal(
     .join("\n");
   // Findings lead. What GitHits could not decide follows them, then checks
   // about the release itself.
-  const { advisoryGaps, reportChecks } = splitReportChecks(gaps);
   const wrapCoverage = (lines: string[]): string =>
     lines
       .flatMap((line) =>
@@ -1436,12 +1451,18 @@ export function formatPackageVulnerabilitiesTerminal(
     wrapCoverage(
       verbose
         ? [
-            ...formatComponentCoverage(componentRows),
+            ...formatComponentCoverage(componentRows, [], checks.undecided),
             ...formatVerboseAdvisoryGaps(advisoryGaps, componentRows, surface),
           ]
-        : formatCompactCoverage(advisoryGaps, componentRows, surface, evidence),
+        : formatCompactCoverage(
+            advisoryGaps,
+            componentRows,
+            surface,
+            evidence,
+            checks.undecided,
+          ),
     ),
-    wrapCoverage(formatReportChecks(reportChecks, verbose)),
+    wrapCoverage(formatReportChecks(checks.rest, verbose)),
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -1772,6 +1793,8 @@ export function batchBundledLines(
   assessment: VulnerabilityBatchAssessment,
   verbose: boolean,
   surface: VulnerabilitiesTextSurface,
+  /** Checks about the affected components that name no advisory. */
+  checks: Parameters<typeof componentCheckLines>[0] = [],
 ): { findings: string[]; upgradeChecks: string[][] } {
   const { name } = target;
   const { bundledAdvisoryGroups = [], bundledUpgradeGuidance } = assessment;
@@ -1846,6 +1869,10 @@ export function batchBundledLines(
     lines.push(
       [bundledComponentHeader(identity, ids.size), severity, ...caveats].join(
         " | ",
+      ),
+      ...componentCheckLines(
+        checksOf(checks, bundledAdvisoryGroups, byComponent.get(component)),
+        verbose,
       ),
     );
   }
@@ -2274,6 +2301,7 @@ function formatBundledArtifacts(
   verbose: boolean,
   width: number,
   gaps: readonly VulnerabilityCoverageGap[],
+  checks: readonly VulnerabilityCoverageGap[],
 ): string[] {
   const lines: string[] = [];
   const wording = (value: string): string =>
@@ -2319,6 +2347,7 @@ function formatBundledArtifacts(
         : `, ${members} matching ${members === 1 ? "file" : "files"}`;
     lines.push(
       `  ${identity} | ${groupCount}${memberCount} | ${[...basis, ...uncertainty].join(", ")} | artifact ${sanitizeIdentity(group.artifactPath)}`,
+      ...componentCheckLines(checksOf(checks, groups, [group]), true),
     );
     const matchedFiles = new Set(
       group.advisories?.flatMap(
@@ -2404,15 +2433,15 @@ function formatBundledArtifacts(
 /** Render each backend group with the evidence that supports its applicability. */
 function formatBundledGroups(
   payload: LeanVulnerabilityReport,
+  groups: readonly LeanBundledAdvisoryGroup[],
+  /** Checks about these components that name no advisory. */
+  checks: readonly VulnerabilityCoverageGap[],
   verbose: boolean,
   surface: VulnerabilitiesTextSurface,
   width: number,
   publications: AdvisoryPublicationLinks,
 ): { text: string; reviewTarget?: string } | undefined {
-  const groups = payload.bundledAdvisoryGroups?.filter(
-    (group): group is LeanBundledAdvisoryGroup => "advisories" in group,
-  );
-  if (!groups?.length) return undefined;
+  if (!groups.length) return undefined;
   const lines = ["Affected bundled components"];
   const byComponent = new Map<string, LeanBundledAdvisoryGroup[]>();
   for (const group of groups) {
@@ -2551,6 +2580,7 @@ function formatBundledGroups(
             gapIds,
             !!guidance && !packageDecision.verified && !noFix.has(component),
           ),
+          ...componentCheckLines(checksOf(checks, groups, version), false),
         );
       }
       continue;
@@ -2563,6 +2593,7 @@ function formatBundledGroups(
         verbose,
         width,
         payload.summary.coverageGaps ?? [],
+        checks,
       ),
     );
     const incomplete = gapLines.get(component) ?? [];
