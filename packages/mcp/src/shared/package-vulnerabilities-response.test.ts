@@ -4937,6 +4937,40 @@ it("keeps an affected verdict when a severity filter hides every finding", () =>
   }
 });
 
+it("keeps undecided bundled advisories in the headline of an empty severity filter", () => {
+  for (const affected of [false, true]) {
+    const report = transitiveVulnerabilityFixture();
+    report.security!.assessmentStatus = affected ? "AFFECTED" : "NON_AFFECTING";
+    report.security!.componentCoverage = [
+      {
+        component: "libfoo",
+        componentVersion: "2.1.0",
+        platform: "any",
+        unresolvedAdvisoryCount: 2,
+        continuingAdvisoryCount: 0,
+        reasons: [
+          {
+            summary: "Fixture summary.",
+            nextStep: "Fixture action.",
+            progress: "STOPPED",
+            advisoryCount: 2,
+            advisoryIds: ["CVE-2030-1", "CVE-2030-2"],
+          },
+        ],
+      },
+    ];
+    for (const surface of ["cli", "mcp"] as const)
+      expect(
+        formatPackageVulnerabilitiesTerminal(report, {
+          filter: { minSeverity: "critical" },
+          surface,
+        }).replace(/\s+/g, " "),
+      ).toMatch(
+        /matches the severity filter\. 2 bundled advisories are undecided\. Lower/,
+      );
+  }
+});
+
 it("distinguishes no affected matches from findings in other scopes", () => {
   const report = transitiveVulnerabilityFixture();
   report.security!.unknownVulnerabilityCount =

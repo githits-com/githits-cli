@@ -293,7 +293,7 @@ describe("advisory naming", () => {
         named ? message : `${id} — ${message}`,
       );
       expect(formatVerboseCoverageGaps([gap])[0]).toBe(
-        `invalid_range: ${named ? "" : `${id}. `}${message} Check it.`,
+        `${named ? "" : `${id}. `}${message} Check it.`,
       );
     },
   );
@@ -308,7 +308,7 @@ it("treats an empty advisory ID as absent", () => {
   };
   expect(advisoryGapMessage(gap)).toBe("The range is invalid.");
   expect(formatVerboseCoverageGaps([gap], true)).toEqual([
-    "invalid_range: The range is invalid. Check it.",
+    "The range is invalid. Check it.",
   ]);
 });
 
@@ -777,7 +777,7 @@ describe("check progress", () => {
       compact,
     ]);
     expect(formatVerboseCoverageGaps([{ ...gap, progress }])).toEqual([
-      "source_unavailable: GitHits could not read the source. Check the source.",
+      "GitHits could not read the source. Check the source.",
       ...(verbose ? [verbose] : []),
     ]);
     expect(verboseRetryNote({ ...gap, progress })).toBe(verbose ?? "");
@@ -805,9 +805,7 @@ describe("check progress", () => {
     };
     const text = `${archive.message} ${archive.nextStep}`;
     expect(formatCompactCoverageGaps([archive])).toEqual([text]);
-    expect(formatVerboseCoverageGaps([archive])).toEqual([
-      `artifact_schedule_failed: ${text}`,
-    ]);
+    expect(formatVerboseCoverageGaps([archive])).toEqual([`${text}`]);
     expect(verboseRetryNote(archive)).toBe("");
     // Without a next step the note is the only recovery advice.
     expect(formatCompactCoverageGaps([{ ...archive, nextStep: "" }])).toEqual([
@@ -850,7 +848,13 @@ describe("bundled outcome", () => {
     direct: number | undefined,
     bundledIds: string[],
     rows: ReturnType<typeof row>[] = [],
-  ) => bundledOutcome({ direct, bundledIds, rows });
+  ) =>
+    bundledOutcome({
+      direct: direct ?? 0,
+      directChecked: direct !== undefined,
+      bundledIds,
+      rows,
+    });
 
   it("counts each advisory once in each part and never adds the parts", () => {
     // CVE-2030-2 is in two groups, and undecided in two other components.

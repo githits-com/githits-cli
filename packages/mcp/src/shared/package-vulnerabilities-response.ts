@@ -67,6 +67,7 @@ import {
   formatVerboseCoverageGaps,
   gapIsAbout,
   groupedGapIds,
+  packageAssessed,
   splitReportChecks,
   undecidedBundledSentence,
   undecidedComponentRows,
@@ -1507,6 +1508,9 @@ export function formatPackageVulnerabilitiesTerminal(
     .flatMap((line) => wrapTerminalProse(line, width))
     .join("\n");
   if (payload.summary.total === 0) {
+    const undecided = undecidedBundledSentence(componentRows);
+    const withUndecided = (line: string): string =>
+      undecided ? `${line} ${undecided}` : line;
     const lines = [headerLine];
     if (requestedLine) lines.push(requestedLine);
     lines.push(...filterLines);
@@ -1524,18 +1528,13 @@ export function formatPackageVulnerabilitiesTerminal(
       if (upstreamMatches && incompleteDirectCheck(payload.summary, affected))
         lines.push(...wrapTerminalProse(portAssessmentWarning, width));
       lines.push(
-        ...wrapTerminalProse(headline, width),
+        ...wrapTerminalProse(withUndecided(headline), width),
         ...wrapTerminalProse(widen, width),
       );
     } else
       lines.push(
         ...wrapTerminalProse(
-          [
-            formatNoAffectedVulnerabilitiesLine(payload),
-            undecidedBundledSentence(componentRows),
-          ]
-            .filter(Boolean)
-            .join(" "),
+          withUndecided(formatNoAffectedVulnerabilitiesLine(payload)),
           width,
         ),
       );
@@ -1745,6 +1744,23 @@ function bundledComponentHeader(identity: string, count: number): string {
   return `  ${identity}: ${count} ${count === 1 ? "advisory" : "advisories"}`;
 }
 
+/** Names the components whose vendor patches were not checked, if not all. */
+function vendorPatchCaveat(
+  byComponent: ReadonlyMap<string, readonly { uncertaintyFlags: string[] }[]>,
+): string[] {
+  const unchecked = [...byComponent]
+    .filter(([, groups]) =>
+      groups.some((group) =>
+        group.uncertaintyFlags.includes("DOWNSTREAM_PATCH_STATE"),
+      ),
+    )
+    .map(([component]) => sanitizeProse(component));
+  if (!unchecked.length) return [];
+  const names =
+    unchecked.length === byComponent.size ? "" : ` for ${unchecked.join(", ")}`;
+  return [`  Vendor patches not checked${names}.`];
+}
+
 /**
  * Summarize overlapping artifact groups without counting an advisory twice per
  * component. `findings` ends with one verdict per suggested upgrade; what each
@@ -1773,7 +1789,12 @@ export function batchBundledLines(
       allOptional: boolean;
     }
   >();
+  const byComponent = new Map<string, typeof bundledAdvisoryGroups>();
   for (const group of bundledAdvisoryGroups) {
+    byComponent.set(group.component, [
+      ...(byComponent.get(group.component) ?? []),
+      group,
+    ]);
     const component = components.get(group.component) ?? {
       versions: new Map<string, Set<string>>(),
       ids: new Set<string>(),
@@ -1800,7 +1821,11 @@ export function batchBundledLines(
   }
   const lines: string[] = [];
   const upgradeChecks: string[][] = [];
-  if (components.size) lines.push(bundledComponentsHeading(platforms));
+  if (components.size)
+    lines.push(
+      bundledComponentsHeading(platforms),
+      ...vendorPatchCaveat(byComponent),
+    );
   for (const [
     component,
     { versions, ids, highest, flags, allOptional },
@@ -1818,8 +1843,6 @@ export function batchBundledLines(
         ? "severity unknown"
         : `highest ${band ? `${band} ` : ""}${highest}`;
     const caveats = bundledComponentCaveats(flags, allOptional);
-    if (flags.has("DOWNSTREAM_PATCH_STATE"))
-      caveats.push("Vendor patches not checked");
     lines.push(
       [bundledComponentHeader(identity, ids.size), severity, ...caveats].join(
         " | ",
@@ -2459,20 +2482,12 @@ function formatBundledGroups(
   const sharedPlatform = platforms.size === 1;
   const noFix = new Set<string>();
   const packageDecision = packageUpgrades(payload.name, byComponent, guidance);
+  // Verdicts judge the components, so they follow them.
+  const verdicts: string[] = [];
   if (!verbose) {
     lines[0] = bundledComponentsHeading(platforms);
-    const unchecked = [...byComponent]
-      .filter(([, rows]) =>
-        rows.some((row) =>
-          row.uncertaintyFlags.includes("DOWNSTREAM_PATCH_STATE"),
-        ),
-      )
-      .map(([component]) => sanitizeProse(component));
-    if (unchecked.length)
-      lines.push(
-        `  Vendor patches not checked${unchecked.length === byComponent.size ? "" : ` for ${unchecked.join(", ")}`}.`,
-      );
-    lines.push(...packageDecision.lines);
+    lines.push(...vendorPatchCaveat(byComponent));
+    verdicts.push(...packageDecision.lines);
     if (guidance && !guidance.candidates.length) {
       for (const [component, rows] of byComponent) {
         const ids = new Set(
@@ -2496,13 +2511,13 @@ function formatBundledGroups(
           )
         ) {
           noFix.add(component);
-          lines.push(
+          verdicts.push(
             `  No fix yet: ${sanitizeProse(component)} has none through ${sanitizeIdentity(newest)}`,
           );
         }
       }
       if (!noFix.size && guidance.status === "NO_NEWER_STABLE_RELEASE")
-        lines.push(
+        verdicts.push(
           `  Upgrade: no newer stable ${sanitizeIdentity(payload.name)} release`,
         );
     }
@@ -2580,6 +2595,7 @@ function formatBundledGroups(
       "    An upstream fix helps only once this package ships a build that includes it.",
     );
 
+  lines.push(...verdicts);
   for (const gap of gapLines.get(undefined) ?? []) lines.push(`  ${gap}`);
   if (packageCheck) lines.push(`  ${packageCheck}`);
   else if (
@@ -2736,8 +2752,12 @@ function formatSummaryLine(
         : "regular package advisories";
   const verb = n === 1 ? "affects" : "affect";
   const outcome = bundledOutcome({
-    // A severity filter counts only the package advisories it matches.
-    direct: n || (payload.filter?.minSeverity ? undefined : n),
+    direct: n,
+    directChecked:
+      packageAssessed(payload.version, payload.summary.assessmentStatus) &&
+      payload.summary.affectedVulnerabilityCount !== undefined &&
+      // A severity filter counts only the package advisories it matches.
+      !payload.filter?.minSeverity,
     bundledIds:
       payload.bundledAdvisoryGroups?.flatMap((group) =>
         "advisories" in group

@@ -157,7 +157,7 @@ export function formatVerboseCoverageGaps(
       progressNote(gap, (retryAt) => retryAt) ??
       (gap.retryAt ? `Scheduled retry: ${gap.retryAt}` : "");
     return [
-      `${gap.reason.toLowerCase()}: ${gap.advisoryId && !mentionsAdvisoryId(gap.message, gap.advisoryId) ? `${gap.advisoryId}. ` : ""}${gap.message} ${gap.nextStep}`,
+      `${gap.advisoryId && !mentionsAdvisoryId(gap.message, gap.advisoryId) ? `${gap.advisoryId}. ` : ""}${gap.message} ${gap.nextStep}`,
       ...(retry ? [retry] : []),
       ...lookupLines(gap.advisoryId, lookup, ""),
       ...checkIdLines(groupedGapIds(gap, rows), lookup, ""),
@@ -453,19 +453,20 @@ export function wrapCoverageLines(
 /**
  * The first sentence of a report or batch target that has bundled findings or
  * undecided bundled advisories, or none without them. The counts of the
- * package and of its components can overlap, so each stands alone. `direct`
- * is omitted when the package itself was not assessed, or was only partly
- * selected, so that nothing claims it is free of advisories.
+ * package and of its components can overlap, so each stands alone. A `direct`
+ * count of zero counts only when `directChecked`, so that nothing claims a
+ * package that was not assessed, or only partly selected, has no advisories.
  */
 export function bundledOutcome(counts: {
-  direct?: number;
+  direct: number;
+  directChecked: boolean;
   bundledIds: readonly string[];
   rows: readonly VulnerabilityComponentCoverage[];
 }): string | undefined {
   const bundled = new Set(counts.bundledIds).size;
   const undecided = undecidedBundledSentence(counts.rows);
   if (!bundled && !undecided) return undefined;
-  const { direct } = counts;
+  const direct = counts.direct || (counts.directChecked ? 0 : undefined);
   const affect = (n: number, noun = true): string =>
     `${n}${noun ? (n === 1 ? " advisory" : " advisories") : ""} ${n === 1 ? "affects" : "affect"}`;
   const affected: string[] = [];
@@ -478,6 +479,14 @@ export function bundledOutcome(counts: {
   return [affected.length ? `${affected.join("; ")}.` : undefined, undecided]
     .filter(Boolean)
     .join(" ");
+}
+
+/** Whether a release of the package itself was assessed, for a zero count. */
+export function packageAssessed(
+  version: string | null | undefined,
+  status: string | null | undefined,
+): boolean {
+  return !!version && !/^(unsupported|not_assessed)$/i.test(status ?? "");
 }
 
 /** Counts each advisory once: a row's reasons together name all its IDs. */
