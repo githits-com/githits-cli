@@ -222,23 +222,6 @@ function batchSpread(
     : undefined;
 }
 
-/**
- * The one bundled candidate worth reviewing: it fixes an installed component
- * with a verified or partial verdict and no platform requirement. For older
- * services that give no comparison.
- */
-function bundledReviewTarget(
-  guidance: VulnerabilityBatchAssessment["bundledUpgradeGuidance"],
-): string | undefined {
-  const reviewable = (guidance?.candidates ?? []).filter(
-    (candidate) =>
-      ["verified", "partial"].includes(candidate.status.toLowerCase()) &&
-      !candidate.requiredGlibcVersion &&
-      candidate.components.some((component) => component.fixesComponent),
-  );
-  return reviewable.length === 1 ? reviewable[0]?.version : undefined;
-}
-
 function indent(text: string): string[] {
   return text.split("\n").map((line) => (line ? BATCH_INDENT + line : line));
 }
@@ -483,19 +466,11 @@ function assessmentLines(
         `Verified ${upgrades.length === 1 ? "upgrade" : "upgrades"}: ${upgrades.join(", ")}`,
       ),
     );
-  const affectedBundled =
-    a.assessmentStatus === "affected" && !!a.bundledAdvisoryGroups?.length;
-  const reviewTarget = bundledText.upgrade
-    ? bundledText.upgrade.reviewTarget
-    : bundledReviewTarget(a.bundledUpgradeGuidance);
+  // As in a single report: an upgrade to review, or an affected package.
+  const reviewTarget = bundledText.upgrade?.reviewTarget;
   const review =
     a.version !== null &&
-    // Nothing to review without a newer release.
-    a.bundledUpgradeGuidance?.status.toLowerCase() !==
-      "no_newer_stable_release" &&
-    (a.upgradePaths.length > 0 ||
-      affectedBundled ||
-      a.findings.some((f) => f.assessmentStatus === "affected"))
+    (a.upgradePaths.length > 0 || reviewTarget || affected.length > 0)
       ? upgradeReviewAction(
           {
             registry: toPkgseerRegistryLowercase(target.registry),
