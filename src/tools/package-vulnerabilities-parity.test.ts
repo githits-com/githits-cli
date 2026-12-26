@@ -1859,7 +1859,7 @@ describe("unified findings parity and exit status", () => {
           const plain = stripVTControlCharacters(output);
           const text = plain.replace(/\s+/g, " ");
           expect(text).toContain(
-            "1 advisory affects bundled components; none are known to affect the package itself.",
+            "1 advisory affects bundled components (1 high); none are known to affect the package itself. No upgrade ",
           );
           expect(text).toContain(
             verbose
@@ -2387,17 +2387,14 @@ it("replaces component gaps with the same counts on both surfaces, with source d
     );
   }
   // Both surfaces share the layout.
-  const layout = [
-    "  MIT Kerberos 1.15.1: 2 advisories",
-    "  Reasons and IDs: ",
-  ].join("\n");
+  const layout =
+    "GitHits could not determine\nwhether 2 bundled advisories apply.\nReasons and IDs: ";
   for (const [surface, output] of [
     ["cli", writes.join("")],
     ["mcp", mcp.content[0]?.text ?? ""],
   ] as const) {
     const text = stripVTControlCharacters(output);
     expect(text, surface).toContain(layout);
-    expect(text, surface).toMatch(/2 bundled advisories are\s+undecided/);
     expect(text, surface).not.toMatch(/CVE-2018-5729|CVE-2030/);
   }
 });

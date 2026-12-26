@@ -9,8 +9,9 @@ import {
   formatVerboseCoverageGaps,
   mentionsAdvisoryId,
   placeComponentChecks,
-  undecidedBundledSentence,
   undecidedCoverageGaps,
+  undecidedStatement,
+  undecidedStatementLines,
   verboseRetryNote,
   wrapCoverageLines,
 } from "./advisory-coverage.js";
@@ -425,8 +426,6 @@ const packageGroupGap = {
   advisoryIds: ids(3001, 120),
 };
 
-const COUNTS_HEADING =
-  "Undecided bundled advisories (GitHits could not tell whether they apply)";
 const libfooCli = [
   "  libfoo 2.1.0: 6 advisories, some with several reasons",
   `    ${fixStep}`,
@@ -457,12 +456,7 @@ describe("bundled component rows", () => {
     expect(text).toContain("Details: githits vulns GHSA-qwq9-89rg-ww72");
     expect(text).toContain(componentArchiveGap.message);
     expect(text).not.toContain("Sample:");
-    expect(lines.slice(-3)).toEqual([
-      COUNTS_HEADING,
-      "  libfoo 2.1.0: 6 advisories",
-      "  libbar 1.0.4: 1 advisory",
-    ]);
-    // Reasons and IDs are in verbose text.
+    // Counts, reasons and IDs are in verbose text.
     for (const { summary, nextStep, advisoryIds } of [
       ...libfoo.reasons,
       ...libbar.reasons,
@@ -489,7 +483,7 @@ describe("bundled component rows", () => {
     expect(text).not.toMatch(/\b(7|12|13)\b/);
   });
 
-  it("counts the same from the row's own IDs as from its reasons", () => {
+  it("counts each advisory once, the same from a row's own IDs as from its reasons", () => {
     // Compact text selects the row's IDs and no reasons.
     const { reasons, ...row } = libfoo;
     const compact = {
@@ -497,28 +491,60 @@ describe("bundled component rows", () => {
       reasons: [],
       advisoryIds: [...new Set(reasons.flatMap((r) => r.advisoryIds))],
     };
-    for (const surface of ["cli", "mcp"] as const)
-      expect(formatCompactCoverage([], [compact], surface)).toEqual(
-        formatCompactCoverage([], [libfoo], surface),
+    for (const rows of [[compact], [libfoo], [compact, libfoo]])
+      expect(undecidedStatement(rows)).toBe(
+        "GitHits could not determine whether 6 bundled advisories apply.",
       );
-    expect(undecidedBundledSentence([compact])).toBe(
-      undecidedBundledSentence([libfoo]),
+  });
+
+  it("says more only when nothing undecided is also confirmed", () => {
+    const more = (confirmed: string[], affected = false) =>
+      undecidedStatement([libbar], { confirmed, affected });
+    const [id = ""] = libbar.reasons.flatMap((row) => row.advisoryIds);
+    expect(more(["CVE-2030-9999"])).toContain(
+      "whether 1 more bundled advisory applies.",
+    );
+    expect(more([], true)).toContain(
+      "whether 1 more bundled advisory applies.",
+    );
+    // Confirmed in one component and undecided in another.
+    expect(more(["CVE-2030-9999", id], true)).toContain(
+      "whether 1 bundled advisory applies.",
+    );
+    expect(more([])).toContain("whether 1 bundled advisory applies.");
+  });
+
+  it("counts what is still being checked, unless rows share advisories", () => {
+    const pending = { ...libfoo, continuingAdvisoryCount: 2 };
+    const other = { ...libbar, continuingAdvisoryCount: 1 };
+    const mac = { ...pending, platform: "macosx_11_0_arm64" };
+    expect(undecidedStatement([pending, libbar])).toEndWith(
+      "apply (2 still being checked; read again later).",
+    );
+    expect(undecidedStatement([pending, other])).toContain(
+      "(3 still being checked;",
+    );
+    expect(undecidedStatement([pending, mac])).toContain(
+      "(some still being checked;",
     );
   });
 
-  it("names the call for reasons and IDs last", () => {
-    expect(
-      formatCompactCoverage(
-        [],
-        [libbar],
-        "cli",
-        "githits pkg vulns 'x' --verbose",
-      ),
-    ).toEqual([
-      COUNTS_HEADING,
-      "  libbar 1.0.4: 1 advisory",
-      "  Reasons and IDs: githits pkg vulns 'x' --verbose",
+  it("follows the statement with the call for reasons and IDs", () => {
+    const lines = (progress: string, surface: "cli" | "mcp") =>
+      undecidedStatementLines(
+        "Statement.",
+        "CALL",
+        [{ ...libbarGap, progress }],
+        surface,
+      );
+    expect(lines("STOPPED", "cli")).toEqual([
+      "Statement.",
+      "Reasons and IDs: CALL",
     ]);
+    expect(lines("REQUEST_AGAIN", "mcp")[0]).toBe(
+      "Statement. Some checks can be requested again; verbose=true shows when.",
+    );
+    expect(undecidedStatementLines(undefined, "CALL", [], "cli")).toEqual([]);
   });
 
   it("names the platform only when it tells two rows apart", () => {
@@ -527,11 +553,6 @@ describe("bundled component rows", () => {
       "  libbar 1.0.4 (manylinux_2_28_x86_64): 1 advisory",
       "  libbar 1.0.4 (macosx_11_0_arm64): 1 advisory",
     ];
-    expect(formatCompactCoverage([], [libfoo, libbar, mac], "mcp")).toEqual([
-      COUNTS_HEADING,
-      "  libfoo 2.1.0: 6 advisories",
-      ...rows,
-    ]);
     expect(
       formatComponentCoverage([libfoo, libbar, mac]).filter((line) =>
         /^ {2}\S/.test(line),
@@ -544,7 +565,7 @@ describe("bundled component rows", () => {
 
   it("verbose text groups every reason and ID", () => {
     expect(formatComponentCoverage([libfoo])).toEqual([
-      "Undecided bundled advisories",
+      "GitHits could not determine whether 6 bundled advisories apply.",
       ...libfooCli,
     ]);
   });
@@ -569,33 +590,6 @@ describe("bundled component rows", () => {
         reason("The host is unsupported.", listStep, ids(1004, 1), "PAUSED"),
       ],
     };
-    const replaced = [
-      {
-        ...libfooGroupGap,
-        progress: "CONTINUING",
-        retryAt: "2026-12-24T10:00:00Z",
-      },
-      {
-        ...libbarGap,
-        progress: "REQUEST_AGAIN",
-        retryAt: "2026-12-25T08:00:00Z",
-      },
-    ];
-    for (const surface of ["cli", "mcp"] as const) {
-      const pointer = surface === "cli" ? "--verbose" : "verbose=true";
-      const lines = formatCompactCoverage(
-        replaced,
-        [continuing, libbar],
-        surface,
-      );
-      expect(lines[1]).toBe(
-        "  libfoo 2.1.0: 6 advisories (2 still being checked)",
-      );
-      expect(lines.at(-1)).toBe(
-        `  Some checks can be requested again; ${pointer} shows when.`,
-      );
-      expect(lines.join("\n")).not.toMatch(/2026-12-2|UTC|later/);
-    }
     const verbose = formatComponentCoverage([continuing]);
     expect(verbose[1]).toBe(
       "  libfoo 2.1.0: 6 advisories, 2 still being checked",
@@ -607,16 +601,6 @@ describe("bundled component rows", () => {
     expect(verbose).toContain("      1: The range is unusable.");
     expect(verbose).toContain("      1: The host is unsupported.");
     expect(verbose.join("\n")).not.toContain("requested again");
-  });
-
-  it("adds the action line for a hidden gap that can be requested again", () => {
-    const replaced = [{ ...libbarGap, progress: "REQUEST_AGAIN" }];
-    expect(formatCompactCoverage(replaced, [libbar], "cli").at(-1)).toBe(
-      "  Some checks can be requested again; --verbose shows when.",
-    );
-    expect(formatCompactCoverage([], [libbar], "cli").at(-1)).toBe(
-      "  libbar 1.0.4: 1 advisory",
-    );
   });
 
   it("names every ID of a grouped gap no row lists, or keeps the gap's text without them", () => {
@@ -664,7 +648,8 @@ describe("bundled component rows", () => {
           wrapTerminalProse(part, 60, hang),
         ),
       );
-    const lines = wrap(formatComponentCoverage([wide]));
+    // After the statement, which takes two lines here.
+    const lines = wrap(formatComponentCoverage([wide])).slice(1);
     expect(lines.slice(3, 5)).toEqual([
       "      100: The advisory's fix commits are on another branch,",
       "        and it gives no affected release range.",
@@ -677,9 +662,9 @@ describe("bundled component rows", () => {
       `IDs: ${ids(4001, 100).join(", ")}`,
     );
     const call = `githits pkg vulns 'npm:${"long-name-".repeat(8)}@1.0.0' --verbose`;
-    expect(wrap(formatCompactCoverage([], [wide], "cli", call)).at(-1)).toBe(
-      `  Reasons and IDs: ${call}`,
-    );
+    expect(
+      wrap(undecidedStatementLines("Statement.", call, [], "cli")).at(-1),
+    ).toBe(`Reasons and IDs: ${call}`);
   });
 
   it("keeps each replaced gap's own progress and time in verbose text", () => {
@@ -888,27 +873,27 @@ describe("bundled outcome", () => {
     direct: number | undefined,
     bundledIds: string[],
     rows: ReturnType<typeof row>[] = [],
+    spreads: { directSpread?: string; bundledSpread?: string } = {},
   ) =>
     bundledOutcome({
       direct: direct ?? 0,
       directChecked: direct !== undefined,
       bundledIds,
-      rows,
+      undecided: undecidedStatement(rows),
+      ...spreads,
     });
 
-  it("counts each advisory once in each part and never adds the parts", () => {
-    // CVE-2030-2 is in two groups, and undecided in two other components.
+  it("counts each part once with its severities and never adds the parts", () => {
+    // CVE-2030-2 is in two groups. Undecided advisories follow the findings.
     expect(
       outcome(
         1,
         ["CVE-2030-1", "CVE-2030-2", "CVE-2030-2"],
-        [
-          row("liba", ["CVE-2030-2", "CVE-2030-3"]),
-          row("libb", ["CVE-2030-2"]),
-        ],
+        [row("liba", ["CVE-2030-3"])],
+        { directSpread: "1 high", bundledSpread: "1 critical, 1 low" },
       ),
     ).toBe(
-      "1 advisory affects the package itself; 2 affect bundled components. 2 bundled advisories are undecided.",
+      "1 advisory affects the package itself (1 high); 2 affect bundled components (1 critical, 1 low).",
     );
   });
 
@@ -920,7 +905,22 @@ describe("bundled outcome", () => {
       "1 advisory affects bundled components.",
     );
     expect(outcome(undefined, [], [row("liba", ["CVE-2030-3"])])).toBe(
-      "1 bundled advisory is undecided.",
+      "GitHits could not determine whether 1 bundled advisory applies.",
+    );
+  });
+
+  it("qualifies a clean result with what could not be determined", () => {
+    expect(
+      outcome(
+        0,
+        [],
+        [
+          row("liba", ["CVE-2030-2", "CVE-2030-3"]),
+          row("libb", ["CVE-2030-2"]),
+        ],
+      ),
+    ).toBe(
+      "No confirmed vulnerabilities affect this version; GitHits could not determine whether 2 bundled advisories apply.",
     );
   });
 
@@ -947,49 +947,60 @@ describe("checks that name no advisory", () => {
   });
   const text = `${check.message} ${check.nextStep}`;
 
-  it("go with the component's undecided row, else its affected group", () => {
+  it("go with the component's entry, or to verbose text when it is only counted", () => {
     const placed = (
       gap: object,
       rows = [libfoo],
       groups = [at("libfoo"), at("libfoo", "win_amd64")],
-    ) => {
-      const { undecided, affected, rest } = placeComponentChecks(
-        [{ ...check, ...gap }],
-        rows,
-        groups,
-      );
-      return [undecided.length, affected.length, rest.length];
-    };
-    expect(placed({})).toEqual([1, 0, 0]);
-    expect(placed({ component: "LibFoo" })).toEqual([1, 0, 0]);
+    ) =>
+      [true, false].map((verbose) => {
+        const { undecided, affected, rest } = placeComponentChecks(
+          [{ ...check, ...gap }],
+          rows,
+          groups,
+          verbose,
+        );
+        return [undecided.length, affected.length, rest.length];
+      });
+    // Verbose text lists the undecided rows; compact text only the groups.
+    const both = [
+      [1, 0, 0],
+      [0, 1, 0],
+    ];
+    expect(placed({})).toEqual(both);
+    expect(placed({ component: "LibFoo" })).toEqual(both);
     // A missing version or platform matches any of the component.
-    expect(placed({ componentVersion: null, platform: null })).toEqual([
-      1, 0, 0,
+    expect(placed({ componentVersion: null, platform: null })).toEqual(both);
+    // Counted, but not listed as affected.
+    expect(placed({}, [libfoo], [])).toEqual([
+      [1, 0, 0],
+      [1, 0, 0],
     ]);
+    const affected = [
+      [0, 1, 0],
+      [0, 1, 0],
+    ];
     // Another platform or version is another entry.
-    expect(placed({ platform: "win_amd64" })).toEqual([0, 1, 0]);
-    expect(placed({ componentVersion: "9" })).toEqual([0, 0, 1]);
+    expect(placed({ platform: "win_amd64" })).toEqual(affected);
     // A row with nothing undecided is no entry.
-    expect(placed({}, [{ ...libfoo, unresolvedAdvisoryCount: 0 }])).toEqual([
-      0, 1, 0,
-    ]);
-    expect(placed({}, [], [])).toEqual([0, 0, 1]);
-    expect(placed({ component: null })).toEqual([0, 0, 1]);
+    expect(placed({}, [{ ...libfoo, unresolvedAdvisoryCount: 0 }])).toEqual(
+      affected,
+    );
+    const rest = [
+      [0, 0, 1],
+      [0, 0, 1],
+    ];
+    expect(placed({ componentVersion: "9" })).toEqual(rest);
+    expect(placed({}, [], [])).toEqual(rest);
+    expect(placed({ component: null })).toEqual(rest);
   });
 
-  it("print once, verbatim, under the row in compact and verbose text", () => {
+  it("print once, verbatim, under the row in verbose text", () => {
     const twin = { ...libfoo, platform: "win_amd64" };
     const untied = { ...check, platform: null };
-    for (const lines of [
-      formatCompactCoverage([], [libfoo, twin], "cli", undefined, [
-        untied,
-        untied,
-      ]),
-      formatComponentCoverage([libfoo, twin], [], [untied, untied]),
-    ]) {
-      expect(lines[2]).toBe(`    Check incomplete: ${text}`);
-      expect(lines.filter((line) => line.includes(text))).toHaveLength(1);
-    }
+    const lines = formatComponentCoverage([libfoo, twin], [], [untied, untied]);
+    expect(lines[2]).toBe(`    Check incomplete: ${text}`);
+    expect(lines.filter((line) => line.includes(text))).toHaveLength(1);
   });
 
   it("name a component the report shows nowhere, apart from release checks", () => {

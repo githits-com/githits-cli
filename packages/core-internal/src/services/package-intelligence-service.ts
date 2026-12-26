@@ -107,18 +107,16 @@ import {
   VULNERABILITY_COVERAGE_GAP_GUIDANCE,
   VULNERABILITY_COVERAGE_GAPS_FIELDS,
   VULNERABILITY_OVERVIEW_TEXT,
-  type VulnerabilityComponentCount,
   type VulnerabilityComponentCoverage,
   type VulnerabilityCoverageGap,
   type VulnerabilityCoverageGapCount,
   type VulnerabilityRecoveryStep,
-  vulnerabilityComponentCountSchema,
+  vulnerabilityComponentCoverageSchema,
   vulnerabilityCoverageGapSchema,
 } from "./vulnerability-coverage-gap.js";
 
 export {
   countVulnerabilityCoverageGaps,
-  type VulnerabilityComponentCount,
   type VulnerabilityComponentCoverage,
   type VulnerabilityComponentReason,
   type VulnerabilityCoverageGap,
@@ -296,7 +294,7 @@ export interface PackageSecurityOverview {
    * Undecided bundled advisories per component, version and platform. Text
    * views only; absent when not selected or not served.
    */
-  componentCoverage?: VulnerabilityComponentCount[];
+  componentCoverage?: VulnerabilityComponentCoverage[];
   /**
    * Distinct undecided advisories in gaps about no bundled component, minus
    * confirmed findings. Can share advisories with component rows.
@@ -1542,7 +1540,7 @@ const packageInfoSecuritySchema = z.object({
   corpusChecks: corpusChecksSchema,
   coverageGaps: z.array(vulnerabilityCoverageGapSchema).optional(),
   // A backend without the counts omits them; text then keeps every gap.
-  componentCoverage: z.array(vulnerabilityComponentCountSchema).optional(),
+  componentCoverage: z.array(vulnerabilityComponentCoverageSchema).optional(),
   undecidedOutsideComponentsCount: z.number().int().nonnegative().optional(),
   affectedVulnerabilityCount: z.number().int().nonnegative(),
   unknownVulnerabilityCount: z.number().int().nonnegative(),

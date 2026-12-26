@@ -1,6 +1,5 @@
 import type {
   VulnerabilityBatchAssessment,
-  VulnerabilityComponentCount,
   VulnerabilityComponentCoverage,
   VulnerabilityComponentReason,
   VulnerabilityCoverageGap,
@@ -95,15 +94,12 @@ export function advisoryLookupCommand(ids: readonly string[]): string {
 }
 
 const REASONS_LABEL = "Reasons and IDs: ";
-const CHECKED_REASONS_LABEL = "Reasons and IDs of the checked advisories: ";
 
 /** Callers never wrap a command row, as with `File:` rows, so it pastes whole. */
 export function isCommandRow(line: string): boolean {
   const row = line.trimStart();
   return (
-    row.startsWith("Details: githits vulns ") ||
-    row.startsWith(REASONS_LABEL) ||
-    row.startsWith(CHECKED_REASONS_LABEL)
+    row.startsWith("Details: githits vulns ") || row.startsWith(REASONS_LABEL)
   );
 }
 
@@ -380,9 +376,9 @@ export function undecidedCoverageGaps<T extends GapGuidance>(
  * The component rows undecided views list. The backend can also send a row
  * with nothing unresolved, for the component's other facts; JSON keeps it.
  */
-export function undecidedComponentRows<T extends VulnerabilityComponentCount>(
-  rows: readonly T[],
-): T[] {
+export function undecidedComponentRows<
+  T extends { unresolvedAdvisoryCount: number },
+>(rows: readonly T[]): T[] {
   return rows.filter((row) => row.unresolvedAdvisoryCount > 0);
 }
 
@@ -457,22 +453,35 @@ function standaloneCheck(gap: GapGuidance, verbose: boolean): string {
 
 /**
  * Where checks that name no advisory print. One about a bundled component
- * goes with that component: its undecided row, else its affected group. The
- * rest, including one about a component the report shows nowhere, stay for
+ * goes with that component. Verbose text puts it under the undecided row, else
+ * the affected group. Compact text has no undecided rows: it puts the check
+ * under the affected group, else leaves it to verbose text when the
+ * component's undecided advisories are in the report's count. The rest,
+ * including a check about a component the report covers nowhere, stay for
  * `formatReportChecks`.
  */
 export function placeComponentChecks<T extends GapGuidance>(
   checks: readonly T[],
   rows: readonly VulnerabilityComponentCoverage[],
   groups: readonly ComponentIdentity[],
+  verbose: boolean,
 ): { undecided: T[]; affected: T[]; rest: T[] } {
-  const undecided = checksOf(checks, undecidedComponentRows(rows));
-  const others = checks.filter((check) => !undecided.includes(check));
-  const affected = checksOf(others, groups);
+  const all = verbose ? [] : checksOf(checks, groups);
+  const undecided = checksOf(checks, undecidedComponentRows(rows)).filter(
+    (check) => !all.includes(check),
+  );
+  const affected = verbose
+    ? checksOf(
+        checks.filter((check) => !undecided.includes(check)),
+        groups,
+      )
+    : all;
   return {
     undecided,
     affected,
-    rest: others.filter((check) => !affected.includes(check)),
+    rest: checks.filter(
+      (check) => !undecided.includes(check) && !affected.includes(check),
+    ),
   };
 }
 
@@ -563,29 +572,56 @@ export function wrapCoverageLines(
  * package and of its components can overlap, so each stands alone. A `direct`
  * count of zero counts only when `directChecked`, so that nothing claims a
  * package that was not assessed, or only partly selected, has no advisories.
+ * The undecided advisories are part of the verdict only when nothing is
+ * confirmed; otherwise they follow the findings.
  */
 export function bundledOutcome(counts: {
   direct: number;
   directChecked: boolean;
+  /** Severity counts of the `direct` advisories, such as `1 high`. */
+  directSpread?: string;
   bundledIds: readonly string[];
-  rows: readonly VulnerabilityComponentCoverage[];
+  bundledSpread?: string;
+  /** From `undecidedStatement`. */
+  undecided?: string;
 }): string | undefined {
+  const { undecided } = counts;
   const bundled = new Set(counts.bundledIds).size;
-  const undecided = undecidedBundledSentence(counts.rows);
   if (!bundled && !undecided) return undefined;
   const direct = counts.direct || (counts.directChecked ? 0 : undefined);
   const affect = (n: number, noun = true): string =>
     `${n}${noun ? (n === 1 ? " advisory" : " advisories") : ""} ${n === 1 ? "affects" : "affect"}`;
+  const spread = (text: string | undefined): string =>
+    text ? ` (${text})` : "";
   const affected: string[] = [];
-  if (direct) affected.push(`${affect(direct)} the package itself`);
-  if (bundled) affected.push(`${affect(bundled, !direct)} bundled components`);
+  if (direct)
+    affected.push(
+      `${affect(direct)} the package itself${spread(counts.directSpread)}`,
+    );
+  if (bundled)
+    affected.push(
+      `${affect(bundled, !direct)} bundled components${spread(counts.bundledSpread)}`,
+    );
   if (bundled && direct === 0)
     affected.push("none are known to affect the package itself");
-  if (!affected.length && direct === 0)
-    affected.push("No confirmed vulnerabilities affect this version");
-  return [affected.length ? `${affected.join("; ")}.` : undefined, undecided]
-    .filter(Boolean)
-    .join(" ");
+  if (affected.length) return `${affected.join("; ")}.`;
+  return direct === 0
+    ? withUndecided(
+        "No confirmed vulnerabilities affect this version.",
+        undecided,
+      )
+    : undecided;
+}
+
+/** One verdict with what GitHits could not determine, as one sentence if short. */
+export function withUndecided(
+  verdict: string,
+  undecided: string | undefined,
+): string {
+  if (!undecided) return verdict;
+  return /^[^.;]*\.$/.test(verdict)
+    ? `${verdict.slice(0, -1)}; ${undecided}`
+    : `${verdict} ${undecided}`;
 }
 
 /** Whether a release of the package itself was assessed, for a zero count. */
@@ -601,14 +637,43 @@ function rowAdvisoryIds(row: VulnerabilityComponentCoverage): string[] {
   return row.advisoryIds ?? row.reasons.flatMap((reason) => reason.advisoryIds);
 }
 
-/** Counts each advisory once: a row's reasons together name all its IDs. */
-export function undecidedBundledSentence(
+/**
+ * The one statement about bundled advisories GitHits could not decide. It
+ * counts each advisory once: rows for several platforms can share them.
+ * `confirmed` holds the reported bundled advisories. One advisory can be
+ * confirmed in one component and undecided in another, so the statement says
+ * "more" only if none is in both.
+ */
+export function undecidedStatement(
   rows: readonly VulnerabilityComponentCoverage[],
+  options: {
+    confirmed?: Iterable<string>;
+    /** Something is confirmed, in the package itself or a component. */
+    affected?: boolean;
+    /** Unresolved advisories no row holds. */
+    unlisted?: readonly UnlistedAdvisories[];
+  } = {},
 ): string | undefined {
-  const count = new Set(rows.flatMap(rowAdvisoryIds)).size;
-  return count
-    ? `${count} bundled ${count === 1 ? "advisory is" : "advisories are"} undecided.`
-    : undefined;
+  const ids = new Set([
+    ...rows.flatMap(rowAdvisoryIds),
+    ...(options.unlisted ?? []).flatMap((rest) => rest.ids),
+  ]);
+  if (!ids.size) return undefined;
+  const confirmed = [...(options.confirmed ?? [])];
+  const more =
+    (options.affected || confirmed.length > 0) &&
+    !confirmed.some((id) => ids.has(id));
+  const one = ids.size === 1;
+  const pending = rows.filter((row) => row.continuingAdvisoryCount);
+  const pendingIds = pending.flatMap((row) => [
+    ...new Set(rowAdvisoryIds(row)),
+  ]);
+  // The backend counts these per row; rows that share advisories have no sum.
+  const continuing =
+    new Set(pendingIds).size === pendingIds.length
+      ? pending.reduce((sum, row) => sum + row.continuingAdvisoryCount, 0)
+      : "some";
+  return `GitHits could not determine whether ${ids.size}${more ? " more" : ""} bundled ${one ? "advisory applies" : "advisories apply"}${continuing ? ` (${continuing} still being checked; read again later)` : ""}.`;
 }
 
 /** A gap that names an advisory, or counts a group, of one bundled component. */
@@ -632,7 +697,7 @@ function coverageProse(text: string): string {
 }
 
 /** Names a row; the platform only when it tells two rows apart. */
-function rowIdentity(
+export function rowIdentity(
   row: VulnerabilityComponentCoverage,
   rows: readonly VulnerabilityComponentCoverage[],
 ): string {
@@ -650,68 +715,30 @@ function rowIdentity(
 const advisoryCount = (n: number): string =>
   `${n} ${n === 1 ? "advisory" : "advisories"}`;
 
-/**
- * Compact text: the number of undecided advisories per bundled component,
- * version and platform, then the call that gives their reasons and IDs.
- * `unlisted` holds a suggested upgrade's unresolved IDs that no check names.
- * That call does not show them, so the section also says what does.
- */
-function formatComponentCounts(
-  rows: readonly VulnerabilityComponentCoverage[],
-  surface: "cli" | "mcp",
-  options: {
-    replaced: readonly GapGuidance[];
-    /** Checks about a row's component that name no advisory. */
-    checks?: readonly GapGuidance[];
-    unlisted?: readonly UnlistedAdvisories[];
-    /** The call that shows this release's reasons and IDs. */
-    evidence?: string;
-  },
-): string[] {
-  const { unlisted = [], checks = [], evidence } = options;
-  if (!rows.length && !unlisted.length) return [];
-  const flag = surface === "mcp" ? "verbose=true" : "--verbose";
-  const lines = [
-    "Undecided bundled advisories (GitHits could not tell whether they apply)",
-  ];
-  for (const [index, row] of rows.entries()) {
-    const continuing = row.continuingAdvisoryCount
-      ? ` (${row.continuingAdvisoryCount} still being checked)`
-      : "";
-    lines.push(
-      `  ${rowIdentity(row, rows)}: ${advisoryCount(row.unresolvedAdvisoryCount)}${continuing}`,
-      ...componentCheckLines(checksOf(checks, rows, [row]), false),
-    );
-    if (rows.slice(index + 1).some((next) => sameComponent(next, row)))
-      continue;
-    for (const { ids } of unlisted.filter((rest) => sameComponent(rest, row)))
-      lines.push(`    ${ids.length} more without a per-advisory check`);
-  }
-  for (const { component, ids } of unlisted.filter(
-    (rest) => !rows.some((row) => sameComponent(rest, row)),
-  ))
-    lines.push(
-      `  ${sanitizeTerminalText(component)}: ${advisoryCount(ids.length)} without a per-advisory check`,
-    );
-  // Verbose text gives each gap its own progress and time. Choosing one time
-  // for several checks is the backend's judgment, so compact text names none.
-  if (
-    options.replaced.some(
-      (gap) => coverageProgress(gap.progress) === "REQUEST_AGAIN",
-    )
-  )
-    lines.push(`  Some checks can be requested again; ${flag} shows when.`);
-  if (evidence && rows.length)
-    lines.push(
-      `  ${unlisted.length ? CHECKED_REASONS_LABEL : REASONS_LABEL}${evidence}`,
-    );
-  if (unlisted.length) lines.push(`  ${allIdsHint(flag)}`);
-  return lines;
+/** The row under the undecided statement, with the call that lists them. */
+export function reasonsRow(call: string): string {
+  return `${REASONS_LABEL}${call}`;
 }
 
-/** Only the batch itself lists the advisories of an upgrade without a check. */
-function allIdsHint(flag: string): string {
-  return `All IDs: repeat this batch with ${flag}.`;
+/**
+ * Compact text: the undecided statement and where its reasons and IDs are.
+ * Verbose text gives each check its own progress and time. Choosing one time
+ * for several checks is the backend's judgment, so compact text names none.
+ */
+export function undecidedStatementLines(
+  statement: string | undefined,
+  call: string,
+  /** The checks the statement stands for. */
+  replaced: readonly GapGuidance[],
+  surface: "cli" | "mcp",
+): string[] {
+  if (!statement) return [];
+  const again = replaced.some(
+    (gap) => coverageProgress(gap.progress) === "REQUEST_AGAIN",
+  )
+    ? ` Some checks can be requested again; ${surface === "mcp" ? "verbose=true" : "--verbose"} shows when.`
+    : "";
+  return [`${statement}${again}`, reasonsRow(call)];
 }
 
 /**
@@ -730,9 +757,11 @@ export function formatComponentCoverage(
   unlisted: readonly UnlistedAdvisories[] = [],
   /** Checks about a row's component that name no advisory. */
   checks: readonly GapGuidance[] = [],
+  /** The report's undecided statement heads the rows. */
+  statement: string | undefined = undecidedStatement(rows, { unlisted }),
 ): string[] {
   if (!rows.length && !unlisted.length) return [];
-  const lines = ["Undecided bundled advisories"];
+  const lines = statement ? [statement] : [];
   for (const [index, row] of rows.entries()) {
     const total = row.unresolvedAdvisoryCount;
     const continuing = row.continuingAdvisoryCount
@@ -781,27 +810,19 @@ export function formatComponentCoverage(
 }
 
 /**
- * Compact undecided advisories of a package report: the remaining gaps, then
- * one count per bundled component in place of the component-scoped advisory
- * gaps. Callers pass the gaps through `undecidedCoverageGaps` and
- * `splitReportChecks` first.
+ * Compact undecided advisories of a package report outside its bundled
+ * components: the gaps no component row covers. Callers pass the gaps through
+ * `undecidedCoverageGaps` and `splitReportChecks` first.
  */
 export function formatCompactCoverage(
   gaps: readonly GapGuidance[],
-  rows: readonly VulnerabilityComponentCoverage[] | undefined,
+  rows: readonly VulnerabilityComponentCoverage[],
   surface: "cli" | "mcp",
-  evidence?: string,
-  checks: readonly GapGuidance[] = [],
 ): string[] {
-  const all = rows ?? [];
-  const replaced = gaps.filter((gap) => replacedByComponentRow(gap, all));
-  return separated(
-    formatCompactCoverageGaps(
-      gaps.filter((gap) => !replacedByComponentRow(gap, all)),
-      surface === "cli",
-      all,
-    ),
-    formatComponentCounts(all, surface, { replaced, checks, evidence }),
+  return formatCompactCoverageGaps(
+    gaps.filter((gap) => !replacedByComponentRow(gap, rows)),
+    surface === "cli",
+    rows,
   );
 }
 
@@ -865,23 +886,28 @@ export function formatCandidateCoverage(
 ): string[] {
   const { coverageGaps: gaps, componentCoverage } = candidate;
   const lookup = surface === "cli";
+  // Only the batch itself lists the advisories of an upgrade without a check.
+  const repeatBatch = `repeat this batch with ${lookup ? "--verbose" : "verbose=true"}.`;
   if (!componentCoverage) {
     // A gap can name an alias of a listed ID, which then appears twice:
     // repeating an advisory is better than hiding one.
     const gapIds = gaps.flatMap((gap) => gap.advisoryId ?? []);
     const unlisted = unlistedAdvisoryIds(candidate.components, () => gapIds);
-    return [
-      ...(verbose
-        ? formatVerboseCoverageGaps(gaps, lookup)
-        : formatCompactCoverageGaps(gaps, lookup)),
-      ...unlisted.flatMap(({ component, ids }) => [
-        `${sanitizeTerminalText(component)}: ${ids.length} undecided ${ids.length === 1 ? "advisory" : "advisories"}`,
-        ...(verbose ? advisoryIdLines(ids, "  ") : []),
-      ]),
-      ...(unlisted.length && !verbose
-        ? [allIdsHint(lookup ? "--verbose" : "verbose=true")]
-        : []),
-    ];
+    const statement = undecidedStatement([], { unlisted });
+    if (verbose)
+      return [
+        ...formatVerboseCoverageGaps(gaps, lookup),
+        ...(statement ? [statement] : []),
+        // Without the rows, text cannot say whether a check covers them.
+        ...unlisted.flatMap(({ component, ids }) => [
+          `  ${sanitizeTerminalText(component)}: ${advisoryCount(ids.length)}`,
+          ...advisoryIdLines(ids, "    "),
+        ]),
+      ];
+    return separated(
+      formatCompactCoverageGaps(gaps, lookup),
+      undecidedStatementLines(statement, repeatBatch, [], surface),
+    );
   }
   const rows = undecidedComponentRows(componentCoverage);
   // Reasons and lists use the same backend IDs, so exact strings compare.
@@ -889,14 +915,25 @@ export function formatCandidateCoverage(
     rows.filter((row) => sameComponent(row, component)).flatMap(rowAdvisoryIds),
   );
   const about = gaps.filter((gap) => gap.component && isReportWideGap(gap));
-  const { undecided: checks, rest } = placeComponentChecks(about, rows, []);
+  const { undecided: checks, rest } = placeComponentChecks(
+    about,
+    rows,
+    [],
+    verbose,
+  );
   const others = gaps.filter((gap) => !about.includes(gap));
-  const elsewhere = formatReportChecks(rest, verbose);
+  const statement = undecidedStatement(rows, {
+    unlisted,
+    confirmed: candidate.components.flatMap((component) => [
+      ...(component.remainingAdvisoryIds ?? []),
+      ...(component.introducedAdvisoryIds ?? []),
+    ]),
+  });
   if (verbose)
     return [
-      ...formatComponentCoverage(rows, unlisted, checks),
+      ...formatComponentCoverage(rows, unlisted, checks, statement),
       ...formatVerboseCoverageGaps(others, lookup, rows),
-      ...elsewhere,
+      ...formatReportChecks(rest, true),
     ];
   return separated(
     separated(
@@ -904,13 +941,21 @@ export function formatCandidateCoverage(
         others.filter((gap) => !isComponentAdvisoryGap(gap)),
         lookup,
       ),
-      formatComponentCounts(rows, surface, {
-        replaced: others.filter(isComponentAdvisoryGap),
-        checks,
-        unlisted,
-        evidence,
-      }),
+      undecidedStatementLines(
+        statement,
+        unlisted.length ? repeatBatch : evidence,
+        others.filter(isComponentAdvisoryGap),
+        surface,
+      ),
     ),
-    elsewhere,
+    formatReportChecks(
+      rest.filter(
+        (gap) =>
+          !unlisted.some(({ component }) =>
+            sameComponent({ component }, { component: gap.component ?? "" }),
+          ),
+      ),
+      false,
+    ),
   );
 }

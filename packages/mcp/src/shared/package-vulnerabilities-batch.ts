@@ -16,15 +16,19 @@ import {
   formatVerboseCoverageGaps,
   packageAssessed,
   placeComponentChecks,
+  replacedByComponentRow,
   splitReportChecks,
   undecidedComponentRows,
   undecidedCoverageGaps,
+  undecidedStatement,
+  undecidedStatementLines,
   wrapCoverageLines,
 } from "./advisory-coverage.js";
 import {
   AdvisoryPublicationLinks,
   primaryPublication,
 } from "./advisory-publication-links.js";
+import { severitySpread, vulnSeverityLabel } from "./bundled-severity.js";
 import { normaliseFindingAnalysis } from "./finding-analysis.js";
 import type { MappedError } from "./mapped-error.js";
 import { formatMappedErrorText } from "./mapped-error-text.js";
@@ -37,11 +41,11 @@ import { InvalidPackageSpecError, parsePackageSpec } from "./package-spec.js";
 import {
   batchBundledLines,
   formatAdvisoryBlocks,
+  groupSeverities,
   isPlaceholderSummary,
   type LeanAdvisory,
   OPTIONAL_BUNDLED_FEATURE,
   upgradeReviewAction,
-  vulnSeverityLabel,
 } from "./package-vulnerabilities-response.js";
 import { serviceRequestArgs } from "./service-request-args.js";
 import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
@@ -188,8 +192,11 @@ function sourceLines(f: BatchFinding): string[] {
     : [`    ${sanitizeTerminalText(f.sourceUrl)}`];
 }
 
-function findingBreakdown(findings: readonly BatchFinding[]): string {
-  if (findings.length < 2) return "";
+function findingBreakdown(
+  findings: readonly BatchFinding[],
+  minimum = 2,
+): string {
+  if (findings.length < minimum) return "";
   const counts = new Map<string, number>();
   for (const f of findings) {
     const key = f.isMalicious
@@ -203,9 +210,19 @@ function findingBreakdown(findings: readonly BatchFinding[]): string {
   return parts.join(", ");
 }
 
+/** Severity counts, unless an older service gives no severity per advisory. */
+function batchSpread(
+  groups: NonNullable<VulnerabilityBatchAssessment["bundledAdvisoryGroups"]>,
+): string | undefined {
+  return groups.every((group) => group.componentAdvisories)
+    ? severitySpread(groups.flatMap(groupSeverities))
+    : undefined;
+}
+
 /**
  * The one bundled candidate worth reviewing: it fixes an installed component
- * with a verified or partial verdict and no platform requirement.
+ * with a verified or partial verdict and no platform requirement. For older
+ * services that give no comparison.
  */
 function bundledReviewTarget(
   guidance: VulnerabilityBatchAssessment["bundledUpgradeGuidance"],
@@ -247,14 +264,50 @@ function assessmentLines(
     !a.affectedVulnerabilityCount;
   const breakdown = findingBreakdown(a.findings);
   const incomplete = !complete(a);
+  const rows = undecidedComponentRows(a.componentCoverage ?? []);
+  const gaps = undecidedCoverageGaps(a.coverageGaps);
+  const bundledIds =
+    a.bundledAdvisoryGroups?.flatMap((group) => group.advisoryIds) ?? [];
+  const confirmed = a.affectedVulnerabilityCount > 0 || bundledIds.length > 0;
+  const statement = undecidedStatement(rows, {
+    confirmed: bundledIds,
+    affected: confirmed,
+  });
+  const undecidedLines = undecidedStatementLines(
+    statement,
+    verboseReportCall({ ...target, version: a.version ?? requested }, surface),
+    gaps.filter((gap) => replacedByComponentRow(gap, rows)),
+    surface,
+  );
   const outcome = bundledOutcome({
     direct: a.affectedVulnerabilityCount,
     directChecked: packageAssessed(a.version, a.assessmentStatus),
-    bundledIds:
-      a.bundledAdvisoryGroups?.flatMap((group) => group.advisoryIds) ?? [],
-    rows: undecidedComponentRows(a.componentCoverage ?? []),
+    directSpread: findingBreakdown(
+      a.findings.filter((f) => f.assessmentStatus === "affected"),
+      1,
+    ),
+    bundledIds,
+    bundledSpread: batchSpread(a.bundledAdvisoryGroups ?? []),
+    undecided: verbose || confirmed ? statement : undecidedLines[0],
   });
+  const { advisoryGaps, reportChecks } = splitReportChecks(gaps);
+  const checks = placeComponentChecks(
+    reportChecks,
+    rows,
+    a.bundledAdvisoryGroups ?? [],
+    verbose,
+  );
+  const bundledText = batchBundledLines(
+    target,
+    a,
+    verbose,
+    surface,
+    checks.affected,
+  );
   if (outcome) lines.push(outcome);
+  if (bundledText.upgrade) lines.push(bundledText.upgrade.sentence);
+  // With nothing confirmed the outcome holds the statement.
+  if (!confirmed && !verbose) lines.push(...undecidedLines.slice(1));
   if (bundledOnly) {
     const optional = a.bundledAdvisoryGroups?.every((group) =>
       group.uncertaintyFlags.includes(OPTIONAL_BUNDLED_FEATURE),
@@ -279,7 +332,7 @@ function assessmentLines(
     const summary = [
       incomplete ? "Assessment incomplete" : "",
       counts.join(", "),
-      breakdown,
+      outcome ? "" : breakdown,
     ].filter(Boolean);
     if (summary.length) lines.push(summary.join(" | "));
   } else if (a.assessmentStatus === "non_affecting" && !a.findings.length)
@@ -306,8 +359,6 @@ function assessmentLines(
     finding.assessmentStatus === "affected" &&
     a.version !== null &&
     !!finding.fixedInVersions?.includes(a.version);
-  const rows = undecidedComponentRows(a.componentCoverage ?? []);
-  const gaps = undecidedCoverageGaps(a.coverageGaps);
   if (verbose || !gaps.length) {
     const reasons = assessmentExplanations(a.assessmentReasons, gaps);
     lines.push(...reasons.map((reason) => `${reason}.`));
@@ -320,27 +371,12 @@ function assessmentLines(
     )
       lines.push(incompleteAssessment + ".");
   }
-  const { advisoryGaps, reportChecks } = splitReportChecks(gaps);
-  const checks = placeComponentChecks(
-    reportChecks,
-    rows,
-    a.bundledAdvisoryGroups ?? [],
-  );
   const undecided = verbose
     ? [
-        ...formatComponentCoverage(rows, [], checks.undecided),
+        ...formatComponentCoverage(rows, [], checks.undecided, statement),
         ...formatVerboseCoverageGaps(advisoryGaps, surface === "cli", rows),
       ]
-    : formatCompactCoverage(
-        advisoryGaps,
-        rows,
-        surface,
-        verboseReportCall(
-          { ...target, version: a.version ?? requested },
-          surface,
-        ),
-        checks.undecided,
-      );
+    : formatCompactCoverage(advisoryGaps, rows, surface);
   const wrap = (line: string): string[] =>
     wrapCoverageLines(line, (part, hang) =>
       wrapTerminalProse(sanitizeTerminalText(part), bodyWidth, hang),
@@ -399,13 +435,6 @@ function assessmentLines(
         ...lines,
         ...sourceLines(a.findings[index] as BatchFinding),
       ]);
-  const bundledText = batchBundledLines(
-    target,
-    a,
-    verbose,
-    surface,
-    checks.affected,
-  );
   const tail = bundledText.findings.flatMap(wrap);
   const shownVerified = new Set(
     a.bundledUpgradeGuidance?.candidates
@@ -415,14 +444,18 @@ function assessmentLines(
   const upgrades = a.upgradePaths.filter(
     (version) => !shownVerified.has(version),
   );
+  const action: string[] = [];
   if (upgrades.length)
-    tail.push(
+    action.push(
       ...wrap(
         `Verified ${upgrades.length === 1 ? "upgrade" : "upgrades"}: ${upgrades.join(", ")}`,
       ),
     );
   const affectedBundled =
     a.assessmentStatus === "affected" && !!a.bundledAdvisoryGroups?.length;
+  const reviewTarget = bundledText.upgrade
+    ? bundledText.upgrade.reviewTarget
+    : bundledReviewTarget(a.bundledUpgradeGuidance);
   const review =
     a.version !== null &&
     (a.upgradePaths.length > 0 ||
@@ -436,22 +469,26 @@ function assessmentLines(
             upgradePaths: a.upgradePaths,
           },
           surface,
-          bundledReviewTarget(a.bundledUpgradeGuidance),
+          reviewTarget,
         )
       : undefined;
-  if (review) tail.push(review);
-  // Upgrades lead the findings, as in a single report, unless bundled
-  // guidance names their target after the findings.
-  const lead = !bundled && tail.length;
+  if (review) action.push(review);
+  // An upgrade to act on leads the findings, as in a single report. Without
+  // one for a bundled finding, the generic review call follows them.
+  const lead =
+    action.length > 0 &&
+    (!bundled || !!a.upgradePaths.length || !!reviewTarget);
+  if (!lead) tail.push(...action);
   return [
     ...head.flatMap(indent),
-    ...(lead ? ["", ...tail.flatMap(indent)] : []),
+    ...(lead ? ["", ...action.flatMap(indent)] : []),
     ...findings.flatMap((block) => ["", ...block]),
-    ...(!lead && findings.length && tail.length ? [""] : []),
-    ...(lead ? [] : tail.flatMap(indent)),
+    ...(tail.length && (lead || findings.length) ? [""] : []),
+    ...tail.flatMap(indent),
     // Undecided advisories follow every finding and upgrade verdict.
     ...[
       undecided,
+      confirmed && !verbose ? undecidedLines : [],
       formatReportChecks(checks.rest, verbose),
       ...bundledText.upgradeChecks,
     ].flatMap((section) =>

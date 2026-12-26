@@ -316,13 +316,15 @@ describe("ordinary package and Related output", () => {
     for (const surface of ["cli", "mcp"] as const) {
       for (const verbose of [false, true]) {
         const text = render(verbose, surface);
+        expect(text).toContain(
+          "Upgrade to 2 (SQLite 3.54.1) fixes both bundled advisories (verified).",
+        );
+        // The evidence repeats the upgrade only in verbose text.
         expect(
           text.match(
-            verbose
-              ? /Upgrade: example 2 bundles SQLite 3.54.1, fixes 2 of 2/g
-              : /Upgrade: example 2 \(SQLite 3.54.1\) fixes 2 of 2/g,
-          ),
-        ).toHaveLength(1);
+            /Upgrade: example 2 bundles SQLite 3.54.1, fixes 2 of 2/g,
+          ) ?? [],
+        ).toHaveLength(verbose ? 1 : 0);
         if (!verbose) expect(text).not.toContain("Upstream:");
         expect(text.includes("upstream commit 0123456789ab")).toBe(verbose);
         expect(text).not.toContain("once this package ships");
@@ -363,27 +365,34 @@ describe("ordinary package and Related output", () => {
       },
       { ...candidate, version: "3", status: "INCOMPATIBLE_PLATFORM" },
     ];
-    expect(render()).toContain("Upgrade: example 2 fixes 2 of 3");
-    // The caveat opens the section; verdicts follow every component.
-    expect(render().replace(/\s+/g, " ")).toMatch(
-      /Affected bundled components Vendor patches not checked for Other\. .* Other .*IDs: B, C .*Upgrade: example 2 fixes 2 of 3/,
+    expect(render()).toContain(
+      "Upgrade to 2 fixes 2 of 3 bundled advisories; 3 has no compatible build.",
     );
-    expect(render()).not.toContain("example 3");
+    // The verdict opens the report and the caveat opens the section.
+    expect(render().replace(/\s+/g, " ")).toMatch(
+      /Upgrade to 2 fixes 2 of 3 .*Affected bundled components Vendor patches not checked for Other\. .* Other .*IDs: B, C /,
+    );
     guidance.candidates[1]!.status = "CHECKS_IN_PROGRESS";
-    expect(render()).toContain("Upgrade: example 3 checks in progress");
+    expect(render()).toContain("; 3 is still being checked.");
     guidance.candidates[0]!.components[1]!.unresolvedCandidateAdvisoryIds = [
       "A",
       "D",
     ];
-    expect(render()).toContain("Upgrade: example 2 fixes 1 of 3 (1 undecided)");
+    expect(render()).toContain(
+      "Upgrade to 2 fixes 1 of 3 bundled advisories (1 undecided);",
+    );
     guidance.candidates = [candidate];
-    expect(render()).toContain("comparison incomplete");
+    expect(render()).toContain(
+      "No upgrade is confirmed to fix the bundled advisories: 2 could not be compared.",
+    );
     expect(render()).toContain("Upstream: 2 fixed in 3.54.1");
     security.bundledAdvisoryGroups = original;
     guidance.candidates = [
       { ...candidate, status: "PARTIAL", packageCheck: "AFFECTED" },
     ];
-    expect(render()).toContain("fixes 2 of 2 (package itself affected)");
+    expect(render()).toContain(
+      "fixes both bundled advisories (package itself affected).",
+    );
     guidance.candidates = [candidate];
     security.upgradePaths = [];
     const helpful = {
@@ -421,19 +430,23 @@ describe("ordinary package and Related output", () => {
     guidance.candidates = [candidate];
     candidate.status = "CONDITIONAL_PLATFORM";
     candidate.requiredGlibcVersion = "2.28";
-    expect(render()).toContain("fixes 2 of 2, requires glibc 2.28+");
+    expect(render()).toContain(
+      "fixes both bundled advisories, requires glibc 2.28+.",
+    );
     candidate.status = "PARTIAL";
     candidate.requiredGlibcVersion = null;
     expect(render()).toContain("other checks failed or incomplete");
     component.clearedAdvisoryCount = 1;
     component.unresolvedAdvisoryIds = ["B"];
-    expect(render()).toContain("fixes 1 of 2 (1 undecided)");
+    expect(render()).toContain(
+      "fixes 1 of 2 bundled advisories (1 undecided).",
+    );
     component.clearedAdvisoryCount = 0;
     component.remainingAdvisoryIds = ["A"];
     component.introducedAdvisoryIds = ["C", "D"];
     candidate.status = "STILL_AFFECTED";
     expect(render()).toContain(
-      "Upgrade: example 2 does not help (1 still applies, 2 new, 1 undecided)",
+      "No upgrade is confirmed to fix the bundled advisories: 2 leaves 1 and adds 2 (1 undecided).",
     );
     component.remainingAdvisoryIds = [];
     component.introducedAdvisoryIds = [];
@@ -442,23 +455,27 @@ describe("ordinary package and Related output", () => {
       expect(render(verbose)).toContain(
         verbose
           ? "Upgrade: example 2 still affected, SQLite fixes unverified (2 undecided)"
-          : "Upgrade: example 2 no confirmed fixes (2 undecided, still affected)",
+          : "2 has no confirmed fixes (2 undecided, still affected).",
       );
       expect(render(verbose)).not.toContain("does not help");
     }
     candidate.components = [];
     for (const [status, label] of [
       ["INCOMPATIBLE_PLATFORM", "has no compatible build"],
-      ["CHECKS_IN_PROGRESS", "checks in progress"],
-      ["UNVERIFIED", "unverified"],
-      ["FUTURE", "verdict unknown"],
+      ["CHECKS_IN_PROGRESS", "is still being checked"],
+      ["UNVERIFIED", "is unverified"],
+      ["FUTURE", "has an unknown verdict"],
     ] as const) {
       candidate.status = status;
-      expect(render()).toContain(`Upgrade: example 2 ${label}`);
+      expect(render()).toContain(
+        `No upgrade is confirmed to fix the bundled advisories: 2 ${label}.`,
+      );
     }
     security.bundledUpgradeGuidance.candidates = [];
     security.bundledUpgradeGuidance.status = "NO_NEWER_STABLE_RELEASE";
-    expect(render()).toContain("Upgrade: no newer stable example release");
+    expect(render()).toContain(
+      "No upgrade is available: there is no newer stable example release.",
+    );
     security.bundledUpgradeGuidance.status = "NO_FIXED_UPSTREAM_RELEASE";
     expect(render()).toContain("Upstream: 2 fixed in 3.54.1");
   });
@@ -633,7 +650,7 @@ describe("ordinary package and Related output", () => {
 
     const text = formatPackageVulnerabilitiesTerminal(report);
     expect(text).toContain(
-      "1 advisory affects the package itself; 1 affects bundled components.",
+      "1 advisory affects the package itself (1 high); 1 affects bundled components (1\nunscored).",
     );
     expect(text).toContain("GHSA-package");
     expect(text).toContain("Go standard library 1.22.10:");
@@ -659,14 +676,16 @@ describe("ordinary package and Related output", () => {
         { filter },
       ).replace(/\s+/g, " ");
     expect(bundledOnly({})).toContain(
-      `1 advisory affects bundled components; ${claim}.`,
+      `1 advisory affects bundled components (1 unscored); ${claim}.`,
     );
     for (const [status, limitation] of [
       ["UNSUPPORTED", "Vulnerability data unavailable for this package"],
       ["NOT_ASSESSED", "No concrete version assessed."],
     ] as const) {
       const output = bundledOnly({ assessmentStatus: status });
-      expect(output).toContain("1 advisory affects bundled components.");
+      expect(output).toContain(
+        "1 advisory affects bundled components (1 unscored).",
+      );
       expect(output).not.toContain(claim);
       expect(output).toContain(limitation);
     }
@@ -1062,7 +1081,8 @@ describe("ordinary package and Related output", () => {
         { ...gap, advisoryId: null, reason },
       ];
       const compact = render(40);
-      expect(compact).toContain(message);
+      // Said once, in the opening.
+      expect(compact.split(message)).toHaveLength(2);
       expect(compact).not.toContain("Upstream fix unknown");
       expect(compact).not.toContain("has not finished");
       expect(compact).not.toContain("Retry.");

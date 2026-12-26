@@ -1352,7 +1352,9 @@ it("retains positives and groups repeated release limitations in overviews", () 
   ).toEqual(corpusChecks);
   const text = formatPackageSummaryTerminal(fixture);
   expect(text).toContain("2 affected");
-  expect(text).toContain("Partial: GitHub project (refresh failed)");
+  expect(text).toContain(
+    "Advisory sources: only partly read: GitHub project advisories",
+  );
   expect(formatPackageSummaryTerminal(fixture, { verbose: true })).toContain(
     "GitHub project poll: partial, refresh failed, success 2026-12-12 10:00Z",
   );
@@ -1583,6 +1585,11 @@ describe("undecided advisory counts in overviews", () => {
     platform,
     unresolvedAdvisoryCount,
     continuingAdvisoryCount,
+    reasons: [],
+    advisoryIds: Array.from(
+      { length: unresolvedAdvisoryCount },
+      (_, at) => `CVE-2030-${component}-${at}`,
+    ),
   });
   function fixture(
     counts: Pick<
@@ -1616,11 +1623,13 @@ describe("undecided advisory counts in overviews", () => {
       terminalWidth: options.width ?? 120,
     });
   const pointer = {
-    cli: "githits pkg vulns 'npm:express@4.18.2' --verbose lists IDs and reasons",
-    mcp: 'pkg_vulns target="npm:express@4.18.2" verbose=true lists IDs and reasons',
+    cli: "Reasons and IDs: githits pkg vulns 'npm:express@4.18.2' --verbose",
+    mcp: 'Reasons and IDs: pkg_vulns target="npm:express@4.18.2" verbose=true',
   } as const;
+  const statement = (n: number, note = "") =>
+    `GitHits could not determine whether ${n} bundled ${n === 1 ? "advisory applies" : "advisories apply"}${note}.`;
 
-  it("names the platform only for a component with several rows, and never adds rows", () => {
+  it("counts an advisory of several rows once, and lists the rows with verbose", () => {
     const summary = fixture({
       componentCoverage: [
         row("libfoo", "linux_x86_64", 7),
@@ -1631,54 +1640,59 @@ describe("undecided advisory counts in overviews", () => {
     });
     for (const verbose of [false, true]) {
       const text = vulnerabilityText(render(summary, { verbose }));
-      expect(text).toContain(
-        "Undecided: 7 in libfoo 2.1.0 (linux_x86_64), 6 in libfoo 2.1.0 (win_amd64; 2 still being checked), 3 in libbar 2.1.0",
+      // The 6 are among the 7 of the other platform.
+      expect(text.replace(/\s+/g, " ")).toContain(
+        statement(10, " (2 still being checked; read again later)"),
       );
-      expect(text).not.toMatch(/\b(?:13|16)\b|package \d/);
+      expect(
+        text.includes(
+          "By component: 7 in libfoo 2.1.0 (linux_x86_64), 6 in libfoo 2.1.0 (win_amd64), 3 in libbar 2.1.0",
+        ),
+      ).toBe(verbose);
     }
   });
 
   it.each([
     [
       { componentCoverage: [], undecidedOutsideComponentsCount: 1 },
-      "Undecided: 1 in the package itself",
+      [
+        "GitHits could not determine whether 1 advisory applies to the package itself.",
+      ],
     ],
     [
       {
         componentCoverage: [row("libfoo", "any", 8)],
-        undecidedOutsideComponentsCount: 1,
+        undecidedOutsideComponentsCount: 2,
       },
-      "Undecided: 8 in libfoo 2.1.0, 1 in the package itself",
+      [
+        statement(8),
+        "GitHits could not determine whether 2 advisories apply to the package itself.",
+      ],
     ],
     [
-      { undecidedOutsideComponentsCount: 2 },
-      "Undecided: 2 in the package itself",
-    ],
-    [
-      // A row with nothing undecided is no item and tells no platforms apart.
+      // A row with nothing undecided is not counted.
       {
         componentCoverage: [
-          row("libfoo", "linux_x86_64", 8),
-          row("libfoo", "win_amd64", 0),
+          row("libfoo", "linux_x86_64", 1),
           row("libbar", "any", 0),
         ],
         undecidedOutsideComponentsCount: 0,
       },
-      "Undecided: 8 in libfoo 2.1.0",
+      [statement(1)],
     ],
-  ] satisfies [Parameters<typeof fixture>[0], string][])(
-    "states component and package counts as separate items: %o",
-    (counts, line) => {
+  ] satisfies [Parameters<typeof fixture>[0], string[]][])(
+    "states bundled and package counts apart: %o",
+    (counts, expected) => {
       for (const surface of ["cli", "mcp"] as const) {
         const output = render(fixture(counts), { surface });
         const lines = getVulnerabilityLines(output).map((value) =>
           value.slice("Vulnerabilities  ".length),
         );
-        expect(lines.slice(0, 3)).toEqual([
-          "Latest: 2 affected",
-          line,
-          `  ${pointer[surface]}`,
-        ]);
+        // The call keeps a row of its own, so it can be copied whole.
+        expect(lines).toContain(pointer[surface]);
+        expect(lines.join(" ")).toStartWith(
+          ["Latest: 2 affected", ...expected, pointer[surface]].join(" "),
+        );
       }
     },
   );
@@ -1699,14 +1713,39 @@ describe("undecided advisory counts in overviews", () => {
     }
   });
 
-  it("prints no Undecided line or pointer when nothing is undecided", () => {
+  it("leaves a check about a counted component to verbose text", () => {
+    const check = {
+      ...reportWide,
+      check: "shipped_components",
+      message: "GitHits has no fix record for this build.",
+    };
+    const text = (component: string, verbose: boolean) =>
+      render(
+        fixture(
+          {
+            componentCoverage: [row("libfoo", "any", 8)],
+            undecidedOutsideComponentsCount: 0,
+          },
+          [{ ...check, component } as typeof reportWide],
+        ),
+        { verbose },
+      );
+    expect(text("libfoo", false)).not.toContain(check.message);
+    expect(text("libfoo", true)).toContain(`  libfoo: ${check.message}`);
+    // Nothing else says that this component was not fully checked.
+    expect(text("libbar", false)).toContain(
+      `Incomplete checks for bundled components\n  libbar: ${check.message}`,
+    );
+  });
+
+  it("prints no statement or pointer when nothing is undecided", () => {
     const summary = fixture({
       componentCoverage: [row("libfoo", "any", 0)],
       undecidedOutsideComponentsCount: 0,
     });
     for (const surface of ["cli", "mcp"] as const) {
       const text = render(summary, { surface });
-      expect(text).not.toMatch(/Undecided|lists IDs and reasons|CVE-A/);
+      expect(text).not.toMatch(/could not determine|Reasons and IDs|CVE-A/);
       expect(text).toContain(
         "An advisory source was unavailable. Retry later.",
       );
@@ -1728,7 +1767,7 @@ describe("undecided advisory counts in overviews", () => {
     const text = render(summary);
     expect(text).toContain("An advisory source was unavailable. Retry later.");
     expect(text).toContain("The repository check failed. Retry later.");
-    expect(text).not.toContain("Undecided");
+    expect(text).not.toContain("could not determine");
   });
 
   it("keeps the report pointer on one line at any width", () => {
@@ -1746,7 +1785,7 @@ describe("undecided advisory counts in overviews", () => {
     const old = fixture({});
     for (const verbose of [false, true]) {
       const text = render(old, { verbose });
-      expect(text).not.toMatch(/Undecided:|lists IDs and reasons/);
+      expect(text).not.toMatch(/could not determine|Reasons and IDs/);
       expect(text.replace(/\s+/g, " ")).toContain(
         "The published range is invalid.",
       );
