@@ -102,6 +102,28 @@ async function mcpJson(
 }
 
 describe("package_summary parity", () => {
+  it.each(["NOT_FOUND", "REPLACED", "A_FUTURE_STATUS"])(
+    "keeps repository availability %s identical in CLI/MCP JSON",
+    async (availability) => {
+      const facts = {
+        observedAt: "2026-10-07T10:50:23.206841Z",
+        availability,
+        availabilityCheckedAt: "2026-12-26T02:03:57.975680Z",
+      };
+      const summary = structuredClone(defaultPackageSummary);
+      Object.assign(summary.package.githubRepository ?? {}, facts);
+      const packageSummary = mock(() => Promise.resolve(summary));
+      const service = createMockPackageIntelligenceService({ packageSummary });
+      const cli = await cliJson(
+        "npm:express",
+        cliDeps({ packageIntelligenceService: service }),
+      );
+      const { json } = await mcpJson({ target: "npm:express" }, packageSummary);
+      expect(cli).toEqual(json);
+      expect(json).toMatchObject({ github: facts });
+    },
+  );
+
   it.each([
     ["positive", 12_345],
     ["zero", 0],
