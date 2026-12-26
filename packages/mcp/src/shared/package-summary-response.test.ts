@@ -699,6 +699,40 @@ describe("formatPackageSummaryTerminal", () => {
       ).toMatch(/GitHub .*issues\n {17}Not found on GitHub as of 2026-12-26/);
     });
 
+    it.each([
+      [
+        "NOT_FOUND",
+        [
+          "GitHub           Not found on GitHub as of 2026-12-26 (made private or removed).",
+          "                 Repository facts last read 2026-10-07.",
+        ],
+      ],
+      [
+        "REPLACED",
+        [
+          "GitHub           Another project uses this address as of 2026-12-26. Repository",
+          "                 facts describe the original project, last read 2026-10-07.",
+        ],
+      ],
+    ])(
+      "keeps %s when the URL and popularity are missing",
+      (availability, lines) => {
+        const fixture = happyFixture();
+        fixture.package.repositoryUrl = undefined;
+        fixture.package.githubRepository = {
+          observedAt,
+          availability,
+          availabilityCheckedAt,
+        };
+        expect(
+          formatPackageSummaryTerminal(fixture, {
+            useColors: false,
+            now: FIXED_NOW,
+          }),
+        ).toContain([...lines, "Homepage"].join("\n"));
+      },
+    );
+
     it("wraps the status to a narrow terminal", () => {
       const lines = render(
         { observedAt, availability: "NOT_FOUND", availabilityCheckedAt },
@@ -720,6 +754,36 @@ describe("formatPackageSummaryTerminal", () => {
     ])("omits absent dates for %s", (availability, expected) => {
       expect(render({ availability })).toContain(expected);
     });
+
+    it.each([
+      [
+        "NOT_FOUND",
+        { availabilityCheckedAt },
+        "Not found on GitHub as of 2026-12-26 (made private or removed). Homepage",
+      ],
+      [
+        "NOT_FOUND",
+        { observedAt },
+        "Not found on GitHub (made private or removed). Repository facts last read 2026-10-07. Homepage",
+      ],
+      [
+        "REPLACED",
+        { availabilityCheckedAt },
+        "Another project uses this address as of 2026-12-26. Repository facts describe the original project. Homepage",
+      ],
+      [
+        "REPLACED",
+        { observedAt },
+        "Another project uses this address. Repository facts describe the original project, last read 2026-10-07. Homepage",
+      ],
+    ])(
+      "omits only the absent date for %s with %j",
+      (availability, dates, expected) => {
+        expect(
+          render({ availability, ...dates }).replace(/\s+/g, " "),
+        ).toContain(expected);
+      },
+    );
 
     it.each([undefined, "AVAILABLE", "A_FUTURE_STATUS"])(
       "adds nothing for %s",

@@ -743,7 +743,7 @@ function resolveWidth(explicit: number | undefined): number {
 interface LabelledField {
   label: string;
   value: string;
-  /** Prose wrapped below the value, which itself may stay unwrapped. */
+  /** Prose wrapped below the value, or in its place when the value is empty. */
   note?: string;
 }
 
@@ -791,10 +791,10 @@ function buildFieldList(
     });
   } else {
     const githubPopularity = formatGithubPopularity(lean.github);
-    if (githubPopularity) {
+    if (githubPopularity || repositoryNote) {
       fields.push({
         label: "GitHub",
-        value: githubPopularity,
+        value: githubPopularity ?? "",
         note: repositoryNote,
       });
     }
@@ -867,7 +867,9 @@ function buildFieldList(
         ? field.value
             .split("\n")
             .flatMap((value) => wrapText(value, valueWidth).split("\n"))
-        : [field.value];
+        : field.value
+          ? [field.value]
+          : [];
     if (field.note)
       valueLines.push(...wrapText(field.note, valueWidth).split("\n"));
     return valueLines.map((value, index) =>

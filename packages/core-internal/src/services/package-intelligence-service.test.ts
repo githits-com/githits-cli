@@ -213,6 +213,30 @@ describe("PackageIntelligenceServiceImpl", () => {
     },
   );
 
+  it.each([
+    ["text", { includeVerboseFields: false }],
+    ["compact JSON", { includeVerboseFields: true, compactJson: true }],
+    ["full evidence", { includeVerboseFields: true }],
+  ] as const)(
+    "selects repository availability in a single overview for %s",
+    async (_mode, fields) => {
+      const queries: string[] = [];
+      const wire = mock((_url: unknown, init?: RequestInit) => {
+        queries.push(JSON.parse(String(init?.body)).query);
+        return Promise.resolve(jsonResponse(HAPPY_BODY));
+      });
+      await new PackageIntelligenceServiceImpl(
+        ENDPOINT,
+        createMockTokenProvider(),
+        asFetchFn(wire),
+      ).packageSummary({ registry: "NPM", packageName: "express", ...fields });
+      expect(queries).toHaveLength(1);
+      expect(queries[0]).toMatch(
+        /githubRepository \{[^}]*\bobservedAt\s+availability\s+availabilityCheckedAt\s*\}/,
+      );
+    },
+  );
+
   it("maps a happy-path response to PackageSummary", async () => {
     const fetchFn = mock(() => Promise.resolve(jsonResponse(HAPPY_BODY)));
     const service = new PackageIntelligenceServiceImpl(
