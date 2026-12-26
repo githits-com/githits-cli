@@ -880,7 +880,6 @@ function buildFieldList(
     value: formatVulnerabilityStatus(
       lean.vulnerabilities,
       lean.advisoryHistory,
-      assessesSelectedVersion(summary),
       undecidedLines(lean, summary.security, surface, verbose),
     ),
   });
@@ -1025,46 +1024,44 @@ function undecidedLines(
 function formatVulnerabilityStatus(
   vulns: LeanVulnerabilities | undefined,
   history: LeanAdvisoryHistory | undefined,
-  showSelected: boolean,
   undecided: readonly string[] = [],
 ): string {
-  const label = showSelected ? "Selected" : "Latest";
   let selected: string;
   const status = vulns?.assessmentStatus;
-  if (!vulns) selected = `${label}: unavailable`;
-  else if (vulns.total > 0) selected = `${label}: ${vulns.total} affected`;
+  if (!vulns) selected = "Not available";
+  else if (vulns.total > 0)
+    selected = `${vulns.total} ${vulns.total === 1 ? "affects" : "affect"} this version`;
   else if (status === "UNSUPPORTED")
-    selected = `${label}: vulnerability data unavailable for this registry`;
-  else if (status === "NOT_ASSESSED")
-    selected = `${label}: no release assessed`;
+    selected = "Advisory checks are not supported for this registry";
+  else if (status === "NOT_ASSESSED") selected = "This version was not checked";
   else if (
     status !== undefined &&
     status !== "NON_AFFECTING" &&
     status !== "AFFECTED" &&
     status !== "UNKNOWN"
   )
-    selected = `${label}: ${status}`;
+    selected = status;
   else if (
     vulns.assessmentComplete === false ||
     status === "UNKNOWN" ||
     (vulns.unknownVulnerabilityCount ?? 0) > 0
   )
-    selected = `${label}: 0 known to affect this release`;
-  else selected = `${label}: none affected`;
+    selected = "None confirmed to affect this version";
+  else selected = "None known to affect this version";
   const lines = [selected, ...undecided];
   const unknown = vulns?.unknownVulnerabilityCount ?? 0;
   if (unknown > 0)
     lines.push(
-      `${unknown} ${unknown === 1 ? "advisory could" : "advisories could"} not be evaluated for this release.`,
+      `${unknown} ${unknown === 1 ? "advisory could" : "advisories could"} not be evaluated for this version.`,
     );
   if (history) {
     const noun = history.total === 1 ? "advisory" : "advisories";
     lines.push(
       history.total === 0
-        ? "Native history: none known across all versions"
-        : `Native history: ${history.total} known ${noun} across all versions`,
+        ? "All versions: no known advisories for the package itself"
+        : `All versions: ${history.total} known ${noun} for the package itself`,
     );
-  } else lines.push("Native history: unavailable");
+  } else lines.push("All versions: not available");
   return lines.join("\n");
 }
 

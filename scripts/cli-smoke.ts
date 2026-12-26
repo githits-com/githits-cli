@@ -6052,11 +6052,11 @@ async function assertPkgInfoCli(
     "pkg info terminal missing vulnerability status",
   );
   assert(
-    pkgInfoText.includes("Latest:"),
-    "pkg info terminal missing latest vulnerability scope",
+    /affects? this version/.test(pkgInfoText),
+    "pkg info terminal missing the version's vulnerability status",
   );
   assert(
-    pkgInfoText.includes("Native history:"),
+    pkgInfoText.includes("All versions:"),
     "pkg info terminal missing package-wide vulnerability history scope",
   );
   assert(
@@ -6915,7 +6915,7 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
     "pkg vulns scoped terminal missing scope echo",
   );
   assert(
-    scopedVulnsText.includes("No known direct vulnerabilities found"),
+    scopedVulnsText.includes("No known advisories affect this version"),
     "pkg vulns scoped terminal missing current-risk statement",
   );
 

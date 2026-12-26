@@ -57,7 +57,8 @@ import {
   advisoryGapMessage,
   advisoryIdLines,
   advisoryLookupCommand,
-  bundledOutcome,
+  affectedOutcome,
+  affectedVersion,
   checkIdLines,
   checksOf,
   componentCheckLines,
@@ -69,11 +70,14 @@ import {
   gapIsAbout,
   groupedGapIds,
   isFileRow,
+  noneConfirmed,
+  noneKnown,
   packageAssessed,
   placeComponentChecks,
   placeListedChecks,
   replacedByComponentRow,
   splitReportChecks,
+  uncheckedPackage,
   undecidedComponentRows,
   undecidedCoverageGaps,
   undecidedStatement,
@@ -102,7 +106,9 @@ import {
   bundledUpgradePlatform,
   bundledUpgradeVerdicts,
   compareUpgrade,
+  firstVerifiedVersion,
   isComparedUpgrade,
+  packageUpgradeSentence,
   type UpgradeOutcome,
   unknownOutcome,
   upgradeOutcome,
@@ -151,6 +157,7 @@ import {
 } from "./terminal-text.js";
 import { terminalWidth as measureTerminalWidth } from "./terminal-width.js";
 import { upstreamAdvisoryLines } from "./upstream-advisories.js";
+import { compareVersionsAscending } from "./version-order.js";
 import {
   assessmentExplanations,
   disputedExclusionLines,
@@ -560,40 +567,6 @@ function compactBundledGroup(
       scores,
     },
   };
-}
-
-/**
- * Stable, locale-independent version compare used to sort upgrade
- * paths. Handles semver-ish `MAJOR.MINOR.PATCH[-pre]` shapes, including
- * Swift's common `vMAJOR.MINOR.PATCH` tag form, well enough for display
- * ordering. Unparseable segments fall back to lexicographic compare so
- * exotic strings never crash the pipeline.
- */
-export function compareVersionsAscending(a: string, b: string): number {
-  const pa = parseVersionForSort(a);
-  const pb = parseVersionForSort(b);
-  const len = Math.max(pa.main.length, pb.main.length);
-  for (let i = 0; i < len; i++) {
-    const diff = (pa.main[i] ?? 0) - (pb.main[i] ?? 0);
-    if (diff !== 0) return diff;
-  }
-  // Base versions equal. Pre-release sorts below the clean release
-  // (matches semver: 4.0.0-rc1 < 4.0.0).
-  if (pa.pre === undefined && pb.pre === undefined) return 0;
-  if (pa.pre === undefined) return 1;
-  if (pb.pre === undefined) return -1;
-  return pa.pre < pb.pre ? -1 : pa.pre > pb.pre ? 1 : 0;
-}
-
-function parseVersionForSort(v: string): { main: number[]; pre?: string } {
-  const [rawMainStr, ...preParts] = v.split("-");
-  const pre = preParts.length > 0 ? preParts.join("-") : undefined;
-  const mainStr = rawMainStr?.replace(/^v(?=\d)/i, "");
-  const main = (mainStr ?? "").split(".").map((segment) => {
-    const n = Number.parseInt(segment, 10);
-    return Number.isFinite(n) ? n : 0;
-  });
-  return { main, pre };
 }
 
 // --------------------------------------------------------------------
@@ -1194,6 +1167,7 @@ function sortAdvisories(advisories: LeanAdvisory[]): LeanAdvisory[] {
   return advisories.slice().sort(compareAdvisories);
 }
 
+/** JSON order. Text sorts by score instead of date; see `compareForText`. */
 function compareAdvisories(a: LeanAdvisory, b: LeanAdvisory): number {
   // 1. Active advisories come before withdrawn.
   const aWithdrawn = a.withdrawnAt !== undefined;
@@ -1216,10 +1190,26 @@ function compareAdvisories(a: LeanAdvisory, b: LeanAdvisory): number {
   if (aDate !== bDate) return aDate < bDate ? 1 : -1;
 
   // 5. Final deterministic tiebreaker: osvId ascending.
-  const aId = a.id ?? "";
-  const bId = b.id ?? "";
-  if (aId !== bId) return aId < bId ? -1 : 1;
-  return 0;
+  return compareString(a.id ?? "", b.id ?? "");
+}
+
+/**
+ * Text order of reports and batches: the most severe first, by band and then
+ * score, with the ID as tiebreaker. Batches select no publication date.
+ */
+function compareForText(a: LeanAdvisory, b: LeanAdvisory): number {
+  const rank = (row: LeanAdvisory): number[] => [
+    row.withdrawnAt === undefined ? 1 : 0,
+    row.isMalicious ? 1 : 0,
+    row.severityLabel ? SEVERITY_RANK[row.severityLabel] : 0,
+    row.severity ?? 0,
+  ];
+  const [left, right] = [rank(a), rank(b)];
+  for (const [index, value] of left.entries()) {
+    const difference = (right[index] ?? 0) - value;
+    if (difference) return difference;
+  }
+  return compareString(a.id ?? "", b.id ?? "");
 }
 
 // --------------------------------------------------------------------
@@ -1284,6 +1274,8 @@ export function formatPackageVulnerabilitiesTerminal(
     requestedVersion: options.requestedVersion,
     filter: options.filter,
   });
+  payload.advisories?.sort(compareForText);
+  payload.related?.advisories.sort(compareForText);
   const useColors = options.useColors ?? false;
   const verbose = options.verbose ?? false;
   const surface = options.surface ?? "cli";
@@ -1387,43 +1379,20 @@ export function formatPackageVulnerabilitiesTerminal(
     publicationLinks,
   );
   const hasRelatedRows = Boolean(payload.related?.advisories.length);
-  const fullReportScope = hasRelatedRows
-    ? "selected package and Related advisories"
-    : "selected package advisories";
-  const directId =
-    payload.advisories?.find((advisory) => advisory.id)?.id ??
-    payload.related?.advisories.find((advisory) => advisory.id)?.id;
   const dependencyId = payload.transitive
     ? flattenTransitiveRows(payload.transitive).find((row) => row.occurrence.id)
         ?.occurrence.id
     : undefined;
-  const inlineDetails =
-    releaseCheck &&
-    !hasRelatedRows &&
-    !!payload.advisories?.some((row) => row.fixEvidence);
-  const sourceBlock = inlineDetails
-    ? undefined
-    : payload.sourceDetails !== undefined
+  const sourceBlock =
+    payload.sourceDetails !== undefined
       ? formatPackageSourceDetails(sourceReportDisplay(report, payload), width)
-      : report.related?.sourceDetails === undefined &&
-          (payload.advisories?.length || hasRelatedRows)
-        ? wrapTerminalProse(
-            surface === "mcp"
-              ? `Full advisory report: use details=true for ${fullReportScope}.`
-              : [
-                  directId &&
-                  !payload.advisories?.some(
-                    (a) => a.id === directId && a.advisoryPublications?.length,
-                  )
-                    ? `Full advisory report: ${advisoryReportCommand(directId)}`
-                    : undefined,
-                  `Full reports: add --details for ${fullReportScope}.`,
-                ]
-                  .filter(Boolean)
-                  .join("\n"),
-            width,
-          ).join("\n")
-        : undefined;
+      : undefined;
+  const detailsHint =
+    payload.sourceDetails === undefined &&
+    report.related?.sourceDetails === undefined &&
+    (payload.advisories?.length || hasRelatedRows)
+      ? `Use ${surface === "mcp" ? "details=true" : "--details"} for full advisory texts${bundledBlock ? ", except for bundled components" : ""}.`
+      : undefined;
   const dependencySourceHint =
     (payload.transitive?.summary.occurrenceCount ?? 0) > 0 &&
     (payload.sourceDetails !== undefined || !payload.advisories?.length)
@@ -1569,6 +1538,9 @@ export function formatPackageVulnerabilitiesTerminal(
     (undecidedBlock || bundledBlock || relatedChecked)
       ? `Use ${surface === "mcp" ? "verbose=true" : "--verbose"} for ${bundledBlock ? "files and evidence" : "complete evidence"}.`
       : undefined;
+  const hints = [verboseHint, detailsHint]
+    .flatMap((hint) => (hint ? wrapTerminalProse(hint, width) : []))
+    .join("\n");
   const corpus = formatCorpusChecks(
     report.security?.corpusChecks,
     width,
@@ -1653,7 +1625,7 @@ export function formatPackageVulnerabilitiesTerminal(
       lines.push(
         ...wrapTerminalProse(
           withUndecided(
-            formatNoAffectedVulnerabilitiesLine(payload),
+            formatNoAffectedVulnerabilitiesLine(payload, !!statement),
             undecided,
           ),
           width,
@@ -1741,7 +1713,7 @@ export function formatPackageVulnerabilitiesTerminal(
     }
     for (const block of [
       publicationsBlock,
-      verboseHint,
+      hints,
       sourceBlock,
       dependencySourceHint,
     ])
@@ -1753,20 +1725,31 @@ export function formatPackageVulnerabilitiesTerminal(
   const headerBlock: string[] = [headerLine];
   if (requestedLine) headerBlock.push(requestedLine);
   headerBlock.push(...filterLines);
-  const outcome = bundledOpening(payload, affectedGroups, statement);
-  headerBlock.push(formatSummaryLine(payload, outcome, useColors, width));
+  headerBlock.push(
+    formatOpening(payload, affectedGroups, statement, useColors, width),
+  );
   if (upgrade) headerBlock.push(...wrapTerminalProse(upgrade.sentence, width));
+  // The bundled sentence already names these.
+  const stated = payload.bundledUpgradeGuidance?.candidates.flatMap(
+    (candidate) =>
+      upgrade && candidate.status === "VERIFIED" ? candidate.version : [],
+  );
+  const packageUpgrade = packageUpgradeSentence({
+    registry: payload.registry,
+    version: payload.version,
+    paths: report.security?.upgradePaths && (payload.upgradePaths ?? []),
+    stated,
+    direct: affectedPackageCount(payload),
+    bundled: bundledIds.length > 0,
+  });
+  if (packageUpgrade)
+    headerBlock.push(...wrapTerminalProse(packageUpgrade, width));
   const selectedAdvisoryCount = payload.advisories?.length ?? 0;
   const selectedCountLine = formatSelectedAdvisoryCountLine(
     selectedAdvisoryCount,
     scope,
   );
   if (selectedCountLine) headerBlock.push(selectedCountLine);
-  const breakdown =
-    scope === undefined && !outcome
-      ? formatBreakdownLine(payload.summary, useColors, options.terminalWidth)
-      : undefined;
-  if (breakdown) headerBlock.push(breakdown);
   headerBlock.push(
     ...formatAssessmentLines(
       payload,
@@ -1782,39 +1765,13 @@ export function formatPackageVulnerabilitiesTerminal(
   if (upstream) blocks.push(upstream);
   if (assessmentNotice) blocks.push(assessmentNotice);
 
-  let actionBlock: string | undefined;
-  const upgradeFooter = formatUpgradeFooter(payload.upgradePaths);
-  if (
-    upgradeFooter ||
+  const actionBlock =
+    payload.upgradePaths?.length ||
     upgrade?.reviewTarget ||
     payload.advisories?.some((a) => a.fixEvidence)
-  ) {
-    const fixes =
-      payload.advisories?.length === 1
-        ? payload.advisories[0]?.fixedIn
-        : undefined;
-    const repeated =
-      (releaseCheck &&
-        fixes &&
-        fixes.length === payload.upgradePaths?.length &&
-        payload.upgradePaths.every((v) => fixes.includes(v))) ||
-      (bundledBlock &&
-        payload.upgradePaths?.every((version) =>
-          payload.bundledUpgradeGuidance?.candidates.some(
-            (candidate) =>
-              candidate.status === "VERIFIED" && candidate.version === version,
-          ),
-        ));
-    const actions = [
-      repeated ? undefined : upgradeFooter,
-      inlineDetails
-        ? `Details: ${surface === "cli" ? "--details" : "details=true"}`
-        : undefined,
-      upgradeReviewAction(payload, surface, upgrade?.reviewTarget),
-    ].filter(Boolean);
-    if (actions.length) actionBlock = actions.join("\n");
-  }
-  // The fix and its review lead the findings.
+      ? upgradeReviewAction(payload, surface, upgrade?.reviewTarget, stated)
+      : undefined;
+  // The upgrade review leads the findings.
   if (actionBlock) blocks.push(actionBlock);
   if (directBlock) blocks.push(directBlock);
   if (bundledBlock) blocks.push(bundledBlock);
@@ -1822,7 +1779,7 @@ export function formatPackageVulnerabilitiesTerminal(
   if (transitiveBlock) blocks.push(transitiveBlock);
   if (undecidedBlock) blocks.push(undecidedBlock);
   if (publicationsBlock) blocks.push(publicationsBlock);
-  if (verboseHint) blocks.push(verboseHint);
+  if (hints) blocks.push(hints);
   if (sourceBlock) blocks.push(sourceBlock);
   if (dependencySourceHint) blocks.push(dependencySourceHint);
 
@@ -2924,60 +2881,56 @@ export function advisoryNames(row: {
   return [...(row.id ? [row.id] : []), ...(row.aliases ?? [])];
 }
 
-/** What is affected, when bundled components are involved. */
-function bundledOpening(
+/** What is affected and how severe it is. */
+function formatOpening(
   payload: LeanVulnerabilityReport,
   groups: readonly LeanBundledAdvisoryGroup[],
   undecided: string | undefined,
-): string | undefined {
-  const { summary } = payload;
-  const advisories = groups.flatMap((group) => group.advisories ?? []);
-  const buckets = computeBySeverity(
-    (affectedPackageRows(payload) ?? []).map((row) => ({
-      isMalicious: row.isMalicious,
-      severityScore: row.severity,
-    })),
-  );
-  return bundledOutcome({
-    direct: affectedPackageCount(payload),
-    directChecked:
-      packageAssessed(payload.version, summary.assessmentStatus) &&
-      summary.affectedVulnerabilityCount !== undefined &&
-      // A severity filter counts only the package advisories it matches.
-      !payload.filter?.minSeverity,
-    directSpread: BUCKET_ORDER.flatMap((key) => {
-      const count = buckets[key];
-      return count ? [`${count} ${key}`] : [];
-    }).join(", "),
-    bundledIds: advisories.map(({ id }) => id),
-    bundledSpread: severitySpread(advisories),
-    undecided,
-  });
-}
-
-function formatSummaryLine(
-  payload: LeanVulnerabilityReport,
-  outcome: string | undefined,
   useColors: boolean,
   width: number,
 ): string {
-  const regular = payload.summary.regularAffectedVulnerabilityCount;
-  const n = regular ?? payload.summary.total;
-  const [one, many] =
-    regular === undefined
-      ? ["vulnerability", "vulnerabilities"]
-      : ["regular package advisory", "regular package advisories"];
-  const base = wrapTerminalProse(
-    outcome ??
-      `${n} ${n === 1 ? `${one} affects` : `${many} affect`} this version (direct package)`,
-    width,
-  ).join("\n");
+  const { summary } = payload;
+  const advisories = groups.flatMap((group) => group.advisories ?? []);
+  const outcome =
+    affectedOutcome({
+      direct: affectedPackageCount(payload),
+      directChecked:
+        packageAssessed(payload.version, summary.assessmentStatus) &&
+        summary.affectedVulnerabilityCount !== undefined &&
+        // A severity filter counts only the package advisories it matches.
+        !payload.filter?.minSeverity,
+      directSpread: packageSpread(
+        (affectedPackageRows(payload) ?? []).map((row) => ({
+          isMalicious: row.isMalicious,
+          severityScore: row.severity,
+        })),
+      ),
+      bundledIds: advisories.map(({ id }) => id),
+      bundledSpread: severitySpread(advisories),
+      undecided,
+    }) ?? affectedVersion;
+  const text = wrapTerminalProse(outcome, width).join("\n");
   // Colour reflects caller risk: yellow/warn when the inspected version
   // is affected; plain text when clean.
-  if (payload.summary.total > 0 && payload.summary.affected === true) {
-    return colorize(base, "yellow", useColors);
-  }
-  return base;
+  return summary.affected === true ? colorize(text, "yellow", useColors) : text;
+}
+
+/** Severity counts of a package's own advisories, such as `1 critical, 2 high`. */
+export function packageSpread(
+  rows: readonly {
+    isMalicious?: boolean;
+    severityScore?: number | null;
+  }[],
+): string {
+  const counts = computeBySeverity(
+    rows.map(({ isMalicious, severityScore }) => ({
+      isMalicious,
+      severityScore: severityScore ?? undefined,
+    })),
+  );
+  return BUCKET_ORDER.flatMap((key) =>
+    counts[key] ? [`${counts[key]} ${key}`] : [],
+  ).join(", ");
 }
 
 /** Scope totals and uncertainty, then any disputed exclusions to review. */
@@ -3162,43 +3115,47 @@ function incompleteDirectCheck(
 
 function formatNoAffectedVulnerabilitiesLine(
   payload: LeanVulnerabilityReport,
+  /** Bundled components have undecided advisories. */
+  bundled: boolean,
 ): string {
   if (payload.summary.assessmentStatus === "UNSUPPORTED")
-    return "Direct vulnerability assessment unsupported.";
-  if (!payload.version || payload.summary.assessmentStatus === "NOT_ASSESSED")
-    return "Direct vulnerability assessment unavailable.";
-  if (payload.summary.affectedVulnerabilityCount === undefined)
-    return "Direct vulnerability assessment unavailable.";
+    return uncheckedPackage(true, bundled);
+  if (
+    !payload.version ||
+    payload.summary.assessmentStatus === "NOT_ASSESSED" ||
+    payload.summary.affectedVulnerabilityCount === undefined
+  )
+    return uncheckedPackage(false, bundled);
   if (reviewedFixNotice(payload.summary.assessmentReasons))
-    return "This version is affected.";
+    return affectedVersion;
   const selectedAdvisoryCount = payload.advisories?.length ?? 0;
   if (incompleteDirectCheck(payload.summary, false)) {
     if (payload.upstreamAdvisories?.entries.length)
       return portAssessmentWarning;
-    return "No confirmed vulnerabilities affect this version.";
+    return noneConfirmed;
   }
   if (isNonAffectingScope(payload.filter?.advisoryScope)) {
     if (selectedAdvisoryCount > 0) {
-      return "No known direct vulnerabilities found; non-affecting advisories are listed below.";
+      return "No known advisories affect this version; non-affecting advisories are listed below.";
     }
-    return "No known direct vulnerabilities found; no non-affecting advisories match the current filter.";
+    return "No known advisories affect this version; no non-affecting advisories match the current filter.";
   }
   if (payload.filter?.advisoryScope === "all") {
     if (selectedAdvisoryCount > 0) {
-      return "No known direct vulnerabilities found; package advisories are listed below.";
+      return "No known advisories affect this version; package advisories are listed below.";
     }
-    return "No known direct vulnerabilities found; no package advisories match the current filter.";
+    return "No known advisories affect this version; no package advisories match the current filter.";
   }
   if (payload.filter !== undefined) {
-    return "No vulnerabilities matching the filter affect this version.";
+    return "No advisories matching the filter affect this version.";
   }
   const nonAffecting = payload.summary.nonAffectingVulnerabilityCount ?? 0;
   if (nonAffecting > 0) {
     const noun = nonAffecting === 1 ? "advisory" : "advisories";
     const verb = nonAffecting === 1 ? "does" : "do";
-    return `No known direct vulnerabilities found (${nonAffecting} ${noun} ${verb} not apply).`;
+    return `No known advisories affect this version (${nonAffecting} ${noun} ${verb} not apply).`;
   }
-  return "No known direct vulnerabilities found.";
+  return noneKnown;
 }
 
 function formatSelectedAdvisoryCountLine(
@@ -3217,39 +3174,6 @@ function formatSelectedAdvisoryCountLine(
     return `  showing ${count} package ${noun} across affected, non-affecting and unknown scopes`;
   }
   return undefined;
-}
-
-function formatBreakdownLine(
-  summary: LeanVulnerabilitySummary,
-  useColors: boolean,
-  terminalWidth: number | undefined,
-): string | undefined {
-  // One-advisory case doesn't need a breakdown.
-  if ((summary.regularAffectedVulnerabilityCount ?? summary.total) <= 1)
-    return undefined;
-  const bucket = summary.bySeverity;
-  if (!bucket) return undefined;
-  const labels: Record<VulnBucket, string> = {
-    malware: "MALWARE",
-    critical: "crit",
-    high: "high",
-    medium: "medium",
-    low: "low",
-    unrated: "unrated",
-  };
-  const parts: BreakdownPart[] = [];
-  for (const key of BUCKET_ORDER) {
-    const count = bucket[key];
-    if (typeof count === "number" && count > 0) {
-      const segment = `${count} ${labels[key]}`;
-      parts.push({
-        text: segment,
-        color: key === "malware" ? "red" : undefined,
-      });
-    }
-  }
-  if (parts.length === 0) return undefined;
-  return formatBreakdownParts(parts, useColors, terminalWidth);
 }
 
 interface BreakdownPart {
@@ -3444,7 +3368,7 @@ export function formatAdvisoryBlocks(
   const compactRows = !verbose && rows.length > FULL_FINDING_LIMIT;
   const visible = rows
     .map((row, index) => ({ ...row, index }))
-    .sort((a, b) => compareAdvisories(a.advisory, b.advisory));
+    .sort((a, b) => compareForText(a.advisory, b.advisory));
   const labelWidth = Math.max(
     0,
     ...visible.map(({ advisory }) => severityColumnLabel(advisory).length),
@@ -4509,7 +4433,10 @@ function resolveAffectedRangesLimit(terminalWidth: number | undefined): number {
 // Upgrade footer
 // --------------------------------------------------------------------
 
-/** Prefer explicit package paths. A sole useful bundled candidate is a review target only. */
+/**
+ * Review the verified version the report names first (`stated` by the bundled
+ * sentence), else a sole useful bundled candidate, which is a review target only.
+ */
 export function upgradeReviewAction(
   payload: Pick<
     LeanVulnerabilityReport,
@@ -4517,24 +4444,16 @@ export function upgradeReviewAction(
   >,
   surface: VulnerabilitiesTextSurface,
   reviewTarget?: string,
+  stated?: readonly string[],
 ): string | undefined {
-  const { registry, name, version, upgradePaths } = payload;
+  const { registry, name, version, upgradePaths = [] } = payload;
   if (!registry || !version) return undefined;
-  const target = !upgradePaths?.length
-    ? reviewTarget
-    : upgradePaths.length === 1
-      ? upgradePaths[0]
-      : undefined;
+  const target =
+    firstVerifiedVersion(registry, version, upgradePaths, stated) ??
+    reviewTarget;
   if (surface === "cli")
     return `githits pkg upgrade-review ${shellQuoteExact(`${registry}:${name}@${version}`)} --to ${target === undefined ? "TARGET" : shellQuoteExact(target)}`;
   return sanitizeTerminalText(
     `pkg_upgrade_review registry=${JSON.stringify(registry)} package_name=${JSON.stringify(name)} current_version=${JSON.stringify(version)} target_version=${JSON.stringify(target ?? "TARGET")}`,
   );
-}
-
-function formatUpgradeFooter(paths: string[] | undefined): string | undefined {
-  if (!paths || paths.length === 0) return undefined;
-  const safePaths = paths.map(sanitizeIdentity);
-  if (safePaths.length === 1) return `Candidate fix version: ${safePaths[0]}.`;
-  return `Candidate fix versions: ${safePaths.join(", ")}.`;
 }

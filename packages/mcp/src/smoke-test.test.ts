@@ -1835,7 +1835,7 @@ function smokeResponse(
     case "pkg_info":
       return textResult(
         "express\nRepository 1 stars\n" +
-          "Vulnerabilities  Latest: none affected\n                 Native history: 5 known advisories across all versions",
+          "Vulnerabilities  None known to affect this version\n                 All versions: 5 known advisories for the package itself",
       );
     case "pkg_deps":
       if (args.include_issues === true) {
@@ -1873,7 +1873,7 @@ function smokeResponse(
       }
       if (args.advisory_scope === "non_affecting") {
         return textResult(
-          "Scope   non-affecting advisories only\nNo known direct vulnerabilities found",
+          "Scope   non-affecting advisories only\nNo known advisories affect this version",
         );
       }
       return textResult(

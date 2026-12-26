@@ -220,8 +220,9 @@ npx githits@latest read https://expressjs.com/en/4x/api/ --lines 20-80
 ### Check an advisory against a build
 
 Run one direct check for both releases. Each advisory lists source-reported
-fixes when known. These can span several branches. Use **Verified upgrades**
-for package-level candidates and `--json` for the structured evidence.
+fixes when known. These can span several branches. The opening of each result
+says which upgrade is verified to fix all of them. Use `--json` for the
+structured evidence.
 
 ```sh
 npx githits@latest pkg vulns vcpkg:libgit2@1.9.6 vcpkg:libgit2@1.9.7

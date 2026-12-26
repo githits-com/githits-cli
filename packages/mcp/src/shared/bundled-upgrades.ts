@@ -1,5 +1,10 @@
 import type { VulnerabilityReport } from "@githits/core-internal";
 import { sanitizeProse, sanitizeTerminalText } from "./terminal-text.js";
+import {
+  compareVersionsAscending,
+  isPrerelease,
+  releaseDirection,
+} from "./version-order.js";
 
 type UpgradeCandidate = NonNullable<
   NonNullable<VulnerabilityReport["security"]>["bundledUpgradeGuidance"]
@@ -300,4 +305,123 @@ function upgradeSentence(
     ? `Upgrade to ${phrases}`
     : `No upgrade ${definite ? "fixes" : "is confirmed to fix"} ${them}: ${phrases}`;
   return pending ? `${lead}. ${pending}` : `${lead}.`;
+}
+
+function list(versions: readonly string[], conjunction: "and" | "or"): string {
+  const names = versions.map(sanitizeTerminalText);
+  const last = names.pop() ?? "";
+  return names.length ? `${names.join(", ")} ${conjunction} ${last}` : last;
+}
+
+/** Verified versions by what they are, in the order the sentence names them. */
+function groupPaths(
+  registry: string,
+  version: string,
+  paths: readonly string[],
+): Record<"newer" | "unordered" | "prereleases" | "older", string[]> {
+  const groups = {
+    newer: [] as string[],
+    unordered: [] as string[],
+    prereleases: [] as string[],
+    older: [] as string[],
+  };
+  for (const path of [...paths].sort(compareVersionsAscending)) {
+    const direction = releaseDirection(registry, version, path);
+    if (direction === "older") groups.older.push(path);
+    else if (isPrerelease(registry, path)) groups.prereleases.push(path);
+    else groups[direction ?? "unordered"].push(path);
+  }
+  return groups;
+}
+
+/**
+ * The verified version a report names first, for its upgrade review. The
+ * bundled sentence, which names `stated`, precedes `packageUpgradeSentence`.
+ */
+export function firstVerifiedVersion(
+  registry: string,
+  version: string,
+  paths: readonly string[],
+  stated: readonly string[] = [],
+): string | undefined {
+  const { newer, unordered, prereleases, older } = groupPaths(
+    registry,
+    version,
+    paths,
+  );
+  return (
+    stated.find((path) => paths.includes(path)) ??
+    [...newer, ...unordered, ...prereleases, ...older][0]
+  );
+}
+
+function named(noun: string, versions: readonly string[]): string[] {
+  if (!versions.length) return [];
+  const names = list(versions, "and");
+  return [
+    versions.length === 1 ? `${noun} ${names} fixes` : `${noun}s ${names} fix`,
+  ];
+}
+
+/**
+ * What the backend's `upgradePaths` do for the package. Each listed version is
+ * verified as not affected by any known advisory of the package or by a
+ * reported bundled one, so it fixes all of them. An empty list means that no
+ * version was verified, not that no fix exists. Without a newer stable
+ * release the backend can list a prerelease or an older version. A version
+ * whose direction is unclear is called neither an upgrade nor a downgrade.
+ */
+export function packageUpgradeSentence(options: {
+  registry: string;
+  version: string | null;
+  /** Absent when the backend did not say. */
+  paths: readonly string[] | undefined;
+  /** Versions another sentence already names. */
+  stated?: readonly string[];
+  /** The package's own affected advisories. */
+  direct: number;
+  /** Bundled components are affected too, so `direct` is not every advisory. */
+  bundled: boolean;
+}): string | undefined {
+  const { registry, version, paths, stated = [], direct, bundled } = options;
+  if (!paths || version === null || (!direct && !bundled)) return undefined;
+  if (!paths.length)
+    // The bundled sentence or rows say what an upgrade does for those.
+    return bundled
+      ? undefined
+      : `No upgrade is confirmed to fix ${direct === 1 ? "it" : "them"}.`;
+  const unstated = paths.filter((path) => !stated.includes(path));
+  if (!unstated.length) return undefined;
+  const { newer, unordered, prereleases, older } = groupPaths(
+    registry,
+    version,
+    unstated,
+  );
+  const all = bundled
+    ? "all of these advisories"
+    : direct === 1
+      ? "it"
+      : direct === 2
+        ? "both advisories"
+        : `all ${direct} advisories`;
+  const [first = "", ...others] = [
+    ...(newer.length ? [`Upgrade to ${list(newer, "or")} fixes`] : []),
+    ...named("Version", unordered),
+    ...named("Prerelease", prereleases),
+    ...(older.length ? [`Downgrade to ${list(older, "or")} fixes`] : []),
+  ];
+  return `${[
+    `${first} ${all}`,
+    ...others.map(
+      (other) =>
+        `${other.charAt(0).toLowerCase()}${other.slice(1)} ${!bundled && direct === 1 ? "it" : "them"} too`,
+    ),
+    ...(newer.length || unordered.length
+      ? []
+      : [
+          older.length
+            ? "no newer stable release is verified"
+            : "no stable release is verified",
+        ]),
+  ].join("; ")}.`;
 }

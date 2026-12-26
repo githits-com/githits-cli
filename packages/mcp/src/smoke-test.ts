@@ -1074,11 +1074,11 @@ async function runPkgInfoSmoke(
     "pkg_info default missing vulnerability status",
   );
   assert(
-    pkgInfoText.includes("Latest:"),
-    "pkg_info default missing latest vulnerability scope",
+    /affects? this version/.test(pkgInfoText),
+    "pkg_info default missing the version's vulnerability status",
   );
   assert(
-    pkgInfoText.includes("Native history:"),
+    pkgInfoText.includes("All versions:"),
     "pkg_info default missing package-wide vulnerability history scope",
   );
   assert(
@@ -1696,7 +1696,7 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
     "pkg_vulns scoped default missing scope echo",
   );
   assert(
-    scopedVulnsText.includes("No known direct vulnerabilities found"),
+    scopedVulnsText.includes("No known advisories affect this version"),
     "pkg_vulns scoped default missing current-risk statement",
   );
   assert(
