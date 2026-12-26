@@ -168,7 +168,15 @@ aligning the shared JSON contract.
    Then apply the
    [TypeScript layout](../implementation/package-vulnerability-assessments.md)
    and compare both native hosts with it.
-5. **Pagination.** Match [churn handling](../implementation/package-vulnerability-assessments.md)
+5. **Distribution origins.** Native `pkg vulns` does not show where a
+   bundled member came from or distribution fix receipts, because the public
+   API exposes neither `distributionOrigins` (groups, component rows, gaps,
+   evidence members) nor evidence `supportingReferences`, nor the component
+   rows' `memberCount` and `uncheckedVendorPatchMemberCount`. Once it does,
+   apply the
+   [TypeScript rendering](../implementation/package-vulnerability-assessments.md)
+   and compare both native hosts with it.
+6. **Pagination.** Match [churn handling](../implementation/package-vulnerability-assessments.md)
    across all advisory streams. Rust returns a retryable error on changed
    pages. TypeScript restarts once and reports incomplete results from
    the latest attempt if churn persists.
