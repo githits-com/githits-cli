@@ -484,7 +484,14 @@ explicit selector. Within a successful `info`, `version` and `publishedAt` descr
 `latestVersion` and `latestVersionPublishedAt` describe the observed registry
 pointer, and `registryLatestDifference` explains a native default when available.
 Downloads and GitHub
-popularity are package-wide observations. `registryRepository` describes the
+popularity are package-wide observations. JSON `github.observedAt` is when
+those repository facts were last read. `github.availability` is the last
+confirmed result (`AVAILABLE`, `NOT_FOUND` or `REPLACED`) and
+`github.availabilityCheckedAt` its date. An absent `availability` means
+unconfirmed, not gone. `NOT_FOUND` also covers projects made private, so text
+never says "deleted". Text adds a status line below the repository only for
+`NOT_FOUND` and `REPLACED`; other and unknown values stay in JSON.
+`registryRepository` describes the
 selected artifact repository, while `repository` gives the package source
 repository. Unpinned JSON `license` carries the display label. Pinned JSON
 `license` carries a release-qualified value when present. The `licenseInfo`
