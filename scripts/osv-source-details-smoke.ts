@@ -120,7 +120,11 @@ for (const entry of full.sourceDetails) {
     assert(published?.explanation, `No publisher text for ${source.osvId}`);
     assert.equal(published.modifiedAt, source.modifiedAt);
     if (published.detailsTruncated)
-      assert(source.details?.startsWith(published.explanation));
+      assert(
+        source.details?.startsWith(published.explanation) &&
+          source.details.length > published.explanation.length,
+        `The source report of ${source.osvId} must go on past the cut text`,
+      );
     else assert.equal(published.explanation, source.details);
   }
   if (source.details) {
@@ -133,6 +137,8 @@ for (const entry of full.sourceDetails) {
   }
 }
 assert(osvRecords > 0, "Need at least one advisory with an OSV record");
+const projectOnly = full.sourceDetails.length - osvRecords;
+assert(projectOnly > 0, "Need at least one project-only advisory");
 const env = Object.fromEntries(
   Object.entries(process.env).filter(
     (pair): pair is [string, string] => pair[1] !== undefined,
@@ -208,6 +214,7 @@ console.log(
     affected: full.summary.total,
     sources: full.sourceDetails.length,
     osvRecords,
+    projectOnly,
     markdownLengths: full.sourceDetails.map(
       (entry) => entry.source.details?.length ?? 0,
     ),
