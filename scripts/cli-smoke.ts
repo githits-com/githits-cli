@@ -3682,10 +3682,10 @@ export function compareVulnerabilityText(
   const known: string[] = [];
   // REST lacks the whole sample. Its optional publishers and prose may wrap
   // without indentation. Keep the edit date and coverage caveat independent.
-  const sampleHeading = /^(?:Excluded example:|Non-affecting examples:)/m;
+  const sampleHeading = /^(?:Non-affecting examples?:)/m;
   if (!sampleHeading.test(actual) && sampleHeading.test(expected)) {
     const sample = expected.match(
-      /^(?:Excluded example:|Non-affecting examples:)[\s\S]*?\n(?=Latest advisory edit:|Source coverage and feed freshness)/m,
+      /^(?:Non-affecting examples?:)[\s\S]*?\n(?=Latest advisory edit:|Source coverage and feed freshness)/m,
     )?.[0];
     if (sample) {
       known.push("excluded advisory sample");
@@ -4363,15 +4363,32 @@ async function runVulnerabilityCliSubset(
         report.results[2].code === "VERSION_NOT_FOUND",
       `${context}: missing ordered batch results`,
     );
+    interface SmokeGap {
+      advisoryId?: string;
+      undecidedAdvisoryIds?: string[] | null;
+      component?: string;
+      componentVersion?: string;
+      platform?: string;
+    }
     for (const { assessment } of report.results.slice(0, 2)) {
+      const rows: SmokeGap[] = assessment.componentCoverage ?? [];
+      // Text drops confirmed checks and lets a component row replace its own.
       if (
         assessment.coverageGaps.some(
-          (gap: { advisoryId?: string }) => gap.advisoryId,
+          (gap: SmokeGap) =>
+            gap.advisoryId &&
+            gap.undecidedAdvisoryIds?.length !== 0 &&
+            !rows.some(
+              (row) =>
+                row.component === gap.component &&
+                row.componentVersion === gap.componentVersion &&
+                row.platform === gap.platform,
+            ),
         )
       )
         assert(
-          text.includes("unresolved advisory check"),
-          `${context}: missing unresolved check`,
+          /undecided advisor(?:y|ies)\b/i.test(text),
+          `${context}: missing undecided check`,
         );
       for (const finding of assessment.findings) {
         if (options.target.kind === "native") {

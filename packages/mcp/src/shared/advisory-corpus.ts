@@ -59,39 +59,58 @@ export function formatClock(value: string): string {
   );
 }
 
-const compactScopes: Record<string, string> = {
-  ...scopes,
-  CVE_LIST_PACKAGES: "CVE",
-  GITHUB_PROJECT_PACKAGES: "GitHub project",
-  OSV_REPOSITORY: "OSV repo",
+const plainSources: Record<string, string> = {
+  OSV_PACKAGES: "OSV",
+  CVE_LIST_PACKAGES: "CVE List",
+  GITHUB_PROJECT_PACKAGES: "GitHub project advisories",
+  OSV_REPOSITORY: "OSV repository data",
+  VCPKG: "vcpkg ports",
 };
-const compactStates: Record<string, string> = {
-  READ: "Records",
-  EMPTY: "Empty",
-  PARTIAL: "Partial",
-  UNAVAILABLE: "Unavailable",
-  NOT_CHECKED: "Not checked",
+const plainStates: Record<string, string> = {
+  READ: "records found in",
+  EMPTY: "no records in",
+  PARTIAL: "only partly read:",
+  UNAVAILABLE: "unavailable:",
+  NOT_CHECKED: "not checked:",
+};
+const plainReasons: Record<string, string> = {
+  FAILED: "last update failed",
+  PARTIAL: "last update incomplete",
+  NOT_TRACKED: "project not tracked",
+  NOT_STARTED: "not fetched yet",
+  RUNNING: "update in progress",
+  UNAVAILABLE: "update status unknown",
 };
 
-function compactChecks(
-  checks: NonNullable<PackageSecurityOverview["corpusChecks"]>,
-): string {
+/** One sentence: which sources have records, which have none, which are missing. */
+function compactChecks(checks: Checks): string {
   const groups = new Map<string, string[]>();
   for (const { corpus, state, acquisitionStatus } of checks) {
     const names = groups.get(state) ?? [];
-    const name = label(compactScopes, corpus);
-    const issue =
+    const name = label(plainSources, corpus);
+    names.push(
       acquisitionStatus && acquisitionStatus !== "SUCCEEDED"
-        ? label(refresh, acquisitionStatus)
-        : undefined;
-    names.push(issue ? `${name} (${issue})` : name);
+        ? `${name} (${label(plainReasons, acquisitionStatus)})`
+        : name,
+    );
     groups.set(state, names);
   }
-  return [...groups]
-    .map(
-      ([state, names]) => `${label(compactStates, state)}: ${names.join(", ")}`,
-    )
-    .join(" | ");
+  // Found, none, then what was not read, whatever order the sources have.
+  const order = Object.keys(plainStates);
+  const rank = (state: string): number =>
+    order.includes(state) ? order.indexOf(state) : order.length;
+  const parts = [...groups]
+    .sort(([a], [b]) => rank(a) - rank(b))
+    .map(([state, names]) => {
+      const last = names.pop();
+      const joined = names.length
+        ? `${names.join(", ")} ${state === "EMPTY" ? "or" : "and"} ${last}`
+        : last;
+      return Object.hasOwn(plainStates, state)
+        ? `${plainStates[state]} ${joined}`
+        : `${sanitizeTerminalText(state)}: ${joined}`;
+    });
+  return `Advisory sources: ${parts.join("; ")}.`;
 }
 
 /** Local reads and acquisition history are independent of release matches. */

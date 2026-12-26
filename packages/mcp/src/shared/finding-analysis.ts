@@ -4,7 +4,10 @@ import type {
   VulnerabilityConflict,
   VulnerabilityFindingAnalysis,
 } from "@githits/core-internal";
-import { isPublicationUrl } from "./advisory-publication-links.js";
+import {
+  isPublicationUrl,
+  publisherName,
+} from "./advisory-publication-links.js";
 import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
 import { terminalWidth } from "./terminal-width.js";
 
@@ -133,7 +136,7 @@ function claimSource(claim: VulnerabilityClaim, verbose: boolean): string {
       : verbose && claim.origin === "PUBLISHED"
         ? ", published"
         : "";
-  return `${clean(claim.sourceId)} (${clean(claim.sourcePublisher)}${origin})`;
+  return `${clean(claim.sourceId)} (${publisherName(claim.sourcePublisher)}${origin})`;
 }
 
 function claimHead(claim: VulnerabilityClaim, verbose: boolean): string {
@@ -297,7 +300,7 @@ function verboseChecks(
       ...new Set(
         (check.sources ?? []).map(
           ({ sourceId, sourcePublisher }) =>
-            `${clean(sourceId)} (${clean(sourcePublisher)})`,
+            `${clean(sourceId)} (${publisherName(sourcePublisher)})`,
         ),
       ),
     ];

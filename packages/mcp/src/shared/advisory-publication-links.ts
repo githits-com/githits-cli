@@ -1,6 +1,17 @@
 import type { AdvisoryPublication } from "@githits/core-internal";
 import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
 
+const publisherNames: ReadonlyMap<string, string> = new Map([
+  ["CVE_LIST", "CVE List"],
+  ["GITHUB_PROJECT", "GitHub"],
+  ["VCPKG", "vcpkg"],
+]);
+
+/** The readable name of a backend publisher code; unknown codes print as given. */
+export function publisherName(code: string): string {
+  return sanitizeTerminalText(publisherNames.get(code) ?? code);
+}
+
 /** Collects references from rendered findings so each publication URL is printed once. */
 export class AdvisoryPublicationLinks {
   private readonly links = new Map<
@@ -30,7 +41,7 @@ export class AdvisoryPublicationLinks {
       }
       const id = sanitizeTerminalText(originalId);
       const publishers = link.originals.get(id) ?? new Set<string>();
-      publishers.add(sanitizeTerminalText(sourcePublisher));
+      publishers.add(publisherName(sourcePublisher));
       link.originals.set(id, publishers);
       numbers.add(link.number);
     }

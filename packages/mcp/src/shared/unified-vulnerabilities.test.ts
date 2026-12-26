@@ -5,6 +5,11 @@ import type {
 } from "@githits/core-internal";
 import advisoryRecordUrls from "../../../../crates/githits-api/tests/fixtures/advisory-record-urls.json";
 import bundledRanking from "../../../../crates/githits-api/tests/fixtures/bundled-component-ranking.json";
+import { createMockPackageIntelligenceService } from "../services/test-helpers.js";
+import {
+  prepareVulnerabilityBatch,
+  renderVulnerabilityBatch,
+} from "./package-vulnerabilities-batch.js";
 import {
   buildPackageVulnerabilitiesSuccessPayload,
   formatPackageVulnerabilitiesTerminal,
@@ -103,6 +108,85 @@ describe("ordinary package and Related output", () => {
     );
     for (const { id, url } of advisoryRecordUrls)
       expect(links.get(id)).toBe(url);
+  });
+
+  it("gives a Related advisory its check once and keeps the others' section", () => {
+    const r = fixture();
+    const gap = (advisoryId: string, message: string) => ({
+      check: "repository_revision",
+      reason: "fixture",
+      message,
+      nextStep: "Check the fixing commit.",
+      advisoryId,
+    });
+    r.security!.coverageGaps = [
+      gap("CVE-related", "Fixture check."),
+      gap("CVE-unlisted", "Other check."),
+    ];
+    for (const surface of ["cli", "mcp"] as const) {
+      const text = (verbose: boolean) =>
+        formatPackageVulnerabilitiesTerminal(r, {
+          surface,
+          verbose,
+          terminalWidth: 120,
+        });
+      const compact = text(false);
+      expect(compact).toMatch(
+        /Related vulnerabilities[\s\S]*CVE-related[\s\S]*reason +Fixture check\. Check the fixing commit\.[\s\S]*1 undecided advisory[\s\S]*Other check\./,
+      );
+      expect(compact.split("Fixture check.")).toHaveLength(2);
+      expect(compact).not.toMatch(
+        /2 undecided|Assessment incomplete|not established as affecting/,
+      );
+      // Verbose text keeps every check in one section.
+      expect(text(true)).toMatch(
+        /Advisory coverage gaps\n[^\n]*Fixture check\.\n[\s\S]*Other check\./,
+      );
+    }
+  });
+
+  it("states each repeated check once above the Related rows, with its IDs", () => {
+    const r = fixture();
+    const [row] = r.related!.vulnerabilities;
+    r.related!.vulnerabilities = [1, 2, 3, 4, 5].map((n) => ({
+      ...row!,
+      osvId: `CVE-2030-000${n}`,
+    }));
+    r.related!.totalCount = 5;
+    const gap = (n: number, message: string) => ({
+      check: "repository_revision",
+      reason: "fixture",
+      message,
+      nextStep: "Check it.",
+      advisoryId: `CVE-2030-000${n}`,
+    });
+    r.security!.coverageGaps = [
+      gap(1, "First check."),
+      gap(2, "First check."),
+      gap(3, "Second check."),
+      gap(4, "Second check."),
+      gap(4, "Own check."),
+    ];
+    const text = formatPackageVulnerabilitiesTerminal(r, {
+      terminalWidth: 100,
+    });
+    expect(text).toContain(
+      [
+        "Related vulnerabilities (package applicability unproved)",
+        "  First check. Check it.",
+        "    IDs: CVE-2030-0001, CVE-2030-0002",
+        "",
+        "  Second check. Check it.",
+        "    IDs: CVE-2030-0003, CVE-2030-0004",
+        "",
+        "  critical",
+      ].join("\n"),
+    );
+    for (const message of ["First check.", "Second check.", "Own check."])
+      expect(text.split(message)).toHaveLength(2);
+    expect(text).toMatch(
+      /CVE-2030-0004\n[^\n]*\n +reason +Own check\. Check it\./,
+    );
   });
 
   it("renders history without inventing an inspected release", () => {
@@ -316,13 +400,15 @@ describe("ordinary package and Related output", () => {
     for (const surface of ["cli", "mcp"] as const) {
       for (const verbose of [false, true]) {
         const text = render(verbose, surface);
+        expect(text).toContain(
+          "Upgrade to 2 (SQLite 3.54.1) fixes both bundled advisories (verified).",
+        );
+        // The evidence repeats the upgrade only in verbose text.
         expect(
           text.match(
-            verbose
-              ? /Upgrade: example 2 bundles SQLite 3.54.1, fixes 2 of 2/g
-              : /Upgrade: example 2 \(SQLite 3.54.1\) fixes 2 of 2/g,
-          ),
-        ).toHaveLength(1);
+            /Upgrade: example 2 bundles SQLite 3.54.1, fixes 2 of 2/g,
+          ) ?? [],
+        ).toHaveLength(verbose ? 1 : 0);
         if (!verbose) expect(text).not.toContain("Upstream:");
         expect(text.includes("upstream commit 0123456789ab")).toBe(verbose);
         expect(text).not.toContain("once this package ships");
@@ -363,26 +449,34 @@ describe("ordinary package and Related output", () => {
       },
       { ...candidate, version: "3", status: "INCOMPATIBLE_PLATFORM" },
     ];
-    expect(render()).toContain("Upgrade: example 2 fixes 2 of 3");
-    expect(render()).toContain("Vendor patches not checked for Other.");
-    expect(render()).not.toContain("example 3");
+    expect(render()).toContain(
+      "Upgrade to 2 fixes 2 of 3 bundled advisories; 3 has no compatible build.",
+    );
+    // The verdict opens the report and the caveat opens the section.
+    expect(render().replace(/\s+/g, " ")).toMatch(
+      /Upgrade to 2 fixes 2 of 3 .*Affected bundled components Vendor patches not checked for Other\. .* Other .*IDs: B, C /,
+    );
     guidance.candidates[1]!.status = "CHECKS_IN_PROGRESS";
-    expect(render()).toContain("Upgrade: example 3 checks in progress");
+    expect(render()).toContain("; 3 is still being checked.");
     guidance.candidates[0]!.components[1]!.unresolvedCandidateAdvisoryIds = [
       "A",
       "D",
     ];
     expect(render()).toContain(
-      "Upgrade: example 2 fixes 1 of 3 (1 unresolved)",
+      "Upgrade to 2 fixes 1 of 3 bundled advisories (outcome unknown for 1 of the 3);",
     );
     guidance.candidates = [candidate];
-    expect(render()).toContain("comparison incomplete");
+    expect(render()).toContain(
+      "No upgrade is confirmed to fix the bundled advisories: 2 could not be compared.",
+    );
     expect(render()).toContain("Upstream: 2 fixed in 3.54.1");
     security.bundledAdvisoryGroups = original;
     guidance.candidates = [
       { ...candidate, status: "PARTIAL", packageCheck: "AFFECTED" },
     ];
-    expect(render()).toContain("fixes 2 of 2 (package itself affected)");
+    expect(render()).toContain(
+      "fixes both bundled advisories (package itself affected).",
+    );
     guidance.candidates = [candidate];
     security.upgradePaths = [];
     const helpful = {
@@ -420,19 +514,23 @@ describe("ordinary package and Related output", () => {
     guidance.candidates = [candidate];
     candidate.status = "CONDITIONAL_PLATFORM";
     candidate.requiredGlibcVersion = "2.28";
-    expect(render()).toContain("fixes 2 of 2, requires glibc 2.28+");
+    expect(render()).toContain(
+      "fixes both bundled advisories, requires glibc 2.28+.",
+    );
     candidate.status = "PARTIAL";
     candidate.requiredGlibcVersion = null;
     expect(render()).toContain("other checks failed or incomplete");
     component.clearedAdvisoryCount = 1;
     component.unresolvedAdvisoryIds = ["B"];
-    expect(render()).toContain("fixes 1 of 2 (1 unresolved)");
+    expect(render()).toContain(
+      "fixes 1 of 2 bundled advisories (outcome unknown for 1 of the 2).",
+    );
     component.clearedAdvisoryCount = 0;
     component.remainingAdvisoryIds = ["A"];
     component.introducedAdvisoryIds = ["C", "D"];
     candidate.status = "STILL_AFFECTED";
     expect(render()).toContain(
-      "Upgrade: example 2 does not help (1 still applies, 2 new, 1 unresolved)",
+      "No upgrade is confirmed to fix the bundled advisories: 2 leaves 1 and adds 2 (outcome unknown for 1 of the 2).",
     );
     component.remainingAdvisoryIds = [];
     component.introducedAdvisoryIds = [];
@@ -440,24 +538,28 @@ describe("ordinary package and Related output", () => {
     for (const verbose of [false, true]) {
       expect(render(verbose)).toContain(
         verbose
-          ? "Upgrade: example 2 still affected, SQLite fixes unverified (2 unresolved)"
-          : "Upgrade: example 2 no confirmed fixes (2 unresolved, still affected)",
+          ? "Upgrade: example 2 still affected, SQLite fixes unverified (outcome unknown for all 2)"
+          : "2 has no confirmed fixes (outcome unknown for all 2, still affected).",
       );
       expect(render(verbose)).not.toContain("does not help");
     }
     candidate.components = [];
     for (const [status, label] of [
       ["INCOMPATIBLE_PLATFORM", "has no compatible build"],
-      ["CHECKS_IN_PROGRESS", "checks in progress"],
-      ["UNVERIFIED", "unverified"],
-      ["FUTURE", "verdict unknown"],
+      ["CHECKS_IN_PROGRESS", "is still being checked"],
+      ["UNVERIFIED", "is unverified"],
+      ["FUTURE", "has an unknown verdict"],
     ] as const) {
       candidate.status = status;
-      expect(render()).toContain(`Upgrade: example 2 ${label}`);
+      expect(render()).toContain(
+        `No upgrade is confirmed to fix the bundled advisories: 2 ${label}.`,
+      );
     }
     security.bundledUpgradeGuidance.candidates = [];
     security.bundledUpgradeGuidance.status = "NO_NEWER_STABLE_RELEASE";
-    expect(render()).toContain("Upgrade: no newer stable example release");
+    expect(render()).toContain(
+      "No upgrade is available: there is no newer stable example release.",
+    );
     security.bundledUpgradeGuidance.status = "NO_FIXED_UPSTREAM_RELEASE";
     expect(render()).toContain("Upstream: 2 fixed in 3.54.1");
   });
@@ -631,12 +733,54 @@ describe("ordinary package and Related output", () => {
     report.related = undefined;
 
     const text = formatPackageVulnerabilitiesTerminal(report);
-    expect(text).toContain("1 regular package advisory affects this version");
+    expect(text).toContain(
+      "1 advisory affects the package itself (1 high); 1 affects bundled components (1\nunscored).",
+    );
     expect(text).toContain("GHSA-package");
     expect(text).toContain("Go standard library 1.22.10:");
     expect(text).toContain("Go standard library 1.23.5:");
     expect(text.match(/1 advisory, 1 unscored/g)).toHaveLength(2);
     expect(text).not.toContain("2 vulnerabilities");
+
+    // Zero package findings say so only when the package was assessed.
+    const claim = "none are known to affect the package itself";
+    const bundledOnly = (
+      changes: Partial<typeof security>,
+      filter?: { minSeverity: "low" },
+    ) =>
+      formatPackageVulnerabilitiesTerminal(
+        {
+          ...report,
+          security: {
+            ...security,
+            regularAffectedVulnerabilityCount: 0,
+            ...changes,
+          },
+        },
+        { filter },
+      ).replace(/\s+/g, " ");
+    expect(bundledOnly({})).toContain(
+      `1 advisory affects bundled components (1 unscored); ${claim}.`,
+    );
+    for (const [status, limitation] of [
+      ["UNSUPPORTED", "Vulnerability data unavailable for this package"],
+      ["NOT_ASSESSED", "No concrete version assessed."],
+    ] as const) {
+      const output = bundledOnly({ assessmentStatus: status });
+      expect(output).toContain(
+        "1 advisory affects bundled components (1 unscored).",
+      );
+      expect(output).not.toContain(claim);
+      expect(output).toContain(limitation);
+    }
+    expect(bundledOnly({}, { minSeverity: "low" })).not.toContain(claim);
+    const unversioned = formatPackageVulnerabilitiesTerminal({
+      ...report,
+      package: { ...report.package, version: null },
+      security: { ...security, regularAffectedVulnerabilityCount: 0 },
+    } as typeof report);
+    expect(unversioned).toContain("(no release selected)");
+    expect(unversioned).not.toContain(claim);
     const verbose = formatPackageVulnerabilitiesTerminal(report, {
       verbose: true,
       terminalWidth: 40,
@@ -670,7 +814,256 @@ describe("ordinary package and Related output", () => {
       ],
     ]);
   });
-  it("groups upstream outcomes across artifacts and keeps dates, gaps and package checks distinct", () => {
+  it("states an incomplete check on an affected bundled row with its gap's reason", () => {
+    const report = fixture();
+    const security = report.security!;
+    security.regularAffectedVulnerabilityCount = 1;
+    const first = "package/native libraries/first\\build\\bin\\app\tfile";
+    const proof = { matchBasis: "LINKED_CODE" as const, uncertaintyFlags: [] };
+    const group = {
+      component: "Go standard library",
+      componentVersion: "1.22.10",
+      platform: "linux-x64",
+      artifactPath: "/example.tgz",
+      artifactDigest: "sha512:example",
+      ...proof,
+      upstreamCommit: null,
+      memberPaths: [first],
+      advisoryCount: 1,
+      componentAdvisories: [
+        {
+          advisoryId: "GHSA-package",
+          severityScore: null,
+          severityType: null,
+          severityBand: "UNSCORED",
+        },
+      ],
+      componentSeveritySummary: {
+        highestScore: null,
+        critical: 0,
+        high: 0,
+        medium: 0,
+        low: 0,
+        unscored: 1,
+      },
+    };
+    security.bundledAdvisoryGroups = [
+      group,
+      {
+        ...group,
+        componentVersion: "1.23.5",
+        memberPaths: ["package/bin/second"],
+      },
+    ];
+    const regular = security.vulnerabilities![0]!;
+    report.bundled = {
+      vulnerabilities: [
+        {
+          ...regular,
+          evidence: [
+            {
+              ...regular.evidence![0]!,
+              kind: "BUNDLED_COMPONENT",
+              relationship: "PACKAGE",
+              sourceId: "GO-original",
+              bundledArtifact: {
+                path: group.artifactPath,
+                sha512: "example",
+                artifactDigest: group.artifactDigest,
+                ...proof,
+                component: group.component,
+                platform: group.platform,
+                members: [
+                  {
+                    path: first,
+                    version: "1.22.10",
+                    symbols: ["net/http.First"],
+                    upstreamCommit: null,
+                  },
+                  {
+                    path: "package/bin/second",
+                    version: "1.23.5",
+                    symbols: ["net/http.Second"],
+                    upstreamCommit: null,
+                  },
+                ],
+                replacement: null,
+              },
+            },
+          ],
+        },
+      ],
+    };
+    report.related = undefined;
+    const row = report.bundled.vulnerabilities[0]!;
+    security.assessmentComplete = false;
+    security.coverageGaps = [
+      {
+        check: "shipped_components",
+        reason: "diverged_git_fix_boundary",
+        message: "A Git scope for GHSA-package remains unresolved.",
+        nextStep: "Check the publisher's affected releases.",
+        progress: "STOPPED",
+        advisoryId: "GHSA-package",
+        advisoryIds: ["GHSA-package"],
+        // The backend confirms it for this component: no undecided check.
+        undecidedAdvisoryIds: [],
+        component: group.component,
+        componentVersion: group.componentVersion,
+        platform: group.platform,
+      },
+    ];
+    const render = () =>
+      formatPackageVulnerabilitiesTerminal(report, {
+        verbose: true,
+        terminalWidth: 200,
+      });
+    // Settled: no open check anywhere.
+    expect(render()).not.toContain("Check incomplete");
+    expect(render()).not.toContain("remains unresolved");
+    row.assessmentComplete = false;
+    const text = render();
+    // The gap is about 1.22.10 only; the 1.23.5 row with the same advisory
+    // has no reason of its own.
+    expect(
+      text.match(
+        /Check incomplete: A Git scope for GHSA-package remains unresolved\. Check the publisher's affected releases\./g,
+      ),
+    ).toHaveLength(1);
+    expect(text.match(/ {6}Check incomplete\.\n/g)).toHaveLength(1);
+    expect(text.indexOf("remains unresolved")).toBeLessThan(
+      text.indexOf("1.23.5"),
+    );
+    // The reason sits on the row, not again among the coverage gaps.
+    expect(text.match(/remains unresolved/g)).toHaveLength(1);
+    // A gap for the same version on another platform explains neither row.
+    security.coverageGaps = [
+      { ...security.coverageGaps[0]!, platform: "linux-arm64" },
+    ];
+    expect(render()).not.toContain("Check incomplete:");
+    // Every distinct applicable reason prints: both component gaps for
+    // 1.22.10 and an unscoped package gap, each once.
+    const scoped = {
+      check: "shipped_components",
+      reason: "diverged_git_fix_boundary",
+      progress: "STOPPED",
+      component: group.component,
+      componentVersion: group.componentVersion,
+      platform: group.platform,
+    };
+    security.coverageGaps = [
+      {
+        ...scoped,
+        message: "Go advisories need release evidence.",
+        nextStep: "Check the Go release notes.",
+        advisoryCount: 2,
+        advisoryIds: ["GHSA-other", "GHSA-package"],
+        undecidedAdvisoryIds: ["GHSA-other"],
+      },
+      {
+        ...scoped,
+        message: "A Git scope for GHSA-package remains unresolved.",
+        nextStep: "Check the publisher's affected releases.",
+        advisoryId: "GHSA-package",
+        advisoryIds: ["GHSA-package"],
+        undecidedAdvisoryIds: [],
+      },
+      {
+        ...scoped,
+        message: "A Git scope for GHSA-package remains unresolved.",
+        nextStep: "Check the publisher's affected releases.",
+        advisoryId: "GHSA-package",
+        advisoryIds: ["GHSA-package"],
+        undecidedAdvisoryIds: [],
+      },
+      {
+        check: "package_applicability",
+        reason: "related_component_unproved",
+        message: "The package release may not include the component.",
+        nextStep: "Check the release contents.",
+        progress: "STOPPED",
+        advisoryId: "GHSA-package",
+        advisoryIds: ["GHSA-package"],
+        undecidedAdvisoryIds: ["GHSA-package"],
+      },
+    ];
+    const reasons = render();
+    const older = reasons.slice(0, reasons.indexOf("1.23.5"));
+    const newer = reasons.slice(reasons.indexOf("1.23.5"));
+    expect(older.match(/Check incomplete: .*/g)).toEqual([
+      "Check incomplete: A Git scope for GHSA-package remains unresolved. Check the publisher's affected releases.",
+      "Check incomplete: The package release may not include the component. Check the release contents.",
+      "Check incomplete: Go advisories need release evidence. Check the Go release notes.",
+    ]);
+    expect(newer.match(/Check incomplete: .*/g)).toEqual([
+      "Check incomplete: The package release may not include the component. Check the release contents.",
+    ]);
+    security.coverageGaps = [];
+    expect(render()).toContain("      Check incomplete.");
+    // A grouped gap whose advisories are all affected is left out of the
+    // undecided checks but still explains the incomplete row.
+    security.coverageGaps = [
+      {
+        check: "shipped_components",
+        reason: "diverged_git_fix_boundary",
+        message: "Go advisories need release evidence.",
+        nextStep: "Check the Go release notes.",
+        progress: "STOPPED",
+        advisoryCount: 1,
+        advisoryIds: ["GHSA-package"],
+        undecidedAdvisoryIds: [],
+      },
+    ];
+    for (const surface of ["cli", "mcp"] as const) {
+      const grouped = formatPackageVulnerabilitiesTerminal(report, {
+        verbose: true,
+        terminalWidth: 200,
+        surface,
+      });
+      expect(
+        grouped.match(
+          /Check incomplete: Go advisories need release evidence\. Check the Go release notes\./g,
+        ),
+        surface,
+      ).toHaveLength(2);
+      expect(grouped.match(/need release evidence/g), surface).toHaveLength(2);
+      expect(grouped, surface).not.toContain("      Check incomplete.\n");
+    }
+  });
+  it("keeps every gap and its undecided IDs, including a null list, in JSON", () => {
+    const report = fixture();
+    const base = {
+      check: "release_source",
+      reason: "disputed_release",
+      message: "Advisories dispute this release.",
+      nextStep: "Check the release notes.",
+    };
+    const gaps = [
+      { ...base, undecidedAdvisoryIds: null },
+      {
+        ...base,
+        advisoryCount: 2,
+        advisoryIds: ["A-1", "A-2"],
+        undecidedAdvisoryIds: [],
+      },
+      {
+        ...base,
+        advisoryCount: 2,
+        advisoryIds: ["A-1", "A-2"],
+        undecidedAdvisoryIds: ["A-2"],
+      },
+    ];
+    report.security!.coverageGaps = gaps;
+    for (const verbose of [false, true]) {
+      const json = JSON.parse(
+        JSON.stringify(
+          buildPackageVulnerabilitiesSuccessPayload(report, { verbose }),
+        ),
+      );
+      expect(json.summary.coverageGaps).toEqual(gaps);
+    }
+  });
+  it("groups upstream outcomes across artifacts and keeps dates, gaps and package checks distinct", async () => {
     const report = fixture();
     const security = report.security!;
     const release = {
@@ -772,12 +1165,64 @@ describe("ordinary package and Related output", () => {
         { ...gap, advisoryId: null, reason },
       ];
       const compact = render(40);
-      expect(compact).toContain(message);
+      // Said once, in the opening.
+      expect(compact.split(message)).toHaveLength(2);
       expect(compact).not.toContain("Upstream fix unknown");
       expect(compact).not.toContain("has not finished");
       expect(compact).not.toContain("Retry.");
       expect(render(80, true)).toContain("Tags unavailable. Retry.");
       expect(render(80, true)).not.toContain("has not finished");
+      // A batch opens with the same reason, compact and verbose.
+      const service = createMockPackageIntelligenceService({
+        packageVulnerabilitiesBatch: async () => [
+          {
+            assessment: {
+              version: "1",
+              assessmentStatus: "affected",
+              assessmentComplete: false,
+              assessmentReasons: [],
+              coverageGaps: [],
+              affectedVulnerabilityCount: 0,
+              unknownVulnerabilityCount: 0,
+              upgradePaths: [],
+              findings: [],
+              bundledAdvisoryGroups: [
+                {
+                  component: "SQLite",
+                  componentVersion: "3.51.0",
+                  platform: "linux-x64",
+                  uncertaintyFlags: [],
+                  advisoryIds: ["CVE-a"],
+                  componentSeveritySummary: { highestScore: null },
+                },
+              ],
+              bundledUpgradeGuidance: {
+                status: "CHECKS_IN_PROGRESS",
+                candidates: [],
+                coverageGaps: [
+                  {
+                    reason,
+                    message: "Tags unavailable.",
+                    nextStep: "Retry.",
+                    retryAt: null,
+                    advisoryId: null,
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      });
+      for (const verbose of [false, true]) {
+        const { output } = await renderVulnerabilityBatch(
+          service,
+          prepareVulnerabilityBatch(["npm:example@1"], { verbose }),
+          { surface: "cli", width: 200 },
+        );
+        expect(output.split(message)).toHaveLength(2);
+        expect(output).not.toContain("has not finished");
+        expect(output.includes("Tags unavailable. Retry.")).toBe(verbose);
+      }
     }
     const ids = ["CVE-a", "CVE-c", "CVE-d", "CVE-e", "CVE-f", "CVE-other"];
     const first = {

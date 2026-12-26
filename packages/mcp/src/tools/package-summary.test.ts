@@ -94,6 +94,7 @@ describe("createPackageSummaryTool — happy path", () => {
       registry: "NPM",
       packageName: "@types/node",
       includeVerboseFields: false,
+      view: "text",
     });
   });
 
@@ -112,6 +113,7 @@ describe("createPackageSummaryTool — happy path", () => {
       registry: "MAVEN",
       packageName: "org.apache.commons:commons-lang3",
       includeVerboseFields: false,
+      view: "text",
     });
   });
 
@@ -132,12 +134,19 @@ describe("createPackageSummaryTool — happy path", () => {
       packageName: "express",
       includeVerboseFields: true,
     };
-    expect(packageSummary).toHaveBeenNthCalledWith(1, detailed);
+    expect(packageSummary).toHaveBeenNthCalledWith(1, {
+      ...detailed,
+      view: "text",
+    });
     expect(packageSummary).toHaveBeenNthCalledWith(2, {
       ...detailed,
       compactJson: true,
+      view: "json",
     });
-    expect(packageSummary).toHaveBeenNthCalledWith(3, detailed);
+    expect(packageSummary).toHaveBeenNthCalledWith(3, {
+      ...detailed,
+      view: "json",
+    });
   });
 
   it("returns compact text in content[0].text by default", async () => {
@@ -506,6 +515,7 @@ describe("pkg_info batch input", () => {
       targets: [{ registry: "NPM", packageName: "express" }],
       includeVerboseFields: true,
       compactJson: true,
+      view: "json",
     });
   });
 

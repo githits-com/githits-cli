@@ -306,7 +306,9 @@ fn target_body(
         let reasons = assessment
             .assessment_reasons
             .iter()
-            .filter_map(|reason| super::assessment_reason(reason))
+            .filter_map(|reason| {
+                super::text::report_assessment_reason(reason, &assessment.coverage_gaps)
+            })
             .collect::<Vec<_>>();
         if !assessment.assessment_complete
             && !assessment.assessment_reasons.is_empty()
@@ -316,7 +318,7 @@ fn target_body(
         {
             lines.push(format!("{}.", super::INCOMPLETE_ASSESSMENT));
         }
-        lines.extend(reasons.into_iter().map(str::to_owned));
+        lines.extend(reasons.into_iter().map(|reason| format!("{reason}.")));
     }
     let lookup = options.syntax == VulnerabilitySyntax::Cli;
     lines.extend(if options.verbose {
@@ -691,7 +693,7 @@ mod tests {
     /// Mirrors the TypeScript test: compact CLI names every grouped ID once, in one lookup.
     #[tokio::test]
     async fn names_every_grouped_advisory_once_in_one_cli_lookup() {
-        let guidance = "Fix status uncertain. Check affected releases or patch history.";
+        let guidance = "GitHits needs release evidence. Check the publisher's affected releases.";
         for count in [1, 3, 4, 10] {
             let ids = (1..=count)
                 .map(|index| format!("CVE-{index:02}"))
@@ -700,8 +702,8 @@ mod tests {
                 .iter()
                 .map(|id| {
                     json!({"check": "shipped_components", "reason": "diverged_git_fix_boundary",
-                        "message": "The fix status is uncertain.",
-                        "next_step": "Check affected releases or patch history.",
+                        "message": "GitHits needs release evidence.",
+                        "next_step": "Check the publisher's affected releases.",
                         "retry_at": null, "advisory_id": id})
                 })
                 .collect::<Vec<_>>();
@@ -724,7 +726,7 @@ mod tests {
                     syntax,
                     verbose,
                     color: false,
-                    width: 100,
+                    width: 200,
                 };
                 outcome.text(options, |_| String::new())
             };
@@ -769,9 +771,9 @@ mod tests {
         let gaps = ids
             .iter()
             .map(|id| {
-                json!({"check": "shipped_components", "reason": "diverged_git_fix_boundary",
-                    "message": "The fix status is uncertain.",
-                    "next_step": "Check affected releases or patch history.",
+                json!({"check": "shipped_components", "reason": "invalid_range",
+                    "message": format!("{id} — The range is invalid."),
+                    "next_step": "Check the publisher's ranges.",
                     "retry_at": null, "advisory_id": id})
             })
             .collect::<Vec<_>>();
@@ -807,7 +809,7 @@ mod tests {
         assert_eq!(
             lines[row + 1..],
             [
-                "    Fix status uncertain. Check affected releases or patch history.",
+                "    The range is invalid. Check the publisher's ranges.",
                 command.as_str(),
             ],
             "{text}"

@@ -8,9 +8,9 @@ pub(crate) mod source_checks;
 mod text;
 
 pub(crate) use text::{
-    INCOMPLETE_ASSESSMENT, NO_DEPENDENCY_MATCH, advisory_lookup_command, assessment_reason,
-    compact_coverage_gaps, keep_lookup_whole, no_severity_match, reviewed_fix_notice,
-    reviewed_fix_pointer, severity_filter_hint, severity_name,
+    INCOMPLETE_ASSESSMENT, NO_DEPENDENCY_MATCH, advisory_gap_message, advisory_lookup_command,
+    assessment_reason, compact_coverage_gaps, keep_lookup_whole, no_severity_match,
+    reviewed_fix_notice, reviewed_fix_pointer, severity_filter_hint, severity_name,
 };
 pub use text::{VulnerabilitySyntax, VulnerabilityTextOptions};
 

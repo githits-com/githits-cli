@@ -4622,9 +4622,9 @@ describe("packageSummaryBatch", () => {
   }
 
   it.each([
-    [false, false, 106],
-    [true, false, 151],
-    [true, true, 139],
+    [false, false, 107],
+    [true, false, 152],
+    [true, true, 140],
   ] as const)(
     "uses one qualified operation for ordered targets (detailed=%s, compact JSON=%s)",
     async (includeVerboseFields, compactJson, fieldBudget) => {
@@ -4714,8 +4714,8 @@ describe("packageSummaryBatch", () => {
       expect(query).toMatch(/\blatestVersion\s*\n/);
       expect(query).toContain(
         includeVerboseFields
-          ? "coverageGaps { check reason message nextStep retryAt }"
-          : "coverageGaps { check reason message nextStep retryAt advisoryId }",
+          ? "coverageGaps { check reason message nextStep retryAt progress }"
+          : "coverageGaps { check reason message nextStep retryAt progress advisoryId }",
       );
       expect(query).toContain(
         "releaseValue @include(if: $includeVerboseFields)",
@@ -5015,6 +5015,112 @@ describe("packageSummaryBatch", () => {
     await expect(
       service.packageSummaryBatch({ targets: [exact] }),
     ).rejects.toBeInstanceOf(MalformedPackageIntelligenceResponseError);
+  });
+});
+
+describe("package overview undecided counts", () => {
+  const ENDPOINT = "https://pkgseer.dev";
+  const text =
+    "coverageGaps { check reason message nextStep retryAt progress advisoryId advisoryCount component componentVersion platform } componentCoverage { component componentVersion platform unresolvedAdvisoryCount continuingAdvisoryCount advisoryIds } undecidedOutsideComponentsCount";
+  const counts = {
+    componentCoverage: [
+      {
+        component: "libfoo",
+        componentVersion: "2.1.0",
+        platform: "manylinux_2_28_x86_64",
+        unresolvedAdvisoryCount: 2,
+        continuingAdvisoryCount: 1,
+        advisoryIds: ["CVE-2030-0001", "CVE-2030-0002"],
+      },
+    ],
+    undecidedOutsideComponentsCount: 1,
+  };
+  const body = (extra: object) => ({
+    data: {
+      packageInfo: {
+        ...HAPPY_BODY.data.packageInfo,
+        security: { ...HAPPY_BODY.data.packageInfo.security, ...extra },
+      },
+    },
+  });
+  const capture = (response: object) => {
+    const wire = mock((_url: unknown, _init?: RequestInit) =>
+      Promise.resolve(jsonResponse(response)),
+    );
+    const service = new PackageIntelligenceServiceImpl(
+      ENDPOINT,
+      createMockTokenProvider(),
+      asFetchFn(wire),
+    );
+    const query = () =>
+      String(JSON.parse(String(wire.mock.calls[0]?.[1]?.body)).query);
+    return { service, query };
+  };
+
+  it.each([false, true])(
+    "selects the counts and their IDs, never reasons, for overview text only (verbose=%s)",
+    async (includeVerboseFields) => {
+      for (const view of ["text", "json", undefined] as const) {
+        const { service, query } = capture(body({}));
+        await service.packageSummary({
+          registry: "NPM",
+          packageName: "express",
+          includeVerboseFields,
+          view,
+        });
+        const selection = query().replace(/\s+/g, " ");
+        expect(selection.includes(text), String(view)).toBe(view === "text");
+        expect(selection).not.toContain("reasons");
+        expect(selection.includes("advisoryIds")).toBe(view === "text");
+      }
+    },
+  );
+
+  it.each([
+    [false, false],
+    [true, false],
+    [true, true],
+  ] as const)(
+    "selects the counts in batch text, never in JSON (verbose=%s, compact JSON=%s)",
+    async (includeVerboseFields, compactJson) => {
+      for (const view of ["text", "json"] as const) {
+        if (compactJson && view === "text") continue;
+        const { service, query } = capture({ data: { packageInfoBatch: [] } });
+        await service
+          .packageSummaryBatch({
+            targets: [{ registry: "NPM", packageName: "express" }],
+            includeVerboseFields,
+            compactJson,
+            view,
+          })
+          .catch(() => undefined);
+        const selection = query().replace(/\s+/g, " ");
+        expect(selection.includes(text), view).toBe(view === "text");
+        expect(selection.includes("componentCoverage"), view).toBe(
+          view === "text",
+        );
+        expect(selection).not.toContain("reasons");
+        expect(selection.includes("advisoryIds")).toBe(view === "text");
+      }
+    },
+  );
+
+  it("decodes the counts, and a backend without them leaves them absent", async () => {
+    const served = capture(body(counts));
+    const result = await served.service.packageSummary({
+      registry: "NPM",
+      packageName: "express",
+      view: "text",
+    });
+    expect(result.security).toMatchObject(counts);
+    const older = capture(body({}));
+    const fallback = await older.service.packageSummary({
+      registry: "NPM",
+      packageName: "express",
+      view: "text",
+    });
+    expect(fallback.security?.componentCoverage).toBeUndefined();
+    expect(fallback.security?.undecidedOutsideComponentsCount).toBeUndefined();
   });
 });
 
