@@ -1447,7 +1447,7 @@ it("wraps a long overview ID list", () => {
     surface: "cli",
     terminalWidth: 80,
   }).split("\n");
-  const row = lines.indexOf("10 undecided advisory checks");
+  const row = lines.indexOf("10 undecided advisories");
   expect(lines[row + 1]).toBe(
     "The range is invalid. Check the publisher's ranges.",
   );
@@ -1746,7 +1746,7 @@ describe("undecided advisory counts in overviews", () => {
     const old = fixture({});
     for (const verbose of [false, true]) {
       const text = render(old, { verbose });
-      expect(text).not.toMatch(/Undecided|lists IDs and reasons/);
+      expect(text).not.toMatch(/Undecided:|lists IDs and reasons/);
       expect(text.replace(/\s+/g, " ")).toContain(
         "The published range is invalid.",
       );

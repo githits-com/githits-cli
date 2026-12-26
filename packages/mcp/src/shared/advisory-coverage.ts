@@ -191,31 +191,49 @@ export function checkIdLines(
     : advisoryIdLines(ids, indent);
 }
 
+/**
+ * Checks grouped by guidance under the number of distinct advisories they
+ * leave undecided. Checks overlap, so the header counts IDs, never rows or
+ * row counts, and gives no number when a group's IDs were not selected.
+ * Checks that name no advisory follow, uncounted.
+ */
 export function formatCompactCoverageGaps(
   gaps: readonly GapGuidance[],
   lookup = false,
   rows: readonly VulnerabilityComponentCoverage[] = [],
 ): string[] {
   const byAdvisory = new Map<string, GapGuidance[]>();
-  const reportWide = new Set<string>();
-  let advisoryChecks = 0;
+  const undecided = new Set<string>();
+  const grouped = new Set<string>();
+  const unnamed = new Set<string>();
+  let countable = true;
   for (const gap of gaps) {
     if (!gap.advisoryId) {
-      const ids = checkIdLines(groupedGapIds(gap, rows), lookup, "  ");
-      reportWide.add([formatGapGuidance([gap]), ...ids].join("\n"));
+      const ids = groupedGapIds(gap, rows);
+      const guidance = formatGapGuidance([gap]);
+      if (ids.length)
+        grouped.add(
+          [`  ${guidance}`, ...checkIdLines(ids, lookup, "  ")].join("\n"),
+        );
+      else {
+        unnamed.add(guidance);
+        if (gap.advisoryCount && !componentRowFor(gap, rows)) countable = false;
+      }
+      for (const id of ids) undecided.add(id);
       continue;
     }
-    advisoryChecks += 1;
+    undecided.add(gap.advisoryId);
     const checks = byAdvisory.get(gap.advisoryId) ?? [];
     checks.push(gap);
     byAdvisory.set(gap.advisoryId, checks);
   }
-  const lines =
-    advisoryChecks > 0
-      ? [
-          `${advisoryChecks} undecided advisory ${advisoryChecks === 1 ? "check" : "checks"}`,
-        ]
-      : [];
+  const lines: string[] = [];
+  if (undecided.size)
+    lines.push(
+      countable
+        ? `${undecided.size} undecided ${undecided.size === 1 ? "advisory" : "advisories"}`
+        : "Undecided advisories",
+    );
   const byGuidance = new Map<string, string[]>();
   const advisories = [...byAdvisory].sort(([left], [right]) =>
     left < right ? -1 : left > right ? 1 : 0,
@@ -238,7 +256,7 @@ export function formatCompactCoverageGaps(
           : `  ${sanitizeTerminalText(id)}: ${guidance}`,
       );
   }
-  return lines.concat([...reportWide].sort());
+  return lines.concat([...grouped].sort(), [...unnamed].sort());
 }
 
 /**
