@@ -155,7 +155,20 @@ aligning the shared JSON contract.
    no fix through the newest checked release and incomplete upstream checks,
    including a known fix with a coverage gap. Keep commit identifiers in
    verbose text and JSON.
-4. **Pagination.** Match [churn handling](../implementation/package-vulnerability-assessments.md)
+4. **Bundled component coverage.** Native `pkg vulns` still prints every
+   component-scoped coverage gap in compact text and keeps the
+   scheduled-retry wording, because the public API exposes neither component
+   rows nor gap progress. Closing it needs `component_coverage` rows
+   (`component`, `component_version`, `platform`,
+   `unresolved_advisory_count`, `continuing_advisory_count` and `reasons`
+   with `reason_code`, `summary`, `next_step`, `progress`, `advisory_count`
+   and `advisory_ids`) on the single report summary, each batch assessment
+   and each bundled upgrade candidate, and `component`, `component_version`, `platform`, `progress`,
+   `advisory_ids` and `undecided_advisory_ids` on `PackageInfoCoverageGap`.
+   Then apply the
+   [TypeScript layout](../implementation/package-vulnerability-assessments.md)
+   and compare both native hosts with it.
+5. **Pagination.** Match [churn handling](../implementation/package-vulnerability-assessments.md)
    across all advisory streams. Rust returns a retryable error on changed
    pages. TypeScript restarts once and reports incomplete results from
    the latest attempt if churn persists.

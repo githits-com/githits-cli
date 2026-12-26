@@ -1220,7 +1220,7 @@ describe("effective overview assessment facts", () => {
     expect(text).toContain(
       "1 advisory could not be evaluated for this release.",
     );
-    expect(text).not.toContain("Inspect unresolved advisories:");
+    expect(text).not.toContain("Inspect undecided advisories:");
   });
   it("renders a resolved zero as the result without caveats or manual remedies", () => {
     const fixture = happyFixture();
@@ -1300,8 +1300,14 @@ it("reports a scheduled coverage check even without unresolved advisory rows", (
     unknownVulnerabilityCount: 0,
   };
   const text = formatPackageSummaryTerminal(fixture).replace(/\s+/g, " ");
-  expect(text).toContain(gap.message);
-  expect(text).toContain(`Scheduled retry: ${gap.retryAt}.`);
+  expect(text).toContain(`Incomplete checks for this release ${gap.message}`);
+  expect(text).toContain("(retry after 2026-12-08 15:00 UTC)");
+  expect(
+    formatPackageSummaryTerminal(fixture, { verbose: true }).replace(
+      /\s+/g,
+      " ",
+    ),
+  ).toContain(`Scheduled retry: ${gap.retryAt}.`);
   expect(text).not.toContain("Some advisory results could not be determined");
   expect(text).not.toContain("--scope unknown");
   expect(
@@ -1346,7 +1352,9 @@ it("retains positives and groups repeated release limitations in overviews", () 
   ).toEqual(corpusChecks);
   const text = formatPackageSummaryTerminal(fixture);
   expect(text).toContain("2 affected");
-  expect(text).toContain("Partial: GitHub project (refresh failed)");
+  expect(text).toContain(
+    "Advisory sources: only partly read: GitHub project advisories",
+  );
   expect(formatPackageSummaryTerminal(fixture, { verbose: true })).toContain(
     "GitHub project poll: partial, refresh failed, success 2026-12-12 10:00Z",
   );
@@ -1358,7 +1366,7 @@ it("retains positives and groups repeated release limitations in overviews", () 
   for (const verbose of [false, true]) {
     expect(
       formatPackageSummaryTerminal(fixture, { verbose, surface: "cli" }),
-    ).toContain("\nDetails: githits vulns CVE-A CVE-B\n");
+    ).toContain("\nIDs: CVE-A, CVE-B\n");
     expect(
       formatPackageSummaryTerminal(fixture, { verbose, surface: "mcp" }),
     ).not.toContain("Details:");
@@ -1397,20 +1405,21 @@ it.each([1, 3, 4, 10])(
     const cli = render("cli");
     const row = cli.findIndex((line) => line.trim() === guidance);
     expect(row).toBeGreaterThan(0);
-    // One unwrapped lookup names every ID.
-    expect(cli[row + 1]).toBe(`Details: githits vulns ${ids.join(" ")}`);
+    // One advisory is a lookup; several are one list.
+    const named =
+      count === 1
+        ? `Details: githits vulns ${ids[0]}`
+        : `IDs: ${ids.join(", ")}`;
+    expect(cli.slice(row + 1).join(" ")).toStartWith(named);
     expect(cli.join("\n").match(/CVE-\d/g)).toHaveLength(count);
     expect(cli.join("\n")).not.toContain("not shown");
     const mcp = render("mcp").join("\n");
     expect(mcp.replace(/\s+/g, " ")).toContain(
-      `${ids.join(", ")}: ${guidance}`,
+      count === 1 ? `${ids[0]}: ${guidance}` : `${guidance} ${named}`,
     );
     expect(mcp).not.toContain("Details:");
     expect(mcp).not.toContain("not shown");
-    // Verbose overviews look up every unresolved advisory in one command.
-    expect(render("cli", true)).toContain(
-      `Details: githits vulns ${ids.join(" ")}`,
-    );
+    expect(render("cli", true).join(" ")).toContain(named);
     // Each verbose line names its advisory beside the cause.
     for (const surface of ["cli", "mcp"] as const) {
       const verbose = render(surface, true).join(" ");
@@ -1419,7 +1428,7 @@ it.each([1, 3, 4, 10])(
   },
 );
 
-it("keeps a long overview lookup on one line and keeps the separator", () => {
+it("wraps a long overview ID list", () => {
   const fixture = happyFixture();
   fixture.security = {
     vulnerabilityCount: 0,
@@ -1440,17 +1449,17 @@ it("keeps a long overview lookup on one line and keeps the separator", () => {
     surface: "cli",
     terminalWidth: 80,
   }).split("\n");
-  const row = lines.indexOf("10 unresolved advisory checks");
-  // The command pastes as one line; a leading-dash ID keeps the `--` separator.
-  const command = `Details: githits vulns -- -GHSA-dash ${Array.from(
-    { length: 9 },
-    (_, index) => `CVE-2026-10000${index + 1}`,
-  ).join(" ")}`;
-  expect(command.length).toBeGreaterThan(80);
-  expect(lines.slice(row + 1, row + 3)).toEqual([
+  const row = lines.indexOf("10 undecided advisories");
+  expect(lines[row + 1]).toBe(
     "The range is invalid. Check the publisher's ranges.",
-    command,
-  ]);
+  );
+  expect(lines.slice(row).every((line) => line.length <= 80)).toBe(true);
+  expect(lines.slice(row + 2).join(" ")).toContain(
+    `IDs: -GHSA-dash, ${Array.from(
+      { length: 9 },
+      (_, index) => `CVE-2026-10000${index + 1}`,
+    ).join(", ")}`,
+  );
   expect(lines.join("\n")).not.toContain("not shown");
 });
 
@@ -1542,4 +1551,256 @@ it("explains a source disagreement without declaring incomplete coverage", () =>
         /incomplete|FUTURE_REASON|could not be determined/,
       );
     }
+});
+
+describe("undecided advisory counts in overviews", () => {
+  const reportWide = {
+    check: "advisory_sources",
+    reason: "provider_unavailable",
+    message: "An advisory source was unavailable.",
+    nextStep: "Retry later.",
+  };
+  const perAdvisory = {
+    advisoryId: "CVE-A",
+    check: "shipped_components",
+    reason: "invalid_range",
+    message: "CVE-A — The published range is invalid.",
+    nextStep: "Check the publisher's ranges.",
+  };
+  const grouped = {
+    advisoryCount: 4,
+    check: "shipped_components",
+    reason: "diverged_git_fix_boundary",
+    message: "Four advisories need release evidence.",
+    nextStep: "Check the publisher's releases.",
+  };
+  const row = (
+    component: string,
+    platform: string,
+    unresolvedAdvisoryCount: number,
+    continuingAdvisoryCount = 0,
+  ) => ({
+    component,
+    componentVersion: "2.1.0",
+    platform,
+    unresolvedAdvisoryCount,
+    continuingAdvisoryCount,
+    reasons: [],
+    advisoryIds: Array.from(
+      { length: unresolvedAdvisoryCount },
+      (_, at) => `CVE-2030-${component}-${at}`,
+    ),
+  });
+  function fixture(
+    counts: Pick<
+      NonNullable<PackageSummary["security"]>,
+      "componentCoverage" | "undecidedOutsideComponentsCount"
+    >,
+    coverageGaps = [reportWide, perAdvisory, grouped],
+  ): PackageSummary {
+    const summary = happyFixture();
+    summary.security = {
+      vulnerabilityCount: 2,
+      assessmentComplete: false,
+      assessmentStatus: "AFFECTED",
+      coverageGaps,
+      unknownVulnerabilityCount: 0,
+      ...counts,
+    };
+    return summary;
+  }
+  const render = (
+    summary: PackageSummary,
+    options: {
+      surface?: "cli" | "mcp";
+      verbose?: boolean;
+      width?: number;
+    } = {},
+  ) =>
+    formatPackageSummaryTerminal(summary, {
+      surface: options.surface ?? "cli",
+      verbose: options.verbose,
+      terminalWidth: options.width ?? 120,
+    });
+  const pointer = {
+    cli: "Reasons and IDs: githits pkg vulns 'npm:express@4.18.2' --verbose",
+    mcp: 'Reasons and IDs: pkg_vulns target="npm:express@4.18.2" verbose=true',
+  } as const;
+  const statement = (n: number, note = "") =>
+    `GitHits could not determine whether ${n} bundled ${n === 1 ? "advisory applies" : "advisories apply"}${note}.`;
+
+  it("counts an advisory of several rows once, and lists the rows with verbose", () => {
+    const summary = fixture({
+      componentCoverage: [
+        row("libfoo", "linux_x86_64", 7),
+        row("libfoo", "win_amd64", 6, 2),
+        row("libbar", "linux_x86_64", 3),
+      ],
+      undecidedOutsideComponentsCount: 0,
+    });
+    for (const verbose of [false, true]) {
+      const text = vulnerabilityText(render(summary, { verbose }));
+      // The 6 are among the 7 of the other platform.
+      expect(text.replace(/\s+/g, " ")).toContain(
+        statement(10, " (2 still being checked; read again later)"),
+      );
+      expect(
+        text.includes(
+          "By component: 7 in libfoo 2.1.0 (linux_x86_64), 6 in libfoo 2.1.0 (win_amd64), 3 in libbar 2.1.0",
+        ),
+      ).toBe(verbose);
+    }
+  });
+
+  it.each([
+    [
+      { componentCoverage: [], undecidedOutsideComponentsCount: 1 },
+      [
+        "GitHits could not determine whether 1 advisory applies to the package itself.",
+      ],
+    ],
+    [
+      {
+        componentCoverage: [row("libfoo", "any", 8)],
+        undecidedOutsideComponentsCount: 2,
+      },
+      [
+        statement(8),
+        "GitHits could not determine whether 2 advisories apply to the package itself.",
+      ],
+    ],
+    [
+      // A row with nothing undecided is not counted.
+      {
+        componentCoverage: [
+          row("libfoo", "linux_x86_64", 1),
+          row("libbar", "any", 0),
+        ],
+        undecidedOutsideComponentsCount: 0,
+      },
+      [statement(1)],
+    ],
+  ] satisfies [Parameters<typeof fixture>[0], string[]][])(
+    "states bundled and package counts apart: %o",
+    (counts, expected) => {
+      for (const surface of ["cli", "mcp"] as const) {
+        const output = render(fixture(counts), { surface });
+        const lines = getVulnerabilityLines(output).map((value) =>
+          value.slice("Vulnerabilities  ".length),
+        );
+        // The call keeps a row of its own, so it can be copied whole.
+        expect(lines).toContain(pointer[surface]);
+        expect(lines.join(" ")).toStartWith(
+          ["Latest: 2 affected", ...expected, pointer[surface]].join(" "),
+        );
+      }
+    },
+  );
+
+  it("replaces advisory paragraphs with the counts and keeps report-wide checks verbatim", () => {
+    const counts = {
+      componentCoverage: [row("libfoo", "any", 8)],
+      undecidedOutsideComponentsCount: 1,
+    };
+    for (const verbose of [false, true]) {
+      const text = render(fixture(counts), { verbose });
+      expect(text).toContain(
+        "An advisory source was unavailable. Retry later.",
+      );
+      expect(text).not.toMatch(
+        /CVE-A|published range|Four advisories|Details:|undecided advisory checks/,
+      );
+    }
+  });
+
+  it("leaves a check about a counted component to verbose text", () => {
+    const check = {
+      ...reportWide,
+      check: "shipped_components",
+      message: "GitHits has no fix record for this build.",
+    };
+    const text = (component: string, verbose: boolean) =>
+      render(
+        fixture(
+          {
+            componentCoverage: [row("libfoo", "any", 8)],
+            undecidedOutsideComponentsCount: 0,
+          },
+          [{ ...check, component } as typeof reportWide],
+        ),
+        { verbose },
+      );
+    expect(text("libfoo", false)).not.toContain(check.message);
+    expect(text("libfoo", true)).toContain(`  libfoo: ${check.message}`);
+    // Nothing else says that this component was not fully checked.
+    expect(text("libbar", false)).toContain(
+      `Incomplete checks for bundled components\n  libbar: ${check.message}`,
+    );
+  });
+
+  it("prints no statement or pointer when nothing is undecided", () => {
+    const summary = fixture({
+      componentCoverage: [row("libfoo", "any", 0)],
+      undecidedOutsideComponentsCount: 0,
+    });
+    for (const surface of ["cli", "mcp"] as const) {
+      const text = render(summary, { surface });
+      expect(text).not.toMatch(/could not determine|Reasons and IDs|CVE-A/);
+      expect(text).toContain(
+        "An advisory source was unavailable. Retry later.",
+      );
+    }
+  });
+
+  it("prints only report-wide checks when no advisory is undecided", () => {
+    const summary = fixture(
+      { componentCoverage: [], undecidedOutsideComponentsCount: 0 },
+      [
+        reportWide,
+        {
+          ...reportWide,
+          check: "repository",
+          message: "The repository check failed.",
+        },
+      ],
+    );
+    const text = render(summary);
+    expect(text).toContain("An advisory source was unavailable. Retry later.");
+    expect(text).toContain("The repository check failed. Retry later.");
+    expect(text).not.toContain("could not determine");
+  });
+
+  it("keeps the report pointer on one line at any width", () => {
+    const summary = fixture({
+      componentCoverage: [row("libfoo", "any", 8)],
+      undecidedOutsideComponentsCount: 0,
+    });
+    for (const surface of ["cli", "mcp"] as const) {
+      const lines = render(summary, { surface, width: 40 }).split("\n");
+      expect(lines.map((line) => line.trim())).toContain(pointer[surface]);
+    }
+  });
+
+  it("renders every gap as before when the backend omits the counts", () => {
+    const old = fixture({});
+    for (const verbose of [false, true]) {
+      const text = render(old, { verbose });
+      expect(text).not.toMatch(/could not determine|Reasons and IDs/);
+      expect(text.replace(/\s+/g, " ")).toContain(
+        "The published range is invalid.",
+      );
+      expect(text).toContain("Four advisories need release evidence.");
+    }
+    expect(render(old, { verbose: true })).toContain(
+      "Details: githits vulns CVE-A",
+    );
+    expect(buildPackageSummarySuccessPayload(old)).toEqual(
+      buildPackageSummarySuccessPayload(
+        fixture({
+          componentCoverage: [row("libfoo", "any", 8)],
+          undecidedOutsideComponentsCount: 1,
+        }),
+      ),
+    );
+  });
 });

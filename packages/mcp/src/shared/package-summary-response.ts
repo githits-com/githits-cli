@@ -39,9 +39,17 @@ import {
 } from "./advisory-corpus.js";
 import {
   advisoryGapMessage,
-  advisoryLookupCommand,
+  checkIdLines,
   formatCompactCoverageGaps,
-  isAdvisoryLookupRow,
+  formatReportChecks,
+  isCommandRow,
+  isReportWideGap,
+  placeComponentChecks,
+  reasonsRow,
+  rowIdentity,
+  undecidedComponentRows,
+  undecidedStatement,
+  verboseRetryNote,
 } from "./advisory-coverage.js";
 import { colorize, highlight } from "./colors.js";
 import { toIsoDate, toRelativeDate } from "./format-date.js";
@@ -74,6 +82,7 @@ import {
   incompleteAssessment,
   reviewedFixNotice,
   reviewedFixPointer,
+  verboseReportCall,
 } from "./vulnerability-assessment.js";
 
 // --------------------------------------------------------------------
@@ -532,13 +541,14 @@ export function formatPackageSummaryTerminal(
     options.verbose ?? false,
     width,
     options.position !== undefined,
+    options.surface ?? "cli",
   );
   if (fields.length > 0) {
     sections.push(fields.join("\n"));
   }
   const coverage = formatAdvisoryCoverage(
     lean,
-    summary.security?.corpusChecks,
+    summary.security,
     options.surface ?? "cli",
     width,
     options.verbose ?? false,
@@ -608,11 +618,12 @@ export function formatPackageSummaryTerminal(
 /** Explain the failed checks and route unresolved advisories to their report. */
 function formatAdvisoryCoverage(
   lean: LeanPackageSummary,
-  checks: PackageSecurityOverview["corpusChecks"],
+  security: PackageSecurityOverview | undefined,
   surface: "cli" | "mcp",
   width: number,
   verbose: boolean,
 ): string {
+  const checks = security?.corpusChecks;
   const assessment = lean.vulnerabilities;
   if (!assessment) return "";
   const notice = reviewedFixNotice(assessment.assessmentReasons);
@@ -623,40 +634,42 @@ function formatAdvisoryCoverage(
     assessment.coverageGaps,
   );
   if (notice) lines.push(reviewedFixPointer(lean, surface, width));
-  if (
-    !verbose &&
-    assessment.coverageGaps?.some((gap) => gap.advisoryId || !gap.retryAt)
-  ) {
-    for (const line of formatCompactCoverageGaps(
-      assessment.coverageGaps,
-      surface === "cli",
-    ))
+  // With undecided counts, the Vulnerabilities field counts the checks about
+  // advisories and points to their report; report-wide checks stay verbatim.
+  // A backend without the counts keeps every gap here.
+  const all = assessment.coverageGaps ?? [];
+  const gaps = undecidedCounts(security)
+    ? []
+    : all.filter((gap) => !isReportWideGap(gap));
+  if (!verbose && gaps.some((gap) => gap.advisoryId || !gap.retryAt)) {
+    for (const line of formatCompactCoverageGaps(gaps, surface === "cli"))
       lines.push(
         // Overview rows are flush left, as wrapText leaves them.
-        isAdvisoryLookupRow(line)
+        isCommandRow(line)
           ? sanitizeTerminalText(line.trim())
           : wrapText(line, width),
       );
-  } else if (assessment.coverageGaps?.length) {
+  } else if (gaps.length) {
     const explanations = new Set(
-      assessment.coverageGaps.map((gap) => {
-        const message = advisoryGapMessage(gap);
-        return gap.retryAt
-          ? `${message} ${gap.nextStep} Scheduled retry: ${gap.retryAt}.`
-          : `${message} ${gap.nextStep}`;
+      gaps.map((gap) => {
+        const retry = verboseRetryNote(gap);
+        return `${advisoryGapMessage(gap)} ${gap.nextStep}${retry ? ` ${retry}` : ""}`;
       }),
     );
     for (const explanation of explanations)
       lines.push(wrapText(explanation, width));
-    // CLI readers can open each unresolved advisory; MCP has no lookup tool.
-    const ids = [
-      ...new Set(
-        assessment.coverageGaps.flatMap((gap) => gap.advisoryId ?? []),
-      ),
-    ];
-    if (surface === "cli" && ids.length)
-      lines.push(`Details: ${advisoryLookupCommand(ids)}`);
-  } else if (assessment.assessmentComplete === false) {
+    // CLI text names the advisories to look up; MCP has no lookup tool.
+    const ids = [...new Set(gaps.flatMap((gap) => gap.advisoryId ?? []))];
+    if (surface === "cli")
+      lines.push(
+        ...checkIdLines(ids, true, "").map((line) =>
+          isCommandRow(line) ? line : wrapText(line, width),
+        ),
+      );
+  } else if (
+    !assessment.coverageGaps?.length &&
+    assessment.assessmentComplete === false
+  ) {
     const reasons = assessmentExplanations(
       (assessment.assessmentReasons ?? []).filter(
         (reason) =>
@@ -672,6 +685,22 @@ function formatAdvisoryCoverage(
     )
       lines.push(wrapText(incompleteAssessment + ".", width));
   }
+  const reportWide = all.filter(isReportWideGap);
+  // The Vulnerabilities field counts the undecided advisories of a component.
+  // Its checks are in the report that field names, and in verbose text here.
+  const reportChecks = formatReportChecks(
+    verbose
+      ? reportWide
+      : placeComponentChecks(
+          reportWide,
+          undecidedCounts(security)?.componentCoverage ?? [],
+          [],
+          false,
+        ).rest,
+    verbose,
+  );
+  if (reportChecks.length && lines.length) lines.push("");
+  lines.push(...reportChecks.flatMap((line) => wrapTerminalProse(line, width)));
   if (
     assessment.unknownVulnerabilityCount &&
     lean.version &&
@@ -682,7 +711,7 @@ function formatAdvisoryCoverage(
       surface === "cli"
         ? `githits pkg vulns ${shellQuoteExact(target)} --scope unknown`
         : `pkg_vulns target=${JSON.stringify(target)} advisory_scope="unknown"`;
-    lines.push(`Inspect unresolved advisories: ${call}`);
+    lines.push(`Inspect undecided advisories: ${call}`);
   }
   return lines.join("\n");
 }
@@ -743,6 +772,7 @@ function buildFieldList(
   verbose: boolean,
   width: number,
   batch: boolean,
+  surface: "cli" | "mcp",
 ): string[] {
   const fields: LabelledField[] = [];
   const explicit = lean.requestedVersion !== undefined;
@@ -831,6 +861,7 @@ function buildFieldList(
       lean.vulnerabilities,
       lean.advisoryHistory,
       assessesSelectedVersion(summary),
+      undecidedLines(lean, summary.security, surface, verbose),
     ),
   });
 
@@ -846,9 +877,12 @@ function buildFieldList(
       field.label === "Requested" ||
       field.label === "Registry latest" ||
       field.label === "License context"
-        ? field.value
-            .split("\n")
-            .flatMap((value) => wrapText(value, valueWidth).split("\n"))
+        ? field.value.split("\n").flatMap((value) =>
+            // The report command stays whole so it pastes as one line.
+            field.label === "Vulnerabilities" && isCommandRow(value)
+              ? [value]
+              : wrapText(value, valueWidth).split("\n"),
+          )
         : [field.value];
     return valueLines.map((value, index) =>
       index === 0
@@ -880,10 +914,74 @@ function formatGithubPopularity(
   return parts.length > 0 ? parts.join(", ") : undefined;
 }
 
+/** The undecided counts, when the backend served them. */
+function undecidedCounts(
+  security: PackageSecurityOverview | undefined,
+):
+  | Required<
+      Pick<
+        PackageSecurityOverview,
+        "componentCoverage" | "undecidedOutsideComponentsCount"
+      >
+    >
+  | undefined {
+  if (
+    security?.componentCoverage === undefined &&
+    security?.undecidedOutsideComponentsCount === undefined
+  )
+    return undefined;
+  return {
+    componentCoverage: security.componentCoverage ?? [],
+    undecidedOutsideComponentsCount:
+      security.undecidedOutsideComponentsCount ?? 0,
+  };
+}
+
+/**
+ * What GitHits could not determine, with the call that lists the advisories
+ * and reasons. An advisory can be undecided for the package and a component,
+ * so the two counts are never added together. The overview selects no
+ * confirmed bundled IDs, so it cannot say "more" as the report does.
+ */
+function undecidedLines(
+  lean: LeanPackageSummary,
+  security: PackageSecurityOverview | undefined,
+  surface: "cli" | "mcp",
+  verbose: boolean,
+): string[] {
+  const counts = undecidedCounts(security);
+  if (!counts) return [];
+  const outside = counts.undecidedOutsideComponentsCount;
+  const rows = undecidedComponentRows(counts.componentCoverage);
+  const lines = [
+    undecidedStatement(rows),
+    verbose && rows.length
+      ? `By component: ${rows.map((row) => `${row.unresolvedAdvisoryCount} in ${rowIdentity(row, rows)}`).join(", ")}`
+      : undefined,
+    outside
+      ? `GitHits could not determine whether ${outside} ${outside === 1 ? "advisory applies" : "advisories apply"} to the package itself.`
+      : undefined,
+  ].filter((line) => line !== undefined);
+  if (
+    lines.length &&
+    lean.version &&
+    SUPPORTED_VULN_REGISTRY_ARGS.some((registry) => registry === lean.registry)
+  ) {
+    const target = {
+      registry: lean.registry,
+      name: lean.name,
+      version: lean.version,
+    };
+    lines.push(reasonsRow(verboseReportCall(target, surface)));
+  }
+  return lines;
+}
+
 function formatVulnerabilityStatus(
   vulns: LeanVulnerabilities | undefined,
   history: LeanAdvisoryHistory | undefined,
   showSelected: boolean,
+  undecided: readonly string[] = [],
 ): string {
   const label = showSelected ? "Selected" : "Latest";
   let selected: string;
@@ -908,7 +1006,7 @@ function formatVulnerabilityStatus(
   )
     selected = `${label}: 0 known to affect this release`;
   else selected = `${label}: none affected`;
-  const lines = [selected];
+  const lines = [selected, ...undecided];
   const unknown = vulns?.unknownVulnerabilityCount ?? 0;
   if (unknown > 0)
     lines.push(

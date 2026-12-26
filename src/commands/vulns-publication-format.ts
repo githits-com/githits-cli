@@ -1,4 +1,4 @@
-import { literalMarkdownLines } from "@githits/mcp/internal";
+import { literalMarkdownLines, publisherName } from "@githits/mcp/internal";
 import type {
   VulnsPublication,
   VulnsPublicationAffected,
@@ -21,16 +21,7 @@ export function renderSourceText(
     add("  Text preview; use --verbose --json for the complete returned text.");
 }
 function publisher(p: VulnsPublication): string {
-  return (
-    (
-      {
-        CVE_LIST: "CVE List",
-        GITHUB_PROJECT: "GitHub",
-        OSV: "OSV",
-        VCPKG: "vcpkg",
-      } as Record<string, string>
-    )[p.sourcePublisher] ?? p.sourcePublisher
-  );
+  return publisherName(p.sourcePublisher);
 }
 function name(a: VulnsPublicationAffected): string {
   const pkg = a.package;

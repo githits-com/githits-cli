@@ -70,6 +70,7 @@ export async function renderPackageSummaryBatch(
   const fields = {
     includeVerboseFields: json || options.verbose === true,
     ...(json && !options.verbose ? { compactJson: true } : {}),
+    view: json ? ("json" as const) : ("text" as const),
   };
   let items: PackageSummaryBatchItem[];
   if (service.packageSummaryBatch) {

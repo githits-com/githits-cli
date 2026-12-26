@@ -29,7 +29,7 @@ describe("AdvisoryPublicationLinks", () => {
     ).toBe(" [1]");
     expect(links.format(200)).toEqual([
       "Advisory sources",
-      `  [1] GHSA-x (GITHUB_PROJECT, OSV), CVE-x (OSV) - ${url}`,
+      `  [1] GHSA-x (GitHub, OSV), CVE-x (OSV) - ${url}`,
     ]);
   });
 });

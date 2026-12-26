@@ -444,7 +444,7 @@ describe("findingAnalysisRows verbose", () => {
       { verbose: true },
     );
     expect(text(rows).split("\n")).toEqual([
-      "check: Not verified whether package version 1.100.0 at source commit dddddddd contains linked commit eeeeeeee, cited by GHSA-a (OSV), CVE-a (OSV) and CVE-a (CVE_LIST). Check the release history.",
+      "check: Not verified whether package version 1.100.0 at source commit dddddddd contains linked commit eeeeeeee, cited by GHSA-a (OSV), CVE-a (OSV) and CVE-a (CVE List). Check the release history.",
       "https://example.test/commit/e",
       "check: Not checked whether package version 1.100.0 at source commit dddddddd contains the linked change. Request this package version on its own to start the check.",
     ]);

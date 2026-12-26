@@ -1681,10 +1681,10 @@ describe("unified findings parity and exit status", () => {
         expect(variables).toMatchObject(packageIdentity);
         const drilldown = query.includes("bundledAdvisories: advisories");
         const compactGaps = query.includes(
-          "compactGaps: coverageGaps { check reason advisoryId nextStep retryAt }",
+          "compactGaps: coverageGaps { check reason advisoryId undecidedAdvisoryIds nextStep retryAt progress }",
         );
         const compactGuidance = query.includes(
-          "coverageGaps { check reason message nextStep retryAt advisoryId }",
+          "coverageGaps { check reason message nextStep retryAt progress advisoryId advisoryCount undecidedAdvisoryIds component componentVersion platform }",
         );
         const compactGroups = compactGaps || compactGuidance;
         const detailedSeverity = query.includes(
@@ -1859,12 +1859,12 @@ describe("unified findings parity and exit status", () => {
           const plain = stripVTControlCharacters(output);
           const text = plain.replace(/\s+/g, " ");
           expect(text).toContain(
-            "0 regular package advisories affect this version",
+            "1 advisory affects bundled components (1 high); none are known to affect the package itself. No upgrade ",
           );
           expect(text).toContain(
             verbose
-              ? "Potentially applicable advisories for bundled components"
-              : "Potentially affected bundled components",
+              ? "Affected bundled components"
+              : "Affected bundled components",
           );
           expect(text).not.toContain("1 vulnerability affects this version");
           expect(text).toContain(evidence.sourceId);
@@ -1923,21 +1923,27 @@ describe("unified findings parity and exit status", () => {
             );
           if (coverageGaps.length) {
             if (verbose) {
-              expect(text.split(nextStep)).toHaveLength(3);
+              // Twice for listed advisories, once for the release-wide check.
+              expect(text.split(nextStep)).toHaveLength(4);
               expect(text).toContain(
                 `${nextStep} Scheduled retry: ${advisoryRetryAt}.`,
               );
             } else {
-              expect(text).toContain("7 unresolved advisory checks");
-              expect(plain).toContain("\nGitHits is still importing ");
+              // One advisory has two checks and counts once.
+              expect(text).toContain("6 undecided advisories");
+              expect(plain).toContain(
+                "\n\nIncomplete checks for this release\n  GitHits is still importing ",
+              );
               expect(text).toContain(
                 `${importingGap.message} Retry when the import finishes (retry after 2026-12-10 16:30 UTC).`,
               );
-              // MCP labels groups with their IDs; the CLI names them once, in the lookup.
+              // Several advisories are one list; one is a lookup, or an MCP label.
               const group = (ids: string, guidance: string) =>
-                surface === "cli"
-                  ? `${guidance} Details: githits vulns ${ids.replaceAll(", ", " ")}`
-                  : `${ids}: ${guidance}`;
+                ids.includes(", ")
+                  ? `${guidance} IDs: ${ids}`
+                  : surface === "cli"
+                    ? `${guidance} Details: githits vulns ${ids}`
+                    : `${ids}: ${guidance}`;
               expect(text).toContain(
                 group(
                   "CVE-fixture-future, CVE-fixture-other",
@@ -2233,7 +2239,9 @@ it("keeps excluded evidence separate from findings on both surfaces", async () =
     const text = stripVTControlCharacters(writes.join("")).trim();
     expect(text).toBe(result.content[0]?.text ?? "");
     expect(text).toContain("No known direct vulnerabilities found");
-    expect(text).toContain("Publishers in sample: GITHUB_PROJECT, CVE_LIST");
+    expect(text).toContain(
+      "Publishers of non-affecting examples: GitHub, CVE List",
+    );
     expect(text).toContain("Latest advisory edit: 2026-12-09");
     expect(text).toContain(url);
     expect(text.includes("https://example.org/other")).toBe(verbose);
@@ -2281,3 +2289,512 @@ it("keeps a reviewed fix disagreement affected and successful across CLI and MCP
     process.exitCode = previous;
   }
 });
+
+it("replaces component gaps with the same counts on both surfaces, with source details", async () => {
+  const queries: string[] = [];
+  const emptyPage = {
+    entries: [],
+    pageInfo: { hasNextPage: false, endCursor: null, totalCount: 0 },
+  };
+  const fetchFn = mock(async (_input: unknown, init?: RequestInit) => {
+    const { query } = JSON.parse(String(init?.body));
+    queries.push(query.replace(/\s+/g, " "));
+    return Response.json({
+      data: {
+        packageVulnerabilities: {
+          package: {
+            registry: "PYPI",
+            name: "psycopg2-binary",
+            version: "2.9.13",
+          },
+          security: {
+            assessmentStatus: "UNKNOWN",
+            assessmentReasons: [],
+            assessmentComplete: false,
+            unknownVulnerabilityCount: 0,
+            affectedVulnerabilityCount: 0,
+            nonAffectingVulnerabilityCount: 0,
+            allVulnerabilityCount: 0,
+            currentVersionAffected: false,
+            upgradePaths: [],
+            corpusChecks: [],
+            coverageGaps: [
+              {
+                check: "shipped_components",
+                reason: "diverged_git_fix_boundary",
+                message: "A Git scope for CVE-2018-5729 remains unresolved.",
+                nextStep: "Check the publisher's affected releases.",
+                retryAt: null,
+                progress: "STOPPED",
+                advisoryId: "CVE-2018-5729",
+                advisoryCount: null,
+                component: "MIT Kerberos",
+                componentVersion: "1.15.1",
+                platform: "manylinux_2_17_x86_64",
+              },
+            ],
+            componentCoverage: [
+              {
+                component: "MIT Kerberos",
+                componentVersion: "1.15.1",
+                platform: "manylinux_2_17_x86_64",
+                unresolvedAdvisoryCount: 2,
+                continuingAdvisoryCount: 0,
+                advisoryIds: ["CVE-2030-0001", "CVE-2030-0002"],
+              },
+            ],
+            bundledAdvisoryGroups: [],
+            bundledUpgradeGuidance: null,
+            advisories: emptyPage,
+            related: emptyPage,
+          },
+        },
+      },
+    });
+  });
+  const service = new PackageIntelligenceServiceImpl(
+    "https://example.test/graphql",
+    createMockTokenProvider(),
+    fetchFn as unknown as typeof fetch,
+  );
+  const target = "pypi:psycopg2-binary@2.9.13";
+  const writes: string[] = [];
+  const spy = spyOn(process.stdout, "write").mockImplementation((chunk) => {
+    writes.push(String(chunk));
+    return true;
+  });
+  const previousExitCode = process.exitCode ?? 0;
+  try {
+    await pkgVulnsAction(
+      target,
+      { details: true },
+      cliDeps({ packageIntelligenceService: service }),
+    );
+  } finally {
+    spy.mockRestore();
+    process.exitCode = previousExitCode;
+  }
+  const mcp = await createParityMcpTool("pkg_vulns", {
+    packageIntelligenceService: service,
+  }).handler({ target, details: true }, {});
+  expect(queries).toHaveLength(2);
+  for (const query of queries) {
+    expect(query).toContain(
+      "coverageGaps { check reason message nextStep retryAt progress advisoryId advisoryCount undecidedAdvisoryIds component componentVersion platform }",
+    );
+    expect(query).toContain(
+      "componentCoverage { component componentVersion platform unresolvedAdvisoryCount continuingAdvisoryCount advisoryIds }",
+    );
+  }
+  // Both surfaces share the layout.
+  const layout =
+    "GitHits could not determine\nwhether 2 bundled advisories apply.\nReasons and IDs: ";
+  for (const [surface, output] of [
+    ["cli", writes.join("")],
+    ["mcp", mcp.content[0]?.text ?? ""],
+  ] as const) {
+    const text = stripVTControlCharacters(output);
+    expect(text, surface).toContain(layout);
+    expect(text, surface).not.toMatch(/CVE-2018-5729|CVE-2030/);
+  }
+});
+
+it("names the backend's undecided gap IDs on both surfaces", async () => {
+  const row = (osvId: string, affected: boolean) => ({
+    osvId,
+    relationship: "PACKAGE",
+    assessmentComplete: true,
+    summary: `Advisory ${osvId}`,
+    aliases: [],
+    duplicateIds: [],
+    severityScore: 7.5,
+    severityType: "CVSS_V3",
+    affectedVersionRanges: [],
+    affectedVersionRangesCount: 0,
+    affectedVersionRangesTruncated: false,
+    fixedInVersions: [],
+    publishedAt: null,
+    modifiedAt: null,
+    withdrawnAt: null,
+    isMalicious: false,
+    affectsInspectedVersion: affected,
+    assessmentStatus: affected ? "AFFECTED" : "NON_AFFECTING",
+    assessmentReasons: [],
+    matchedAffectedVersionRanges: [],
+    sourceDetails: null,
+    evidence: {
+      entries: [],
+      pageInfo: { hasNextPage: false, endCursor: null, totalCount: 0 },
+    },
+  });
+  const emptyPage = {
+    entries: [],
+    pageInfo: { hasNextPage: false, endCursor: null, totalCount: 0 },
+  };
+  const fetchFn = mock(async (_input: unknown, init?: RequestInit) => {
+    const { variables } = JSON.parse(String(init?.body));
+    // The affected finding arrives on the second page.
+    const second = variables.after === "p2";
+    return Response.json({
+      data: {
+        packageVulnerabilities: {
+          package: { registry: "NPM", name: "example", version: "1.0.0" },
+          security: {
+            assessmentStatus: "AFFECTED",
+            assessmentReasons: [],
+            assessmentComplete: false,
+            unknownVulnerabilityCount: 0,
+            affectedVulnerabilityCount: 1,
+            nonAffectingVulnerabilityCount: 1,
+            allVulnerabilityCount: 2,
+            currentVersionAffected: true,
+            upgradePaths: [],
+            corpusChecks: [],
+            coverageGaps: [
+              {
+                check: "repository_release",
+                reason: "disputed_release",
+                message: "2 advisories dispute this release.",
+                nextStep: "Check the release notes.",
+                retryAt: null,
+                progress: "STOPPED",
+                advisoryId: null,
+                advisoryCount: 2,
+                advisoryIds: ["CVE-2030-0500", "CVE-2030-0501"],
+                undecidedAdvisoryIds: ["CVE-2030-0501"],
+                component: null,
+                componentVersion: null,
+                platform: null,
+                divergedFixBoundary: null,
+              },
+              {
+                check: "repository_release",
+                reason: "disputed_release",
+                message: "1 advisory disputes this release.",
+                nextStep: "Check the advisory.",
+                retryAt: null,
+                progress: "STOPPED",
+                advisoryId: "CVE-2030-0500",
+                advisoryCount: null,
+                advisoryIds: ["CVE-2030-0500"],
+                undecidedAdvisoryIds: [],
+                component: null,
+                componentVersion: null,
+                platform: null,
+                divergedFixBoundary: null,
+              },
+            ],
+            componentCoverage: [],
+            bundledAdvisoryGroups: [],
+            bundledUpgradeGuidance: null,
+            advisories: second
+              ? {
+                  entries: [row("CVE-2030-0500", true)],
+                  pageInfo: {
+                    hasNextPage: false,
+                    endCursor: null,
+                    totalCount: 2,
+                  },
+                }
+              : {
+                  entries: [row("CVE-2030-0400", false)],
+                  pageInfo: {
+                    hasNextPage: true,
+                    endCursor: "p2",
+                    totalCount: 2,
+                  },
+                },
+            related: emptyPage,
+          },
+        },
+      },
+    });
+  });
+  const service = new PackageIntelligenceServiceImpl(
+    "https://example.test/graphql",
+    createMockTokenProvider(),
+    fetchFn as unknown as typeof fetch,
+  );
+  const target = "npm:example@1.0.0";
+  for (const verbose of [false, true]) {
+    const writes: string[] = [];
+    const spy = spyOn(process.stdout, "write").mockImplementation((chunk) => {
+      writes.push(String(chunk));
+      return true;
+    });
+    const previousExitCode = process.exitCode ?? 0;
+    try {
+      await pkgVulnsAction(
+        target,
+        { verbose },
+        cliDeps({ packageIntelligenceService: service }),
+      );
+    } finally {
+      spy.mockRestore();
+      process.exitCode = previousExitCode;
+    }
+    const mcp = await createParityMcpTool("pkg_vulns", {
+      packageIntelligenceService: service,
+    }).handler({ target, verbose }, {});
+    for (const [surface, output, ids] of [
+      ["cli", writes.join(""), "githits vulns CVE-2030-0501"],
+      ["mcp", mcp.content[0]?.text ?? "", "\n  IDs: CVE-2030-0501"],
+    ] as const) {
+      const text = stripVTControlCharacters(output);
+      const label = `${surface} verbose=${verbose}`;
+      expect(text, label).toContain("2 advisories dispute this release.");
+      expect(text, label).toContain(
+        verbose && surface === "mcp" ? "\nIDs: CVE-2030-0501" : ids,
+      );
+      // The affected finding stays a finding, never an undecided gap ID.
+      expect(text, label).toContain("CVE-2030-0500");
+      expect(text, label).not.toMatch(
+        /CVE-2030-0500,|CVE-2030-0500 CVE-2030-0501/,
+      );
+      expect(text, label).not.toContain("1 advisory disputes this release.");
+    }
+  }
+});
+
+it("keeps the backend's undecided gap IDs in compact JSON on both surfaces", async () => {
+  const emptyPage = {
+    entries: [],
+    pageInfo: { hasNextPage: false, endCursor: null, totalCount: 0 },
+  };
+  const gap = (
+    check: string,
+    reason: string,
+    advisoryId: string | null,
+    undecidedAdvisoryIds: string[] | null,
+  ) => ({
+    check,
+    reason,
+    advisoryId,
+    undecidedAdvisoryIds,
+    nextStep: "Check the release notes.",
+    retryAt: null,
+    progress: "STOPPED",
+  });
+  const queries: string[] = [];
+  const fetchFn = mock(async (_input: unknown, init?: RequestInit) => {
+    const { query } = JSON.parse(String(init?.body));
+    queries.push(query);
+    return Response.json({
+      data: {
+        packageVulnerabilities: {
+          package: { registry: "NPM", name: "example", version: "1.0.0" },
+          security: {
+            assessmentStatus: "AFFECTED",
+            assessmentReasons: [],
+            assessmentComplete: false,
+            unknownVulnerabilityCount: 0,
+            affectedVulnerabilityCount: 0,
+            nonAffectingVulnerabilityCount: 0,
+            allVulnerabilityCount: 0,
+            currentVersionAffected: false,
+            upgradePaths: [],
+            corpusChecks: [],
+            compactGaps: [
+              gap("release_source", "release_ref_not_found", null, null),
+              gap("shipped_components", "bundled_git_scope_unresolved", null, [
+                "CVE-2030-0702",
+                "CVE-2030-0701",
+              ]),
+              gap(
+                "shipped_components",
+                "bundled_git_scope_unresolved",
+                "CVE-2030-0701",
+                ["CVE-2030-0701"],
+              ),
+              // Every advisory of this check is confirmed.
+              gap(
+                "repository_release",
+                "disputed_release",
+                "CVE-2030-0700",
+                [],
+              ),
+            ],
+            componentCoverage: [],
+            bundledAdvisoryGroups: [],
+            bundledUpgradeGuidance: null,
+            advisories: emptyPage,
+            related: emptyPage,
+          },
+        },
+      },
+    });
+  });
+  const service = new PackageIntelligenceServiceImpl(
+    "https://example.test/graphql",
+    createMockTokenProvider(),
+    fetchFn as unknown as typeof fetch,
+  );
+  const target = "npm:example@1.0.0";
+  const cli = await cliJson(
+    target,
+    {},
+    cliDeps({ packageIntelligenceService: service }),
+  );
+  const mcp = await createParityMcpTool("pkg_vulns", {
+    packageIntelligenceService: service,
+  }).handler({ target, format: "json" }, {});
+  expect(queries).toHaveLength(2);
+  for (const query of queries)
+    expect(query).toContain(
+      "compactGaps: coverageGaps { check reason advisoryId undecidedAdvisoryIds nextStep retryAt progress }",
+    );
+  const counts = [
+    {
+      check: "release_source",
+      reason: "release_ref_not_found",
+      count: 1,
+      undecidedAdvisoryIds: null,
+    },
+    {
+      check: "repository_release",
+      reason: "disputed_release",
+      count: 1,
+      advisoryIds: ["CVE-2030-0700"],
+      undecidedAdvisoryIds: [],
+    },
+    {
+      check: "shipped_components",
+      reason: "bundled_git_scope_unresolved",
+      count: 2,
+      advisoryIds: ["CVE-2030-0701"],
+      undecidedAdvisoryIds: ["CVE-2030-0702", "CVE-2030-0701"],
+    },
+  ];
+  for (const [surface, json] of [
+    ["cli", cli],
+    ["mcp", JSON.parse(mcp.content[0]?.text ?? "")],
+  ] as const) {
+    const summary = (json as { summary: Record<string, unknown> }).summary;
+    expect(summary.coverageGapCounts, surface).toEqual(counts);
+    // Compact JSON is a summary: every ID of a grouped gap stays verbose.
+    expect(summary.coverageGaps, surface).toBeUndefined();
+  }
+});
+
+it.each([
+  ["scope", { scope: "unknown" }, { advisory_scope: "unknown" }],
+  ["severity", { severity: "high" }, { min_severity: "high" }],
+] as const)(
+  "names only the backend's undecided IDs behind a %s filter on both surfaces",
+  async (_filter, cliFilter, mcpFilter) => {
+    const emptyPage = {
+      entries: [],
+      pageInfo: { hasNextPage: false, endCursor: null, totalCount: 0 },
+    };
+    const gap = (
+      message: string,
+      advisoryIds: string[],
+      undecidedAdvisoryIds: string[],
+      advisoryId: string | null = null,
+    ) => ({
+      check: "repository_release",
+      reason: "disputed_release",
+      message,
+      nextStep: "Check the release notes.",
+      retryAt: null,
+      progress: "STOPPED",
+      advisoryId,
+      advisoryCount: advisoryId ? null : advisoryIds.length,
+      advisoryIds,
+      undecidedAdvisoryIds,
+      component: null,
+      componentVersion: null,
+      platform: null,
+      divergedFixBoundary: null,
+    });
+    const queries: string[] = [];
+    const fetchFn = mock(async (_input: unknown, init?: RequestInit) => {
+      const { query } = JSON.parse(String(init?.body));
+      queries.push(query);
+      return Response.json({
+        data: {
+          // The filtered listing shows neither confirmed affected advisory.
+          packageVulnerabilities: {
+            package: { registry: "NPM", name: "example", version: "1.0.0" },
+            security: {
+              assessmentStatus: "AFFECTED",
+              assessmentReasons: [],
+              assessmentComplete: false,
+              unknownVulnerabilityCount: 1,
+              affectedVulnerabilityCount: 2,
+              nonAffectingVulnerabilityCount: 0,
+              allVulnerabilityCount: 3,
+              currentVersionAffected: true,
+              upgradePaths: [],
+              corpusChecks: [],
+              coverageGaps: [
+                // The backend leaves out the confirmed advisories whatever
+                // the filter.
+                gap(
+                  "3 advisories dispute this release.",
+                  ["CVE-2030-0600", "CVE-2030-0601", "CVE-2030-0602"],
+                  ["CVE-2030-0602"],
+                ),
+                gap(
+                  "1 advisory disputes this release.",
+                  ["CVE-2030-0600"],
+                  [],
+                  "CVE-2030-0600",
+                ),
+              ],
+              componentCoverage: [],
+              bundledAdvisoryGroups: [],
+              bundledUpgradeGuidance: null,
+              regularAffected: { pageInfo: { totalCount: 1 } },
+              advisories: emptyPage,
+              related: emptyPage,
+            },
+          },
+        },
+      });
+    });
+    const service = new PackageIntelligenceServiceImpl(
+      "https://example.test/graphql",
+      createMockTokenProvider(),
+      fetchFn as unknown as typeof fetch,
+    );
+    const target = "npm:example@1.0.0";
+    for (const verbose of [false, true]) {
+      const writes: string[] = [];
+      const spy = spyOn(process.stdout, "write").mockImplementation((chunk) => {
+        writes.push(String(chunk));
+        return true;
+      });
+      const previousExitCode = process.exitCode ?? 0;
+      try {
+        await pkgVulnsAction(
+          target,
+          { verbose, ...cliFilter },
+          cliDeps({ packageIntelligenceService: service }),
+        );
+      } finally {
+        spy.mockRestore();
+        process.exitCode = previousExitCode;
+      }
+      const mcp = await createParityMcpTool("pkg_vulns", {
+        packageIntelligenceService: service,
+      }).handler({ target, verbose, ...mcpFilter }, {});
+      for (const [surface, output] of [
+        ["cli", writes.join("")],
+        ["mcp", mcp.content[0]?.text ?? ""],
+      ] as const) {
+        const text = stripVTControlCharacters(output);
+        const label = `${surface} verbose=${verbose}`;
+        expect(text, label).toContain("3 advisories dispute this release.");
+        expect(text, label).toContain("CVE-2030-0602");
+        expect(text, label).not.toMatch(/CVE-2030-060[01]/);
+        expect(text, label).not.toContain("1 advisory disputes this release.");
+      }
+    }
+    expect(queries.length).toBeGreaterThan(0);
+    for (const query of queries) {
+      expect(query).toContain("undecidedAdvisoryIds");
+      expect(query.match(/packageVulnerabilities\(/g)).toHaveLength(1);
+    }
+  },
+);

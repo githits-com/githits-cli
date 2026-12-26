@@ -2205,9 +2205,9 @@ it("compares wrapped exclusion samples with or without publisher metadata", () =
   const caveat = "Source coverage and feed freshness unavailable.";
   const native = [base, caveat].join("\n");
   for (const sample of [
-    "Excluded example: GHSA-example\nhttps://github.com/advisories/GHSA-example",
-    "Excluded example: GHSA-example\n(GITHUB_PROJECT)\nSource-reported fix: 2.0.0\nhttps://example.org/a\nPublishers in sample: CVE_LIST,\nGITHUB_PROJECT",
-    "Non-affecting examples:\n  GHSA-example\nPublishers in sample: CVE_LIST,\nGITHUB_PROJECT",
+    "Non-affecting example: GHSA-example\nhttps://github.com/advisories/GHSA-example",
+    "Non-affecting example: GHSA-example\n(GitHub)\nSource-reported fix: 2.0.0\nhttps://example.org/a\nPublishers of non-affecting examples: CVE List,\nGitHub",
+    "Non-affecting examples:\n  GHSA-example\nPublishers of non-affecting examples: CVE List,\nGitHub",
   ]) {
     const reference = [base, sample, caveat].join("\n");
     expect(compareVulnerabilityText(native, reference)).toEqual({
@@ -2263,7 +2263,7 @@ it("requires inline publisher links and exact ranges", () => {
 
 it("requires compact and detailed source checks in both reports", () => {
   for (const checks of [
-    "Records: OSV registry, CVE, OSV repo | Empty: GitHub project\n  (untracked)",
+    "Advisory sources: records found in OSV, CVE List and OSV repository data; no\n  records in GitHub project advisories (project not tracked).",
     "OSV registry: no records, success 2026-12-01 10:15Z",
   ]) {
     expect(

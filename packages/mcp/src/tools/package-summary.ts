@@ -112,6 +112,7 @@ export function createPackageSummaryTool(
           {
             ...parsePackageSummaryTarget(input.trim()),
             includeVerboseFields: args.verbose === true,
+            view: "text",
           },
           ...serviceRequestArgs(context?.signal),
         );
