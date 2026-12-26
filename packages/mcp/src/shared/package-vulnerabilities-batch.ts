@@ -289,7 +289,7 @@ function assessmentLines(
     ),
   );
   // Batch findings have no heading for a reason that several share.
-  const listedChecks = verbose || placed.shared ? undefined : placed;
+  const listedChecks = verbose || placed.shared.length ? undefined : placed;
   const advisoryGaps = listedChecks?.rest ?? open;
   const checks = placeComponentChecks(
     reportChecks,
