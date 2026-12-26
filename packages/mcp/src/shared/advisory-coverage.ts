@@ -518,48 +518,76 @@ export function splitReportChecks<T extends GapGuidance>(
   };
 }
 
+/** Guidance that several listed advisories have in common. */
+interface SharedGuidance {
+  guidance: string;
+  /** The advisories it is about; empty when it is about every listed one. */
+  ids: string[];
+}
+
 /**
  * Compact text: where the checks of undecided advisories print when a list
- * shows them, so that each appears once. `listed` holds each entry's names. A
- * check goes under its entry; one that explains several is `shared` and heads
- * the list, which reads right only if every entry has a check. `rest` keeps
- * the checks of advisories the report does not list.
+ * shows them, so that each appears once. `listed` holds each entry's names,
+ * its ID first. A check goes under its entry; guidance that repeats for
+ * several is `shared` and heads the list, widest first. `rest` keeps the
+ * checks of advisories the report does not list.
  */
 export function placeListedChecks<T extends GapGuidance>(
   gaps: readonly T[],
   listed: readonly (readonly string[])[],
-): { shared?: string; reasons: (string | undefined)[]; rest: T[] } {
-  const own = listed.map((): T[] => []);
+): { shared: SharedGuidance[]; reasons: (string | undefined)[]; rest: T[] } {
   const rest: T[] = [];
+  // Each distinct guidance, with the positions of the entries it is about.
+  const uses = new Map<string, { gap: T; entries: Set<number> }>();
   for (const gap of gaps) {
     const ids = gap.component
       ? []
       : gap.advisoryId
         ? [gap.advisoryId]
         : groupedGapIds(gap, []);
-    const entries = own.filter((_, index) =>
-      ids.some((id) => listed[index]?.includes(id)),
+    const entries = listed.flatMap((names, index) =>
+      ids.some((id) => names.includes(id)) ? [index] : [],
     );
-    for (const checks of entries) checks.push(gap);
     const left = ids.filter(
       (id) => !listed.some((names) => names.includes(id)),
     );
-    if (!entries.length) rest.push(gap);
-    else if (left.length) rest.push({ ...gap, undecidedAdvisoryIds: left });
+    if (!entries.length) {
+      rest.push(gap);
+      continue;
+    }
+    if (left.length) rest.push({ ...gap, undecidedAdvisoryIds: left });
+    const guidance = formatGapGuidance([gap]);
+    const use = uses.get(guidance) ?? { gap, entries: new Set() };
+    for (const entry of entries) use.entries.add(entry);
+    uses.set(guidance, use);
   }
-  const reasons = own.map((checks) =>
-    checks.length ? formatGapGuidance(checks) : undefined,
-  );
-  const uses = new Map<string, number>();
-  for (const reason of reasons)
-    if (reason) uses.set(reason, (uses.get(reason) ?? 0) + 1);
-  const [most] = [...uses].sort(([, a], [, b]) => b - a);
-  if (!most || most[1] < 2) return { reasons, rest };
-  const [shared] = most;
-  if (reasons.includes(undefined)) return { reasons: [], rest: [...gaps] };
+  const own = listed.map((): T[] => []);
+  // Checks about the same advisories read as one.
+  const groups = new Map<string, { gaps: T[]; entries: number[] }>();
+  for (const { gap, entries } of uses.values()) {
+    const members = [...entries].sort((a, b) => a - b);
+    if (members.length < 2) {
+      for (const entry of members) own[entry]?.push(gap);
+      continue;
+    }
+    const key = members.join();
+    const group = groups.get(key) ?? { gaps: [], entries: members };
+    group.gaps.push(gap);
+    groups.set(key, group);
+  }
   return {
-    shared,
-    reasons: reasons.map((reason) => (reason === shared ? undefined : reason)),
+    shared: [...groups.values()]
+      .sort((a, b) => b.entries.length - a.entries.length)
+      .map(({ gaps, entries }) => ({
+        guidance: formatGapGuidance(gaps),
+        ids:
+          entries.length === listed.length
+            ? []
+            : entries.flatMap((entry) => listed[entry]?.[0] ?? []),
+      })),
+    reasons: own.map((checks) =>
+      checks.length ? formatGapGuidance(checks) : undefined,
+    ),
     rest,
   };
 }

@@ -5,6 +5,11 @@ import type {
 } from "@githits/core-internal";
 import advisoryRecordUrls from "../../../../crates/githits-api/tests/fixtures/advisory-record-urls.json";
 import bundledRanking from "../../../../crates/githits-api/tests/fixtures/bundled-component-ranking.json";
+import { createMockPackageIntelligenceService } from "../services/test-helpers.js";
+import {
+  prepareVulnerabilityBatch,
+  renderVulnerabilityBatch,
+} from "./package-vulnerabilities-batch.js";
 import {
   buildPackageVulnerabilitiesSuccessPayload,
   formatPackageVulnerabilitiesTerminal,
@@ -138,6 +143,50 @@ describe("ordinary package and Related output", () => {
         /Advisory coverage gaps\n[^\n]*Fixture check\.\n[\s\S]*Other check\./,
       );
     }
+  });
+
+  it("states each repeated check once above the Related rows, with its IDs", () => {
+    const r = fixture();
+    const [row] = r.related!.vulnerabilities;
+    r.related!.vulnerabilities = [1, 2, 3, 4, 5].map((n) => ({
+      ...row!,
+      osvId: `CVE-2030-000${n}`,
+    }));
+    r.related!.totalCount = 5;
+    const gap = (n: number, message: string) => ({
+      check: "repository_revision",
+      reason: "fixture",
+      message,
+      nextStep: "Check it.",
+      advisoryId: `CVE-2030-000${n}`,
+    });
+    r.security!.coverageGaps = [
+      gap(1, "First check."),
+      gap(2, "First check."),
+      gap(3, "Second check."),
+      gap(4, "Second check."),
+      gap(4, "Own check."),
+    ];
+    const text = formatPackageVulnerabilitiesTerminal(r, {
+      terminalWidth: 100,
+    });
+    expect(text).toContain(
+      [
+        "Related vulnerabilities (package applicability unproved)",
+        "  First check. Check it.",
+        "    IDs: CVE-2030-0001, CVE-2030-0002",
+        "",
+        "  Second check. Check it.",
+        "    IDs: CVE-2030-0003, CVE-2030-0004",
+        "",
+        "  critical",
+      ].join("\n"),
+    );
+    for (const message of ["First check.", "Second check.", "Own check."])
+      expect(text.split(message)).toHaveLength(2);
+    expect(text).toMatch(
+      /CVE-2030-0004\n[^\n]*\n +reason +Own check\. Check it\./,
+    );
   });
 
   it("renders history without inventing an inspected release", () => {
@@ -1015,7 +1064,7 @@ describe("ordinary package and Related output", () => {
       expect(json.summary.coverageGaps).toEqual(gaps);
     }
   });
-  it("groups upstream outcomes across artifacts and keeps dates, gaps and package checks distinct", () => {
+  it("groups upstream outcomes across artifacts and keeps dates, gaps and package checks distinct", async () => {
     const report = fixture();
     const security = report.security!;
     const release = {
@@ -1123,6 +1172,57 @@ describe("ordinary package and Related output", () => {
       expect(compact).not.toContain("Retry.");
       expect(render(80, true)).toContain("Tags unavailable. Retry.");
       expect(render(80, true)).not.toContain("has not finished");
+      // A batch opens with the same reason, compact and verbose.
+      const service = createMockPackageIntelligenceService({
+        packageVulnerabilitiesBatch: async () => [
+          {
+            assessment: {
+              version: "1",
+              assessmentStatus: "affected",
+              assessmentComplete: false,
+              assessmentReasons: [],
+              coverageGaps: [],
+              affectedVulnerabilityCount: 0,
+              unknownVulnerabilityCount: 0,
+              upgradePaths: [],
+              findings: [],
+              bundledAdvisoryGroups: [
+                {
+                  component: "SQLite",
+                  componentVersion: "3.51.0",
+                  platform: "linux-x64",
+                  uncertaintyFlags: [],
+                  advisoryIds: ["CVE-a"],
+                  componentSeveritySummary: { highestScore: null },
+                },
+              ],
+              bundledUpgradeGuidance: {
+                status: "CHECKS_IN_PROGRESS",
+                candidates: [],
+                coverageGaps: [
+                  {
+                    reason,
+                    message: "Tags unavailable.",
+                    nextStep: "Retry.",
+                    retryAt: null,
+                    advisoryId: null,
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      });
+      for (const verbose of [false, true]) {
+        const { output } = await renderVulnerabilityBatch(
+          service,
+          prepareVulnerabilityBatch(["npm:example@1"], { verbose }),
+          { surface: "cli", width: 200 },
+        );
+        expect(output.split(message)).toHaveLength(2);
+        expect(output).not.toContain("has not finished");
+        expect(output.includes("Tags unavailable. Retry.")).toBe(verbose);
+      }
     }
     const ids = ["CVE-a", "CVE-c", "CVE-d", "CVE-e", "CVE-f", "CVE-other"];
     const first = {

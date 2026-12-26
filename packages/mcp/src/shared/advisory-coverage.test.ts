@@ -1149,27 +1149,61 @@ describe("placeListedChecks", () => {
     const other = gap("Two.", "CVE-2");
     expect(
       placeListedChecks([gap("One.", "GHSA-1"), other], [["CVE-1", "GHSA-1"]]),
-    ).toEqual({ reasons: ["One. Act."], rest: [other] });
+    ).toEqual({ shared: [], reasons: ["One. Act."], rest: [other] });
     // A bundled advisory is never the listed one.
     const bundled = { ...gap("Three.", "CVE-1"), component: "libfoo" };
     expect(placeListedChecks([bundled], [["CVE-1"]])).toEqual({
+      shared: [],
       reasons: [undefined],
       rest: [bundled],
     });
   });
 
-  it("states a reason several share once and narrows a group to unlisted IDs", () => {
+  it("states guidance several share once with their IDs and narrows a group to unlisted IDs", () => {
     const group = gap("Many.", ["CVE-1", "CVE-2", "CVE-9"]);
     const listed = [["CVE-1"], ["CVE-2"], ["CVE-3"]];
     expect(placeListedChecks([group, gap("Own.", "CVE-3")], listed)).toEqual({
-      shared: "Many. Act.",
+      shared: [{ guidance: "Many. Act.", ids: ["CVE-1", "CVE-2"] }],
       reasons: [undefined, undefined, "Own. Act."],
       rest: [{ ...group, undecidedAdvisoryIds: ["CVE-9"] }],
     });
-    // Over a list with an entry of unknown reason it would claim too much.
-    expect(placeListedChecks([group], listed)).toEqual({
-      reasons: [],
-      rest: [group],
+    // The list itself names the advisories of guidance about all of them.
+    expect(placeListedChecks([group], listed.slice(0, 2)).shared).toEqual([
+      { guidance: "Many. Act.", ids: [] },
+    ]);
+  });
+
+  it("states every repeated guidance once, widest first, and keeps the unique ones", () => {
+    const listed = ["CVE-1", "CVE-2", "CVE-3", "CVE-4", "CVE-5", "CVE-6"].map(
+      (id) => [id, `GHSA-${id}`],
+    );
+    const gaps = [
+      gap("Pair.", "CVE-4"),
+      gap("Pair.", "GHSA-CVE-5"),
+      gap("Many.", ["CVE-1", "CVE-2", "CVE-3"]),
+      gap("Own.", "CVE-5"),
+    ];
+    expect(placeListedChecks(gaps, listed)).toEqual({
+      shared: [
+        { guidance: "Many. Act.", ids: ["CVE-1", "CVE-2", "CVE-3"] },
+        { guidance: "Pair. Act.", ids: ["CVE-4", "CVE-5"] },
+      ],
+      reasons: [
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        "Own. Act.",
+        undefined,
+      ],
+      rest: [],
     });
+    // Checks about the same advisories share one entry.
+    expect(
+      placeListedChecks(
+        [gap("One.", ["CVE-1", "CVE-2"]), gap("Two.", ["CVE-1", "CVE-2"])],
+        listed,
+      ).shared,
+    ).toEqual([{ guidance: "One. Two. Act.", ids: ["CVE-1", "CVE-2"] }]);
   });
 });
