@@ -144,9 +144,9 @@ describe("pkgVulnsAction", () => {
 
     const combined = writes.join("");
     expect(combined).toContain("express @ 4.18.0 | npm");
-    expect(combined).toContain("6 vulnerabilities affect this version");
+    expect(combined).toContain("6 advisories affect this version");
     expect(combined).toContain("MALWARE");
-    expect(combined).toContain("Candidate fix version: 4.18.2.");
+    expect(combined).toContain("Upgrade to 4.18.2 fixes all 6 advisories.");
     expect(combined).toContain("GHSA-nnnn-nnnn-nnnn");
     writeSpy.mockRestore();
   });

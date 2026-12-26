@@ -157,10 +157,10 @@ try {
   assert(
     compactBlock?.type === "text" && typeof compactBlock.text === "string",
   );
-  const footer = compactBlock.text.split("Full advisory report:")[1];
-  assert(footer);
-  assert(footer.includes("details=true"));
-  assert(!footer.includes("githits vulns"));
+  assert(
+    compactBlock.text.includes("Use details=true for full advisory texts"),
+  );
+  assert(!compactBlock.text.includes("githits vulns"));
 } finally {
   await client.close();
 }

@@ -351,7 +351,7 @@ describe("createPackageVulnerabilitiesTool — happy path", () => {
     expect(result.isError).toBeUndefined();
     const text = result.content[0]?.text ?? "";
     expect(text).toContain("express @ 4.18.0 | npm");
-    expect(text).toContain("vulnerabilities affect this version");
+    expect(text).toContain("6 advisories affect this version");
     expect(() => JSON.parse(text)).toThrow();
   });
 
@@ -951,17 +951,17 @@ describe("direct vulnerability batches", () => {
       const text = result.content[0]?.text ?? "";
       expect(result.isError).toBeFalsy();
       expect(text).toContain("1/4 complete, 3 incomplete, 0 failed");
-      expect(text.match(/No known direct/g)).toHaveLength(1);
+      expect(text.match(/No known advisories/g)).toHaveLength(1);
       expect(text).toContain("Inspected version unconfirmed");
       expect(text).toContain("Inspected version: 1.0");
-      expect(text).toContain("unsupported");
+      expect(text).toContain("not supported");
       expect(text).toContain("  MALWARE | high  GHSA-1  [unknown]");
       expect(text.split("https://example.test/1")).toHaveLength(2);
       expect(text.includes("CVE-1")).toBe(verbose);
       expect(text).toContain("Example title");
       expect(text).toMatch(/fixed in +1\.1, 1\.5\.2 \(source-reported\)/);
       expect(text).toContain(
-        '  Verified upgrade: 2.0\n  pkg_upgrade_review registry="npm" package_name="demo" current_version="1.0" target_version="2.0"',
+        '  pkg_upgrade_review registry="npm" package_name="demo" current_version="1.0" target_version="2.0"',
       );
       expect(text).toContain("Check upstream");
     }

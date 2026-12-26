@@ -226,9 +226,9 @@ describe("package_vulnerabilities parity", () => {
     );
     const mcp = result.content[0]?.text ?? "";
     expect(result.isError).toBeUndefined();
-    expect(
-      cli.split("Full advisory report:")[0]!.replace(/\s+/g, " ").trim(),
-    ).toBe(mcp.split("Full advisory report:")[0]!.replace(/\s+/g, " ").trim());
+    expect(cli.split("Use --details")[0]!.replace(/\s+/g, " ").trim()).toBe(
+      mcp.split("Use details=true")[0]!.replace(/\s+/g, " ").trim(),
+    );
     expect(cli).toContain("--details");
     expect(mcp).toContain("details=true");
     expect(mcp).not.toContain("githits vulns");
@@ -2005,7 +2005,7 @@ describe("unified findings parity and exit status", () => {
           }
           expect(text.split(/Upstream[: ]/)[0]).not.toMatch(/fixed in/i);
           expect(text).not.toMatch(
-            /Candidate fix version|fixture-affected|net\/http\.(?:ProxyFromEnvironment|envProxyFunc)|warning/i,
+            /Upgrade to|fixture-affected|net\/http\.(?:ProxyFromEnvironment|envProxyFunc)|warning/i,
           );
         }
       }
@@ -2258,7 +2258,7 @@ it("keeps excluded evidence separate from findings on both surfaces", async () =
     const result = await tool.handler({ target, verbose }, {});
     const text = stripVTControlCharacters(writes.join("")).trim();
     expect(text).toBe(result.content[0]?.text ?? "");
-    expect(text).toContain("No known direct vulnerabilities found");
+    expect(text).toContain("No known advisories affect this version");
     expect(text).toContain(
       "Publishers of non-affecting examples: GitHub, CVE List",
     );

@@ -736,8 +736,8 @@ When a new tool lands with both MCP and CLI surfaces:
   Global, authentication and malformed responses remain whole-tool errors.
   Package lookup failures in JSON carry a typed error at their position.
   An unavailable exact changelog can leave the selected release usable.
-- **Vulnerability field.** Both compact text surfaces use the same `Latest:`
-  or `Selected:` label for release affectedness and `Native history:` for the
+- **Vulnerability field.** Both compact text surfaces say the same about the
+  shown release (`4 affect this version`) and use `All versions:` for the
   package-wide advisory count. When unresolved advisory findings exist, their
   coverage explanation includes the exact-release follow-up described above.
   CLI help routes full-history inspection to
@@ -832,7 +832,7 @@ When a new tool lands with both MCP and CLI surfaces:
   a `malware` key for `isMalicious === true` advisories; severity
   bands for non-malicious advisories with a positive CVSS score;
   and `unrated` for non-malicious advisories with no score. Every
-  returned advisory lands in exactly one bucket — `MALWARE + crit
+  returned advisory lands in exactly one bucket — `malware + critical
   + high + medium + low + unrated = advisories.length`. Malware
   advisories sort first regardless of severity score; `unrated`
   advisories sort last within the active bucket.

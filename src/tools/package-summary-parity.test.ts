@@ -464,7 +464,7 @@ describe("package_summary parity", () => {
         expect(result.content[0]?.text).toBe(cliText);
         expect(cliText).toContain(`${name} @ ${version}`);
         expect(cliText).toMatch(/Registry latest\s+99\.0\.0/);
-        expect(cliText).toContain("Selected: 5 affected");
+        expect(cliText).toContain("5 affect this version");
         if (requestedVersion !== version)
           expect(cliText).toMatch(/Requested\s+4/);
         expect(cliText.includes("Selected-release changelog")).toBe(verbose);
@@ -752,7 +752,7 @@ describe("registry repository CLI/MCP parity", () => {
         } else {
           expect(text).not.toContain("Package registry");
         }
-        expect(text).toContain("Native history:");
+        expect(text).toContain("All versions:");
         expect(text).toContain("Repository");
       }
     });
@@ -817,7 +817,7 @@ describe("selected-release CLI/MCP parity", () => {
         const text = result.content[0]?.text ?? "";
         if (reason) {
           expect(text).toContain(`latest ${latestVersion}`);
-          expect(text).toContain("Selected:");
+          expect(text).toContain("this version");
         }
         if (version) expect(text.split("\n")[0]).toContain(`@ ${version}`);
         else expect(text.split("\n")[0]).toContain("no selected version");
@@ -953,8 +953,8 @@ describe("effective overview text parity", () => {
       expect(cli).toBe(mcp);
       expect(cli).toContain(
         complete
-          ? "Latest: none affected"
-          : "Latest: 0 known to affect this release",
+          ? "None known to affect this version"
+          : "None confirmed to affect this version",
       );
       expect(cli.includes("Related findings are not established")).toBe(
         !complete,

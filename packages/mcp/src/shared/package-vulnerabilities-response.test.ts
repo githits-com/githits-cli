@@ -6,13 +6,13 @@ import type {
 import { defaultVulnerabilityReport } from "../services/test-helpers.js";
 import {
   buildPackageVulnerabilitiesSuccessPayload,
-  compareVersionsAscending,
   computeBySeverity,
   FULL_FINDING_LIMIT,
   formatPackageVulnerabilitiesTerminal,
   vulnSeverityLabel,
 } from "./package-vulnerabilities-response.js";
 import { terminalWidth as measureTerminalWidth } from "./terminal-width.js";
+import { compareVersionsAscending } from "./version-order.js";
 
 const ESC = "\u001b";
 const ANSI_SGR_PATTERN = new RegExp(`${ESC}\\[[0-9;]*m`, "g");
@@ -1246,7 +1246,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     const cli = render("cli");
     expect(cli).toContain(
       [
-        "No confirmed vulnerabilities affect this version; GitHits could not determine",
+        "No advisories are confirmed to affect this version; GitHits could not determine",
         "whether 100 bundled advisories apply.",
         "Reasons and IDs: githits pkg vulns 'npm:clean@1.0.0' --verbose",
       ].join("\n"),
@@ -1640,7 +1640,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
         useColors: false,
         filter: { advisoryScope: "all" },
       });
-      expect(output).toContain("1 vulnerability affects this version");
+      expect(output).toContain("1 advisory affects this version");
       expect(output).toMatch(/GHSA-historical\s+\[non-affecting\]/);
       expect(output).toMatch(/GHSA-affecting\s+\[affects this version\]/);
       expect(
@@ -1679,7 +1679,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       { useColors: false, terminalWidth: 120 },
     );
     expect(output).toContain(
-      "No known direct vulnerabilities found.\nSource coverage and feed freshness unavailable.\n\nResolved dependencies",
+      "No known advisories affect this version.\nSource coverage and feed freshness unavailable.\n\nResolved dependencies",
     );
     expect(output).toContain(
       "7 affected advisory occurrences in 3 dependency packages; 49 resolved package versions checked.",
@@ -1694,7 +1694,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       "critical  accepts@1.3.8  GHSA-accept-critical  fix 1.3.9",
     );
     expect(output.indexOf("Resolved dependencies")).toBeGreaterThan(
-      output.indexOf("No known direct vulnerabilities found."),
+      output.indexOf("No known advisories affect this version."),
     );
   });
 
@@ -2389,7 +2389,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       useColors: false,
     });
     expect(output).toBe(
-      "clean @ 1.0.0 | npm\nNo known direct vulnerabilities found.\nSource coverage and feed freshness unavailable.\n",
+      "clean @ 1.0.0 | npm\nNo known advisories affect this version.\nSource coverage and feed freshness unavailable.\n",
     );
   });
 
@@ -2403,7 +2403,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       useColors: false,
     });
     expect(output).toBe(
-      "clean @ 1.0.0 | npm\nNo known direct vulnerabilities found (2 advisories do not apply).\nSource coverage and feed freshness unavailable.\n",
+      "clean @ 1.0.0 | npm\nNo known advisories affect this version (2 advisories do not apply).\nSource coverage and feed freshness unavailable.\n",
     );
   });
 
@@ -2417,7 +2417,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       useColors: false,
     });
     expect(output).toBe(
-      "clean @ 1.0.0 | npm\nNo known direct vulnerabilities found (1 advisory does not apply).\nSource coverage and feed freshness unavailable.\n",
+      "clean @ 1.0.0 | npm\nNo known advisories affect this version (1 advisory does not apply).\nSource coverage and feed freshness unavailable.\n",
     );
   });
 
@@ -2458,7 +2458,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     });
     expect(output).toContain("Scope   non-affecting advisories only");
     expect(output.replace(/\s+/g, " ")).toContain(
-      "No known direct vulnerabilities found; non-affecting advisories are listed below.",
+      "No known advisories affect this version; non-affecting advisories are listed below.",
     );
     expect(output).toContain("GHSA-old-old-old");
     expect(output).toContain("affected < 1.0.0");
@@ -2470,10 +2470,10 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       { useColors: false, verbose: true },
     );
     expect(output).toContain("express @ 4.18.0 | npm");
-    expect(output).toContain("6 vulnerabilities affect this version");
+    expect(output).toContain("6 advisories affect this version");
     expect(output).toContain("MALWARE");
     expect(output).toContain("GHSA-mmmm-mmmm-mmmm");
-    expect(output).toContain("Candidate fix version: 4.18.2.");
+    expect(output).toContain("Upgrade to 4.18.2 fixes all 6 advisories.");
   });
 
   it("shows MALWARE | crit combined label for malicious + severe advisory", () => {
@@ -2487,7 +2487,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     expect(output).toContain("MALWARE | critical");
   });
 
-  it("omits breakdown line when total is 1", () => {
+  it("gives the severity of a single advisory in the opening", () => {
     const fixture = cloneFixture();
     if (fixture.security) {
       fixture.security.affectedVulnerabilityCount = 1;
@@ -2498,8 +2498,8 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     const output = formatPackageVulnerabilitiesTerminal(fixture, {
       useColors: false,
     });
-    expect(output).toContain("1 vulnerability affects this version");
-    expect(output).not.toContain("1 high");
+    expect(output).toContain("1 advisory affects this version");
+    expect(output).toContain("affects this version (1 high).");
   });
 
   it("appends (requested X) line when requestedVersion fires", () => {
@@ -2541,24 +2541,26 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     }
   });
 
-  it("renders Candidate fix versions: A, B, C. for multiple paths", () => {
+  it("names every verified version, and calls an older one a downgrade", () => {
     const fixture = cloneFixture();
     if (fixture.security) {
-      fixture.security.upgradePaths = ["4.17.4", "4.18.2"];
+      fixture.security.upgradePaths = ["4.17.4", "4.18.2", "5.0.0"];
     }
     const output = formatPackageVulnerabilitiesTerminal(fixture, {
       useColors: false,
     });
-    expect(output).toContain("Candidate fix versions: 4.17.4, 4.18.2.");
+    expect(output).toContain(
+      "Upgrade to 4.18.2 or 5.0.0 fixes all 6 advisories; downgrade to 4.17.4 fixes\nthem too.",
+    );
   });
 
-  it("omits fix-version footer when no paths", () => {
+  it("says that no upgrade is confirmed when no paths", () => {
     const fixture = cloneFixture();
     if (fixture.security) fixture.security.upgradePaths = [];
     const output = formatPackageVulnerabilitiesTerminal(fixture, {
       useColors: false,
     });
-    expect(output).not.toContain("Fix version");
+    expect(output).toContain("No upgrade is confirmed to fix them.");
   });
 
   it("verbose adds aliases, severity, published/modified rows where applicable", () => {
@@ -2583,15 +2585,15 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     expect(output).not.toContain("\x1b[");
   });
 
-  it("breakdown line includes unrated bucket so the sum reconciles with total", () => {
+  it("severity counts include the unrated so the sum reconciles with total", () => {
     const output = formatPackageVulnerabilitiesTerminal(
       defaultVulnerabilityReport,
       { useColors: false, verbose: true },
     );
     // Fixture has 6 advisories: 1 malware, 1 crit, 1 high, 1 medium, 1 low,
-    // 1 unrated. Breakdown line must enumerate all six to match the total.
-    expect(output).toMatch(
-      /1 MALWARE \| 1 crit \| 1 high \| 1 medium \| 1 low \| 1 unrated/,
+    // 1 unrated. The opening must enumerate all six to match the total.
+    expect(output.replace(/\s+/g, " ")).toContain(
+      "(1 malware, 1 critical, 1 high, 1 medium, 1 low, 1 unrated).",
     );
   });
 
@@ -2689,9 +2691,9 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       requestedVersion: "4.18.0",
     });
     const review = output.indexOf("githits pkg upgrade-review");
-    expect(output.indexOf("Candidate fix version: 4.18.2.")).toBeLessThan(
-      review,
-    );
+    expect(
+      output.indexOf("Upgrade to 4.18.2 fixes all 6 advisories."),
+    ).toBeLessThan(review);
     expect(review).toBeGreaterThan(0);
     expect(review).toBeLessThan(output.indexOf("GHSA-mmmm-mmmm-mmmm"));
   });
@@ -2706,12 +2708,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
         requestedVersion: "4.18.0",
         surface,
       }).split("\n");
-      const hint = lines.indexOf(`Details: ${option}`);
-      expect(hint).toBeGreaterThan(
-        lines.findIndex((line) => line.startsWith("Candidate fix version")),
-      );
-      expect(lines[hint + 1]).toMatch(/upgrade-review|pkg_upgrade_review/);
-      expect(lines.join("\n")).not.toContain("Full reports:");
+      expect(lines.at(-2)).toBe(`Use ${option} for full advisory texts.`);
     }
   });
 
@@ -2854,7 +2851,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     const output = formatPackageVulnerabilitiesTerminal(fixture, {
       useColors: false,
     });
-    expect(output).toContain("1 vulnerability affects this version");
+    expect(output).toContain("1 advisory affects this version");
   });
 });
 
@@ -3139,7 +3136,7 @@ describe("direct assessment evidence", () => {
         assessmentStatus: "AFFECTED",
       });
       const text = formatPackageVulnerabilitiesTerminal(report, { surface });
-      expect(text).toContain("1 vulnerability affects this version");
+      expect(text).toContain("1 advisory affects this version");
       expect(text.replace(/\s+/g, " ")).toContain(
         `1 advisory does not affect this version, 2 undecided (4 in total). Use ${surface === "mcp" ? 'advisory_scope="unknown"' : "--scope unknown"} to list the undecided.`,
       );
@@ -3155,8 +3152,10 @@ describe("direct assessment evidence", () => {
     const text = formatPackageVulnerabilitiesTerminal(unknownFixture(), {
       filter: { advisoryScope: "unknown" },
     });
-    expect(text).toContain("No confirmed vulnerabilities affect this version");
-    expect(text).not.toContain("No known direct vulnerabilities");
+    expect(text).toContain(
+      "No advisories are confirmed to affect this version",
+    );
+    expect(text).not.toContain("No known advisories");
     expect(text).toContain("[unknown]");
     expect(text).not.toContain("[non-affecting]");
     expect(text).toContain("Advisory range could not be evaluated");
@@ -3245,7 +3244,7 @@ describe("reviewed assessment presentation", () => {
       "reason ",
     );
   });
-  it("keeps the breakdown directly under the headline and gives one reconciliation line", () => {
+  it("keeps the severity counts in the opening and gives one reconciliation line", () => {
     const report = cloneFixture();
     Object.assign(report.security!, {
       unknownVulnerabilityCount: 3,
@@ -3256,7 +3255,7 @@ describe("reviewed assessment presentation", () => {
     });
     const lines = text.split("\n");
     expect(lines[1]).toContain("affect this version");
-    expect(lines[2]).toContain(" |");
+    expect(lines[2]).toBe("Upgrade to 4.18.2 fixes all 6 advisories.");
     expect(lines[3]).toContain("3 advisories undecided");
     expect(lines[3]).toContain("Use --scope unknown to list the undecided.");
     expect(text).not.toContain("Assessment AFFECTED");
@@ -3335,7 +3334,7 @@ describe("status-only report wording", () => {
       terminalWidth: 200,
     });
     expect(text).toContain(message!);
-    expect(text).not.toContain("No known direct vulnerabilities");
+    expect(text).not.toContain("No known advisories");
     expect(text).not.toContain("--scope unknown");
   });
 });
@@ -3751,7 +3750,9 @@ describe("actionable report assessment notices", () => {
     expect(text).not.toMatch(
       /Coverage:|coverage is incomplete|checks preparing|checks not assessed/,
     );
-    expect(text).toContain("No confirmed vulnerabilities affect this version.");
+    expect(text).toContain(
+      "No advisories are confirmed to affect this version.",
+    );
     expect(buildPackageVulnerabilitiesSuccessPayload(report)).toEqual(before);
     expect(before.summary.assessmentReasons).toEqual([reason]);
   });
@@ -4219,7 +4220,7 @@ it("does not turn a missing security object into a negative assessment", () => {
     formatPackageVulnerabilitiesTerminal({
       package: zeroVulnsFixture().package,
     }),
-  ).toContain("assessment unavailable");
+  ).toContain("could not check this version for advisories");
 });
 
 it("cites the primary project publication once and keeps extensive proof in verbose output", () => {
@@ -4290,7 +4291,7 @@ it("cites the primary project publication once and keeps extensive proof in verb
         ? "githits pkg upgrade-review 'npm:clean@1.0.0' --to '2'"
         : 'pkg_upgrade_review registry="npm" package_name="clean" current_version="1.0.0" target_version="2"',
     );
-    expect(text).not.toContain("Candidate fix version");
+    expect(text.split("Upgrade to 2 fixes it.")).toHaveLength(2);
     expect(text).not.toContain("<0.5");
   }
 });
@@ -4626,9 +4627,7 @@ describe("release corpus evidence", () => {
       expect(summary.feedFreshness).toBeUndefined();
       for (const surface of ["cli", "mcp"] as const) {
         const text = formatPackageVulnerabilitiesTerminal(report, { surface });
-        expect(text.split("\n")[1]).toContain(
-          "No known direct vulnerabilities",
-        );
+        expect(text.split("\n")[1]).toContain("No known advisories");
         expect(text.replace(/\s+/g, " ")).toContain(
           "Advisory sources: records found in OSV and OSV repository data; no records in CVE List (last update failed) or GitHub project advisories (project not tracked).",
         );

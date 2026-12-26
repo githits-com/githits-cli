@@ -1,5 +1,6 @@
 import type { VulnerabilityReport } from "@githits/core-internal";
 import { sanitizeProse, sanitizeTerminalText } from "./terminal-text.js";
+import { isPrerelease, precedesRelease } from "./version-order.js";
 
 type UpgradeCandidate = NonNullable<
   NonNullable<VulnerabilityReport["security"]>["bundledUpgradeGuidance"]
@@ -300,4 +301,76 @@ function upgradeSentence(
     ? `Upgrade to ${phrases}`
     : `No upgrade ${definite ? "fixes" : "is confirmed to fix"} ${them}: ${phrases}`;
   return pending ? `${lead}. ${pending}` : `${lead}.`;
+}
+
+function list(versions: readonly string[], conjunction: "and" | "or"): string {
+  const names = versions.map(sanitizeTerminalText);
+  const last = names.pop() ?? "";
+  return names.length ? `${names.join(", ")} ${conjunction} ${last}` : last;
+}
+
+/**
+ * What the backend's `upgradePaths` do for the package. Each listed version is
+ * verified as not affected by any known advisory of the package or by a
+ * reported bundled one, so it fixes all of them. An empty list means that no
+ * version was verified, not that no fix exists. Without a newer stable
+ * release the backend can list a prerelease or an older version.
+ */
+export function packageUpgradeSentence(options: {
+  registry: string;
+  version: string | null;
+  /** Absent when the backend did not say. */
+  paths: readonly string[] | undefined;
+  /** Versions another sentence already names. */
+  stated?: readonly string[];
+  /** The package's own affected advisories. */
+  direct: number;
+  /** Bundled components are affected too, so `direct` is not every advisory. */
+  bundled: boolean;
+}): string | undefined {
+  const { registry, version, paths, stated = [], direct, bundled } = options;
+  if (!paths || version === null || (!direct && !bundled)) return undefined;
+  if (!paths.length)
+    // The bundled sentence or rows say what an upgrade does for those.
+    return bundled
+      ? undefined
+      : `No upgrade is confirmed to fix ${direct === 1 ? "it" : "them"}.`;
+  const unstated = paths.filter((path) => !stated.includes(path));
+  if (!unstated.length) return undefined;
+  const older = unstated.filter((path) => precedesRelease(path, version));
+  const newer = unstated.filter((path) => !older.includes(path));
+  const prereleases = newer.filter((path) => isPrerelease(registry, path));
+  const stable = newer.filter((path) => !prereleases.includes(path));
+  const all = bundled
+    ? "all of these advisories"
+    : direct === 1
+      ? "it"
+      : direct === 2
+        ? "both advisories"
+        : `all ${direct} advisories`;
+  const [first = "", ...others] = [
+    ...(stable.length ? [`Upgrade to ${list(stable, "or")} fixes`] : []),
+    ...(prereleases.length
+      ? [
+          prereleases.length === 1
+            ? `Prerelease ${list(prereleases, "and")} fixes`
+            : `Prereleases ${list(prereleases, "and")} fix`,
+        ]
+      : []),
+    ...(older.length ? [`Downgrade to ${list(older, "or")} fixes`] : []),
+  ];
+  return `${[
+    `${first} ${all}`,
+    ...others.map(
+      (other) =>
+        `${other.charAt(0).toLowerCase()}${other.slice(1)} ${!bundled && direct === 1 ? "it" : "them"} too`,
+    ),
+    ...(stable.length
+      ? []
+      : [
+          older.length
+            ? "no newer stable release is verified"
+            : "no stable release is verified",
+        ]),
+  ].join("; ")}.`;
 }

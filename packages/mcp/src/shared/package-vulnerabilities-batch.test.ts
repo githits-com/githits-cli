@@ -1,11 +1,17 @@
 import { describe, expect, it } from "bun:test";
-import { PackageIntelligenceVersionNotFoundError } from "@githits/core-internal";
+import {
+  PackageIntelligenceVersionNotFoundError,
+  type VulnerabilityReport,
+} from "@githits/core-internal";
 import { createMockPackageIntelligenceService } from "../services/test-helpers.js";
 import {
   prepareVulnerabilityBatch,
   renderVulnerabilityBatch,
 } from "./package-vulnerabilities-batch.js";
-import { formatPackageVulnerabilitiesTerminal } from "./package-vulnerabilities-response.js";
+import {
+  buildPackageVulnerabilitiesSuccessPayload,
+  formatPackageVulnerabilitiesTerminal,
+} from "./package-vulnerabilities-response.js";
 
 it("wraps narrow batch prose without splitting the single-pin retry", async () => {
   const service = createMockPackageIntelligenceService({
@@ -158,11 +164,11 @@ it("keeps support with its own position even for zero findings and incomplete co
   expect(text).toContain("2/3 complete, 1 incomplete");
   expect(text.match(/WARNING:/g)).toHaveLength(2);
   expect(text).toContain(
-    "No known direct vulnerabilities found. WARNING: Django 4.2 security support ended 2026-04-07.",
+    "No known advisories affect this version. WARNING: Django 4.2 security support ended 2026-04-07.",
   );
   expect(text).not.toContain("Assessment incomplete");
   expect(text).toContain(
-    "No confirmed vulnerabilities affect this version. WARNING:",
+    "No advisories are confirmed to affect this version. WARNING:",
   );
   // Nothing else says what is missing.
   expect(text).toEndWith("Some advisory results could not be determined.");
@@ -221,7 +227,6 @@ it("keeps an unknown finding distinct from package upgrades and prefers the orig
   );
   expect(output).toContain(
     [
-      "  Verified upgrade: 3",
       "  githits pkg upgrade-review 'npm:demo@1' --to '3'",
       "",
       "  unrated  GHSA-example [1]  [unknown]",
@@ -376,7 +381,7 @@ it("lists every batch finding in report order, each disputed one with its warnin
     isMalicious: false,
     advisoryPublications: [],
   });
-  // Service order is shuffled; equal severity bands tie on ID.
+  // Service order is shuffled; a score orders each severity band.
   const findings = [
     finding("GHSA-m-2", 5.0),
     finding("GHSA-c-2", 9.1),
@@ -424,14 +429,14 @@ it("lists every batch finding in report order, each disputed one with its warnin
       "GHSA-c-1",
       "GHSA-c-2",
       "GHSA-c-3",
+      "GHSA-h-3",
       "GHSA-h-1",
       "GHSA-h-2",
-      "GHSA-h-3",
       "GHSA-m-1",
       "GHSA-m-2",
       "GHSA-m-3",
-      "GHSA-l-1",
       "GHSA-l-2",
+      "GHSA-l-1",
       "GHSA-l-3",
       "GHSA-z-low",
     ]);
@@ -597,7 +602,7 @@ it("ties each reviewed fix to an affected exact match only with the package reas
       const text = output.replace(/\s+/g, " ");
       expect(text.match(/GitHub's reviewed advisory/g)).toHaveLength(2);
       expect(text).toContain(
-        "3 affected | 3 unrated 1 package advisory undecided.",
+        "3 advisories affect this version (3 unrated). No upgrade is confirmed to fix them. 1 package advisory undecided.",
       );
       for (const id of ["GHSA-right", "GHSA-other"])
         expect(text).toMatch(
@@ -717,9 +722,9 @@ it("indents each target and renders direct findings as advisory blocks", async (
       "    Details: githits vulns CVE-gap",
       "",
       "[2] npm:lib@1.0.0",
-      "  2 affected | 1 high, 1 medium",
+      "  2 advisories affect this version (1 high, 1 medium).",
+      "  Upgrade to 2.0.1 fixes both advisories.",
       "",
-      "  Verified upgrade: 2.0.1",
       "  githits pkg upgrade-review 'npm:lib@1.0.0' --to '2.0.1'",
       "",
       "  high    GHSA-high  CVE-high, CVE-high-2, +1 alias",
@@ -737,7 +742,7 @@ it("indents each target and renders direct findings as advisory blocks", async (
   const mcp = await render("mcp");
   expect(mcp).not.toContain("Details:");
   expect(mcp).toContain(
-    '  Verified upgrade: 2.0.1\n  pkg_upgrade_review registry="npm" package_name="lib" current_version="1.0.0" target_version="2.0.1"',
+    '  Upgrade to 2.0.1 fixes both advisories.\n\n  pkg_upgrade_review registry="npm" package_name="lib" current_version="1.0.0" target_version="2.0.1"',
   );
   const verbose = (await render("cli", true)).split("\n");
   expect(verbose).toContain("  Details: githits vulns CVE-gap");
@@ -827,9 +832,9 @@ it("names every verified upgrade and leaves the review target open", async () =>
   );
   expect(output).toContain(
     [
-      "  1 affected",
+      "  1 advisory affects this version (1 malware).",
+      "  Upgrade to 1.5 or 2 fixes it.",
       "",
-      "  Verified upgrades: 1.5, 2",
       "  githits pkg upgrade-review 'npm:demo@1' --to TARGET",
       "",
       "  MALWARE  MAL-1",
@@ -1264,7 +1269,7 @@ it("replaces component-scoped batch gaps with component rows and keeps the rest"
   expect(cli).not.toContain("10 more advisories");
   // A zero for the package itself must not read as nothing undecided.
   expect(cli).toContain(
-    "  No confirmed vulnerabilities affect this version; GitHits could not determine whether 3 bundled advisories apply (1 still being checked; read again later). Some checks can be requested again;\n  --verbose shows when.\n  Reasons and IDs: githits pkg vulns 'pypi:psycopg2-binary@2.9.13' --verbose\n",
+    "  No advisories are confirmed to affect this version; GitHits could not determine whether 3 bundled advisories apply (1 still being checked; read again later). Some checks can be requested again;\n  --verbose shows when.\n  Reasons and IDs: githits pkg vulns 'pypi:psycopg2-binary@2.9.13' --verbose\n",
   );
   // The opening is the only place that counts them.
   expect(cli.split("could not determine")).toHaveLength(2);
@@ -2827,7 +2832,7 @@ describe("an incomplete batch result", () => {
   };
 
   it("says what is incomplete only where nothing else does", async () => {
-    const verdict = "  No confirmed vulnerabilities affect this version.";
+    const verdict = "  No advisories are confirmed to affect this version.";
     expect(await render({})).toBe(
       `${verdict}\n  Some advisory results could not be determined.`,
     );
@@ -2851,7 +2856,7 @@ describe("an incomplete batch result", () => {
       }),
     ).toBe(
       [
-        "  No confirmed vulnerabilities affect this version; GitHits could not determine whether 1 bundled advisory applies.",
+        "  No advisories are confirmed to affect this version; GitHits could not determine whether 1 bundled advisory applies.",
         "  Reasons and IDs: githits pkg vulns 'pypi:demo@1.0.0' --verbose",
       ].join("\n"),
     );
@@ -2932,4 +2937,84 @@ describe("an incomplete batch result", () => {
     for (const status of ["NO_NEWER_STABLE_RELEASE", "NO_VERIFIED_REPLACEMENT"])
       expect(await bundled(status)).not.toContain("upgrade-review");
   });
+});
+
+it("opens and orders a batch target as the single report does", async () => {
+  // Newest first in the feed, which is not the order of the scores.
+  const advisories = [
+    { osvId: "GHSA-new", severityScore: 7.1, publishedAt: "2026-02-01" },
+    { osvId: "GHSA-old", severityScore: 8.8, publishedAt: "2020-01-01" },
+    { osvId: "GHSA-mid", severityScore: 5, publishedAt: "2023-01-01" },
+  ].map((row) => ({ ...row, fixedInVersions: ["2.0.0"] }));
+  const facts = {
+    upgradePaths: ["2.0.0"],
+    affectedVulnerabilityCount: 3,
+    unknownVulnerabilityCount: 0,
+    assessmentComplete: true,
+  };
+  const report: VulnerabilityReport = {
+    package: { registry: "NPM", name: "demo", version: "1.0.0" },
+    security: {
+      ...facts,
+      assessmentStatus: "AFFECTED",
+      currentVersionAffected: true,
+      nonAffectingVulnerabilityCount: 0,
+      allVulnerabilityCount: 3,
+      vulnerabilities: advisories.map((row) => ({
+        ...row,
+        assessmentStatus: "AFFECTED",
+        affectsInspectedVersion: true,
+      })),
+    },
+  };
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilitiesBatch: async () => [
+      {
+        assessment: {
+          ...facts,
+          version: "1.0.0",
+          assessmentStatus: "affected",
+          assessmentReasons: [],
+          coverageGaps: [],
+          findings: advisories.map(({ publishedAt: _, ...row }) => ({
+            ...row,
+            summary: null,
+            sourceUrl: `https://osv.example/${row.osvId}`,
+            severityType: "CVSS_V3",
+            isMalicious: false,
+            assessmentStatus: "affected" as const,
+            assessmentComplete: true,
+            advisoryPublications: [],
+          })),
+        },
+      },
+    ],
+  });
+  for (const surface of ["cli", "mcp"] as const)
+    for (const verbose of [false, true]) {
+      const single = formatPackageVulnerabilitiesTerminal(report, {
+        surface,
+        verbose,
+        requestedVersion: "1.0.0",
+      });
+      const { output } = await renderVulnerabilityBatch(
+        service,
+        prepareVulnerabilityBatch(["npm:demo@1.0.0"], { verbose }),
+        { surface, width: 80 },
+      );
+      for (const text of [single, output]) {
+        expect(text.replace(/\s+/g, " ")).toContain(
+          "3 advisories affect this version (2 high, 1 medium). Upgrade to 2.0.0 fixes all 3 advisories.",
+        );
+        expect(
+          [...text.matchAll(/^ {2}[a-z]+ +(GHSA-\S+)/gm)].map(([, id]) => id),
+        ).toEqual(["GHSA-old", "GHSA-new", "GHSA-mid"]);
+      }
+    }
+  // JSON keeps the order by date.
+  expect(
+    buildPackageVulnerabilitiesSuccessPayload(report).advisories?.map(
+      ({ id }) => id,
+    ),
+  ).toEqual(["GHSA-new", "GHSA-old", "GHSA-mid"]);
 });

@@ -161,7 +161,7 @@ describe("createPackageSummaryTool — happy path", () => {
     expect(text).toContain("63k stars, 14k forks, 123 issues");
     expect(text).toContain("Vulnerabilities");
     expect(text.replace(/\s+/g, " ")).toContain(
-      "Latest: 5 affected Native history: 5 known advisories across all versions",
+      "5 affect this version All versions: 5 known advisories for the package itself",
     );
     expect(text).not.toContain("githits pkg vulns");
     expect(text).not.toContain("Install");
@@ -223,9 +223,9 @@ describe("createPackageSummaryTool — happy path", () => {
 
     const result = await tool.handler({ target: "npm:express" }, {});
     const text = result.content[0]?.text ?? "";
-    expect(text).toContain("Latest: none affected");
+    expect(text).toContain("None known to affect this version");
     expect(text).toContain(
-      "Native history: 5 known advisories across all versions",
+      "All versions: 5 known advisories for the package itself",
     );
     expect(text).not.toContain("Inspect history");
     expect(text).not.toContain("githits pkg vulns");
@@ -443,7 +443,7 @@ for (const mode of [
           expect(payload.vulnerabilities).toBeUndefined();
           expect(payload.securityError).toEqual(summary.securityError);
           expect(payload.advisoryHistory.total).toBe(5);
-        } else expect(text).toContain("Latest: unavailable");
+        } else expect(text).toContain("Not available");
       }
       if (mode === "history") {
         if (format === "json") {
@@ -453,7 +453,7 @@ for (const mode of [
           expect(payload.advisoryHistoryError).toEqual(
             summary.advisoryHistoryError,
           );
-        } else expect(text).toContain("Native history: unavailable");
+        } else expect(text).toContain("All versions: not available");
       }
 
       if (format === "json") {
