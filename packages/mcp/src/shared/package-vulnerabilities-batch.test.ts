@@ -707,8 +707,6 @@ it("indents each target and renders direct findings as advisory blocks", async (
       "  1 advisory affects bundled components; none are known to",
       "  affect the package itself.",
       "",
-      "  githits pkg upgrade-review 'npm:tool@3.0.0' --to TARGET",
-      "",
       "  Affected bundled components",
       "    tar 6.2.1: 1 advisory (highest 9.2)",
       "      IDs: GHSA-tar",
@@ -879,8 +877,9 @@ it("offers bundled-only releases a review and names candidate gap lookups in the
             candidates: [
               {
                 version: "5.0.0",
-                status: "partial",
+                status: "PARTIAL",
                 requiredGlibcVersion: null,
+                packageCheck: "NON_AFFECTING",
                 coverageGaps: [
                   {
                     reason: "candidate_gap",
@@ -890,7 +889,18 @@ it("offers bundled-only releases a review and names candidate gap lookups in the
                     advisoryId: "GHSA-bundle",
                   },
                 ],
-                components: [{ component: "tar", fixesComponent: true }],
+                components: [
+                  {
+                    component: "tar",
+                    fixesComponent: true,
+                    candidateVersions: ["7.5.2"],
+                    clearedAdvisoryCount: 1,
+                    remainingAdvisoryIds: [],
+                    unresolvedAdvisoryIds: [],
+                    unresolvedCandidateAdvisoryIds: [],
+                    introducedAdvisoryIds: [],
+                  },
+                ],
               },
             ],
           },
@@ -922,7 +932,7 @@ it("offers bundled-only releases a review and names candidate gap lookups in the
   }
 });
 
-it("keeps the bundled review target open unless exactly one candidate qualifies", async () => {
+it("offers no bundled review unless exactly one candidate qualifies", async () => {
   const candidate = (
     version: string,
     status: string,
@@ -932,16 +942,28 @@ it("keeps the bundled review target open unless exactly one candidate qualifies"
     version,
     status,
     requiredGlibcVersion,
+    packageCheck: "NON_AFFECTING",
     coverageGaps: [],
-    components: [{ component: "tar", fixesComponent }],
+    components: [
+      {
+        component: "tar",
+        fixesComponent,
+        candidateVersions: ["7.5.2"],
+        clearedAdvisoryCount: fixesComponent ? 1 : 0,
+        remainingAdvisoryIds: fixesComponent ? [] : ["GHSA-tar"],
+        unresolvedAdvisoryIds: [],
+        unresolvedCandidateAdvisoryIds: [],
+        introducedAdvisoryIds: [],
+      },
+    ],
   });
   const cases = {
     "several qualify": [
-      candidate("5.0.0", "verified"),
-      candidate("6.0.0", "partial"),
+      candidate("5.0.0", "VERIFIED"),
+      candidate("6.0.0", "PARTIAL"),
     ],
-    "needs a newer glibc": [candidate("5.0.0", "partial", true, "2.28")],
-    "fixes no component": [candidate("5.0.0", "verified", false)],
+    "needs a newer glibc": [candidate("5.0.0", "PARTIAL", true, "2.28")],
+    "fixes no component": [candidate("5.0.0", "VERIFIED", false)],
   };
   for (const [label, candidates] of Object.entries(cases)) {
     const service = createMockPackageIntelligenceService({
@@ -981,9 +1003,9 @@ it("keeps the bundled review target open unless exactly one candidate qualifies"
       prepareVulnerabilityBatch(["npm:form-data@4.0.7"], {}),
       { surface: "cli", width: 100 },
     );
-    expect(output, label).toContain(
-      "  githits pkg upgrade-review 'npm:form-data@4.0.7' --to TARGET",
-    );
+    // As in a single report, with no single target there is no call.
+    expect(output, label).toMatch(/Upgrade to 5\.0\.0|No upgrade/);
+    expect(output, label).not.toContain("upgrade-review");
   }
 });
 
@@ -2869,7 +2891,7 @@ describe("an incomplete batch result", () => {
     expect(shared.split("Fixture check.")).toHaveLength(2);
   });
 
-  it("offers no review when the package has no newer release", async () => {
+  it("offers no review without an upgrade that helps", async () => {
     const bundled = (status: string) =>
       render({
         assessmentStatus: "affected",
@@ -2886,10 +2908,7 @@ describe("an incomplete batch result", () => {
         ],
         bundledUpgradeGuidance: { status, coverageGaps: [], candidates: [] },
       });
-    expect(await bundled("NO_NEWER_STABLE_RELEASE")).not.toContain("TARGET");
-    // The review follows the upgrade sentence.
-    expect(await bundled("NO_VERIFIED_REPLACEMENT")).toMatch(
-      /upgrade[^\n]*\n\n {2}githits pkg upgrade-review [^\n]* --to TARGET\n\n {2}Affected bundled/i,
-    );
+    for (const status of ["NO_NEWER_STABLE_RELEASE", "NO_VERIFIED_REPLACEMENT"])
+      expect(await bundled(status)).not.toContain("upgrade-review");
   });
 });
