@@ -105,6 +105,41 @@ describe("ordinary package and Related output", () => {
       expect(links.get(id)).toBe(url);
   });
 
+  it("gives a Related advisory its check once and keeps the others' section", () => {
+    const r = fixture();
+    const gap = (advisoryId: string, message: string) => ({
+      check: "repository_revision",
+      reason: "fixture",
+      message,
+      nextStep: "Check the fixing commit.",
+      advisoryId,
+    });
+    r.security!.coverageGaps = [
+      gap("CVE-related", "Fixture check."),
+      gap("CVE-unlisted", "Other check."),
+    ];
+    for (const surface of ["cli", "mcp"] as const) {
+      const text = (verbose: boolean) =>
+        formatPackageVulnerabilitiesTerminal(r, {
+          surface,
+          verbose,
+          terminalWidth: 120,
+        });
+      const compact = text(false);
+      expect(compact).toMatch(
+        /Related vulnerabilities[\s\S]*CVE-related[\s\S]*reason +Fixture check\. Check the fixing commit\.[\s\S]*1 undecided advisory[\s\S]*Other check\./,
+      );
+      expect(compact.split("Fixture check.")).toHaveLength(2);
+      expect(compact).not.toMatch(
+        /2 undecided|Assessment incomplete|not established as affecting/,
+      );
+      // Verbose text keeps every check in one section.
+      expect(text(true)).toMatch(
+        /Advisory coverage gaps\n[^\n]*Fixture check\.\n[\s\S]*Other check\./,
+      );
+    }
+  });
+
   it("renders history without inventing an inspected release", () => {
     const r = fixture();
     r.package.version = null;

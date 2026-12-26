@@ -273,6 +273,14 @@ export interface GithubRepository {
   language?: string;
   topics?: string[];
   pushedAt?: string;
+  /** When the repository facts above were last read. */
+  observedAt?: string;
+  /**
+   * Last confirmed result: AVAILABLE, NOT_FOUND or REPLACED. Absent means
+   * unconfirmed, not gone. Kept open so a new value cannot fail the response.
+   */
+  availability?: string;
+  availabilityCheckedAt?: string;
 }
 
 export interface VulnerabilityOverview {
@@ -1500,6 +1508,9 @@ const githubRepositorySchema = z
     language: z.string().nullable().optional(),
     topics: z.array(z.string()).nullable().optional(),
     pushedAt: z.string().nullable().optional(),
+    observedAt: z.string().nullable().optional(),
+    availability: z.string().nullable().optional(),
+    availabilityCheckedAt: z.string().nullable().optional(),
   })
   .nullable()
   .optional();
@@ -1758,6 +1769,7 @@ query PackageInfoOverview(
         language @include(if: $includeVerboseFields)
         topics @include(if: $includeVerboseFields)
         pushedAt @include(if: $includeVerboseFields)
+        observedAt availability availabilityCheckedAt
       }
     }
     selectedVersion {
@@ -1855,6 +1867,9 @@ query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFiel
           language @include(if: $includeVerboseFields)
           topics @include(if: $includeVerboseFields)
           pushedAt @include(if: $includeVerboseFields)
+          observedAt
+          availability
+          availabilityCheckedAt
         }
       }
       selectedVersion {

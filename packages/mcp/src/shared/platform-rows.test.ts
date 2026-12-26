@@ -116,9 +116,9 @@ describe("platform rows (real dev records)", () => {
       expect(text).not.toContain("replacement checks");
       const many = await batch("lxml@6.2.1", surface);
       for (const row of [
-        `libxml2 2.14.6 (${others}): 20 advisories |`,
-        `libxslt 1.1.43 (${others}): 3 advisories |`,
-        `libxslt 1.1.43 (${X86}): 1 advisory |`,
+        `libxml2 2.14.6 (${others}): 20 advisories, `,
+        `libxslt 1.1.43 (${others}): 3 advisories, `,
+        `libxslt 1.1.43 (${X86}): 1 advisory, `,
         "Vendor patches not checked for libxml2 2.14.6, libxslt 1.1.43.",
       ])
         expect(many).toContain(row);
@@ -142,9 +142,9 @@ describe("platform rows (real dev records)", () => {
       `Incomplete checks for this release ${ARM}: This AArch64 wheel contains a bundled library`,
     );
     const many = await batch("memray@1.21.0");
-    expect(many).toContain(`curl 8.14.1 (${MUSL}): 54 advisories |`);
-    expect(many).toContain(`curl 8.23.0 (${X86}): 19 advisories |`);
-    expect(many).toContain("OpenSSL 3.5.9: 15 advisories |");
+    expect(many).toContain(`curl 8.14.1 (${MUSL}): 54 advisories, `);
+    expect(many).toContain(`curl 8.23.0 (${X86}): 19 advisories, `);
+    expect(many).toContain("OpenSSL 3.5.9: 15 advisories, ");
   });
 
   it("psycopg2-binary keeps each wheel's Kerberos build with its own row", async () => {
