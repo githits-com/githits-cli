@@ -3278,7 +3278,7 @@ describe("status-only report wording", () => {
       "UNSUPPORTED",
       "Vulnerability data unavailable for this package assessment; no findings is not evidence of safety.",
     ],
-    ["UNKNOWN", "\nAssessment incomplete.\n"],
+    ["UNKNOWN", "\nSome advisory results could not be determined.\n"],
     ["NOT_ASSESSED", "No concrete version assessed."],
     ["FUTURE_STATUS", "FUTURE_STATUS"],
   ])("explains %s without claiming a clean version", (status, message) => {
