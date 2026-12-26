@@ -1866,7 +1866,7 @@ describe("unified findings parity and exit status", () => {
           const plain = stripVTControlCharacters(output);
           const text = plain.replace(/\s+/g, " ");
           expect(text).toContain(
-            "0 regular package advisories affect this version",
+            "1 advisory affects bundled components; none are known to affect the package itself.",
           );
           expect(text).toContain(
             verbose

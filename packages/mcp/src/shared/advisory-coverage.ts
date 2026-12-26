@@ -98,12 +98,15 @@ export function advisoryLookupCommand(ids: readonly string[]): string {
 }
 
 const EVIDENCE_LABEL = "Files and evidence: ";
+const CHECKED_EVIDENCE_LABEL = "Files and evidence of the checked advisories: ";
 
 /** Callers never wrap a command row, as with `File:` rows, so it pastes whole. */
 export function isCommandRow(line: string): boolean {
   const row = line.trimStart();
   return (
-    row.startsWith("Details: githits vulns ") || row.startsWith(EVIDENCE_LABEL)
+    row.startsWith("Details: githits vulns ") ||
+    row.startsWith(EVIDENCE_LABEL) ||
+    row.startsWith(CHECKED_EVIDENCE_LABEL)
   );
 }
 
@@ -482,6 +485,48 @@ export function wrapCoverageLines(
   });
 }
 
+/**
+ * The first sentence of a report or batch target that has bundled findings or
+ * undecided bundled advisories, or none without them. The counts of the
+ * package and of its components can overlap, so each stands alone. `direct`
+ * is omitted when the package itself was not assessed, or was only partly
+ * selected, so that nothing claims it is free of advisories.
+ */
+export function bundledOutcome(counts: {
+  direct?: number;
+  bundledIds: readonly string[];
+  rows: readonly VulnerabilityComponentCoverage[];
+}): string | undefined {
+  const bundled = new Set(counts.bundledIds).size;
+  const undecided = undecidedBundledSentence(counts.rows);
+  if (!bundled && !undecided) return undefined;
+  const { direct } = counts;
+  const affect = (n: number, noun = true): string =>
+    `${n}${noun ? (n === 1 ? " advisory" : " advisories") : ""} ${n === 1 ? "affects" : "affect"}`;
+  const affected: string[] = [];
+  if (direct) affected.push(`${affect(direct)} the package itself`);
+  if (bundled) affected.push(`${affect(bundled, !direct)} bundled components`);
+  if (bundled && direct === 0)
+    affected.push("none are known to affect the package itself");
+  if (!affected.length && direct === 0)
+    affected.push("No confirmed vulnerabilities affect this version");
+  return [affected.length ? `${affected.join("; ")}.` : undefined, undecided]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/** Counts each advisory once: a row's reasons together name all its IDs. */
+export function undecidedBundledSentence(
+  rows: readonly VulnerabilityComponentCoverage[],
+): string | undefined {
+  const count = new Set(
+    rows.flatMap((row) => row.reasons.flatMap((reason) => reason.advisoryIds)),
+  ).size;
+  return count
+    ? `${count} bundled ${count === 1 ? "advisory is" : "advisories are"} undecided.`
+    : undefined;
+}
+
 /** A gap that names an advisory, or counts a group, of one bundled component. */
 function isComponentAdvisoryGap(gap: GapGuidance): boolean {
   return !!gap.component && (!!gap.advisoryId || gap.advisoryCount != null);
@@ -641,7 +686,10 @@ export function formatComponentCoverage(
   if (requestAgain && !options.verbose)
     lines.push(`  Some checks can be requested again; ${pointer} shows when.`);
   if (options.evidence && rows.length && !options.verbose)
-    lines.push(`  ${EVIDENCE_LABEL}${options.evidence}`);
+    // The call shows checks, so advisories listed without one are not in it.
+    lines.push(
+      `  ${unlisted.length ? CHECKED_EVIDENCE_LABEL : EVIDENCE_LABEL}${options.evidence}`,
+    );
   return [...lines, ...settledLines];
 }
 

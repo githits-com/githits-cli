@@ -697,8 +697,9 @@ it("indents each target and renders direct findings as advisory blocks", async (
       "failed",
       "",
       "[1] npm:tool@3.0.0",
-      "  Affected through bundled code.",
-      "  Assessment incomplete | 0 direct affected",
+      "  1 advisory affects bundled components; none are known to",
+      "  affect the package itself.",
+      "  Assessment incomplete",
       "  Affected bundled components",
       "    tar 6.2.1: 1 advisory | highest critical 9.2",
       "  githits pkg upgrade-review 'npm:tool@3.0.0' --to TARGET",
@@ -1239,7 +1240,9 @@ it("replaces component-scoped batch gaps with component rows and keeps the rest"
   expect(cli).not.toContain("CVE-2018-5729");
   expect(cli).not.toContain("10 more advisories");
   // A zero for the package itself must not read as nothing undecided.
-  expect(cli).toContain("  Assessment incomplete | 0 direct affected\n");
+  expect(cli).toContain(
+    "  No confirmed vulnerabilities affect this version. 3 bundled advisories are undecided.\n  Assessment incomplete\n",
+  );
   // MCP has the same layout, ID lists included.
   expect(await render("mcp", false)).toContain(
     [
@@ -2327,6 +2330,10 @@ it("pairs a candidate's rows and components whatever their name case", async () 
   for (const id of ids) expect(output.split(id)).toHaveLength(2);
   expect(output).toContain(
     "        1 more without a per-advisory check\n          IDs: CVE-2030-0001",
+  );
+  // The release's report shows checks only, so the call does not promise more.
+  expect(output).toMatch(
+    /Files and evidence of the checked advisories: githits pkg vulns '[^']+' --verbose/,
   );
   // The row names the component; no second entry repeats it.
   expect(output).not.toContain("ffmpeg:");

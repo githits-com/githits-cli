@@ -3107,7 +3107,7 @@ describe("reviewed assessment presentation", () => {
       filter: { advisoryScope: "all" },
       terminalWidth: 250,
     });
-    expect(text).toContain("6 affected, 0 non-affecting, 1 unknown");
+    expect(text).toContain("6 affected, 0 non-affecting, 1 undecided");
     expect(text).toContain("zeta@2.0.0  [unknown]");
     expect(text).not.toContain("[non-affecting]");
     expect(
@@ -3259,7 +3259,7 @@ describe("complete transitive unknown evidence", () => {
         surface,
         terminalWidth: 80,
       });
-      expect(text).toContain("1 unknown advisory occurrence");
+      expect(text).toContain("1 undecided advisory occurrence");
       expect(text).not.toContain("unknown-only:");
       expect(text).toContain("Advisory range could not be evaluated");
       expect(text).not.toContain("FUTURE_REASON");
@@ -3283,9 +3283,8 @@ describe("complete transitive unknown evidence", () => {
         surface === "cli" ? "--scope unknown" : 'advisory_scope="unknown"',
       );
       expect(text.replace(/\s+/g, " ")).toContain(
-        "115 non-affecting | 1 unknown | 135 all",
+        "115 advisory occurrences do not affect the resolved versions, 1 undecided (135 in total).",
       );
-      expect(text).toContain("unknown = not evaluable");
     }
   });
 
@@ -3462,23 +3461,21 @@ describe("round 1 transitive count projection", () => {
             surface === "cli" ? "--scope unknown" : 'advisory_scope="unknown"',
           );
           expect(transitive.replace(/\s+/g, " ")).toContain(
-            "3 non-affecting | 4 unknown | 9 all; unknown = not evaluable, list with",
+            "3 advisory occurrences do not affect the resolved versions, 4 undecided (9 in total). Use",
           );
-          expect(transitive).not.toContain(
-            "2 affected | 3 non-affecting | 4 unknown | 9 all; unknown =",
+          expect(transitive.replace(/\s+/g, " ")).toContain(
+            "torch: 2 affected, 3 not affecting, 4 undecided (9 in total)",
           );
         } else {
           expect(transitive).not.toContain("\n  torch: ");
           if (scope === "UNKNOWN")
-            expect(transitive).toContain(
-              "unknown = not evaluable; reasons below",
-            );
+            expect(transitive).toContain("The reasons are below.");
           else {
             expect(transitive).toContain(
-              "2 affected, 3 non-affecting, 4 unknown",
+              "2 affected, 3 non-affecting, 4 undecided",
             );
-            expect(transitive).not.toContain("list with");
-            expect(transitive).not.toContain("reasons below");
+            expect(transitive).not.toContain("to list the undecided");
+            expect(transitive).not.toContain("reasons are below");
           }
         }
         expect(transitive.split("\n").every((line) => line.length <= 80)).toBe(

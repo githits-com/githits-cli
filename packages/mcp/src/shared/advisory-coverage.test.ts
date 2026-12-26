@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   advisoryGapMessage,
+  bundledOutcome,
   formatCompactCoverage,
   formatCompactCoverageGaps,
   formatComponentCoverage,
@@ -936,4 +937,59 @@ it("keeps a component check's origin details under the report-check label in ver
   expect(lines[1]).toBe("  Fixture message. Fixture action.");
   expect(lines).toContain("    Declared in: demo.dist-info/sboms/a.json");
   expect(formatReportChecks([gap], false)).toEqual(lines.slice(0, 2));
+});
+
+describe("bundled outcome", () => {
+  const row = (component: string, advisoryIds: string[]) => ({
+    ...libfoo,
+    component,
+    unresolvedAdvisoryCount: advisoryIds.length,
+    reasons: [
+      {
+        summary: "Fixture summary.",
+        nextStep: "Fixture action.",
+        progress: "STOPPED",
+        advisoryCount: advisoryIds.length,
+        advisoryIds,
+      },
+    ],
+  });
+  const outcome = (
+    direct: number | undefined,
+    bundledIds: string[],
+    rows: ReturnType<typeof row>[] = [],
+  ) => bundledOutcome({ direct, bundledIds, rows });
+
+  it("counts each advisory once in each part and never adds the parts", () => {
+    // CVE-2030-2 is in two groups, and undecided in two other components.
+    expect(
+      outcome(
+        1,
+        ["CVE-2030-1", "CVE-2030-2", "CVE-2030-2"],
+        [
+          row("liba", ["CVE-2030-2", "CVE-2030-3"]),
+          row("libb", ["CVE-2030-2"]),
+        ],
+      ),
+    ).toBe(
+      "1 advisory affects the package itself; 2 affect bundled components. 2 bundled advisories are undecided.",
+    );
+  });
+
+  it("says nothing about the package itself without its count", () => {
+    expect(outcome(0, ["CVE-2030-1"])).toBe(
+      "1 advisory affects bundled components; none are known to affect the package itself.",
+    );
+    expect(outcome(undefined, ["CVE-2030-1"])).toBe(
+      "1 advisory affects bundled components.",
+    );
+    expect(outcome(undefined, [], [row("liba", ["CVE-2030-3"])])).toBe(
+      "1 bundled advisory is undecided.",
+    );
+  });
+
+  it("leaves packages without bundled findings to their own wording", () => {
+    expect(outcome(3, [])).toBeUndefined();
+    expect(outcome(3, [], [row("liba", [])])).toBeUndefined();
+  });
 });
