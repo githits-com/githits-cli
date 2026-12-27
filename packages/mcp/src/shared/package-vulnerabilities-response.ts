@@ -61,6 +61,7 @@ import {
   affectedVersion,
   checkIdLines,
   checksOf,
+  compactCoverageIds,
   componentCheckLines,
   formatCandidateCoverage,
   formatCompactCoverage,
@@ -79,7 +80,6 @@ import {
   replacedByComponentRow,
   splitReportChecks,
   uncheckedPackage,
-  undecidedComponentRows,
   undecidedCoverageGaps,
   undecidedStatement,
   undecidedStatementLines,
@@ -1363,8 +1363,15 @@ export function formatPackageVulnerabilitiesTerminal(
   const affectedRows = affectedPackageRows(payload);
   const statement = undecidedStatement(componentRows, {
     confirmed: [...bundledIds, ...(affectedRows ?? []).flatMap(advisoryNames)],
-    unknownConfirmed: !affectedRows,
+    // A severity filter also leaves out affected bundled advisories.
+    unknownConfirmed: !affectedRows || !!payload.filter?.minSeverity,
+    // With nothing confirmed the statement is in the opening, above the list.
+    listed:
+      verbose || !confirmed
+        ? []
+        : compactCoverageIds(advisoryGaps, componentRows),
     groups: affectedGroups,
+    verbose,
   });
   const undecidedLines = undecidedStatementLines(
     statement,
@@ -1542,9 +1549,7 @@ export function formatPackageVulnerabilitiesTerminal(
     checks.affected.length
   );
   const verboseHint =
-    !verbose &&
-    !undecidedComponentRows(componentRows).length &&
-    (undecidedBlock || bundledBlock || relatedChecked)
+    !verbose && !statement && (undecidedBlock || bundledBlock || relatedChecked)
       ? `Use ${surface === "mcp" ? "verbose=true" : "--verbose"} for ${bundledBlock ? "files and evidence" : "complete evidence"}.`
       : undefined;
   const hints = [verboseHint, detailsHint]

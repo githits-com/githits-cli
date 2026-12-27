@@ -260,9 +260,7 @@ export function formatCompactCoverageGaps(
   const unnamed = new Set<string>();
   let countable = true;
   for (const gap of gaps) {
-    const members = gap.advisoryId
-      ? [gap.advisoryId]
-      : groupedGapIds(gap, rows);
+    const members = compactGapIds(gap, rows);
     if (members.length) {
       checks.push({ gap, members });
       continue;
@@ -382,6 +380,14 @@ export function groupedGapIds(
   return gap.undecidedAdvisoryIds !== undefined
     ? (gap.undecidedAdvisoryIds ?? [])
     : (gap.advisoryIds ?? []);
+}
+
+/** The undecided advisories compact text lists for a gap. */
+function compactGapIds(
+  gap: GapGuidance,
+  rows: readonly VulnerabilityComponentCoverage[],
+): readonly string[] {
+  return gap.advisoryId ? [gap.advisoryId] : groupedGapIds(gap, rows);
 }
 
 /** Whether a component gap is about this bundled component, version and platform. */
@@ -784,64 +790,91 @@ function rowAdvisoryIds(row: VulnerabilityComponentCoverage): string[] {
 
 /**
  * The one statement about bundled advisories GitHits could not decide. It
- * counts each advisory once: rows for several platforms can share them.
- * `confirmed` holds the IDs of every reported advisory. One advisory can be
- * confirmed for the package or one component and undecided for another, so the
- * statement says "more" only if none is in both. Where the checked platforms
- * differ, it ends with the count of each.
+ * counts each advisory once: rows for several platforms can share them. An
+ * advisory confirmed for the package or another component, version or platform is
+ * already counted as affected, and one in `listed` is already shown as
+ * undecided, so neither is counted again. Where the checked platforms differ,
+ * it ends with the count of each.
  */
 export function undecidedStatement(
   rows: readonly VulnerabilityComponentCoverage[],
   options: {
+    /** The IDs of every reported affected advisory. */
     confirmed?: Iterable<string>;
-    /** Some confirmed advisory is not in `confirmed`, so nothing rules out both. */
+    /** Some confirmed advisory is not in `confirmed`, so the count can hold it. */
     unknownConfirmed?: boolean;
+    /** Undecided advisories listed above the statement. */
+    listed?: Iterable<string>;
     /** Unresolved advisories no row holds. */
     unlisted?: readonly UnlistedAdvisories[];
     /** The reported groups: a platform with a group and no row has none. */
     groups?: readonly { platform: string }[];
+    /** The rows follow, so say how many affected advisories they hold too. */
+    verbose?: boolean;
   } = {},
 ): string | undefined {
-  const ids = new Set([
+  const confirmed = new Set(options.confirmed);
+  const listed = new Set(options.listed);
+  const all = new Set([
     ...rows.flatMap(rowAdvisoryIds),
     ...(options.unlisted ?? []).flatMap((rest) => rest.ids),
   ]);
-  if (!ids.size) return undefined;
-  const confirmed = [...(options.confirmed ?? [])];
-  const more =
-    !options.unknownConfirmed &&
-    confirmed.length > 0 &&
-    !confirmed.some((id) => ids.has(id));
-  const one = ids.size === 1;
-  const pending = rows.filter((row) => row.continuingAdvisoryCount);
-  const pendingIds = pending.flatMap((row) => [
-    ...new Set(rowAdvisoryIds(row)),
-  ]);
-  // The backend counts these per row; rows that share advisories have no sum.
-  const continuing =
-    new Set(pendingIds).size === pendingIds.length
-      ? pending.reduce((sum, row) => sum + row.continuingAdvisoryCount, 0)
-      : "some";
-  return `GitHits could not determine whether ${ids.size}${more ? " more" : ""} bundled ${one ? "advisory applies" : "advisories apply"}${continuing ? ` (${continuing} still being checked; read again later)` : ""}${options.unlisted?.length ? "" : undecidedByPlatform(rows, options.groups)}.`;
+  const counted = new Set(
+    [...all].filter((id) => !confirmed.has(id) && !listed.has(id)),
+  );
+  const both = [...all].filter((id) => confirmed.has(id)).length;
+  const sentences: string[] = [];
+  if (counted.size) {
+    const kind = listed.size
+      ? " other"
+      : confirmed.size && !options.unknownConfirmed
+        ? " more"
+        : "";
+    const pending = rows.filter((row) => row.continuingAdvisoryCount);
+    const pendingIds = pending.flatMap((row) => [
+      ...new Set(rowAdvisoryIds(row)),
+    ]);
+    // The backend counts these per row: rows that share advisories have no
+    // sum, and a row with an advisory left out above has no count of its own.
+    const continuing =
+      new Set(pendingIds).size === pendingIds.length &&
+      pendingIds.every((id) => counted.has(id))
+        ? pending.reduce((sum, row) => sum + row.continuingAdvisoryCount, 0)
+        : "some";
+    sentences.push(
+      `GitHits could not determine whether ${counted.size}${kind} bundled ${counted.size === 1 ? "advisory applies" : "advisories apply"}${continuing ? ` (${continuing} still being checked; read again later)` : ""}${options.unlisted?.length ? "" : undecidedByPlatform(rows, options.groups, counted)}.`,
+    );
+  }
+  if (options.verbose && both)
+    sentences.push(
+      `${both} of the affected advisories ${both === 1 ? "is" : "are"} also undecided for another component, version or platform.`,
+    );
+  return sentences.join(" ") || undefined;
 }
 
 /**
  * ` on a` when one row of platforms holds them all, `: 4 on a; 14 on b` when
- * they differ, or empty when every checked platform has the same.
+ * they differ, or empty when every checked platform has the same. Only
+ * `counted` advisories count.
  */
 function undecidedByPlatform(
   rows: readonly VulnerabilityComponentCoverage[],
   groups: readonly { platform: string }[] | undefined,
+  counted: ReadonlySet<string>,
 ): string {
+  const ids = (entries: readonly VulnerabilityComponentCoverage[]): string[] =>
+    distinctIds(entries).filter((id) => counted.has(id));
   const checked = checkedPlatforms(groups, rows);
   // A file for any platform is part of each platform's result.
   if (checked.has("any")) return "";
   const undecided = groupBy(
-    [...groupBy(undecidedComponentRows(rows), (row) => row.platform).values()],
-    distinctIds,
+    [
+      ...groupBy(undecidedComponentRows(rows), (row) => row.platform).values(),
+    ].filter((entries) => ids(entries).length),
+    ids,
   );
   const counts = [...undecided.values()].map((entries) => ({
-    count: distinctIds(entries[0] ?? []).length,
+    count: ids(entries[0] ?? []).length,
     names: platformNames(entries.flat(), checked),
   }));
   if (counts.length < 2)
@@ -1086,6 +1119,16 @@ export function formatCompactCoverage(
   );
 }
 
+/** The advisories `formatCompactCoverage` lists. */
+export function compactCoverageIds(
+  gaps: readonly GapGuidance[],
+  rows: readonly VulnerabilityComponentCoverage[],
+): string[] {
+  return gaps
+    .filter((gap) => !replacedByComponentRow(gap, rows))
+    .flatMap((gap) => compactGapIds(gap, rows));
+}
+
 /** Other checks, then the bundled section, with a blank line between them. */
 function separated(checks: string[], bundled: string[]): string[] {
   return checks.length && bundled.length
@@ -1180,6 +1223,7 @@ export function formatCandidateCoverage(
     ]),
     // The advisories of the upgrade's own package are not selected.
     unknownConfirmed: candidate.packageCheck === "AFFECTED",
+    verbose: true,
   });
   return [
     ...formatComponentCoverage(rows, unlisted, checks, statement),

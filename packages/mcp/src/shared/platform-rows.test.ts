@@ -3,6 +3,7 @@ import {
   type BundledAdvisoryGroup,
   type PackageIntelligenceService,
   PackageIntelligenceServiceImpl,
+  type VulnerabilityCoverageGap,
   type VulnerabilityReport,
 } from "@githits/core-internal";
 import { scopedUpgradeOutcome } from "./bundled-upgrades.js";
@@ -21,7 +22,11 @@ const X86_OLD = "manylinux_2_17_x86_64";
 const ARM = "manylinux_2_28_aarch64";
 const MUSL = "musllinux_1_2_x86_64";
 
-async function report(name: Name): Promise<VulnerabilityReport> {
+async function report(
+  name: Name,
+  /** Checks to add to the record. */
+  gaps: VulnerabilityCoverageGap[] = [],
+): Promise<VulnerabilityReport> {
   const [packageName = "", version] = name.split("@");
   const service = new PackageIntelligenceServiceImpl(
     "https://service.example",
@@ -31,13 +36,15 @@ async function report(name: Name): Promise<VulnerabilityReport> {
         data: captures.compact[name],
       })) as unknown as typeof fetch,
   );
-  return service.packageVulnerabilities({
+  const value = await service.packageVulnerabilities({
     registry: "PYPI",
     packageName,
     version,
     bundledGuidanceView: "text",
     compactEvidence: true,
   });
+  value.security?.coverageGaps?.push(...gaps);
+  return value;
 }
 
 const flat = (text: string): string => text.replace(/\s+/g, " ");
@@ -45,9 +52,10 @@ const flat = (text: string): string => text.replace(/\s+/g, " ");
 async function single(
   name: Name,
   surface: "cli" | "mcp" = "cli",
+  gaps?: VulnerabilityCoverageGap[],
 ): Promise<string> {
   return flat(
-    formatPackageVulnerabilitiesTerminal(await report(name), {
+    formatPackageVulnerabilitiesTerminal(await report(name, gaps), {
       surface,
       terminalWidth: 100,
     }),
@@ -55,8 +63,12 @@ async function single(
 }
 
 /** The same release as one target of a batch. */
-async function batch(name: Name, surface: "cli" | "mcp" = "cli") {
-  const { package: pkg, security } = await report(name);
+async function batch(
+  name: Name,
+  surface: "cli" | "mcp" = "cli",
+  gaps?: VulnerabilityCoverageGap[],
+) {
+  const { package: pkg, security } = await report(name, gaps);
   const service = {
     packageVulnerabilitiesBatch: async () => [
       {
@@ -108,7 +120,8 @@ describe("platform rows (real dev records)", () => {
         `libxslt 1.1.43 (${X86}): 1 advisory, 1 medium (highest 5.5) IDs: CVE-2025-10911`,
         // Alike on every wheel, so neither names a platform.
         "Vendor patches not checked for libxml2 2.14.6, libxslt 1.1.43.",
-        "GitHits could not determine whether 4 bundled advisories apply. Reasons",
+        // A fourth affects libxslt.
+        "GitHits could not determine whether 3 more bundled advisories apply. Reasons",
         // No newer release holds for every wheel; nothing else is said.
         "No upgrade is available: there is no newer stable lxml release. Advisory",
       ])
@@ -120,6 +133,7 @@ describe("platform rows (real dev records)", () => {
         `libxslt 1.1.43 (${others}): 3 advisories, `,
         `libxslt 1.1.43 (${X86}): 1 advisory, `,
         "Vendor patches not checked for libxml2 2.14.6, libxslt 1.1.43.",
+        "GitHits could not determine whether 3 more bundled advisories apply. Reasons",
       ])
         expect(many).toContain(row);
     },
@@ -156,6 +170,29 @@ describe("platform rows (real dev records)", () => {
     ])
       expect(text).toContain(row);
   });
+
+  it.each([single, batch])(
+    "sets the count apart from undecided advisories listed above it (%p)",
+    async (render) => {
+      const gap = {
+        check: "shipped_components",
+        reason: "fixture",
+        message: "Fixture message.",
+        nextStep: "Fixture step.",
+        progress: "STOPPED",
+        advisoryId: "CVE-2030-1",
+        undecidedAdvisoryIds: ["CVE-2030-1"],
+        // No row has this component.
+        component: "libother",
+      } as VulnerabilityCoverageGap;
+      for (const surface of ["cli", "mcp"] as const) {
+        const text = await render("psycopg2-binary@2.9.13", surface, [gap]);
+        expect(text).toMatch(
+          /1 undecided advisory .*Fixture message\..* could not determine whether 16 other bundled advisories apply: 14 on /,
+        );
+      }
+    },
+  );
 
   it("still names an upgrade for every platform after one compared on a single wheel", async () => {
     const { security, ...rest } = await report("psycopg2-binary@2.9.10");

@@ -528,7 +528,44 @@ describe("bundled component rows", () => {
       );
   });
 
-  it("says more only when nothing undecided is also confirmed", () => {
+  it("leaves out advisories already affected or listed, also per platform", () => {
+    const row = (platform: string, ids: string[], continuing = 0) => ({
+      ...libbar,
+      platform,
+      reasons: [],
+      advisoryIds: ids,
+      unresolvedAdvisoryCount: ids.length,
+      continuingAdvisoryCount: continuing,
+    });
+    // CVE-1 affects one platform and is undecided on the other.
+    const rows = [row("a", ["CVE-1", "CVE-2", "CVE-3"]), row("b", ["CVE-3"])];
+    const confirmed = ["CVE-1", "CVE-9"];
+    expect(undecidedStatement(rows, { confirmed })).toBe(
+      "GitHits could not determine whether 2 more bundled advisories apply: 2 on a; 1 on b.",
+    );
+    // Whether or not a row holds the listed advisory, it is not counted twice.
+    for (const listed of [["CVE-2"], ["CVE-2", "CVE-8"]])
+      expect(undecidedStatement(rows, { confirmed, listed })).toBe(
+        "GitHits could not determine whether 1 other bundled advisory applies.",
+      );
+    expect(undecidedStatement(rows, { confirmed, listed: ["CVE-8"] })).toBe(
+      "GitHits could not determine whether 2 other bundled advisories apply: 2 on a; 1 on b.",
+    );
+    expect(undecidedStatement(rows, { confirmed, verbose: true })).toEndWith(
+      "1 on b. 1 of the affected advisories is also undecided for another component, version or platform.",
+    );
+    const all = ["CVE-1", "CVE-2", "CVE-3"];
+    expect(undecidedStatement(rows, { confirmed: all })).toBeUndefined();
+    expect(undecidedStatement(rows, { confirmed: all, verbose: true })).toBe(
+      "3 of the affected advisories are also undecided for another component, version or platform.",
+    );
+    // The backend's count of a row can include the one left out.
+    expect(undecidedStatement([row("a", all, 3)], { confirmed })).toContain(
+      "whether 2 more bundled advisories apply (some still being",
+    );
+  });
+
+  it("says more only when every confirmed advisory is known", () => {
     const more = (confirmed: string[], unknownConfirmed = false) =>
       undecidedStatement([libbar], { confirmed, unknownConfirmed });
     const [id = ""] = libbar.reasons.flatMap((row) => row.advisoryIds);
@@ -540,9 +577,7 @@ describe("bundled component rows", () => {
       "whether 1 bundled advisory applies.",
     );
     // Confirmed in one component and undecided in another.
-    expect(more(["CVE-2030-9999", id])).toContain(
-      "whether 1 bundled advisory applies.",
-    );
+    expect(more(["CVE-2030-9999", id])).toBeUndefined();
     expect(more([])).toContain("whether 1 bundled advisory applies.");
   });
 

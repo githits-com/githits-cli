@@ -5326,14 +5326,17 @@ describe("the opening about the package itself and its bundled components", () =
       );
   });
 
-  it("says more only when every confirmed advisory is known to be another one", () => {
+  it("counts only advisories not already affected, and says more when all of those are known", () => {
     const more = "whether 1 more bundled advisory applies.";
     const plain = "whether 1 bundled advisory applies.";
     expect(open(undefined, [affected])).toContain(more);
     expect(open("all", [settled, affected])).toContain(more);
     // The package's own advisory, by ID and by alias.
-    expect(open(undefined, [affected], "GHSA-affected")).toContain(plain);
-    expect(open(undefined, [affected], "CVE-2030-0005")).toContain(plain);
+    for (const id of ["GHSA-affected", "CVE-2030-0005"]) {
+      const text = open(undefined, [affected], id);
+      expect(text).not.toContain("could not determine");
+      expect(text).toContain("Use --verbose for files and evidence.");
+    }
     expect(open("non_affecting", [settled])).toContain(plain);
   });
 });

@@ -986,8 +986,9 @@ function undecidedCounts(
 /**
  * What GitHits could not determine, with the call that lists the advisories
  * and reasons. An advisory can be undecided for the package and a component,
- * so the two counts are never added together. The overview selects no
- * confirmed bundled IDs, so it cannot say "more" as the report does.
+ * so the two counts are never added together. The overview serves no affected
+ * IDs, so its count can hold advisories that already count as affected, and it
+ * cannot say "more" as the report does.
  */
 function undecidedLines(
   lean: LeanPackageSummary,
