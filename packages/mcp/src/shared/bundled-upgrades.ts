@@ -1,5 +1,5 @@
 import type { VulnerabilityReport } from "@githits/core-internal";
-import { openResultText } from "./advisory-coverage.js";
+import { openResultKey, openResultText } from "./advisory-coverage.js";
 import { bundledPlatform, groupBy } from "./platform-rows.js";
 import { sanitizeProse, sanitizeTerminalText } from "./terminal-text.js";
 import {
@@ -485,8 +485,7 @@ function platformUpgradeOutcome<
           ...choice,
           floor: bundledUpgradePlatform(view),
           // Counts say what they can; verbose text has the reason beside them.
-          reason:
-            choice.undecided && view.reason ? openResultText(view.reason) : "",
+          reason: choice.undecided ? view.reason : undefined,
         };
       }),
     };
@@ -495,7 +494,7 @@ function platformUpgradeOutcome<
     ...groupBy(results, ({ choices }) =>
       choices.map((choice) => [
         choice.phrase("", { platform: "", total }),
-        choice.reason,
+        openResultKey(choice.reason),
         total ?? choice.total,
       ]),
     ).values(),
@@ -585,7 +584,7 @@ function platformUpgradeOutcome<
             reason: choice.reason,
           };
         }),
-        ({ result, reason }) => [result, reason],
+        ({ result, reason }) => [result, openResultKey(reason)],
       );
       const others = choices.filter((choice) => !choice.reason);
       return `${scoped ? `${names(members)}: ` : ""}${[
@@ -600,9 +599,10 @@ function platformUpgradeOutcome<
               ),
             ]
           : []),
-        ...[...open.values()].map(
-          (own) =>
-            `${own.map(({ version }) => version).join(", ")}${own[0]?.result}: ${own[0]?.reason}`,
+        ...[...open.values()].flatMap(([first, ...rest]) =>
+          first
+            ? `${[first, ...rest].map(({ version }) => version).join(", ")}${first.result}: ${openResultText(first.reason)}`
+            : [],
         ),
       ].join(" ")}`;
     });

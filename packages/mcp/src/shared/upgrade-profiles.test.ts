@@ -339,6 +339,44 @@ describe("upgrade outcome per platform", () => {
     );
   });
 
+  it.each([
+    ["code", { code: "other" }, ""],
+    ["summary", { summary: "The registry has no wheel." }, ""],
+    ["nextStep", { nextStep: "Ask the publisher." }, ""],
+    // Both print as 10:01 UTC.
+    ["retryAt", { retryAt: "2026-12-27T10:00:50Z" }, "2026-12-27T10:00:10Z"],
+  ] as const)(
+    "keeps reasons that differ only in %s apart",
+    (_field, change, retryAt) => {
+      const groups = [group("linux-x64", "ab"), group("linux-arm64", "ab")];
+      const one = { ...reason, retryAt: retryAt || null };
+      const open = (own: typeof reason) => ({
+        status: "UNVERIFIED",
+        reason: own,
+      });
+      const other = { ...one, ...change };
+      const platforms = outcome(groups, [
+        upgrade("3", [
+          on("linux-x64", [], open(one)),
+          on("linux-arm64", [], open(other)),
+        ]),
+      ])?.sentence.split("\n");
+      expect(platforms).toHaveLength(2);
+      expect(platforms?.[0]).toStartWith(`${X64}: 3 could not be compared: `);
+      expect(platforms?.[1]).toStartWith(`${ARM}: 3 could not be compared: `);
+      const both = (own: typeof reason) => [
+        on("linux-x64", [], open(own)),
+        on("linux-arm64", [], open(own)),
+      ];
+      const upgrades = outcome(groups, [
+        upgrade("3", both(one)),
+        upgrade("2", both(other)),
+      ])?.sentence;
+      expect(upgrades).toStartWith("3 could not be compared: ");
+      expect(upgrades).toContain(" 2 could not be compared: ");
+    },
+  );
+
   it("explains a platform where every outcome is unknown, not one with counts", () => {
     const text = (
       components: BundledUpgradeProfile["components"],

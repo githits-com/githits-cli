@@ -267,6 +267,7 @@ describe("coverage of an upgrade on several platforms", () => {
 
   it("states a platform's reason above its checks and not again in an Also line", () => {
     const reason = {
+      code: "fixture",
       summary: "Tags are missing.",
       nextStep: "Compare the files.",
       retryAt: null,
@@ -318,5 +319,74 @@ describe("coverage of an upgrade on several platforms", () => {
         "Undecided (musl): Tags are missing. Compare the files. Read again after 2026-12-27T10:00:00Z.",
       ]),
     );
+  });
+
+  it.each([
+    ["code", { code: "other" }],
+    ["summary", { summary: "The registry has no wheel." }],
+    ["nextStep", { nextStep: "Ask the publisher." }],
+    ["retryAt", { retryAt: "2026-12-27T10:00:50Z" }],
+  ])("keeps verbose reasons that differ only in %s apart", (_, change) => {
+    const reason = {
+      code: "fixture",
+      summary: "Tags are missing.",
+      nextStep: "Compare the files.",
+      retryAt: "2026-12-27T10:00:10Z",
+    };
+    const lines = text(
+      result("x64", { reason }),
+      result("arm", { reason: { ...reason, ...change } }),
+    )?.split("\n");
+    expect(lines).toHaveLength(2);
+    expect(lines?.[0]).toStartWith("Undecided (x64): ");
+    expect(lines?.[1]).toStartWith("Undecided (arm): ");
+  });
+
+  it.each([
+    // The text of both starts with "Check e.g.", which is not a sentence.
+    ["Check e.g. the source archive.", "Check e.g. the wheel tags."],
+    ["Check e.g. OpenSSL releases.", "Check e.g. OpenSSL tags."],
+    ["Fixed in approx. 3.5 only.", "Fixed in approx. 3.4 only."],
+    ["Fixed in v. 3.5 only.", "Fixed in v. 3.4 only."],
+    ["Files, etc. The tags differ.", "Files, etc. The names differ."],
+  ])("never cuts a sentence in an Also line: %s", (message, summary) => {
+    const about = check(message, {
+      advisoryId: "CVE-1",
+      component: "liba",
+      componentVersion: "2",
+    });
+    expect(
+      text(
+        result("x64", {
+          coverageGaps: [about],
+          componentCoverage: [row("x64", ["CVE-1"])],
+          components: [component(["CVE-1"])],
+          reason: { code: "a", summary, nextStep: "", retryAt: null },
+        }),
+      ),
+    ).toContain(`Also: ${message}`);
+  });
+
+  it("leaves out a whole sentence that ends in a version", () => {
+    const about = check("Fixed in 3.5-1.el8_10. The build has 3.4.", {
+      advisoryId: "CVE-1",
+      component: "liba",
+      componentVersion: "2",
+    });
+    expect(
+      text(
+        result("x64", {
+          coverageGaps: [about],
+          componentCoverage: [row("x64", ["CVE-1"])],
+          components: [component(["CVE-1"])],
+          reason: {
+            code: "a",
+            summary: "Fixed in 3.5-1.el8_10. Rebuild it.",
+            nextStep: "",
+            retryAt: null,
+          },
+        }),
+      ),
+    ).toContain("Also: The build has 3.4.");
   });
 });

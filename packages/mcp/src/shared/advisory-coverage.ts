@@ -103,9 +103,22 @@ export function verboseRetryNote(gap: RetryGuidance): string {
 
 /** The backend's reason for an open upgrade result. */
 export interface OpenResultReason {
+  code: string;
   summary: string;
   nextStep: string;
   retryAt: string | null;
+}
+
+/**
+ * What makes two reasons the same. Their text cannot tell: it rounds the retry
+ * time and has no code.
+ */
+export function openResultKey(
+  reason: OpenResultReason | null | undefined,
+): unknown {
+  return (
+    reason && [reason.code, reason.summary, reason.nextStep, reason.retryAt]
+  );
 }
 
 /** That reason with its next step, and when to read the result again. */
@@ -970,10 +983,34 @@ function rowsForGap(
   return new Set(own.map((row) => row.componentVersion)).size > 1 ? [] : own;
 }
 
+/** Words of three letters or more that a period can follow in a sentence. */
+const ABBREVIATIONS = new Set(
+  "approx corp dept ed est etc excl fig inc incl ltd max min misc resp rev sec ver viz vol vols vs".split(
+    " ",
+  ),
+);
+
+/**
+ * The sentences of a text, split only where one certainly ends: after a whole
+ * word, a version, ID or URL, or a closing parenthesis, and before a capital.
+ * Text around any other period, as in `e.g.` or before a number, stays in one
+ * piece, so that comparing sentences never leaves half of one.
+ */
 function sentences(text: string): string[] {
-  return coverageProse(text)
-    .split(/(?<=[.!?])\s+/)
-    .filter(Boolean);
+  const pieces: string[] = [];
+  let open = "";
+  for (const part of coverageProse(text).split(/(?<=[.!?])\s+/)) {
+    const last = open.split(/\s/).at(-1)?.slice(0, -1) ?? "";
+    const ends =
+      /[\d/]|\)$/.test(last) ||
+      (/^\(?[A-Za-z][A-Za-z'-]{2,}$/.test(last) &&
+        !ABBREVIATIONS.has(last.replace("(", "").toLowerCase()));
+    if (ends && /^[A-Z]/.test(part)) {
+      pieces.push(open);
+      open = part;
+    } else open = open ? `${open} ${part}` : part;
+  }
+  return [...pieces, open].filter(Boolean);
 }
 
 /** What a gap adds to the row it belongs to. */
@@ -1616,11 +1653,14 @@ export function formatUpgradeCoverage(
 /** Why results are open, each reason once with the platforms it is for. */
 function openResultLines(results: UpgradeCoverage["results"]): string[] {
   const open = results.flatMap(({ platform, reason }) =>
-    reason ? { platform, text: openResultText(reason, true) } : [],
+    reason ? { platform, reason } : [],
   );
-  return [...groupBy(open, ({ text }) => text).values()].map((own) => {
+  const groups = groupBy(open, ({ reason }) => openResultKey(reason));
+  return [...groups.values()].flatMap((own) => {
+    const [first] = own;
+    if (!first) return [];
     const names = platformNames(own, checkedPlatforms(results));
-    return `Undecided${names ? ` (${names})` : ""}: ${own[0]?.text}`;
+    return `Undecided${names ? ` (${names})` : ""}: ${openResultText(first.reason, true)}`;
   });
 }
 
