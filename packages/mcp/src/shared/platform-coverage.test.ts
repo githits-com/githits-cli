@@ -299,10 +299,9 @@ describe("coverage of an upgrade on several platforms", () => {
         "The archive is new.",
       ].join("\n"),
     );
-    // What the reason leaves out stays, and so does everything without one.
-    expect(text(on("x64", "Tags are missing. One is signed."))).toContain(
-      "Also: One is signed.\n",
-    );
+    // The same text in one field, and any gap when there is no reason.
+    const whole = "Tags are missing.\n Compare the files.";
+    expect(text(on("x64", whole))).not.toContain("Also:");
     expect(text(on("x64", "Tags are missing.", { reason: null }))).toContain(
       "Also: Tags are missing. Compare the files.\n",
     );
@@ -343,50 +342,41 @@ describe("coverage of an upgrade on several platforms", () => {
   });
 
   it.each([
-    // The text of both starts with "Check e.g.", which is not a sentence.
-    ["Check e.g. the source archive.", "Check e.g. the wheel tags."],
-    ["Check e.g. OpenSSL releases.", "Check e.g. OpenSSL tags."],
-    ["Fixed in approx. 3.5 only.", "Fixed in approx. 3.4 only."],
-    ["Fixed in v. 3.5 only.", "Fixed in v. 3.4 only."],
-    ["Files, etc. The tags differ.", "Files, etc. The names differ."],
-  ])("never cuts a sentence in an Also line: %s", (message, summary) => {
-    const about = check(message, {
+    ["The tags are missing.", "The names are missing."],
+    ["Tags are missing. One is signed.", "Tags are missing."],
+    [
+      "Contact Prof. Adams about the fix.",
+      "Contact Prof. Brown about the build.",
+    ],
+    ["Fixed in 1.3. Debian packages only.", "Fixed in 1.3. Rebuild it."],
+  ])("prints a check whole when any of it differs: %s", (message, summary) => {
+    const fields = {
       advisoryId: "CVE-1",
       component: "liba",
       componentVersion: "2",
-    });
-    expect(
+    };
+    const reason = {
+      code: "a",
+      summary,
+      nextStep: "Compare the files.",
+      retryAt: null,
+    };
+    const lines = (nextStep: string, own = message) =>
       text(
         result("x64", {
-          coverageGaps: [about],
+          coverageGaps: [{ ...check(own, fields), nextStep }],
           componentCoverage: [row("x64", ["CVE-1"])],
           components: [component(["CVE-1"])],
-          reason: { code: "a", summary, nextStep: "", retryAt: null },
+          reason,
         }),
-      ),
-    ).toContain(`Also: ${message}`);
-  });
-
-  it("leaves out a whole sentence that ends in a version", () => {
-    const about = check("Fixed in 3.5-1.el8_10. The build has 3.4.", {
-      advisoryId: "CVE-1",
-      component: "liba",
-      componentVersion: "2",
-    });
-    expect(
-      text(
-        result("x64", {
-          coverageGaps: [about],
-          componentCoverage: [row("x64", ["CVE-1"])],
-          components: [component(["CVE-1"])],
-          reason: {
-            code: "a",
-            summary: "Fixed in 3.5-1.el8_10. Rebuild it.",
-            nextStep: "",
-            retryAt: null,
-          },
-        }),
-      ),
-    ).toContain("Also: The build has 3.4.");
+      );
+    expect(lines(reason.nextStep)).toContain(
+      `Also: ${message} Compare the files.`,
+    );
+    expect(lines(reason.nextStep, summary)).not.toContain("Also:");
+    // Another action is not what the reason says.
+    expect(lines("Ask the publisher.", summary)).toContain(
+      `Also: ${summary} Ask the publisher.`,
+    );
   });
 });

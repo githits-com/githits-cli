@@ -943,6 +943,24 @@ describe("platform rows (real dev records)", () => {
       summary:
         "Also: a crafted stylesheet makes the parser read past its buffer",
     });
+    // A check that shares sentences with its row prints what the row lacks.
+    const [row] = value.security?.componentCoverage ?? [];
+    const [reason] = row?.reasons ?? [];
+    if (!row || !reason) throw new Error("Not a fixture");
+    reason.summary = "Fixed in 1.3. Contact Prof. Brown about the build.";
+    value.security!.coverageGaps = [
+      {
+        check: "shipped_components",
+        reason: "fixture",
+        message: "Fixed in 1.3. Contact Prof. Adams about the fix.",
+        nextStep: reason.nextStep,
+        progress: reason.progress,
+        advisoryId: reason.advisoryIds[0],
+        component: row.component,
+        componentVersion: row.componentVersion,
+        platform: row.platform,
+      },
+    ];
     expect(
       formatPackageVulnerabilitiesTerminal(value, {
         verbose: true,

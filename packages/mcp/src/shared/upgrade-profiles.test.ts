@@ -314,6 +314,21 @@ describe("upgrade outcome per platform", () => {
         upgrade("2", profiles),
       ])?.sentence,
     ).toStartWith("3 (requires glibc 2.27+), 2 could not be compared: GitHits");
+    const newest = { ...open, requiredGlibcVersion: "2.34" };
+    expect(
+      outcome(groups, [
+        upgrade("3", [
+          on("linux-x64", [], newest),
+          on("linux-arm64", [], newest),
+        ]),
+        upgrade("2", [
+          on("linux-x64", [], newer),
+          on("linux-arm64", [], newer),
+        ]),
+      ])?.sentence,
+    ).toStartWith(
+      "3 (requires glibc 2.34+), 2 (requires glibc 2.27+) could not be compared: GitHits",
+    );
     expect(
       outcome(groups, [
         upgrade("3", [on("linux-x64", [], open), on("linux-arm64", [], newer)]),

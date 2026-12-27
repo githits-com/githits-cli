@@ -983,34 +983,10 @@ function rowsForGap(
   return new Set(own.map((row) => row.componentVersion)).size > 1 ? [] : own;
 }
 
-/** Words of three letters or more that a period can follow in a sentence. */
-const ABBREVIATIONS = new Set(
-  "approx corp dept ed est etc excl fig inc incl ltd max min misc resp rev sec ver viz vol vols vs".split(
-    " ",
-  ),
-);
-
-/**
- * The sentences of a text, split only where one certainly ends: after a whole
- * word, a version, ID or URL, or a closing parenthesis, and before a capital.
- * Text around any other period, as in `e.g.` or before a number, stays in one
- * piece, so that comparing sentences never leaves half of one.
- */
 function sentences(text: string): string[] {
-  const pieces: string[] = [];
-  let open = "";
-  for (const part of coverageProse(text).split(/(?<=[.!?])\s+/)) {
-    const last = open.split(/\s/).at(-1)?.slice(0, -1) ?? "";
-    const ends =
-      /[\d/]|\)$/.test(last) ||
-      (/^\(?[A-Za-z][A-Za-z'-]{2,}$/.test(last) &&
-        !ABBREVIATIONS.has(last.replace("(", "").toLowerCase()));
-    if (ends && /^[A-Z]/.test(part)) {
-      pieces.push(open);
-      open = part;
-    } else open = open ? `${open} ${part}` : part;
-  }
-  return [...pieces, open].filter(Boolean);
+  return coverageProse(text)
+    .split(/(?<=[.!?])\s+/)
+    .filter(Boolean);
 }
 
 /** What a gap adds to the row it belongs to. */
@@ -1665,23 +1641,23 @@ function openResultLines(results: UpgradeCoverage["results"]): string[] {
 }
 
 /**
- * A gap without the sentences of its platform's reason, which stands above
- * the rows, so that an `Also:` line does not repeat them.
+ * Whether the platform's reason, which stands above the rows, says everything
+ * a gap would. Only equal text counts: a gap that says anything else prints
+ * whole, also what it repeats.
  */
-function withoutReason(
-  gap: GapGuidance,
+function saidByReason(
+  { message, nextStep, retryAt, distributionOrigins }: GapGuidance,
   reason: OpenResultReason | null | undefined,
-): GapGuidance {
-  if (!reason) return gap;
-  const said = new Set([
-    ...sentences(reason.summary),
-    ...sentences(reason.nextStep),
-  ]);
-  const rest = (text: string): string =>
-    sentences(text)
-      .filter((sentence) => !said.has(sentence))
-      .join(" ");
-  return { ...gap, message: rest(gap.message), nextStep: rest(gap.nextStep) };
+): boolean {
+  if (!reason || distributionOrigins?.length) return false;
+  const own = coverageProse(message);
+  const summary = coverageProse(reason.summary);
+  const step = coverageProse(reason.nextStep);
+  return (
+    (own === summary || own === `${summary} ${step}`) &&
+    ["", step].includes(coverageProse(nextStep)) &&
+    (!retryAt || retryAt === reason.retryAt)
+  );
 }
 
 /** Lines under the name of what they are about; as they are without one. */
@@ -1743,11 +1719,7 @@ function upgradeEvidence(results: UpgradeCoverage["results"]): {
       rows,
       placed: [
         ...undecided,
-        ...others.map((gap) =>
-          rowsForGap(gap, rows).length
-            ? withoutReason(gap, candidate.reason)
-            : gap,
-        ),
+        ...others.filter((gap) => !saidByReason(gap, candidate.reason)),
       ],
       checks: [
         ...others.filter((gap) => !rowsForGap(gap, rows).length),
