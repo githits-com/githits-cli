@@ -88,9 +88,10 @@ function idLines(row: PossibleRow, listing: IdListing): string[] {
 /** How much of the section's IDs the text lists; undefined without a section. */
 export function possiblyAffectedListed(
   possible: number,
+  listing: IdListing = POSSIBLY_AFFECTED_IDS,
 ): "all" | "some" | undefined {
   if (!possible) return undefined;
-  return POSSIBLY_AFFECTED_IDS === "all" ? "all" : "some";
+  return listing === "all" ? "all" : "some";
 }
 
 /**

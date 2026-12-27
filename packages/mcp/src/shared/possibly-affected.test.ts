@@ -283,6 +283,32 @@ describe("the possibly affected section of reports and batches", () => {
     }
   });
 
+  // Each setting of `POSSIBLY_AFFECTED_IDS` in a whole report: with some IDs
+  // left out, the call has more than the reasons, whether or not others are open.
+  it.each([
+    ["all", " IDs: CVE-1, CVE-2", "Reasons: "],
+    ["severe", " Critical and high IDs: CVE-1", "Reasons and IDs: "],
+    ["none", "", "Reasons and IDs: "],
+  ] as const)(
+    "a report that lists %s IDs says what the call adds",
+    (listing, ids, label) => {
+      const mixed = { highestScore: 9.1, critical: 1, low: 1 };
+      const text = (other: string[]) =>
+        flat(
+          formatPackageVulnerabilitiesTerminal(
+            report([row("a", ["CVE-1", "CVE-2"], mixed, { other })], AFFECTED),
+            { terminalWidth: 200, possiblyAffectedIds: listing },
+          ),
+        );
+      const counts = `liba 1.0: 2 advisories, 1 critical, 1 low (highest 9.1)${ids}`;
+      expect(text([])).toContain(`${counts} ${label}githits pkg vulns `);
+      expect(text([])).not.toContain("could not determine");
+      expect(text(["CVE-3"])).toContain(
+        `${counts} GitHits could not determine whether 1 other bundled advisory applies. Reasons and IDs: githits pkg vulns `,
+      );
+    },
+  );
+
   it("counts them in the opening only when nothing is confirmed", async () => {
     for (const text of await views(report([WITH_REST]))) {
       expect(text).toContain(

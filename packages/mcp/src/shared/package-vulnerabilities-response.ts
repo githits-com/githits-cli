@@ -164,6 +164,7 @@ import {
   platformNames,
 } from "./platform-rows.js";
 import {
+  type IdListing,
   possiblyAffectedIds,
   possiblyAffectedLines,
   possiblyAffectedListed,
@@ -1296,6 +1297,8 @@ export interface FormatVulnerabilitiesTerminalOptions {
    * doesn't know (tests, piped output).
    */
   terminalWidth?: number;
+  /** IDs in the possibly affected section; `POSSIBLY_AFFECTED_IDS` if unset. */
+  possiblyAffectedIds?: IdListing;
 }
 
 export function formatPackageVulnerabilitiesTerminal(
@@ -1417,6 +1420,7 @@ export function formatPackageVulnerabilitiesTerminal(
     groups: affectedGroups,
     confirmed: confirmedIds,
     severityFiltered,
+    listing: options.possiblyAffectedIds,
   });
   const statement = undecidedStatement(componentRows, {
     confirmed: confirmedIds,
@@ -1436,7 +1440,7 @@ export function formatPackageVulnerabilitiesTerminal(
     evidence,
     advisoryGaps.filter((gap) => replacedByComponentRow(gap, componentRows)),
     surface,
-    possiblyAffectedListed(possible),
+    possiblyAffectedListed(possible, options.possiblyAffectedIds),
   );
   const upgrade = packageUpgrades(
     payload,
