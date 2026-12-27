@@ -2205,11 +2205,42 @@ describe("undecided advisory counts in overviews", () => {
         );
       });
 
-      it("keeps both counts when no advisory is confirmed", () => {
-        expect(field(possible(0, 36, { high: 30 }))).toStartWith(
-          `None confirmed to affect this version 30 possibly affect bundled components (30 high). GitHits could not determine whether 6 other bundled advisories apply. ${pointer.cli}`,
-        );
+      it("keeps every band and the package's own count apart", () => {
+        const summary = possible(15, 40, {
+          critical: 1,
+          high: 16,
+          medium: 11,
+          low: 1,
+          unscored: 2,
+        });
+        summary.security!.undecidedOutsideComponentsCount = 3;
+        summary.security!.unknownVulnerabilityCount = 5;
+        for (const verbose of [false, true]) {
+          const text = field(summary, verbose);
+          expect(text).toContain(
+            `${findings.cli} 31 more possibly affect bundled components (1 critical, 16 high, 11 medium, 1 low, 2 unrated). GitHits could not determine whether 9 other bundled advisories apply. GitHits could not determine whether 3 advisories apply to the package itself. ${pointer.cli} All versions:`,
+          );
+          // The package's own undecided count already stands for these.
+          expect(text).not.toContain("could not be evaluated");
+        }
       });
+
+      it.each([
+        ["cli", false],
+        ["cli", true],
+        ["mcp", false],
+        ["mcp", true],
+      ] as const)(
+        "keeps both counts when no advisory is confirmed (%s, verbose=%s)",
+        (surface, verbose) => {
+          const text = vulnerabilityText(
+            render(possible(0, 36, { high: 30 }), { surface, verbose }),
+          ).replace(/\s+/g, " ");
+          expect(text).toStartWith(
+            `None confirmed to affect this version 30 possibly affect bundled components (30 high). GitHits could not determine whether 6 other bundled advisories apply. ${pointer[surface]}`,
+          );
+        },
+      );
 
       it("still says that checks are running when none is left to count", () => {
         expect(field(possible(15, 2, { low: 2 }, 1))).toContain(
