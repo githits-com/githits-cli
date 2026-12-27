@@ -1944,6 +1944,52 @@ it("reviews the version the opening names when an older service gives no compari
     }
 });
 
+it("qualifies a version that the bundled sentence calls an upgrade", async () => {
+  const candidate = {
+    version: "3",
+    status: "VERIFIED",
+    requiredGlibcVersion: null,
+    packageCheck: "NON_AFFECTING",
+    coverageGaps: [],
+    components: [
+      {
+        component: "FFmpeg",
+        candidateVersions: ["9.0.2"],
+        fixesComponent: true,
+        clearedAdvisoryCount: 1,
+        remainingAdvisoryIds: [],
+        unresolvedAdvisoryIds: [],
+        introducedAdvisoryIds: [],
+        unresolvedCandidateAdvisoryIds: [],
+      },
+    ],
+  };
+  for (const [prerelease, expected] of [
+    [
+      null,
+      "Newer version 3 fixes all of these advisories; GitHits could not tell whether 3 is a prerelease.",
+    ],
+    [
+      true,
+      "Prerelease 3 fixes all of these advisories; no stable release is verified.",
+    ],
+    [false, undefined],
+  ] as const) {
+    const paths = verifiedPaths({ version: "3", prerelease });
+    for (const surface of ["cli", "mcp"] as const)
+      for (const verbose of [false, true]) {
+        const text = await renderCandidates([candidate], surface, verbose, {
+          version: "1",
+          ...paths,
+        });
+        const words = text.replace(/\s+/g, " ");
+        expect(words).toContain("Upgrade to 3");
+        if (expected) expect(words).toContain(expected);
+        else expect(words).not.toContain("3 fixes all of these advisories");
+      }
+  }
+});
+
 it("leaves what an upgrade adds or leaves undecided to verbose text", async () => {
   const { candidates, ids, confirmedId } = opencvCandidates();
   const cli = await renderCandidates(candidates, "cli");

@@ -415,6 +415,22 @@ describe("ordinary package and Related output", () => {
         if (!verbose) expect(text).not.toContain("Upstream:");
         expect(text.includes("upstream commit 0123456789ab")).toBe(verbose);
         expect(text).not.toContain("once this package ships");
+        // The bundled sentence does not say what the backend doubts.
+        expect(text).not.toContain("2 fixes all of these advisories");
+        for (const [prerelease, qualified] of [
+          [
+            null,
+            "Newer version 2 fixes all of these advisories; GitHits could not tell whether 2 is a prerelease.",
+          ],
+          [
+            true,
+            "Prerelease 2 fixes all of these advisories; no stable release is verified.",
+          ],
+        ] as const) {
+          Object.assign(security, verifiedPaths({ version: "2", prerelease }));
+          expect(render(verbose, surface)).toContain(qualified);
+        }
+        Object.assign(security, verifiedPaths("2"));
         expect(text).not.toContain("Candidate fix version:");
         expect(text).toContain(
           surface === "cli" ? "pkg upgrade-review" : "pkg_upgrade_review",

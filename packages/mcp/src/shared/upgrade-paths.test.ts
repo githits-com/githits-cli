@@ -75,6 +75,17 @@ describe("packageUpgradeSentence", () => {
     expect(sentence(paths)).toBe(text);
   });
 
+  it("keeps the backend's order between kinds that alternate", () => {
+    const paths = [
+      prerelease("5.0.0-rc.1"),
+      unclassified("5.0.x"),
+      prerelease("5.1.0-rc.1"),
+    ];
+    expect(sentence(paths)).toBe(
+      "Prerelease 5.0.0-rc.1 fixes all 4 advisories; newer version 5.0.x fixes them too; prerelease 5.1.0-rc.1 fixes them too; GitHits could not tell whether 5.0.x is a prerelease.",
+    );
+  });
+
   it("claims no direction when the service gives no evidence", () => {
     const plain = (...upgradePaths: string[]) =>
       sentence([], { paths: describedUpgradePaths({ upgradePaths }) });
@@ -104,6 +115,15 @@ describe("packageUpgradeSentence", () => {
     expect(
       sentence(["4.1.0"], { ...bundled, stated: ["4.1.0"] }),
     ).toBeUndefined();
+    // Its "Upgrade to" says nothing about these.
+    expect(
+      sentence(["4.1.0", unclassified("5.x")], {
+        ...bundled,
+        stated: ["4.1.0", "5.x"],
+      }),
+    ).toBe(
+      "Newer version 5.x fixes all of these advisories; GitHits could not tell whether 5.x is a prerelease.",
+    );
     expect(sentence(["4.1.0"], bundled)).toBe(
       "Upgrade to 4.1.0 fixes all of these advisories.",
     );
@@ -114,6 +134,14 @@ describe("packageUpgradeSentence", () => {
     expect(sentence(["4.1.0"], { version: null })).toBeUndefined();
     expect(sentence(["4.1.0"], { direct: 0 })).toBeUndefined();
   });
+});
+
+it("looks up the evidence of each version of upgradePaths", () => {
+  const { upgradePathDetails } = verifiedPaths("2");
+  expect(
+    describedUpgradePaths({ upgradePaths: ["3", "2"], upgradePathDetails }),
+  ).toEqual([{ version: "3" }, ...upgradePathDetails]);
+  expect(describedUpgradePaths({ upgradePathDetails: [] })).toBeUndefined();
 });
 
 it("asks once for a retry when the registry check did not finish", () => {

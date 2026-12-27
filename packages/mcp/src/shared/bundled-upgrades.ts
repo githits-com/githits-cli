@@ -748,10 +748,10 @@ export function describedUpgradePaths(source: {
   upgradePaths?: readonly string[];
   upgradePathDetails?: readonly UpgradePathDetail[];
 }): readonly UpgradePath[] | undefined {
-  return (
-    source.upgradePathDetails ??
-    source.upgradePaths?.map((version) => ({ version }))
-  );
+  return source.upgradePaths?.map((version) => ({
+    ...source.upgradePathDetails?.find((path) => path.version === version),
+    version,
+  }));
 }
 
 /** What the opening calls a verified version. */
@@ -795,7 +795,10 @@ export function packageUpgradeSentence(options: {
   version: string | null;
   /** Absent when the backend did not say. */
   paths: readonly UpgradePath[] | undefined;
-  /** Versions another sentence already names. */
+  /**
+   * Versions the bundled sentence already names as upgrades. One that is not
+   * known to be newer and stable is named again, with what is known about it.
+   */
   stated?: readonly string[];
   /** The package's own affected advisories. */
   direct: number;
@@ -809,13 +812,23 @@ export function packageUpgradeSentence(options: {
     return bundled
       ? undefined
       : `No upgrade is confirmed to fix ${direct === 1 ? "it" : "them"}.`;
-  const unstated = paths.filter((path) => !stated.includes(path.version));
-  if (!unstated.length) return undefined;
-  const groups = new Map<ReturnType<typeof pathKind>, UpgradePath[]>();
-  for (const path of unstated) {
+  // Only neighbours share a phrase, which keeps the backend's order.
+  const groups: { kind: ReturnType<typeof pathKind>; group: UpgradePath[] }[] =
+    [];
+  for (const path of paths) {
     const kind = pathKind(path);
-    groups.set(kind, [...(groups.get(kind) ?? []), path]);
+    if (
+      stated.includes(path.version) &&
+      (kind === "newer" || kind === "version")
+    )
+      continue;
+    const last = groups.at(-1);
+    if (last?.kind === kind) last.group.push(path);
+    else groups.push({ kind, group: [path] });
   }
+  if (!groups.length) return undefined;
+  const has = (...kinds: ReturnType<typeof pathKind>[]) =>
+    groups.some(({ kind }) => kinds.includes(kind));
   const all = bundled
     ? "all of these advisories"
     : direct === 1
@@ -823,7 +836,7 @@ export function packageUpgradeSentence(options: {
       : direct === 2
         ? "both advisories"
         : `all ${direct} advisories`;
-  const [first = "", ...others] = [...groups].map(([kind, group]) => {
+  const [first = "", ...others] = groups.map(({ kind, group }) => {
     const versions = group.map((path) => path.version);
     if (kind === "newer") return `Upgrade to ${list(versions, "or")} fixes`;
     if (kind === "older") {
@@ -841,17 +854,18 @@ export function packageUpgradeSentence(options: {
       versions,
     );
   });
-  const unclassified = unstated
+  const unclassified = groups
+    .flatMap(({ group }) => group)
     .filter((path) => path.prerelease === null)
     .map((path) => path.version);
   const caveats = unclassified.length
     ? [
         `GitHits could not tell whether ${list(unclassified, "or")} is a prerelease`,
       ]
-    : groups.has("newer") || groups.has("version")
+    : has("newer", "version")
       ? []
       : [
-          groups.has("older")
+          has("older")
             ? "no newer stable release is verified"
             : "no stable release is verified",
         ];
