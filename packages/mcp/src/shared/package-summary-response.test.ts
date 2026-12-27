@@ -2098,8 +2098,8 @@ describe("undecided advisory counts in overviews", () => {
         expect(text).not.toMatch(/linux_x86_64|\d undecided/);
       }
       summary.security!.vulnerabilityCount = 0;
-      expect(field(summary)).toContain(
-        "whether 4 bundled advisories apply. GitHits",
+      expect(field(summary)).toStartWith(
+        `None confirmed to affect this version GitHits could not determine whether 2 advisories apply to the package itself. ${pointer.cli}`,
       );
     });
 
@@ -2231,13 +2231,21 @@ describe("undecided advisory counts in overviews", () => {
         ["mcp", false],
         ["mcp", true],
       ] as const)(
-        "keeps both counts when no advisory is confirmed (%s, verbose=%s)",
+        "leaves the other undecided advisories to the report when none is confirmed (%s, verbose=%s)",
         (surface, verbose) => {
-          const text = vulnerabilityText(
-            render(possible(0, 36, { high: 30 }), { surface, verbose }),
-          ).replace(/\s+/g, " ");
-          expect(text).toStartWith(
-            `None confirmed to affect this version 30 possibly affect bundled components (30 high). GitHits could not determine whether 6 other bundled advisories apply. ${pointer[surface]}`,
+          const text = (split: Partial<typeof bands>, continuing = 0) =>
+            vulnerabilityText(
+              render(possible(0, 36, split, continuing), { surface, verbose }),
+            ).replace(/\s+/g, " ");
+          const none = "None confirmed to affect this version";
+          expect(text({ high: 30 })).toStartWith(
+            `${none} 30 possibly affect bundled components (30 high). ${pointer[surface]} All versions:`,
+          );
+          expect(text({})).toStartWith(
+            `${none} ${pointer[surface]} All versions:`,
+          );
+          expect(text({}, 1)).toStartWith(
+            `${none} Some bundled checks are still running; read again later. ${pointer[surface]}`,
           );
         },
       );

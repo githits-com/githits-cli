@@ -1053,23 +1053,22 @@ function undecidedLines(
   const bundled = security?.undecidedBundledAdvisoryCount ?? 0;
   const possible = security?.versionMatchedBundledAdvisoryCount ?? 0;
   const affected = !!lean.vulnerabilities?.total;
-  // Counted even when nothing is affected, so that open checks stay visible.
-  const rest = bundled - possible;
   const lines = [
     possible
       ? `${possible}${affected ? " more" : ""} possibly ${possible === 1 ? "affects" : "affect"} bundled components${severitySplit(security?.versionMatchedBundledSeveritySummary)}.`
       : undefined,
     undecidedCountStatement(
-      rest,
+      // With nothing affected, only the call below stands for the rest.
+      affected ? bundled - possible : 0,
       counts.componentCoverage,
-      possible ? " other" : affected ? " more" : "",
+      possible ? " other" : " more",
     ),
     outside
       ? `GitHits could not determine whether ${outside} ${outside === 1 ? "advisory applies" : "advisories apply"} to the package itself.`
       : undefined,
   ].filter((line) => line !== undefined);
   const target = reportTarget(lean);
-  if (!lines.length || !target) return lines;
+  if (!target || !(bundled || lines.length)) return lines;
   // The default report gives the reasons of the package's own advisories, and
   // its call is already there when advisories affect the release.
   if (bundled) lines.push(reasonsRow(verboseReportCall(target, surface)));

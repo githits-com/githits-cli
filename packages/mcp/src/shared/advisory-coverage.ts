@@ -1024,7 +1024,7 @@ export function undecidedCountStatement(
   count: number,
   rows: readonly VulnerabilityComponentCounts[],
   /** What the count adds to: affected advisories, or possibly affecting ones. */
-  kind: "" | " more" | " other",
+  kind: " more" | " other",
 ): string | undefined {
   return (
     [
