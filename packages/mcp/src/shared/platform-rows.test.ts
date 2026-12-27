@@ -120,7 +120,7 @@ describe("platform rows (real dev records)", () => {
       const text = await single("lxml@6.2.1", surface);
       for (const row of [
         `libxml2 2.14.6 (${others}): 20 advisories,`,
-        `libxml2 2.14.6 (${X86}): 19 advisories,`,
+        `CVE-2025-8732 ${X86}: 19 of these advisories (highest 9.1), all but CVE-2026-86143 libxslt`,
         `libxslt 1.1.43 (${others}): 3 advisories, 1 high, 1 medium, 1 low (highest 7.5) IDs: CVE-2025-7424, CVE-2025-10911, CVE-2025-11731`,
         `libxslt 1.1.43 (${X86}): 1 advisory, 1 medium (highest 5.5) IDs: CVE-2025-10911`,
         // Alike on every wheel, so neither names a platform.
@@ -135,6 +135,7 @@ describe("platform rows (real dev records)", () => {
       const many = await batch("lxml@6.2.1", surface);
       for (const row of [
         `libxml2 2.14.6 (${others}): 20 advisories, `,
+        `${X86}: 19 of these advisories (highest 9.1), all but CVE-2026-86143 libxslt`,
         `libxslt 1.1.43 (${others}): 3 advisories, `,
         `libxslt 1.1.43 (${X86}): 1 advisory, `,
         "Vendor patches not checked for libxml2 2.14.6, libxslt 1.1.43.",
@@ -297,6 +298,86 @@ describe("platform rows (real dev records)", () => {
         );
     },
   );
+
+  describe.each([single, batch])("rows of one version (%p)", (render) => {
+    type Group = NonNullable<
+      Parameters<Change>[0]["bundledAdvisoryGroups"]
+    >[number];
+    const advisory = (id: string, severityScore: number) => ({
+      advisoryId: id,
+      severityScore,
+      severityBand: severityScore >= 9 ? "CRITICAL" : "MEDIUM",
+    });
+    const [a, b, c, d, e] = [9.5, 6, 6, 6, 6].map((score, i) =>
+      advisory(`CVE-2030-${i + 1}`, score),
+    ) as [ReturnType<typeof advisory>, ...ReturnType<typeof advisory>[]];
+    /** libxslt with these advisories per platform; `flagged` ones are optional. */
+    const rows = (
+      platforms: Record<string, unknown[]>,
+      gaps: object[] = [],
+      flagged?: string,
+    ) =>
+      render("lxml@6.2.1", "cli", gaps as VulnerabilityCoverageGap[], (s) => {
+        const group = s.bundledAdvisoryGroups?.find(
+          (g) => g.component === "libxslt",
+        );
+        s.componentCoverage = [];
+        s.bundledAdvisoryGroups = Object.entries(platforms).map(
+          ([platform, list]) =>
+            ({
+              ...group,
+              platform,
+              componentAdvisories: list,
+              advisoryCount: list.length,
+              uncertaintyFlags:
+                platform === flagged ? ["OPTIONAL_FEATURE_APPLICABILITY"] : [],
+            }) as Group,
+        );
+      });
+
+    it("folds a row into the one that has most of the same advisories", async () => {
+      const text = await rows({ [ARM]: [a, b, c], [X86]: [b, c] });
+      // Its own highest score, not the larger row's.
+      expect(text).toContain(
+        `libxslt 1.1.43 (${ARM}): 3 advisories, 1 critical, 2 medium (highest 9.5) IDs: CVE-2030-1, CVE-2030-2, CVE-2030-3 ${X86}: 2 of these advisories (highest 6), all but CVE-2030-1`,
+      );
+      expect(text.match(/CVE-2030-2\b/g)).toHaveLength(1);
+      expect(text).not.toContain("not affected");
+    });
+
+    it("keeps rows apart when each has its own advisories, or most are missing", async () => {
+      for (const small of [[b, c, e], [a], [a, b]])
+        expect(await rows({ [ARM]: [a, b, c, d], [X86]: small })).toContain(
+          `libxslt 1.1.43 (${X86}): ${small.length} `,
+        );
+    });
+
+    it("keeps rows apart when flags differ", async () => {
+      expect(
+        await rows({ [ARM]: [a, b, c], [X86]: [b, c] }, [], X86),
+      ).toContain(`libxslt 1.1.43 (${X86}): 2 advisories`);
+    });
+
+    it("keeps each check with the row of its platform", async () => {
+      const check = (platform: string) => ({
+        check: "shipped_components",
+        reason: "fixture",
+        message: "Fixture check.",
+        nextStep: "Fixture step.",
+        progress: "STOPPED",
+        component: "libxslt",
+        componentVersion: "1.1.43",
+        platform,
+      });
+      const platforms = { [ARM]: [a, b, c], [X86]: [b, c] };
+      expect(await rows(platforms, [check(ARM)])).toContain(
+        `Check incomplete: Fixture check. Fixture step. ${X86}: 2 of these advisories`,
+      );
+      expect(await rows(platforms, [check(X86)])).toContain(
+        `libxslt 1.1.43 (${X86}): 2 advisories, 2 medium (highest 6) IDs: CVE-2030-2, CVE-2030-3 Check incomplete:`,
+      );
+    });
+  });
 
   it("pyodbc, complete on every wheel, names none", async () => {
     const text = await single("pyodbc@5.5.0");

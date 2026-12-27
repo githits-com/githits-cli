@@ -81,6 +81,58 @@ export function mergePlatforms<T extends OriginCoordinate>(
   return [...rows.values()].map((row) => row.flat());
 }
 
+/** What a row says, to tell whether another row of its version repeats it. */
+interface RowResult {
+  version: string;
+  /** Each advisory with the flags it has in this row. */
+  advisories: ReadonlyMap<string, string>;
+  /** The checks that name the row's own platforms. */
+  checks: readonly string[];
+}
+
+/**
+ * Put a row under a larger one of the same version that lists all of its
+ * advisories with the same flags, when naming the `missing` ones is shorter
+ * than repeating the rest. A row with a check of its own stays apart; the
+ * larger row can have one, which prints before the rows under it.
+ */
+export function foldRows<T>(
+  rows: readonly T[],
+  resultOf: (row: T) => RowResult,
+): { row: T; folded: { row: T; missing: string[] }[] }[] {
+  const kept: {
+    row: T;
+    result: RowResult;
+    folded: { row: T; missing: string[] }[];
+  }[] = [];
+  const sized = rows
+    .map((row) => ({ row, result: resultOf(row) }))
+    .sort((a, b) => b.result.advisories.size - a.result.advisories.size);
+  for (const { row, result } of sized) {
+    const own = result.advisories;
+    const whole = kept.find(
+      ({ result: { version, advisories, checks } }) =>
+        version === result.version &&
+        advisories.size > own.size &&
+        advisories.size - own.size < own.size &&
+        [...own].every(([id, flags]) => advisories.get(id) === flags) &&
+        result.checks.every((check) => checks.includes(check)),
+    );
+    if (whole)
+      whole.folded.push({
+        row,
+        missing: [...whole.result.advisories.keys()].filter(
+          (id) => !own.has(id),
+        ),
+      });
+    else kept.push({ row, result, folded: [] });
+  }
+  return rows.flatMap((row) => {
+    const entry = kept.find((candidate) => candidate.row === row);
+    return entry ? [{ row, folded: entry.folded }] : [];
+  });
+}
+
 /**
  * Lines each platform of a row has for itself: once when they are the same
  * on all, otherwise under each platform's name.

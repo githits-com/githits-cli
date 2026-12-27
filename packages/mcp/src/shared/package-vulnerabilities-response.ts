@@ -152,6 +152,7 @@ import type {
 import {
   bundledPlatform,
   checkedPlatforms,
+  foldRows,
   groupBy,
   mergePlatforms,
   platformNames,
@@ -1943,9 +1944,13 @@ export function batchBundledLines(
       ...vendorPatchCaveat(byComponent, assessment.componentCoverage),
     );
   for (const groups of byComponent.values())
-    for (const rows of platformRows(groups, groupSeverities, (scope) =>
-      platformCheckLines(checks, bundledAdvisoryGroups, scope, verbose),
-    ))
+    for (const { row: rows, folded } of platformRows(
+      groups,
+      groupSeverities,
+      (scope) =>
+        platformCheckLines(checks, bundledAdvisoryGroups, scope, verbose),
+    )) {
+      const all = [...rows, ...folded.flatMap(({ row }) => row)];
       lines.push(
         ...compactComponent(
           rows.map((group) => ({
@@ -1954,14 +1959,16 @@ export function batchBundledLines(
             ...(!group.componentAdvisories && { highestOnly: true }),
           })),
           // Verbose rows list the origins in full instead.
-          verbose ? undefined : assessment.componentCoverage,
+          verbose ? [] : rowOriginLabels(all, assessment.componentCoverage),
           platformNames(rows, checked),
         ),
         ...componentCheckLines(
-          checksOf(checks, bundledAdvisoryGroups, rows),
+          checksOf(checks, bundledAdvisoryGroups, all),
           verbose,
         ),
+        ...foldedLines(folded, groupSeverities),
       );
+    }
   const idsOf = (group: (typeof bundledAdvisoryGroups)[number]) =>
     group.advisoryIds;
   const outcome = (guidance: Parameters<typeof scopedUpgradeOutcome>[3]) =>
@@ -2297,14 +2304,14 @@ function upstreamCounts(
 }
 
 /**
- * What must agree before platforms share a compact row. The vendor patch flag
+ * Each advisory with its flags, which must agree before platforms share a
+ * compact row. The vendor patch flag
  * is not part of it: `vendorPatchCaveat` names the platforms it applies to.
  */
 function compactResult<T extends { uncertaintyFlags: string[] }>(
   groups: readonly T[],
   severities: (group: T) => readonly BundledSeverity[],
-  checkLines: readonly string[],
-): unknown {
+): Map<string, string> {
   const ids = new Map<string, Set<string>>();
   for (const group of groups) {
     const flags = group.uncertaintyFlags
@@ -2314,15 +2321,17 @@ function compactResult<T extends { uncertaintyFlags: string[] }>(
     for (const { id } of severities(group))
       ids.set(id, new Set([...(ids.get(id) ?? []), flags]));
   }
-  return [
-    [...ids].map(([id, own]) => [id, ...[...own].sort()].join()).sort(),
-    checkLines,
-  ];
+  return new Map(
+    [...ids]
+      .map(([id, own]): [string, string] => [id, [...own].sort().join(";")])
+      .sort(([a], [b]) => (a < b ? -1 : 1)),
+  );
 }
 
 /**
  * A component's compact rows, the most severe first: each version on every
- * platform with the same result.
+ * platform with the same result, and under it the platforms that have most of
+ * the same advisories.
  */
 function platformRows<
   T extends OriginCoordinate & { uncertaintyFlags: string[] },
@@ -2330,12 +2339,36 @@ function platformRows<
   groups: readonly T[],
   severities: (group: T) => readonly BundledSeverity[],
   checkLines: (scope: readonly T[]) => readonly string[],
-): T[][] {
-  return mergePlatforms(groups, (scope) =>
-    compactResult(scope, severities, checkLines(scope)),
-  ).sort((a, b) =>
+): ReturnType<typeof foldRows<T[]>> {
+  const rows = mergePlatforms(groups, (scope) => [
+    [...compactResult(scope, severities)],
+    checkLines(scope),
+  ]).sort((a, b) =>
     compareLibraries(a.flatMap(severities), b.flatMap(severities)),
   );
+  return foldRows(rows, (row) => ({
+    version: row[0]?.componentVersion ?? "",
+    advisories: compactResult(row, severities),
+    checks: checkLines(row),
+  }));
+}
+
+/**
+ * One line per platform row under a larger one. It says only which of the
+ * larger row's advisories this row does not list: those can be undecided here.
+ */
+function foldedLines<T extends OriginCoordinate>(
+  folded: readonly { row: readonly T[]; missing: readonly string[] }[],
+  severities: (group: T) => readonly BundledSeverity[],
+): string[] {
+  return folded.map(({ row, missing }) => {
+    const ranked = rankAdvisories(row.flatMap(severities));
+    const scores = ranked.flatMap((advisory) => advisory.severityScore ?? []);
+    const names = [
+      ...new Set(row.map(({ platform }) => bundledPlatform(platform))),
+    ].join(", ");
+    return `    ${names}: ${ranked.length} of these advisories${scores.length ? ` (highest ${Math.max(...scores)})` : ""}, all but ${missing.map(sanitizeIdentity).join(", ")}`;
+  });
 }
 
 /**
@@ -2353,7 +2386,8 @@ function compactComponent(
     /** Each severity is only the group's highest score. */
     highestOnly?: boolean;
   }[],
-  coverage: readonly VulnerabilityComponentCoverage[] | undefined,
+  /** The origins of the row and of those under it. */
+  origins: readonly string[],
   /** The row's platforms, when it does not cover every checked one. */
   platforms: string,
   upstreamOf?: (ids: string[]) => string,
@@ -2380,7 +2414,7 @@ function compactComponent(
   const identity = `${sanitizeProse(first.component)} ${sanitizeIdentity(first.componentVersion)}${platforms ? ` (${platforms})` : ""}`;
   const lines = [
     `  ${identity}: ${ids.length} ${ids.length === 1 ? "advisory" : "advisories"}${distribution}${highest == null ? "" : ` (highest ${highest})`}`,
-    ...rowOriginLabels(rows, coverage).map((label) => `    ${label}`),
+    ...origins.map((label) => `    ${label}`),
   ];
   const upstream = upstreamOf?.(ids);
   if (upstream) lines.push(`    Upstream: ${upstream}`);
@@ -2751,19 +2785,23 @@ function formatBundledGroups(
         guidance && !verifiedUpgrade && !noFix.has(component)
           ? (ids: string[]) => upstreamCounts(ids, releases, gapIds)
           : undefined;
-      for (const version of platformRows(
+      const severities = (row: LeanBundledAdvisoryGroup) =>
+        row.advisories ?? [];
+      for (const { row: version, folded } of platformRows(
         rows,
-        (row) => row.advisories ?? [],
+        severities,
         (scope) => platformCheckLines(checks, groups, scope, false),
       )) {
+        const all = [...version, ...folded.flatMap(({ row }) => row)];
         lines.push(
           ...compactComponent(
             version,
-            payload.summary.componentCoverage,
+            rowOriginLabels(all, payload.summary.componentCoverage),
             platformNames(version, checked),
             upstream,
           ),
-          ...componentCheckLines(checksOf(checks, groups, version), false),
+          ...componentCheckLines(checksOf(checks, groups, all), false),
+          ...foldedLines(folded, severities),
         );
       }
       continue;
