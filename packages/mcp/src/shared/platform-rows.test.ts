@@ -661,7 +661,7 @@ describe("platform rows (real dev records)", () => {
         },
       ] as never;
     };
-    const opening = `${X86}: Upgrade to 2 (liba 9) fixes both bundled advisories and adds 1. ${MUSL}: 2 could not be compared, requires musl 1.3+: The musl inventory is incomplete. Check the release.`;
+    const opening = `${X86}: Upgrade to 2 (liba 9) fixes both bundled advisories and adds 1. ${MUSL}: 2 (requires musl 1.3+) could not be compared: The musl inventory is incomplete. Check the release.`;
 
     it.each([single, batch])(
       "opens with each platform's result (%p)",

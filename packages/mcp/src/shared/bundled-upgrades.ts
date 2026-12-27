@@ -565,11 +565,14 @@ function platformUpgradeOutcome<
         return {
           ...choice,
           ...(total !== undefined && { total }),
-          phrase: (noun?: string) => choice.phrase(noun, options),
+          floors,
+          phrase: (noun?: string, own: PhraseOptions = {}) =>
+            choice.phrase(noun, { ...options, ...own }),
         };
       });
       // An open result with a reason is a sentence of its own; upgrades with
-      // the same result and reason share it.
+      // the same result and reason share it. A libc floor stands with its
+      // version, so that the reason follows the result it explains.
       const open = groupBy(
         choices.flatMap((choice, index) => {
           if (!choice.reason) return [];
@@ -577,8 +580,8 @@ function platformUpgradeOutcome<
             candidates[index]?.version ?? "",
           );
           return {
-            version,
-            result: choice.phrase().slice(version.length),
+            version: `${version}${choice.floors.length ? ` (${choice.floors.join(", ")})` : ""}`,
+            result: choice.phrase("", { platform: "" }).slice(version.length),
             reason: choice.reason,
           };
         }),
