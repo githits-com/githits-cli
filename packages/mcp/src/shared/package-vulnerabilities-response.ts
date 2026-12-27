@@ -322,6 +322,8 @@ export interface LeanVulnerabilitySummary {
 export interface LeanBundledAdvisoryMatch {
   /** Original advisory ID when the backend chose a different representative. */
   sourceId?: string;
+  /** Who published the record: one ID can have a match per publisher. */
+  sourcePublisher?: string;
   members: { path: string; symbols: string[] }[];
   replacement?: { version: string; path: string; sha512: string };
 }
@@ -1141,6 +1143,9 @@ function buildBundledAdvisory(
     if (!members.length) continue;
     matches.push({
       ...(evidence.sourceId !== id && { sourceId: evidence.sourceId }),
+      ...(evidence.sourcePublisher && {
+        sourcePublisher: evidence.sourcePublisher,
+      }),
       members,
       ...(artifact.replacement && { replacement: artifact.replacement }),
     });
@@ -1529,7 +1534,7 @@ export function formatPackageVulnerabilitiesTerminal(
             ...formatComponentCoverage(
               componentRows,
               [],
-              checks.undecided,
+              [...checks.undecided, ...advisoryGaps],
               statement,
               detailedOrigins([...shownGroups, ...gaps]),
               shownGroups,
@@ -2566,7 +2571,8 @@ function formatBundledArtifacts(
     const advisories = rankAdvisories(group.advisories ?? []).map(
       (advisory) => {
         const lines: string[] = [];
-        const files: string[] = [];
+        const files = new Map<string, Set<string>>();
+        const fixes = new Set<string>();
         const { id } = advisory;
         const reference = publications.references(
           id,
@@ -2622,32 +2628,72 @@ function formatBundledArtifacts(
         for (const match of advisory.matches ?? []) {
           for (const member of match.members) {
             const symbols = member.symbols.length;
-            files.push(
-              `      File: ${escapeLineValue(member.path)}${symbols ? ` (${symbols} matching ${symbols === 1 ? "symbol" : "symbols"})` : ""}`,
-            );
+            const file = `      File: ${escapeLineValue(member.path)}${symbols ? ` (${symbols} matching ${symbols === 1 ? "symbol" : "symbols"})` : ""}`;
+            const publishers = files.get(file) ?? new Set<string>();
+            if (match.sourcePublisher)
+              publishers.add(publisherName(match.sourcePublisher));
+            files.set(file, publishers);
           }
           if (match.replacement)
-            files.push(
+            fixes.add(
               `      Verified fix for this advisory on ${platform}: ${sanitizeIdentity(match.replacement.version)}.`,
             );
         }
-        return { lines, files: [...new Set(files)] };
+        const names = new Map(
+          [...files].map(([file, publishers]) => [
+            file,
+            [...publishers].sort().join(", "),
+          ]),
+        );
+        return { lines, names, files: [] as string[], fixes };
       },
     );
     // Files that every advisory matches are listed once, above them. Files
-    // that none matches take that place when there are any.
+    // that none matches take that place when there are any. A file names the
+    // publishers whose records match it for most advisories; an advisory with
+    // others names its own, unless they differ by file too.
     const [first, ...others] = advisories;
-    const shared = new Set(
-      unmatched.length
-        ? []
-        : first?.files.filter(
-            (line) =>
-              isFileRow(line) &&
-              others.every(({ files }) => files.includes(line)),
-          ),
+    const common =
+      first && !unmatched.length
+        ? [...first.names.keys()].filter((file) =>
+            others.every(({ names }) => names.has(file)),
+          )
+        : [];
+    const mixed = common.filter((file) =>
+      others.some(({ names }) => names.get(file) !== first?.names.get(file)),
     );
-    for (const advisory of advisories)
-      advisory.files = advisory.files.filter((line) => !shared.has(line));
+    const ownNames = advisories.map(
+      ({ names }) => new Set(mixed.map((file) => names.get(file))),
+    );
+    const named = mixed.length > 0 && ownNames.every(({ size }) => size === 1);
+    const uses = groupBy(
+      ownNames.flatMap((names) => [...names]),
+      (names) => [names ?? ""],
+    );
+    const usual = [...uses.values()].sort(
+      (a, b) => b.length - a.length,
+    )[0]?.[0];
+    const withNames = (file: string, names: string | undefined): string =>
+      names ? `${file} (${names})` : file;
+    const shared = common
+      .filter((file) => named || !mixed.includes(file))
+      .map((file) =>
+        withNames(file, mixed.includes(file) ? usual : first?.names.get(file)),
+      );
+    for (const [index, advisory] of advisories.entries()) {
+      const [publishers] = named ? (ownNames[index] ?? []) : [];
+      if (publishers && publishers !== usual)
+        advisory.lines[0] += ` | matched from ${publishers}`;
+      advisory.files = [
+        ...[...advisory.names]
+          .filter(
+            ([file]) =>
+              !common.includes(file) || (mixed.includes(file) && !named),
+          )
+          .map(([file, names]) => withNames(file, names)),
+        ...advisory.fixes,
+      ];
+    }
     return {
       group,
       platform,
@@ -2655,7 +2701,7 @@ function formatBundledArtifacts(
       summary,
       origins,
       unmatched,
-      shared: [...shared].map((line) => line.slice(2)),
+      shared: shared.map((line) => line.slice(2)),
       advisories,
     };
   });

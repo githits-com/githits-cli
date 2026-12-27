@@ -367,7 +367,7 @@ function assessmentLines(
         ...formatComponentCoverage(
           rows,
           [],
-          checks.undecided,
+          [...checks.undecided, ...advisoryGaps],
           statement,
           detailedOrigins(gaps),
           a.bundledAdvisoryGroups,

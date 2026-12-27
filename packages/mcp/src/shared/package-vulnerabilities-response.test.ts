@@ -1170,7 +1170,8 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
           verbose,
         );
         expect(text).not.toMatch(/\b28\b|14 undecided advisories/);
-        expect(text).not.toContain(message);
+        // Verbose text keeps the wording that the row lacks.
+        expect(text.split(`Also: ${message}`)).toHaveLength(verbose ? 2 : 1);
         expect(text).not.toMatch(/Check incomplete|for bundled components/);
         if (!verbose) expect(text).not.toContain("CVE-2030-1");
         expect(text).toContain(releaseSection);
@@ -1272,10 +1273,11 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
           `        IDs: ${ids.join(", ")}`,
         ].join("\n"),
       );
-      // The rows state everything these gaps do.
-      expect(verbose).not.toMatch(/10 libfoo advisories|90 more advisories/);
+      // What these gaps add follows the reason that lists their IDs.
+      expect(verbose).toMatch(/\n {8}Also: 10 libfoo advisories/);
       expect(verbose).not.toContain("Reasons and IDs");
-      expect(verbose.match(/CVE-2030-1050\b/g)).toHaveLength(1);
+      // Once for the reason and once for the gap about 90 of its IDs.
+      expect(verbose.match(/CVE-2030-1050\b/g)).toHaveLength(2);
     }
     for (const compactJson of [false, true]) {
       const payload = buildPackageVulnerabilitiesSuccessPayload(report, {

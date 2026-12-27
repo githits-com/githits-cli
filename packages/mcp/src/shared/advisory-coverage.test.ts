@@ -827,7 +827,8 @@ describe("bundled component rows", () => {
         retryAt: "2026-12-25T08:00:00Z",
       },
     ];
-    const lines = formatVerboseCoverage(gaps, [libfoo, libbar], "cli");
+    const lines = formatComponentCoverage([libfoo, libbar], [], gaps);
+    expect(formatVerboseCoverage(gaps, [libfoo, libbar], "cli")).toEqual([]);
     expect(lines.join("\n")).toContain(
       `${libfooGroupGap.nextStep} Read again after 2026-12-24T10:00:00Z.`,
     );
@@ -1316,61 +1317,180 @@ describe("gaps a component row states", () => {
       },
     ],
   };
+  // Each sentence is in the row, word for word.
   const gap = {
     reason: "distribution_fix_unresolved",
     component: "krb5",
     componentVersion: "1.15.1",
     platform: "linux_x86_64",
     message:
-      "2 krb5 1.15.1 advisories (CVE-2030-1, CVE-2030-2). A fix is at 1.15.1-51.el7_9. Source: https://example.test/RHSA-1.",
-    nextStep: "Upgrade to a wheel with it.",
+      "The distribution publishes a fix at 1.15.1-51.el7_9 (https://example.test/RHSA-1).",
+    nextStep: "Upgrade to a rebuilt wheel.",
     progress: "STOPPED",
     advisoryCount: 2,
     advisoryIds: ["CVE-2030-1", "CVE-2030-2"],
     distributionOrigins: [origin],
   };
-  const render = (change: object = {}): string =>
-    formatVerboseCoverage([{ ...gap, ...change }], [row], "cli").join("\n");
+  const lines = (gaps: object[], rows: object[] = [row]): string[] => [
+    ...formatComponentCoverage(rows as never, [], gaps as never),
+    ...formatVerboseCoverage(gaps as never, rows as never, "cli"),
+  ];
+  /** What the gap adds to the text of the row alone. */
+  const added = (change: object = {}): string => {
+    const alone = lines([]);
+    return lines([{ ...gap, ...change }])
+      .filter((line) => !alone.includes(line))
+      .join("\n");
+  };
 
-  it("leaves out a gap whose every fact is in the row", () => {
-    expect(render()).toBe("");
+  it("leaves out a gap whose every sentence is in the row", () => {
+    expect(added()).toBe("");
+  });
+
+  it("keeps a next step that differs only by an added clause", () => {
+    const nextStep =
+      "Upgrade to a rebuilt wheel or confirm whether an equivalent fix reached this Git path.";
+    expect(added({ nextStep })).toBe(`        Also: ${nextStep}`);
+  });
+
+  it("prints only the sentences the row lacks, under their reason", () => {
+    const message = `${gap.message} GitHits needs that release to verify this fix.`;
+    expect(added({ message })).toBe(
+      "        Also: GitHits needs that release to verify this fix.",
+    );
+    const text = lines([{ ...gap, message }]);
+    const at = text.findIndex((line) => line.includes("Also: "));
+    expect(text[at - 1]).toBe("        IDs: CVE-2030-1, CVE-2030-2");
   });
 
   it.each([
-    ["advisory", { advisoryIds: ["CVE-2030-1", "CVE-2030-9"] }, "CVE-2030-9"],
-    ["advisory without IDs", { advisoryIds: undefined }, "A fix is at"],
+    [
+      "advisory",
+      { advisoryIds: ["CVE-2030-1", "CVE-2030-9"] },
+      `  ${gap.message} ${gap.nextStep}\n  IDs: CVE-2030-1, CVE-2030-9`,
+    ],
+    [
+      "count without IDs",
+      { advisoryIds: undefined },
+      `${gap.message} ${gap.nextStep}`,
+    ],
     [
       "retry time",
       { progress: "REQUEST_AGAIN", retryAt: "2030-01-02T03:04:05Z" },
-      "Request again after 2030-01-02T03:04:05Z.",
+      `Also: ${gap.message} ${gap.nextStep} Request again after 2030-01-02T03:04:05Z.`,
     ],
     [
       "progress",
       { progress: "CONTINUING", nextStep: "The check continues." },
-      "The check continues.",
+      `Also: ${gap.message} The check continues.`,
     ],
     [
       "fixed release",
       { message: "A fix is at 1.15.1-55.el7_9." },
-      "1.15.1-55.el7_9",
+      "Also: A fix is at 1.15.1-55.el7_9.",
     ],
     [
       "source URL",
       { nextStep: "See https://example.test/errata." },
-      "https://example.test/errata",
+      "Also: See https://example.test/errata.",
     ],
     [
       "origin",
       {
         distributionOrigins: [
-          { ...(origin as object), release: "1.15.1-54.el7_9" },
+          { ...(origin as object), sourcePackage: "krb5-src" },
         ],
       },
-      "A fix is at",
+      "krb5-src",
     ],
-    ["platform", { platform: "linux_aarch64" }, "A fix is at"],
+    [
+      "platform",
+      { platform: "linux_aarch64" },
+      `  ${gap.message} ${gap.nextStep}`,
+    ],
   ])("keeps a gap that alone has a fact: %s", (_fact, change, expected) => {
-    expect(render(change)).toContain(expected);
+    expect(added(change)).toContain(expected);
+  });
+
+  it("does not count a sentence that the row gives for another advisory", () => {
+    const other = {
+      ...row,
+      unresolvedAdvisoryCount: 3,
+      reasons: [
+        ...row.reasons,
+        {
+          ...row.reasons[0]!,
+          summary: "No record.",
+          nextStep: "Check the source.",
+          advisoryCount: 1,
+          advisoryIds: ["CVE-2030-3"],
+        },
+      ],
+    };
+    const about = (advisoryIds: string[]) =>
+      lines([{ ...gap, message: "No record.", advisoryIds }], [other]);
+    expect(about(["CVE-2030-1", "CVE-2030-2"])).toContain(
+      "        Also: No record.",
+    );
+    // No reason has both, so the line follows all reasons and lists them.
+    const text = about(["CVE-2030-1", "CVE-2030-3"]);
+    expect(text.slice(-2)).toEqual([
+      "    Also: No record. Upgrade to a rebuilt wheel.",
+      "      IDs: CVE-2030-1, CVE-2030-3",
+    ]);
+  });
+
+  it("groups gaps that differ only in the advisory they name", () => {
+    const scoped = ["CVE-2030-1", "CVE-2030-2"].map((advisoryId) => ({
+      ...gap,
+      advisoryId,
+      advisoryIds: [advisoryId],
+      message: `A Git scope for ${advisoryId} remains unresolved. The branches diverge.`,
+    }));
+    expect(lines(scoped)).toContain(
+      "        Also: A Git scope for CVE-2030-1 remains unresolved. A Git scope for CVE-2030-2 remains unresolved. The branches diverge.",
+    );
+    // A single one whose text does not name it gets its ID.
+    const [first] = scoped;
+    const text = lines([{ ...first, message: "The branches diverge." }]);
+    expect(text.slice(-2)).toEqual([
+      "        Also: The branches diverge.",
+      "          IDs: CVE-2030-1",
+    ]);
+  });
+
+  it("names the platforms of a gap that is not about all of its row's", () => {
+    const rows = [row, { ...row, platform: "linux_aarch64" }];
+    const change = { ...gap, message: "The branches diverge." };
+    expect(lines([change], rows)).toContain(
+      "        Also (linux_x86_64): The branches diverge.",
+    );
+    expect(
+      lines([change, { ...change, platform: "linux_aarch64" }], rows),
+    ).toContain("        Also: The branches diverge.");
+  });
+
+  it("places an upgrade's gap without a version only when one version fits", () => {
+    const loose = {
+      ...gap,
+      componentVersion: undefined,
+      platform: undefined,
+      message: "The branches diverge.",
+    };
+    expect(lines([loose])).toContain("        Also: The branches diverge.");
+    const text = lines([loose], [row, { ...row, componentVersion: "1.21.3" }]);
+    expect(text.join("\n")).not.toContain("Also");
+    expect(text).toContain(
+      "  The branches diverge. Upgrade to a rebuilt wheel.",
+    );
+  });
+
+  it("wraps what a gap adds under a hanging indent", () => {
+    expect(
+      wrapCoverageLines("    Also (linux): one two three", (line, hang) =>
+        wrapTerminalProse(line, 24, hang),
+      ),
+    ).toEqual(["    Also (linux): one", "      two three"]);
   });
 });
 

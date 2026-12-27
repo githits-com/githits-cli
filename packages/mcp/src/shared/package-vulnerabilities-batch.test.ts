@@ -1288,10 +1288,11 @@ it("replaces component-scoped batch gaps with component rows and keeps the rest"
       "          IDs: CVE-2030-0002, CVE-2030-0001",
       "        2: The range is unusable.",
       "          IDs: CVE-2030-0001, CVE-2030-0003",
+      "          Also: A Git scope for CVE-2030-0003 remains unresolved. Check the publisher's affected releases.",
     ].join("\n"),
   );
-  // The row states this advisory's reason, next step and progress.
-  expect(verbose).not.toContain("A Git scope for CVE-2030-0003");
+  // A count without IDs belongs to no reason; it prints once, on its own.
+  expect(verbose.split("10 more advisories")).toHaveLength(2);
   expect(verbose).not.toContain("CVE-2018-5729");
   expect(await render("mcp", true)).not.toContain("CVE-2018-5729");
   expect(verbose).toContain(
@@ -1966,6 +1967,9 @@ it("leaves what an upgrade adds or leaves undecided to verbose text", async () =
       "        Check which releases the publisher lists as affected.",
       "          3: GitHits cannot check the repository named in the advisory.",
       "            IDs: CVE-2019-12730, CVE-2022-2566, CVE-2022-3109",
+      "            Also: GitHits could not tell whether the bundled code is affected.",
+      "              Check the publisher's affected releases for this component",
+      "              version.",
       "        Check whether this release contains the fix, for example in its source",
       "        or release notes.",
       "          2: The advisory's fix commits are on another branch, and the release",
@@ -1973,6 +1977,10 @@ it("leaves what an upgrade adds or leaves undecided to verbose text", async () =
       "            this check cannot compare. GitHits cannot tell whether this release",
       "            has an equivalent fix.",
       "            IDs: CVE-2020-14212, CVE-2023-49502",
+      "            Also: A Git scope for CVE-2020-14212 remains unresolved. A Git scope",
+      "              for CVE-2023-49502 remains unresolved. Check the publisher's",
+      "              affected releases or confirm whether an equivalent fix reached",
+      "              this Git path.",
     ].join("\n"),
   );
 });
@@ -2687,11 +2695,15 @@ it.each(
         "    Incomplete checks for bundled components",
       );
     else expect(output).not.toContain("libnew");
-    // The row has what a check that counts its advisories says.
+    // What a check that counts its advisories adds follows its reason.
     expect(output).toContain(
       "  GitHits could not determine whether 2 more bundled advisories apply.\n",
     );
-    expect(output).not.toContain("No record for 2 libbar advisories.");
+    expect(
+      output.includes(
+        "Also: No record for 2 libbar advisories. Fixture action.",
+      ),
+    ).toBe(verbose);
   },
 );
 
