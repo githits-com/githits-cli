@@ -73,8 +73,10 @@ staged setup and `--yes` preserve canonical connections and use local-first
 for new ones.
 
 For direct CLI use, choose the interactive CLI route instead of the staged
-MCP commands below. It installs only the code and package skills with their
-references, preserving existing MCP settings and other guidance. It offers
+MCP commands below. It installs the code and package skills with their
+references and adds a CLI instruction block to each selected tool's
+instruction file that has no GitHits block yet. It preserves existing MCP
+settings, other guidance and existing GitHits blocks. It offers
 sign-in and checks authentication even on unchanged reruns. Confirm both
 skills and sign-in before reporting readiness.
 
@@ -151,10 +153,13 @@ skip staged writes and CLI login. Continue only for other approved tools.
 Allow the user to skip configuration or stop onboarding. Honor already selected
 tools and scope without expanding them to all detected tools.
 
-Ask before writing configuration unless the user already approved the exact
-tools and scope. Name the selected tools, scope, connection changes, and supporting guidance in the
-review; do not use a request for one integration to recommend configuring all
-detected tools.
+Ask before writing configuration, and wait for an explicit yes in chat before
+any `init --install-agents` run, even when the user named the tools earlier.
+Name each selected tool, the scope, the MCP server each tool gets (hosted
+`https://mcp.githits.com` or a local `npx -y githits@latest mcp start`
+command), the skills to install and the instruction files to edit. A host's
+tool-permission prompt does not count as this yes. Do not use a request for
+one integration to recommend configuring all detected tools.
 
 Only install user-approved IDs. Do not run `init -y` or `init --yes` unless the user explicitly asks to configure every detected tool.
 
@@ -200,6 +205,8 @@ npx -y githits@latest init --install-agents <comma-separated-approved-ids> --jso
 ```
 
 Treat `success` and `already_configured` outcomes as usable. Report each `failed` outcome and retain sign-in steps for working connections. Interactive setup leaves disabled entries unchecked. Ask before re-enabling or removing one, then retry only that tool with the same scope and profile. Ask before repairing malformed entries. Keep configuration contents private. For project-level setup, remind the user that project-local MCP files may be committed.
+
+Claude Code with the GitHits plugin enabled at user scope reports `already_configured`: setup keeps the plugin, adds no separate MCP entry and still installs requested skills and instructions. Sign in by opening `/mcp` in Claude Code and authenticating the plugin's server. Uninstall leaves the plugin; remove it with `/plugin` in Claude Code if requested.
 
 Cursor is configured with the remote MCP at `https://mcp.githits.com`, not a local stdio command. An existing Cursor entry that runs `npx ... githits ... mcp start` is legacy and should become `needs_setup`; installing it migrates the entry to the remote URL.
 

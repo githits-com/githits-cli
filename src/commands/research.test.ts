@@ -815,14 +815,16 @@ describe("Research positional parsing", () => {
     },
   );
 
-  it.each(["", " ", "\u0085", "\ufeff"])(
-    "rejects a blank explicit target: %j",
-    (target) => {
-      expect(() =>
-        resolveResearchCommandPositionals(target, "How?", undefined),
-      ).toThrow("non-empty target");
-    },
-  );
+  it.each([
+    ["empty", ""],
+    ["space", " "],
+    ["next line", "\u0085"],
+    ["byte order mark", "\ufeff"],
+  ] as const)("rejects a blank explicit target: %s", (_label, target) => {
+    expect(() =>
+      resolveResearchCommandPositionals(target, "How?", undefined),
+    ).toThrow("non-empty target");
+  });
 
   it("keeps the initial target and question form", () => {
     expect(
@@ -856,15 +858,29 @@ describe("Research positional parsing", () => {
 describe("Research registration", () => {
   it.each(
     ["research"].flatMap((command) =>
-      ["", " ", "\t\n", "\u0085", "\ufeff"].flatMap((question) => [
-        { args: [command, question] },
-        { args: [command, "npm:example", question] },
-        { args: [command, "--thread", THREAD_ID, question] },
+      (
+        [
+          ["empty", ""],
+          ["space", " "],
+          ["tab and newline", "\t\n"],
+          ["next line", "\u0085"],
+          ["byte order mark", "\ufeff"],
+        ] as const
+      ).flatMap(([label, question]) => [
+        [`${label}, question only`, [command, question]] as const,
+        [
+          `${label}, explicit target`,
+          [command, "npm:example", question],
+        ] as const,
+        [
+          `${label}, thread`,
+          [command, "--thread", THREAD_ID, question],
+        ] as const,
       ]),
     ),
   )(
-    "rejects blank questions before root command work: %j",
-    async ({ args }) => {
+    "rejects blank questions before root command work: %s",
+    async (_label, args) => {
       const program = new Command().name("githits").exitOverride();
       let rootWorkStarted = false;
       const action = mock(() => undefined);

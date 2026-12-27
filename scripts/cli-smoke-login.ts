@@ -26,6 +26,21 @@ const ATTRIBUTION =
   "utm_source=githits-cli&utm_medium=cli&utm_campaign=cli-auth";
 const CASES = [
   { name: "fresh", seed: "none", outcome: "success", envOverride: true },
+  { name: "automatic port", seed: "none", outcome: "success", automatic: true },
+  {
+    name: "busy saved port",
+    seed: "valid",
+    outcome: "success",
+    force: true,
+    busy: true,
+  },
+  {
+    name: "busy saved port and failed exchange",
+    seed: "valid",
+    outcome: "transient",
+    force: true,
+    busy: true,
+  },
   { name: "already authenticated", seed: "valid", outcome: "local" },
   {
     name: "invalid stored callback",
@@ -284,7 +299,13 @@ async function runLogin(
   env.NO_COLOR = "1";
   env.LC_ALL = "en_US.UTF-8";
   env.TZ = "UTC";
-  if (outcome !== "bind") reservation.stop(true);
+  const held =
+    outcome === "bind" || "busy" in scenario || "automatic" in scenario;
+  if (!held) reservation.stop(true);
+  const automatic =
+    "invalidCallback" in scenario ||
+    "busy" in scenario ||
+    "automatic" in scenario;
   const oldClient = {
     clientId: "fixture-old-client",
     clientSecret: "fixture-old-secret",
@@ -341,7 +362,10 @@ async function runLogin(
     outcome === "missing-port"
       ? ["login", "--port"]
       : ["login", "--port", outcome === "port" ? "210001" : String(port)];
-  if ((seed === "valid" || seed === "expired") && !("changePort" in scenario)) {
+  if (
+    automatic ||
+    ((seed === "valid" || seed === "expired") && !("changePort" in scenario))
+  ) {
     options.splice(1);
   }
   if (!["browser", "browser-failure", "missing-port"].includes(outcome))
@@ -376,16 +400,17 @@ async function runLogin(
     );
     if (authorization) {
       const url = new URL(authorization);
-      if ("invalidCallback" in scenario) {
+      if (automatic) {
         const callback = new URL(url.searchParams.get("redirect_uri") ?? "");
         port = Number(callback.port);
-        ok(port >= 8000 && port < 10000);
+        ok(port > 0 && port <= 65535);
+        if (held) ok(port !== reservation.port);
         baseCallback = `http://127.0.0.1:${port}/callback`;
         attributed = `${baseCallback}?${ATTRIBUTION}`;
         deepStrictEqual(registrations.length, 1);
       }
       const reused =
-        !("invalidCallback" in scenario) &&
+        !automatic &&
         (seed === "valid" || seed === "expired") &&
         !("changePort" in scenario);
       deepStrictEqual(
@@ -580,6 +605,16 @@ async function runLogin(
         "Login output must keep fixture secrets private",
       );
     }
+    if (outcome === "bind") {
+      deepStrictEqual(stdout, "");
+      deepStrictEqual(requests, [
+        "GET /.well-known/oauth-authorization-server",
+      ]);
+      deepStrictEqual(
+        stderr.replaceAll("\r\n", "\n").trim(),
+        `Port ${port} is already in use.\n\nChoose a different --port or omit it to let GitHits choose a free port.`,
+      );
+    }
     const registration = registrations[0];
     if (registration) {
       const redirect = winnerRedirect ?? baseCallback;
@@ -618,7 +653,7 @@ async function runLogin(
       deepStrictEqual(stored.accessToken, "fixture-winner-access");
       deepStrictEqual(client.clientId, "fixture-new-client");
     } else if (["success", "browser", "browser-failure"].includes(outcome)) {
-      if ("invalidCallback" in scenario) {
+      if (automatic) {
         deepStrictEqual(client.clientId, "fixture-new-client");
         deepStrictEqual(client.redirectUri, baseCallback);
       }
@@ -649,6 +684,10 @@ async function runLogin(
           /http:\/\/127\.0\.0\.1:\d+\/authorize\?[^\r\n]+/g,
           "<sign-in URL>",
         )
+        .replaceAll(
+          `Port ${port} is already in use`,
+          "Port <callback port> is already in use",
+        )
         .replaceAll(`127.0.0.1:${port}`, "127.0.0.1:<callback port>")
         .replaceAll(`ssh -N -L ${port}:`, "ssh -N -L <callback port>:")
         .replaceAll("\r\n", "\n");
@@ -673,7 +712,7 @@ async function runLogin(
       if (child.exitCode === null) child.kill();
       await done;
     }
-    if (outcome === "bind") reservation.stop(true);
+    if (held) reservation.stop(true);
     oauth.stop(true);
     isolated.cleanup();
   }
@@ -706,11 +745,8 @@ export async function runLoginSmoke(
         result.stderr = `${guidance}\n<platform error>\n\n`;
       }
     }
-    if (scenario.outcome === "bind" || scenario.outcome === "storage") {
-      const detail =
-        scenario.outcome === "bind"
-          ? "Failed to start callback server:"
-          : "Could not save your GitHits sign-in:";
+    if (scenario.outcome === "storage") {
+      const detail = "Could not save your GitHits sign-in:";
       ok(expected.stderr.startsWith(detail));
       ok(actual.stderr.startsWith(detail));
       const normalizePlatformError = (value: string) =>

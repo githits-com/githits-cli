@@ -318,10 +318,7 @@ export function registerCodeDiffCommand(
       "[path-glob]",
       "One repository-relative glob; must be passed after `--`.",
     )
-    .option(
-      "--repo-url <url>",
-      "Repository URL (GitHub, Codeberg, GitLab, Launchpad Git, git.kernel.org with .git, or public Googlesource)",
-    )
+    .option("--repo-url <url>", "Full HTTPS URL for a public repository")
     .option("-p, --patch", "Emit bounded patches (default)")
     .option("--stat", "Emit per-file line statistics")
     .option("--name-only", "Emit changed paths only")

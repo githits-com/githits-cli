@@ -234,6 +234,17 @@ describe("research MCP adapter", () => {
     expect(ask).not.toHaveBeenCalled();
   });
 
+  it("passes an unfamiliar HTTPS target fragment through for classification", async () => {
+    const ask = mock((_request: unknown) => Promise.resolve(response()));
+    const target = "https://docs.rs/tokio#examples";
+    const result = await invoke(createResearchTool(createService(ask)), {
+      target,
+      question: "How?",
+    });
+    expect(result.isError).toBeFalsy();
+    expect(ask.mock.calls[0]?.[0]).toMatchObject({ target });
+  });
+
   it("rejects a legacy repository target with the exact @ref migration", async () => {
     const ask = mock(() => Promise.resolve(response()));
     const result = await invoke(createResearchTool(createService(ask)), {

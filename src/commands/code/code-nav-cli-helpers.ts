@@ -79,11 +79,11 @@ export function resolveCliCodeNavTarget(
     );
   }
 
-  // Check only the repository operand. The separate ref may contain #.
-  parseRepositoryTargetSpec(options.repoUrl);
+  // Parse only the repository operand. The separate ref may contain #.
+  const repository = parseRepositoryTargetSpec(options.repoUrl);
   return {
-    repoUrl: options.repoUrl,
-    gitRef: options.gitRef,
+    repoUrl: repository.repoUrl,
+    gitRef: options.gitRef ?? repository.gitRef,
   };
 }
 

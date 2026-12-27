@@ -155,3 +155,39 @@ async fn dependency_counts_and_limited_findings_use_distinct_selectors() {
         );
     }
 }
+
+#[test]
+fn required_fix_arrays_distinguish_empty_evidence_from_missing_fields() {
+    use githits_api::{VulnerabilityFinding, VulnerabilityTransitiveAdvisory};
+    use serde_json::{Value, from_value, json};
+
+    let mut batch = json!({
+        "osv_id":"GHSA-example", "source_url":"https://example.org/advisory",
+        "aliases":[], "is_malicious":false, "assessment_status":"unknown",
+        "assessment_complete":false, "advisory_publications":[]
+    });
+    let mut dependency = json!({
+        "registry":"npm","name":"example","version":"1.0.0","osv_id":"GHSA-example",
+        "severity_score":null,"assessment_status":"unknown","assessment_reasons":[],
+        "matched_affected_version_ranges":[]
+    });
+    for missing in [None, Some(Value::Null)] {
+        if let Some(value) = missing {
+            batch["fixed_in_versions"] = value.clone();
+            dependency["higher_fixed_versions"] = value;
+        }
+        assert!(from_value::<VulnerabilityFinding>(batch.clone()).is_err());
+        assert!(from_value::<VulnerabilityTransitiveAdvisory>(dependency.clone()).is_err());
+    }
+    batch["fixed_in_versions"] = json!([]);
+    dependency["higher_fixed_versions"] = json!([]);
+    assert!(
+        from_value::<VulnerabilityFinding>(batch)
+            .unwrap()
+            .fixed_in_versions
+            .is_empty()
+    );
+    let row = from_value::<VulnerabilityTransitiveAdvisory>(dependency).unwrap();
+    assert!(row.higher_fixed_versions.is_empty());
+    assert!(row.fixed_in_versions.is_none());
+}

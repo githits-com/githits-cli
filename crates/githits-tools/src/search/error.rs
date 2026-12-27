@@ -91,6 +91,24 @@ mod tests {
     }
 
     #[test]
+    fn search_keeps_the_api_repository_guidance_without_repeating_it() {
+        let detail = "targets[0].repo_url: Repository URL must be a supported public URL. Use the HTTPS URL of the repository root or a public mirror on a supported host.";
+        let error = map(
+            problem(400, json!({"code":"VALIDATION_ERROR","detail":detail})),
+            false,
+            SearchSyntax::Cli,
+        );
+        assert_eq!(error.code, "INVALID_ARGUMENT");
+        assert_eq!(error.message, detail);
+        assert!(
+            error
+                .details
+                .as_ref()
+                .is_none_or(|details| details.get("action").is_none())
+        );
+    }
+
+    #[test]
     fn preserves_supplied_alternatives_and_suggests_only_a_returned_ref() {
         for syntax in [SearchSyntax::Cli, SearchSyntax::Mcp] {
             let error = map(
@@ -112,6 +130,34 @@ mod tests {
             assert_eq!(action.contains("--in"), syntax == SearchSyntax::Cli);
         }
     }
+    #[test]
+    fn search_ref_retry_preserves_literal_at_in_repository_path() {
+        let error = map(
+            problem(
+                404,
+                json!({
+                    "code": "REF_NOT_FOUND",
+                    "detail": "Missing.",
+                    "repo_url": "https://git.example.org/team/project@archive",
+                    "available_refs": [{"ref": "main"}]
+                }),
+            ),
+            false,
+            SearchSyntax::Cli,
+        );
+        let details = error.details.unwrap();
+        assert_eq!(
+            details["repoUrl"],
+            "https://git.example.org/team/project@archive"
+        );
+        assert!(
+            details["action"]
+                .as_str()
+                .unwrap()
+                .contains("https://git.example.org/team/project%40archive@main")
+        );
+    }
+
     #[test]
     fn distinguishes_poll_not_found_from_other_lookup_failures() {
         for (source_code, status_request, expected_code, expected_message) in [

@@ -5,6 +5,9 @@ import { formatGrepText } from "./shared/grep-text.js";
 import {
   assertCleanErrorEnvelope,
   assertDefaultText,
+  assertDisagreementCount,
+  assertDisputedListing,
+  assertFindingAnalysis,
   assertHttpUnauthorizedChallenge,
   callToolText,
   EXPECTED_MCP_TOOLS,
@@ -72,6 +75,29 @@ describe("MCP smoke-test helpers", () => {
       return smokeResponse(name, args);
     });
     await runMcpSmoke(caller, { logger: { log: () => {}, error: () => {} } });
+  });
+
+  it("rejects dependency rows omitted behind a verbose hint", async () => {
+    const caller = createCaller(async (name, args) => {
+      if (
+        name === "pkg_vulns" &&
+        args.include_transitive === true &&
+        args.format !== "json"
+      )
+        return textResult(
+          "express vulnerabilities\n" +
+            "    affected <1, <2, ... (+2 more; use verbose=true or format=json)\n\n" +
+            "Resolved dependencies\n" +
+            "6 affected advisory occurrences in 6 dependency packages; " +
+            "6 resolved package versions checked\n" +
+            "  high  body-parser@1.19.0  GHSA-body-parser  fix 2.0.0\n" +
+            "... (+5 more; use verbose=true or format=json)",
+        );
+      return smokeResponse(name, args);
+    });
+    await expect(
+      runMcpSmoke(caller, { logger: { log: () => {}, error: () => {} } }),
+    ).rejects.toThrow("dependency rows omitted behind a verbose hint");
   });
 
   it("requires completeness in package vulnerability JSON", async () => {
@@ -1809,7 +1835,7 @@ function smokeResponse(
     case "pkg_info":
       return textResult(
         "express\nRepository 1 stars\n" +
-          "Vulnerabilities  Latest: none affected\n                 Native history: 5 known advisories across all versions",
+          "Vulnerabilities  None known to affect this version\n                 All versions: 5 known advisories for the package itself",
       );
     case "pkg_deps":
       if (args.include_issues === true) {
@@ -1839,7 +1865,7 @@ function smokeResponse(
             "  high  qs@6.5.2  GHSA-qs\n" +
             "  high  path-to-regexp@0.1.12  GHSA-path\n" +
             "  high  set-function-length@1.2.2  GHSA-set-length\n" +
-            "... (+1 more; use verbose=true or format=json)",
+            "  high  send@0.18.0  GHSA-send",
         );
       }
       if (args.min_severity === "high") {
@@ -1847,7 +1873,7 @@ function smokeResponse(
       }
       if (args.advisory_scope === "non_affecting") {
         return textResult(
-          "Scope   non-affecting advisories only\nNo known direct vulnerabilities found",
+          "Scope   non-affecting advisories only\nNo known advisories affect this version",
         );
       }
       return textResult(
@@ -2032,7 +2058,11 @@ function smokeJsonResponse(
         return jsonResult({
           results: args.targets.map((target) => ({
             target,
-            assessment: { assessmentComplete: true, findings: [] },
+            assessment: {
+              assessmentComplete: true,
+              findings: [],
+              nonAffectingDisagreementCount: 0,
+            },
           })),
         });
       if (args.include_transitive === true) {
@@ -2084,6 +2114,9 @@ function smokeJsonResponse(
           unknownVulnerabilityCount: 0,
           assessmentStatus: "AFFECTED",
           assessmentComplete: true,
+          ...(args.advisory_scope === "disputed"
+            ? {}
+            : { nonAffectingDisagreementCount: 0 }),
         },
         filter: {
           minSeverity: args.min_severity,
@@ -2295,5 +2328,141 @@ describe("search MCP footer structure", () => {
     await expect(runMcpSmoke(caller)).rejects.toThrow(
       "status action must be in Follow-up",
     );
+  });
+});
+
+describe("assertFindingAnalysis", () => {
+  const claim = {
+    id: "a",
+    sourceId: "GHSA-a",
+    sourcePublisher: "OSV",
+    origin: "PUBLISHED",
+    implies: "AFFECTED",
+    statement: "Affects versions <2.",
+  };
+  const analysis = {
+    conclusion: "AFFECTED",
+    reasonCode: "SOURCES_DISAGREE",
+    reason: "Package version 1 is affected.",
+    conflicts: [{ claims: [claim], decidedByClaimId: "a", reason: "Range." }],
+  };
+  it("accepts compact and full projections", () => {
+    expect(() =>
+      assertFindingAnalysis([{ analysis }, { id: "without" }]),
+    ).not.toThrow();
+    // Full JSON is the analysis as returned, nulls and empty lists included.
+    const full = {
+      ...analysis,
+      packageVersion: "1",
+      sourceCommitSha: null,
+      claims: [{ ...claim, versionRange: null }],
+      conflicts: [{ ...analysis.conflicts[0], decidedByClaimId: null }],
+      openChecks: [],
+    };
+    expect(() =>
+      assertFindingAnalysis([{ analysis: full }], true),
+    ).not.toThrow();
+    expect(() =>
+      assertFindingAnalysis(
+        [{ analysis: { ...full, openChecks: undefined } }],
+        true,
+      ),
+    ).toThrow("as returned");
+    expect(() => assertFindingAnalysis(undefined)).not.toThrow();
+    expect(() =>
+      assertFindingAnalysis([
+        { analysisError: { message: "Unavailable.", code: "UPSTREAM_ERROR" } },
+      ]),
+    ).not.toThrow();
+    for (const row of [
+      { analysis, analysisError: { message: "x", code: "UPSTREAM_ERROR" } },
+      { analysisError: { message: "x", code: "INTERNAL_ERROR" } },
+    ])
+      expect(() => assertFindingAnalysis([row])).toThrow("unavailable marker");
+  });
+  it("rejects a full claim list in compact JSON, nulls and foreign deciders", () => {
+    expect(() =>
+      assertFindingAnalysis([{ analysis: { ...analysis, claims: [claim] } }]),
+    ).toThrow("compact JSON");
+    expect(() =>
+      assertFindingAnalysis([
+        { analysis: { ...analysis, sourceCommitSha: null } },
+      ]),
+    ).toThrow("null field");
+    expect(() =>
+      assertFindingAnalysis([{ analysis: { ...analysis, openChecks: [] } }]),
+    ).toThrow("empty list");
+    expect(() =>
+      assertFindingAnalysis([
+        {
+          analysis: {
+            ...analysis,
+            conflicts: [{ ...analysis.conflicts[0], decidedByClaimId: "x" }],
+          },
+        },
+      ]),
+    ).toThrow("deciding claim");
+    expect(() =>
+      assertFindingAnalysis([{ analysis: { ...analysis, conclusion: "NO" } }]),
+    ).toThrow("conclusion");
+    expect(() =>
+      assertFindingAnalysis([
+        {
+          analysis: {
+            ...analysis,
+            conflicts: [
+              {
+                ...analysis.conflicts[0],
+                claims: [{ ...claim, statement: "" }],
+              },
+            ],
+          },
+        },
+      ]),
+    ).toThrow("statement");
+    expect(() =>
+      assertFindingAnalysis(
+        [
+          {
+            analysis: {
+              ...analysis,
+              claims: [claim],
+              openChecks: [{ code: "X", sources: [] }],
+            },
+          },
+        ],
+        true,
+      ),
+    ).toThrow("empty sources");
+  });
+});
+
+describe("disputed exclusion smoke assertions", () => {
+  it("requires a count and a disputed listing of exclusions only", () => {
+    expect(() => assertDisagreementCount(0, "report")).not.toThrow();
+    expect(() => assertDisagreementCount(undefined, "report")).toThrow(
+      "disputed exclusion count",
+    );
+    const listing = {
+      filter: { advisoryScope: "disputed" },
+      summary: { total: 0 },
+      advisories: [{ id: "GHSA-a", assessmentStatus: "NON_AFFECTING" }],
+    };
+    expect(() => assertDisputedListing(listing, "listing")).not.toThrow();
+    expect(() =>
+      assertDisputedListing(
+        { ...listing, advisories: [{ assessmentStatus: "AFFECTED" }] },
+        "listing",
+      ),
+    ).toThrow("affected row");
+    expect(() =>
+      assertDisputedListing(
+        { ...listing, summary: { nonAffectingDisagreementCount: 1 } },
+        "listing",
+      ),
+    ).toThrow("repeats its own count");
+    expect(() =>
+      assertDisputedListing({ ...listing, filter: {} }, "listing"),
+    ).toThrow("scope echo");
   });
 });

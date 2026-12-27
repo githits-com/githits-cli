@@ -310,7 +310,7 @@ export function registerPkgUpgradeReviewCommand(pkgCommand: Command): Command {
     .option("--dependency-issues", "Diff transitive dependency issue summaries")
     .option(
       "--min-severity <label>",
-      "Minimum direct advisory severity: low, medium, high, critical",
+      "Minimum severity for direct and dependency findings. Use medium, high, or critical. Set low or omit the filter to include unrated findings.",
     )
     .option(
       "--changes <view>",

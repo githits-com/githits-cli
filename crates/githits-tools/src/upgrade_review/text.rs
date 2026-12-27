@@ -1,7 +1,7 @@
 use super::{UpgradeReviewOutcome, project::has_changes};
 use crate::format::{
     lifecycle::{has_notice, registry_notice, upgrade_support},
-    sanitize,
+    quote_cli_arg, sanitize,
 };
 use githits_api::{
     UpgradeAdvisory, UpgradeChange, UpgradeChangeGroup, UpgradeCompatibility,
@@ -9,8 +9,10 @@ use githits_api::{
     UpgradeTransitivePage, UpgradeUnknownEvidence, UpgradeVersionSecurity,
 };
 
+use unicode_width::UnicodeWidthStr;
+
 pub use crate::ChangelogSyntax as UpgradeReviewSyntax;
-use crate::changelog::{analysis_notices, render_notice, render_statements};
+use crate::changelog::{analysis_notices, empty_release_message, render_notice, render_statements};
 
 #[derive(Clone, Copy)]
 pub struct UpgradeReviewTextOptions {
@@ -26,6 +28,7 @@ impl UpgradeReviewOutcome {
         let mut report = Text {
             lines: Vec::new(),
             advisory_links: Default::default(),
+            min_severity: self.min_severity,
             options,
         };
         let mut reviews: Vec<_> = self.batch.reviews.iter().collect();
@@ -56,11 +59,8 @@ impl UpgradeReviewOutcome {
                     .is_some_and(|v| v.affected_count > 0)
             {
                 let target = format!("{}:{}@{}", r.registry, r.name, r.target_version);
-                let command = match options.syntax {
-                    UpgradeReviewSyntax::Cli => format!("githits pkg vulns {target}"),
-                    UpgradeReviewSyntax::Mcp => format!("pkg_vulns target={target:?}"),
-                };
-                report.wrapped("", &format!("Target advisories: {command}"), "  ", "");
+                let command = vulnerability_follow_up(options.syntax, &target, false);
+                report.line(&format!("Target advisories: {command}"), "");
             }
             let hint = match options.syntax {
                 UpgradeReviewSyntax::Cli => {
@@ -82,6 +82,15 @@ impl UpgradeReviewOutcome {
             "1",
         );
         if batch {
+            if let Some(level) = self.min_severity {
+                report.line(
+                    &format!(
+                        "Filter  severity >= {}",
+                        crate::vulnerabilities::severity_name(level)
+                    ),
+                    "",
+                );
+            }
             report.batch(self, &reviews);
         }
         if !batch || options.verbose {
@@ -95,6 +104,7 @@ impl UpgradeReviewOutcome {
 }
 
 struct Text {
+    min_severity: Option<githits_api::VulnerabilitySeverity>,
     lines: Vec<String>,
     advisory_links: crate::publications::Links,
     options: UpgradeReviewTextOptions,
@@ -115,18 +125,13 @@ impl Text {
             &position.map_or_else(|| id.clone(), |p| format!("#{p} {id}")),
             "1;36",
         );
-        if let Some(s) = &r.security {
-            self.security(r, s);
-        } else {
-            self.line("Security assessment unavailable", "33");
-        }
+        self.security(r);
         self.lifecycle(r, false);
         self.deprecation(r);
         if !r.unknown_details.is_empty() {
             self.section("Coverage gaps", "33");
             for detail in &r.unknown_details {
-                let label = detail.section.to_ascii_lowercase().replace('_', " ");
-                self.wrapped("  ", &format!("{label}: {}", detail.message), "    ", "33");
+                self.wrapped("  ", &unknown(detail), "    ", "33");
             }
         }
         self.guides(r, "");
@@ -180,31 +185,6 @@ impl Text {
             if let Some(risk) = &r.risk_coverage {
                 self.risk_counts(risk, false);
             }
-            let options = crate::ChangelogTextOptions {
-                syntax: self.options.syntax,
-                width: self.options.width,
-                color: self.options.color,
-            };
-            if let Some(gap) = super::project::classification_gap(r) {
-                let label = if gap.count == 1 {
-                    gap.notice.version.to_string()
-                } else {
-                    format!(
-                        "{} releases ({} ... {}):",
-                        gap.count, gap.notice.version, gap.last_version
-                    )
-                };
-                let retry = gap.notice.retry_command(options.syntax).unwrap_or_default();
-                self.wrapped(
-                    "",
-                    &format!(
-                        "{label} {} Please retry later with {retry}",
-                        gap.notice.message
-                    ),
-                    "  ",
-                    "",
-                );
-            }
             if r.changelog.as_ref().and_then(|c| c.fallback.as_deref()) == Some("package_versions")
             {
                 self.wrapped(
@@ -213,6 +193,20 @@ impl Text {
                     "  ",
                     "",
                 );
+            }
+            for gap in super::project::grouped_analysis(r, &block.coverage, false) {
+                let label = if gap.count == 1 {
+                    gap.notice.version.to_string()
+                } else {
+                    format!(
+                        "{} releases ({} ... {}):",
+                        gap.count, gap.notice.version, gap.last_version
+                    )
+                };
+                self.wrapped("", &format!("{label} {}", gap.notice.message), "  ", "");
+                if let Some(command) = gap.notice.retry_command(self.options.syntax) {
+                    self.line(&format!("  Please retry later with {command}"), "");
+                }
             }
             if position.is_none()
                 && let Some(items) = &block.items
@@ -282,7 +276,7 @@ impl Text {
                     {
                         self.wrapped(
                             "",
-                            match options.syntax {
+                            match self.options.syntax {
                                 UpgradeReviewSyntax::Cli => {
                                     "Statement truncated. Use --verbose --json for full text."
                                 }
@@ -478,12 +472,18 @@ impl Text {
                 {
                     return None;
                 }
-                uncertainty_text(summary).map(|text| format!("{label}: {text}"))
+                uncertainty_text(summary, self.min_severity.is_some())
+                    .map(|text| format!("{label}: {text}"))
             })
             .collect::<Vec<_>>()
             .join(" / ");
         let mut direct = format!(
-            "direct vulnerabilities: {} added / {} without a verified fix{uncertainty}",
+            "{}: {} added / {} without a verified fix{uncertainty}",
+            if self.min_severity.is_some() {
+                "direct matches"
+            } else {
+                "direct vulnerabilities"
+            },
             display_count(security.and_then(|value| count(&value.introduced)), "?"),
             display_count(security.and_then(|value| count(&value.unchanged)), "?"),
         );
@@ -499,9 +499,19 @@ impl Text {
                 || "transitive: not checked".into(),
                 |value| {
                     format!(
-                        "transitive: {} added / {} still affected",
+                        "{}: {} added / {} {}",
+                        if self.min_severity.is_some() {
+                            "transitive matches"
+                        } else {
+                            "transitive"
+                        },
                         value.introduced_package_details.total_count,
-                        value.still_affected_package_details.total_count
+                        value.still_affected_package_details.total_count,
+                        if self.min_severity.is_some() {
+                            "remaining"
+                        } else {
+                            "still affected"
+                        }
                     )
                 },
             );
@@ -550,13 +560,9 @@ impl Text {
                     &review.target_version,
                 );
                 if let Some(command) = notice.retry_command(self.options.syntax) {
-                    self.wrapped(
-                        "    ",
-                        &format!(
-                            "{} For the target release, please retry later with {command}",
-                            notice.message
-                        ),
-                        "    ",
+                    self.wrapped("    ", &notice.message, "    ", "");
+                    self.line(
+                        &format!("    For the target release, retry later with {command}"),
                         "",
                     );
                 }
@@ -748,10 +754,15 @@ impl Text {
             let mut selected =
                 std::iter::from_fn(|| items.next_if(|item| item.version == release.version))
                     .peekable();
-            let notice = notices
+            let mut release_notices = notices
                 .iter()
-                .find(|notice| notice.version == release.version);
-            if selected.peek().is_none() && release.statements_total > 0 && notice.is_none() {
+                .filter(|notice| notice.version == release.version)
+                .peekable();
+            if selected.peek().is_none()
+                && release.statements_total > 0
+                && release.generation.is_none()
+                && release_notices.peek().is_none()
+            {
                 continue;
             }
             let entry = review.changelog.as_ref().and_then(|log| {
@@ -772,8 +783,9 @@ impl Text {
                 width: options.width - indent.len(),
                 ..options
             };
-            if let Some(notice) = notice {
-                render_notice(&mut self.lines, notice, nested);
+            let missing = release.status == "without_notes";
+            for notice in release_notices {
+                render_notice(&mut self.lines, notice, nested, missing);
             }
             if has_items {
                 render_statements(&mut self.lines, selected, nested, true);
@@ -787,12 +799,9 @@ impl Text {
                 if let Some(url) = entry.and_then(|entry| entry.html_url.as_deref()) {
                     self.wrapped("    ", url, "    ", "");
                 }
-                let message = match release.status.as_str() {
-                    "without_notes" => "Upstream release notes aren't available to this request.",
-                    "unparseable" => "Upstream notes contain no parsed statements.",
-                    _ => "No statements match this filter.",
-                };
-                self.wrapped("    ", message, "    ", "");
+                if let Some(message) = empty_release_message(release, missing) {
+                    self.wrapped("    ", message, "    ", "");
+                }
             }
         }
     }
@@ -807,9 +816,7 @@ impl Text {
             }
         }
         self.guides(review, "  ");
-        if let Some(security) = &review.security {
-            self.security(review, security);
-        }
+        self.security(review);
         if !batch {
             self.advisory_sources();
         }
@@ -827,9 +834,123 @@ impl Text {
         }
     }
 
-    fn security(&mut self, review: &UpgradeReview, evidence: &UpgradeSecurity) {
+    fn bundled_components(&mut self, rows: &[githits_api::UpgradeBundledComponent]) {
+        let versions = |list: &Option<Vec<String>>| match list.as_deref() {
+            None => "unknown".to_owned(),
+            Some([]) => "none found".to_owned(),
+            Some(items) => items.join(", "),
+        };
+        for row in rows {
+            let mut counts = match row.target_affected_count {
+                None => "affected count unknown".to_owned(),
+                Some(count) => format!("{count} affected"),
+            };
+            for (count, label) in [
+                (row.fixed_count, "fixed"),
+                (row.introduced_count, "added"),
+                (row.unchanged_count, "not confirmed fixed"),
+            ] {
+                if count > 0 {
+                    counts.push_str(&format!(" | {count} {label}"));
+                }
+            }
+            self.wrapped(
+                "  Bundled: ",
+                &format!(
+                    "{} {} -> {}: {counts}",
+                    row.component,
+                    versions(&row.current_versions),
+                    versions(&row.target_versions),
+                ),
+                "           ",
+                "",
+            );
+        }
+    }
+
+    fn severity_filter(&mut self, review: &UpgradeReview, evidence: &UpgradeSecurity) {
+        use crate::vulnerabilities::{
+            NO_DEPENDENCY_MATCH, no_severity_match, severity_filter_hint,
+        };
+        let empty = |side: &UpgradeVersionSecurity| {
+            (side.affected_count == 0
+                && !matches!(
+                    side.assessment_status.as_str(),
+                    "unsupported" | "not_assessed"
+                ))
+            .then(|| {
+                no_severity_match(
+                    side.assessment_status.eq_ignore_ascii_case("affected"),
+                    side.all_count > 0,
+                )
+            })
+        };
+        let current = evidence.current.as_ref().and_then(empty);
+        let target = evidence.target.as_ref().and_then(empty);
+        if let Some(message) = current
+            && current == target
+            && evidence
+                .current
+                .as_ref()
+                .is_some_and(|side| !side.assessment_status.eq_ignore_ascii_case("affected"))
+        {
+            self.wrapped("  ", message, "    ", "");
+        } else {
+            for (side, message) in [("Current", current), ("Target", target)] {
+                if let Some(message) = message {
+                    self.wrapped(&format!("  {side}: "), message, "    ", "");
+                }
+            }
+        }
+        let dependencies = evidence.transitive.as_ref().and_then(|t| {
+            match (t.current_affected == 0, t.target_affected == 0) {
+                (true, true) => Some("  "),
+                (true, false) => Some("  Current: "),
+                (false, true) => Some("  Target: "),
+                _ => None,
+            }
+        });
+        if let Some(prefix) = dependencies {
+            let message = if super::project::incomplete(review, "transitive_security") {
+                "Dependency check incomplete. No confirmed dependency finding matches the severity filter."
+            } else {
+                NO_DEPENDENCY_MATCH
+            };
+            self.wrapped(prefix, message, "    ", "");
+        }
+        if current.is_some() || target.is_some() || dependencies.is_some() {
+            let option = match self.options.syntax {
+                UpgradeReviewSyntax::Cli => "--min-severity",
+                UpgradeReviewSyntax::Mcp => "min_severity",
+            };
+            self.wrapped("  ", &severity_filter_hint(option), "    ", "");
+        }
+    }
+
+    fn security(&mut self, review: &UpgradeReview) {
+        if review.security.is_none() && self.options.verbose && self.min_severity.is_none() {
+            return;
+        }
         if self.options.verbose {
             self.section("Security", "1");
+        }
+        if let Some(level) = self.min_severity {
+            self.wrapped(
+                "  ",
+                &format!(
+                    "Filter severity >= {}",
+                    crate::vulnerabilities::severity_name(level)
+                ),
+                "    ",
+                "",
+            );
+        }
+        let Some(evidence) = &review.security else {
+            self.line("Security assessment unavailable", "33");
+            return;
+        };
+        if self.min_severity.is_some() {
+            self.severity_filter(review, evidence);
         }
         let current = evidence.current.as_ref().map(|value| value.affected_count);
         let target = evidence.target.as_ref().map(|value| value.affected_count);
@@ -838,14 +959,19 @@ impl Text {
         let unchanged = count(&evidence.unchanged);
         let attention = added.unwrap_or(0) > 0 || unchanged.unwrap_or(0) > 0;
         let mut direct = format!(
-            "{}{} -> {} affected",
+            "{}{} -> {} {}",
             display_count(current, "unknown"),
-            if self.options.verbose {
+            if self.options.verbose && self.min_severity.is_none() {
                 " affected"
             } else {
                 ""
             },
-            display_count(target, "unknown")
+            display_count(target, "unknown"),
+            if self.min_severity.is_some() {
+                "matching findings"
+            } else {
+                "affected"
+            }
         );
         for (n, label) in [
             (fixed, "fixed"),
@@ -869,14 +995,17 @@ impl Text {
             "          ",
             if attention { "33" } else { "" },
         );
+        if let Some(rows) = &evidence.bundled_components {
+            self.bundled_components(rows);
+        }
         for (label, summary) in [("Current", &evidence.current), ("Target", &evidence.target)] {
             if let Some(summary) = summary {
-                if !self.options.verbose
-                    && super::project::incomplete(review, &format!("{label}_vulnerabilities"))
-                {
+                let coverage_incomplete = !self.options.verbose
+                    && super::project::incomplete(review, &format!("{label}_vulnerabilities"));
+                if coverage_incomplete {
                     self.line(&format!("  {label} coverage incomplete"), "33");
                 }
-                self.assessment(review, label, summary);
+                self.assessment(review, label, summary, coverage_incomplete);
             }
         }
         if !self.options.verbose
@@ -888,7 +1017,19 @@ impl Text {
             let introduced = transitive.introduced_package_details.total_count;
             let fixed = transitive.fixed_package_details.total_count;
             let remaining = transitive.still_affected_package_details.total_count;
-            let mut summary = if self.options.verbose {
+            let mut summary = if self.min_severity.is_some() {
+                let gap = if !self.options.verbose
+                    && super::project::incomplete(review, "transitive_security")
+                {
+                    "incomplete | "
+                } else {
+                    ""
+                };
+                format!(
+                    "{gap}{} -> {} packages with matches",
+                    transitive.current_affected, transitive.target_affected
+                )
+            } else if self.options.verbose {
                 format!(
                     "{} affected packages -> {}",
                     transitive.current_affected, transitive.target_affected
@@ -907,7 +1048,14 @@ impl Text {
             for (n, label) in [
                 (fixed, "fixed"),
                 (introduced, "added"),
-                (remaining, "still affected"),
+                (
+                    remaining,
+                    if self.min_severity.is_some() {
+                        "remaining matches"
+                    } else {
+                        "still affected"
+                    },
+                ),
             ] {
                 if self.options.verbose || n > 0 {
                     summary.push_str(&format!(" | {n} {label}"));
@@ -929,17 +1077,28 @@ impl Text {
         if !self.options.verbose {
             return;
         }
-        for (label, findings, style) in [
-            ("Added direct advisories", &evidence.introduced, "33"),
-            ("Fixed direct advisories", &evidence.fixed, ""),
+        for (label, findings, version, style) in [
+            (
+                "Added direct advisories",
+                &evidence.introduced,
+                &evidence.target,
+                "33",
+            ),
+            (
+                "Fixed direct advisories",
+                &evidence.fixed,
+                &evidence.current,
+                "",
+            ),
             (
                 "Current direct advisories without a verified fix",
                 &evidence.unchanged,
+                &evidence.target,
                 "33",
             ),
         ] {
             if let Some(findings) = findings {
-                self.advisories(label, findings, style);
+                self.advisories(label, findings, version.as_ref(), style);
             }
         }
         if let Some(transitive) = &evidence.transitive {
@@ -966,37 +1125,44 @@ impl Text {
         review: &UpgradeReview,
         label: &str,
         summary: &UpgradeVersionSecurity,
+        coverage_incomplete: bool,
     ) {
-        let uncertainty = uncertainty_text(summary);
+        let uncertainty = uncertainty_text(summary, self.min_severity.is_some());
         let explanation = if summary.unknown_count > 0 {
             let noun = if summary.all_count == 1 {
                 "advisory"
             } else {
                 "advisories"
             };
-            let mut parts = vec![format!(
+            let mut explanation = format!(
                 "{} of {} {noun} not evaluable",
                 summary.unknown_count, summary.all_count
-            )];
+            );
             if !summary.assessment_status.eq_ignore_ascii_case("unknown")
                 && let Some(text) = uncertainty
             {
-                parts.push(text);
+                explanation.push_str("; ");
+                explanation.push_str(&text);
             }
-            let target = format!("{}:{}@{}", review.registry, review.name, summary.version);
-            parts.push(match self.options.syntax {
-                UpgradeReviewSyntax::Mcp => {
-                    format!("pkg_vulns target={target:?} advisory_scope=\"unknown\"")
-                }
-                UpgradeReviewSyntax::Cli => format!("pkg vulns {target} --scope unknown"),
-            });
-            parts.join("; ")
+            if !self.options.verbose {
+                explanation.push('.');
+            }
+            explanation
         } else if let Some(text) = uncertainty {
             text
         } else {
             return;
         };
-        self.wrapped(&format!("  {label}: "), &explanation, "    ", "");
+        if coverage_incomplete {
+            self.wrapped("    ", &explanation, "    ", "");
+        } else {
+            self.wrapped(&format!("  {label}: "), &explanation, "    ", "");
+        }
+        if summary.unknown_count > 0 {
+            let target = format!("{}:{}@{}", review.registry, review.name, summary.version);
+            let command = vulnerability_follow_up(self.options.syntax, &target, true);
+            self.line(&format!("    Try: {command}"), "");
+        }
     }
 
     fn compact_target_advisories(&mut self, advisories: &[UpgradeAdvisory]) {
@@ -1016,6 +1182,13 @@ impl Text {
             if let Some(title) = super::project::compact_summary(advisory.summary.as_deref()) {
                 self.wrapped("      ", &title, "        ", "");
             }
+            if let Some(notice) = advisory
+                .assessment_reasons
+                .as_deref()
+                .and_then(crate::vulnerabilities::reviewed_fix_notice)
+            {
+                self.wrapped("      ", notice, "        ", "");
+            }
         }
         if advisories.len() > 2 {
             self.line(&format!("    +{} more confirmed", advisories.len() - 2), "");
@@ -1031,19 +1204,38 @@ impl Text {
         for (index, link) in links.into_iter().enumerate() {
             self.wrapped(
                 &format!("  [{}] ", index + 1),
-                &format!("{} - {}", link.originals.join(", "), link.url),
+                &format!("{} - {}", link.label(), link.url),
                 "      ",
                 "",
             );
         }
     }
 
-    fn advisories(&mut self, label: &str, advisories: &[UpgradeAdvisory], style: &str) {
+    fn advisories(
+        &mut self,
+        label: &str,
+        advisories: &[UpgradeAdvisory],
+        version: Option<&UpgradeVersionSecurity>,
+        style: &str,
+    ) {
         if advisories.is_empty() {
             return;
         }
         self.line(&format!("  {label}"), style);
         let limit = self.limit(2);
+        // Diff rows can lack the concrete version's assessment.
+        let notices = version
+            .into_iter()
+            .flat_map(|v| &v.advisories)
+            .filter_map(|row| {
+                Some((
+                    row.id.as_deref()?,
+                    crate::vulnerabilities::reviewed_fix_notice(
+                        row.assessment_reasons.as_deref()?,
+                    )?,
+                ))
+            })
+            .collect::<std::collections::HashMap<_, _>>();
         for advisory in advisories.iter().take(limit) {
             let prefix = format!(
                 "    - {}{}",
@@ -1051,7 +1243,7 @@ impl Text {
                 self.advisory_links
                     .references(advisory.advisory_publications.iter(), usize::MAX)
             );
-            let prose = match (
+            let mut prose = match (
                 advisory.summary.as_deref().filter(|text| !text.is_empty()),
                 advisory.fixed_in.is_empty(),
             ) {
@@ -1062,6 +1254,30 @@ impl Text {
                 (None, false) => format!("fixed in {}", advisory.fixed_in.join(", ")),
                 (None, true) => String::new(),
             };
+            let reasons = advisory.assessment_reasons.as_deref().unwrap_or_default();
+            let notice = crate::vulnerabilities::reviewed_fix_notice(reasons)
+                .or_else(|| notices.get(advisory.id.as_deref()?).copied());
+            if notice.is_some() || !reasons.is_empty() {
+                let mut parts = Vec::new();
+                if let Some(notice) = notice {
+                    parts.push(match version {
+                        Some(summary) => format!("{}: {notice}", summary.version),
+                        None => notice.to_owned(),
+                    });
+                }
+                let explanation = reasons
+                    .iter()
+                    .filter_map(|r| crate::vulnerabilities::assessment_reason(r))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                if !explanation.is_empty() {
+                    parts.push(explanation);
+                }
+                if !prose.is_empty() {
+                    parts.push(prose);
+                }
+                prose = parts.join(" | ");
+            }
             if prose.is_empty() {
                 self.line(&prefix, "");
             } else {
@@ -1078,20 +1294,30 @@ impl Text {
         self.line(&format!("  {label}"), style);
         let limit = self.limit(2);
         for package in page.entries.iter().take(limit) {
-            let severity = severity(
-                package.max_severity_label.as_deref(),
-                package.max_severity_score,
+            let heading = format!(
+                "    - {}:{}@{}",
+                package.registry,
+                package.name,
+                package.versions.join("|")
             );
-            self.line(
-                &format!(
-                    "    - {}:{}@{} affected={}{severity}",
-                    package.registry,
-                    package.name,
-                    package.versions.join("|"),
-                    package.affected_count
-                ),
-                "",
-            );
+            let label = package
+                .max_severity_label
+                .as_deref()
+                .filter(|s| !s.is_empty());
+            let highest = match (package.max_severity_score, label) {
+                (Some(score), Some(label)) => format!(", highest {score} {label}"),
+                (Some(score), None) => format!(", highest {score}"),
+                (None, Some(label)) => format!(", highest {label}"),
+                (None, None) => String::new(),
+            };
+            let facts = format!("{} affected{highest}", package.affected_count);
+            let row = format!("{heading} | {facts}");
+            if row.width() <= self.options.width {
+                self.line(&row, "");
+            } else {
+                self.line(&heading, "");
+                self.wrapped("      ", &facts, "      ", "");
+            }
             // The producer can omit a linked finding from the display ID list.
             let mut ids: Vec<_> = package.advisory_ids.iter().map(String::as_str).collect();
             for link in &package.advisory_publications {
@@ -1141,6 +1367,10 @@ impl Text {
         };
         let width = self.options.width - body.len();
         let verbose = self.options.verbose;
+        let flag = match self.options.syntax {
+            UpgradeReviewSyntax::Cli => "--verbose",
+            UpgradeReviewSyntax::Mcp => "verbose=true",
+        };
         let support = upgrade_support(pair.current.as_ref(), pair.target.as_ref(), verbose);
         let current = registry_notice(
             pair.current.as_ref(),
@@ -1148,6 +1378,7 @@ impl Text {
             width,
             verbose,
             false,
+            flag,
         );
         let target = registry_notice(
             pair.target.as_ref(),
@@ -1155,6 +1386,7 @@ impl Text {
             width,
             verbose,
             false,
+            flag,
         );
         let mut section = |title: &str, lines: Vec<String>, registry: bool| {
             if lines.is_empty() {
@@ -1372,11 +1604,28 @@ fn identity(review: &UpgradeReview) -> String {
 
 fn unknown(evidence: &UpgradeUnknownEvidence) -> String {
     format!(
-        "{} ({}): {}",
-        evidence.section.to_ascii_uppercase(),
-        evidence.code,
+        "{}: {}",
+        evidence.section.to_ascii_lowercase().replace('_', " "),
         evidence.message
     )
+}
+
+fn vulnerability_follow_up(syntax: UpgradeReviewSyntax, target: &str, unknown: bool) -> String {
+    let target = sanitize(target);
+    match syntax {
+        UpgradeReviewSyntax::Cli => {
+            let scope = if unknown { " --scope unknown" } else { "" };
+            format!("githits pkg vulns {}{scope}", quote_cli_arg(&target))
+        }
+        UpgradeReviewSyntax::Mcp => {
+            let scope = if unknown {
+                " advisory_scope=\"unknown\""
+            } else {
+                ""
+            };
+            format!("pkg_vulns target={}{scope}", serde_json::json!(target))
+        }
+    }
 }
 
 fn count(rows: &Option<Vec<UpgradeAdvisory>>) -> Option<u64> {
@@ -1387,9 +1636,10 @@ fn display_count(count: Option<u64>, unavailable: &str) -> String {
     count.map_or_else(|| unavailable.into(), |count| count.to_string())
 }
 
-fn uncertainty_text(summary: &UpgradeVersionSecurity) -> Option<String> {
+fn uncertainty_text(summary: &UpgradeVersionSecurity, filtered: bool) -> Option<String> {
     let status = summary.assessment_status.to_ascii_uppercase();
     match (status.as_str(), summary.affected_count > 0) {
+        ("AFFECTED", false) if filtered => None,
         ("AFFECTED", true) | ("NON_AFFECTING", false) => None,
         ("UNSUPPORTED", _) => Some("vulnerability data unavailable for this package assessment; no findings is not evidence of safety".into()),
         ("UNKNOWN", _) => Some("assessment incomplete".into()),
@@ -1421,15 +1671,20 @@ fn advisory_label(advisory: &UpgradeAdvisory) -> String {
 }
 
 pub(super) fn advisory_sort_score(advisory: &UpgradeAdvisory) -> f64 {
-    advisory
-        .severity
-        .unwrap_or_else(|| match advisory.severity_label.as_deref() {
+    advisory.severity.unwrap_or_else(|| {
+        match advisory
+            .severity_label
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
             Some("critical") => 9.0,
             Some("high") => 7.0,
             Some("medium") => 4.0,
             Some("low") => 0.1,
             _ => -1.0,
-        })
+        }
+    })
 }
 
 fn change_item(item: &UpgradeChange) -> String {

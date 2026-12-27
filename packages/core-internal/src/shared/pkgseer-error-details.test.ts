@@ -4,6 +4,7 @@ import {
   httpRateLimitError,
   httpRateLimitExtensions,
   parsePkgseerErrorDetails,
+  parseRepositoryUrlRejection,
 } from "./pkgseer-error-details.js";
 
 it("preserves precise milliseconds, safe token categories and explicit unselected ref", () => {
@@ -185,4 +186,32 @@ it("bounds selected HTTP messages and ignores unrelated fields", () => {
       errors: [{ message: 123, extensions: { code: "RATE_LIMITED" } }],
     }).message,
   ).toBeUndefined();
+});
+
+it("classifies repository URL validation from structured fields only", () => {
+  const url = {
+    code: "VALIDATION_ERROR",
+    reason: "invalid_format",
+    expected: "public_repository_url",
+    retryable: false,
+  };
+  expect(
+    parseRepositoryUrlRejection({
+      ...url,
+      detail: "host_not_allowed",
+      received: "git.example.org",
+    }),
+  ).toBe("unsupported_host");
+  expect(parseRepositoryUrlRejection(url)).toBe("invalid_url");
+  expect(
+    parseRepositoryUrlRejection({ ...url, expected: "repository_root" }),
+  ).toBe("invalid_url");
+  for (const extensions of [
+    undefined,
+    { code: "VALIDATION_ERROR" },
+    { ...url, code: "NOT_FOUND" },
+    { ...url, reason: undefined },
+    { ...url, expected: "positive_integer" },
+  ])
+    expect(parseRepositoryUrlRejection(extensions)).toBeUndefined();
 });

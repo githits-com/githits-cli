@@ -1,4 +1,4 @@
-import { publisherName } from "./vulns-publication-format.js";
+import { publisherName } from "@githits/mcp/internal";
 import type { VulnsPackage, VulnsReport } from "./vulns-response.js";
 
 const preview = 3;

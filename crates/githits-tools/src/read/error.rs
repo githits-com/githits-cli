@@ -1,4 +1,4 @@
-use super::{DEFAULT_READ_WAIT_MS, ReadSyntax};
+use super::ReadSyntax;
 use crate::format::shell_quote;
 use crate::{
     ToolError,
@@ -109,9 +109,41 @@ pub(super) fn map(
         details["action"] = json!(action);
     }
     if code == "INDEXING" {
+        let work = failure.indexing_estimates.as_deref().unwrap_or_default();
+        let ms = crate::indexing::wait(work, None).min(60_000);
+        if let Some(duration) = work.first().and_then(|row| row.estimate.as_ref()) {
+            details["indexingEstimate"] = crate::indexing::compact_duration(duration);
+        }
+        for (key, rows) in [
+            ("availableVersions", failure.available_versions.as_deref()),
+            ("availableRefs", failure.available_refs.as_deref()),
+            ("suggestedRefs", failure.suggested_refs.as_deref()),
+        ] {
+            if let Some(rows) = rows {
+                if rows.is_empty() {
+                    details
+                        .as_object_mut()
+                        .expect("public error details")
+                        .remove(key);
+                } else {
+                    details[key] = json!(crate::format::source::alternatives(rows));
+                }
+            }
+        }
+        if let Some(rows) = failure
+            .available_versions
+            .as_ref()
+            .filter(|v| !v.is_empty())
+        {
+            details["hint"] = json!(if rows.iter().any(|row| row.version.is_some()) {
+                "Choose an indexed package version for immediate results."
+            } else {
+                "Target the repository at an indexed ref for immediate results."
+            });
+        }
         let wait = match syntax {
-            ReadSyntax::Cli => format!("--wait {DEFAULT_READ_WAIT_MS}"),
-            ReadSyntax::Mcp => format!("wait_timeout_ms={DEFAULT_READ_WAIT_MS}"),
+            ReadSyntax::Cli => format!("--wait {ms}"),
+            ReadSyntax::Mcp => format!("wait_timeout_ms={ms}"),
         };
         details["action"] = json!(format!("Retry this read with {wait}."));
     }
@@ -139,6 +171,84 @@ pub(super) fn list_command(prefix: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn read_preserves_the_api_repository_guidance_without_repeating_it() {
+        let detail = "git.example.org is not a supported repository host. Use the HTTPS URL of the repository root or a public mirror on a supported host.";
+        let body = json!({"code":"VALIDATION_ERROR","detail":detail});
+        let mut problem: githits_api::RepositoryProblem = serde_json::from_value(body).unwrap();
+        problem.common.status = 400;
+        let error = map(
+            ReadError::from(Box::new(problem)),
+            Some("README.md"),
+            true,
+            ReadSyntax::Cli,
+        );
+        assert_eq!(error.code, "INVALID_ARGUMENT");
+        assert_eq!(error.message, detail);
+        assert!(
+            error
+                .details
+                .as_ref()
+                .is_none_or(|details| details.get("action").is_none())
+        );
+    }
+
+    #[test]
+    fn read_advice_keeps_indexed_refs_and_omits_empty_choices() {
+        let mut body = json!({"code":"PACKAGE_INDEXING","detail":"Preparing.","available_versions":[],"available_refs":[{"ref":"main","version":null},{"ref":"v1"}],"suggested_refs":[]});
+        for expected in ["refs main, v1", "versions/refs 1.0, refs main, v1"] {
+            let error = map(
+                ReadError::Problem(serde_json::from_value(body.clone()).unwrap()),
+                Some("path"),
+                true,
+                ReadSyntax::Mcp,
+            );
+            let details = error.details.as_ref().unwrap();
+            assert_eq!(
+                details["availableRefs"],
+                json!([{"ref":"main"},{"ref":"v1"}])
+            );
+            assert!(details.get("suggestedRefs").is_none());
+            assert_eq!(
+                details.get("availableVersions").is_some(),
+                expected.starts_with("versions")
+            );
+            let text = crate::format_read_indexing(&error, "github:owner/repo", 120);
+            assert!(
+                text.contains(&format!("Indexed alternatives: {expected}")),
+                "{text}"
+            );
+            body["available_versions"] = json!([{"ref":"main"},{"ref":"v1","version":"1.0"}]);
+        }
+    }
+
+    #[test]
+    fn read_advice_uses_selected_choices_and_caps_the_total_wait() {
+        let body = json!({"code":"PACKAGE_INDEXING","detail":"Preparing.","available_versions":[{"ref":"main","version":null}],
+        "indexing_estimates":[{"kind":"repository","targets":["github:owner/repo"],"estimate":{"lower_seconds":20,"upper_seconds":105,"elapsed_seconds":12}}]});
+        let error = map(
+            ReadError::Problem(serde_json::from_value(body).unwrap()),
+            Some("path"),
+            true,
+            ReadSyntax::Mcp,
+        );
+        let details = error.details.as_ref().unwrap();
+        assert_eq!(details["availableVersions"], json!([{"ref":"main"}]));
+        assert!(details.get("indexingRef").is_none());
+        assert_eq!(
+            details["action"],
+            "Retry this read with wait_timeout_ms=60000."
+        );
+        let text = crate::format_read_indexing(&error, "github:owner/repo", 120);
+        for expected in [
+            "estimated total: 20-105s, elapsed: 12s",
+            "versions/refs main",
+            "Target the repository at an indexed ref",
+        ] {
+            assert!(text.contains(expected), "{text}");
+        }
+    }
+
     #[test]
     fn distinguishes_section_and_exclusion_reasons_and_recovers_repository_identity() {
         for (body, key, value) in [

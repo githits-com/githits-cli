@@ -81,20 +81,6 @@ impl CodeDiffQuery {
     }
 }
 
-fn check_provider(url: &str) -> Result<(), ToolError> {
-    let host = url
-        .strip_prefix("https://")
-        .and_then(|url| url.split_once('/'))
-        .map(|(host, _)| host);
-    if matches!(host, Some("github.com" | "gitlab.com" | "codeberg.org")) {
-        Ok(())
-    } else {
-        Err(invalid(
-            "The public code diff API supports GitHub, GitLab, and Codeberg repository targets.",
-        ))
-    }
-}
-
 fn parse_target(spec: &str, source: Source) -> Result<Target, ToolError> {
     let spec = spec.trim();
     let endpoints = if source == Source::McpTarget {
@@ -103,13 +89,10 @@ fn parse_target(spec: &str, source: Source) -> Result<Target, ToolError> {
         "`range`"
     };
     if let Some(repository) = parse_repository_target(spec) {
-        let url = match &repository {
-            Ok(repository) => &repository.url,
-            Err(RepositoryTargetError::LegacyRef { url, .. }) => url,
+        let repository = match repository {
             Err(RepositoryTargetError::Invalid(_)) => return Err(invalid_target()),
+            result => result?,
         };
-        check_provider(url)?;
-        let repository = repository?;
         if repository.git_ref.is_some() {
             return Err(invalid(format!(
                 "Repository targets must not include a ref; put both refs in {endpoints}."
@@ -130,11 +113,6 @@ fn parse_target(spec: &str, source: Source) -> Result<Target, ToolError> {
             "Repository target must identify a repository, not a package.",
         ));
     }
-    if package.registry == "pub" {
-        return Err(invalid(
-            "The public code diff API does not support the pub registry.",
-        ));
-    }
     Ok(Target::Package {
         registry: package.registry,
         name: package.name,
@@ -144,12 +122,7 @@ fn parse_target(spec: &str, source: Source) -> Result<Target, ToolError> {
 fn invalid_target() -> ToolError {
     invalid(format!(
         "Invalid Diff target. Expected an unversioned package target `<registry>:<name>` (for example `npm:express`; supported registries: {}) or an unversioned repository target (for example `github:expressjs/express`, `codeberg:owner/repo`, or `gitlab:group/subgroup/project`).",
-        REGISTRIES
-            .iter()
-            .copied()
-            .filter(|registry| *registry != "pub")
-            .collect::<Vec<_>>()
-            .join(", ")
+        REGISTRIES.join(", ")
     ))
 }
 

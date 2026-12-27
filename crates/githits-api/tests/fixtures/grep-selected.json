@@ -1,0 +1,173 @@
+{
+  "hits": [
+    {
+      "target_index": 0,
+      "line": 16,
+      "line_content": "var Router = require(\"router\");",
+      "line_slice": {
+        "content": "var Router = require(\"router\");",
+        "start_byte": 0,
+        "end_byte": 31,
+        "original_line_bytes": 31
+      },
+      "context_before_slices": [],
+      "context_after_slices": [],
+      "match_start_byte": 4,
+      "match_end_byte": 10,
+      "source_match_start_byte": 4,
+      "source_match_end_byte": 10,
+      "read": {
+        "target": "github:expressjs/express@0123456789abcdef0123456789abcdef01234567",
+        "path": "lib/application.js",
+        "start_line": 16,
+        "end_line": 16,
+        "selector": null
+      },
+      "content_safety": {
+        "filtered": false,
+        "modifications": []
+      },
+      "kind": "repository",
+      "repo_url": "https://github.com/expressjs/express",
+      "commit_sha": "0123456789abcdef0123456789abcdef01234567",
+      "file_path": "application.js",
+      "repository_file_path": "lib/application.js"
+    },
+    {
+      "target_index": 1,
+      "line": 3,
+      "line_content": "Router handles routes.",
+      "line_slice": {
+        "content": "Router handles routes.",
+        "start_byte": 0,
+        "end_byte": 22,
+        "original_line_bytes": 22
+      },
+      "context_before_slices": [],
+      "context_after_slices": [],
+      "match_start_byte": 0,
+      "match_end_byte": 6,
+      "source_match_start_byte": 0,
+      "source_match_end_byte": 6,
+      "read": {
+        "target": "https://expressjs.com/en/guide/routing.html",
+        "path": null,
+        "start_line": 3,
+        "end_line": 3,
+        "selector": null
+      },
+      "content_safety": {
+        "filtered": false,
+        "modifications": []
+      },
+      "kind": "site",
+      "page_url": "https://expressjs.com/en/guide/routing.html"
+    }
+  ],
+  "targets": [
+    {
+      "target_index": 0,
+      "requested_input_indices": [0],
+      "kind": "repository",
+      "target": "npm:express@5.2.1",
+      "traversal": "complete",
+      "readiness": "current",
+      "error_code": null,
+      "retryable": false,
+      "public_message": null,
+      "repo_url": "https://github.com/expressjs/express",
+      "requested_ref": "v5.2.1",
+      "commit_sha": "0123456789abcdef0123456789abcdef01234567",
+      "corpus": "all",
+      "canonical_site": null,
+      "url_prefixes": [],
+      "files_scanned": 1,
+      "files_in_scope": 1,
+      "binary_files_skipped": 0,
+      "files_too_large_skipped": 0,
+      "file_issues": [],
+      "file_issues_omitted": 0
+    },
+    {
+      "target_index": 1,
+      "requested_input_indices": [0, 1],
+      "kind": "site",
+      "target": "site:expressjs.com/en",
+      "traversal": "complete",
+      "readiness": "current",
+      "error_code": null,
+      "retryable": false,
+      "public_message": null,
+      "repo_url": null,
+      "requested_ref": null,
+      "commit_sha": null,
+      "corpus": null,
+      "canonical_site": "https://expressjs.com/en/",
+      "url_prefixes": ["https://expressjs.com/en/"],
+      "files_scanned": null,
+      "files_in_scope": null,
+      "binary_files_skipped": null,
+      "files_too_large_skipped": null,
+      "file_issues": null,
+      "file_issues_omitted": null
+    }
+  ],
+  "unavailable_targets": [],
+  "traversal": "complete",
+  "next_cursor": null,
+  "total_matches": 2,
+  "target_resolutions": [
+    {
+      "input_index": 0,
+      "target": "npm:express@5.2.1",
+      "target_resolution": {
+        "requested": {
+          "kind": "package_exact_version",
+          "registry": "npm",
+          "package_name": "express",
+          "version": "5.2.1",
+          "repo_url": "https://github.com/expressjs/express",
+          "git_ref": null,
+          "commit_sha": null,
+          "committed_at": null,
+          "release_correspondence": null
+        },
+        "resolved_requested": {
+          "kind": null,
+          "registry": "npm",
+          "package_name": "express",
+          "version": "5.2.1",
+          "repo_url": "https://github.com/expressjs/express",
+          "git_ref": "v5.2.1",
+          "commit_sha": "0123456789abcdef0123456789abcdef01234567",
+          "committed_at": "2025-12-01T18:29:16Z",
+          "release_correspondence": null
+        },
+        "served": {
+          "kind": null,
+          "registry": "npm",
+          "package_name": "express",
+          "version": "5.2.1",
+          "repo_url": "https://github.com/expressjs/express",
+          "git_ref": "v5.2.1",
+          "commit_sha": "0123456789abcdef0123456789abcdef01234567",
+          "committed_at": "2025-12-01T18:29:16Z",
+          "release_correspondence": null
+        },
+        "freshness": "current",
+        "freshness_reason": "exact_current",
+        "indexing_ref": null,
+        "available_versions": [
+          {
+            "version": "5.2.1",
+            "ref": "v5.2.1"
+          }
+        ],
+        "available_refs": [],
+        "suggested_refs": []
+      }
+    }
+  ],
+  "path_warnings": [],
+  "indexing_estimates": []
+}

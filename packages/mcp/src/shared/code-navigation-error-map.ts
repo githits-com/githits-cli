@@ -20,10 +20,11 @@ import {
   parsePkgseerErrorDetails,
 } from "@githits/core-internal/browser";
 import { mapCredentialError } from "./githits-service-error-map.js";
-import type {
-  MappedError,
-  MappedErrorCode,
-  MappedErrorDetails,
+import {
+  type MappedError,
+  type MappedErrorCode,
+  type MappedErrorDetails,
+  repositoryUrlValidationAction,
 } from "./mapped-error.js";
 import { mapRequestConfigError } from "./request-config-error-map.js";
 import { AuthRequiredError } from "./require-auth.js";
@@ -154,10 +155,13 @@ function classify(error: unknown): MappedError {
     return { code: "NETWORK", message: error.message, retryable: true };
   }
   if (error instanceof CodeNavigationValidationError) {
+    const message = normalizeBackendMessage(error.message);
+    const action = repositoryUrlValidationAction(error.repositoryUrlRejection);
     return {
       code: "INVALID_ARGUMENT",
-      message: normalizeBackendMessage(error.message),
+      message,
       retryable: false,
+      ...(action && { details: { action } }),
     };
   }
   if (error instanceof CodeNavigationBackendError) {
@@ -251,8 +255,13 @@ function classifyCodeDiffError(error: CodeDiffError): MappedError {
   switch (source?.code) {
     case "RAW_DIFF_UNAVAILABLE":
       return build("RAW_DIFF_UNAVAILABLE", false);
-    case "VALIDATION_ERROR":
+    case "VALIDATION_ERROR": {
+      const action = repositoryUrlValidationAction(
+        source?.repositoryUrlRejection,
+      );
+      if (action) details.action = action;
       return build("INVALID_ARGUMENT", false);
+    }
     case "VERSION_NOT_FOUND":
       return build("VERSION_NOT_FOUND", false);
     case "REF_NOT_FOUND":
@@ -270,6 +279,10 @@ function classifyCodeDiffError(error: CodeDiffError): MappedError {
   }
 }
 
+/**
+ * MCP servers may be hosted, so the error carries no install command. Local
+ * CLI surfaces add their own update command when they render it.
+ */
 export function buildUpdateRequiredError(
   reason: string = CLIENT_UPDATE_REQUIRED_REASON,
   currentVersion?: string,
@@ -280,7 +293,6 @@ export function buildUpdateRequiredError(
     retryable: false,
     details: {
       reason,
-      updateCommand: "npm i -g githits@latest",
       ...(currentVersion ? { currentVersion } : {}),
     },
   };

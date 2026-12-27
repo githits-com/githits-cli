@@ -62,6 +62,12 @@ describe("createPackageVulnerabilitiesTool — metadata", () => {
     expect(tool.description).toContain("vcpkg advisory coverage is partial.");
     expect(tool.description).toContain("Zig is unsupported.");
     expect(tool.description).toContain("source-reported fixes");
+    // Default text lists every finding and transitive row; nothing is capped.
+    expect(tool.description).toContain(
+      "Default text lists every selected finding and transitive row compactly",
+    );
+    expect(tool.description).not.toContain("caps");
+    expect(tool.description).not.toContain("Default text is capped");
     expect(tool.description).toContain(
       "Compare upstream advisory prerequisites with local build records.",
     );
@@ -345,7 +351,7 @@ describe("createPackageVulnerabilitiesTool — happy path", () => {
     expect(result.isError).toBeUndefined();
     const text = result.content[0]?.text ?? "";
     expect(text).toContain("express @ 4.18.0 | npm");
-    expect(text).toContain("vulnerabilities affect this version");
+    expect(text).toContain("6 advisories affect this version");
     expect(() => JSON.parse(text)).toThrow();
   });
 
@@ -513,14 +519,16 @@ describe("createPackageVulnerabilitiesTool — happy path", () => {
     });
   });
 
-  it("uses MCP-native cap hint in default text", async () => {
+  it("uses MCP-native follow-ups in default text", async () => {
     const tool = createPackageVulnerabilitiesTool(
       createMockPackageIntelligenceService(),
     );
     const result = await tool.handler({ target: "npm:express" }, {});
     const text = result.content[0]?.text ?? "";
-    expect(text).toContain("... (+1 more; use verbose=true or format=json)");
-    expect(text).not.toContain("use -v");
+    // Six findings list as rows, all named, with MCP follow-ups only.
+    expect(text).toMatch(/^ {2}unrated +GHSA-nnnn-nnnn-nnnn/m);
+    expect(text).toContain("pkg_upgrade_review");
+    expect(text).not.toMatch(/use -v|--verbose|githits /);
   });
 
   it("returns JSON-stringified lean envelope when format=json", async () => {
@@ -943,16 +951,18 @@ describe("direct vulnerability batches", () => {
       const text = result.content[0]?.text ?? "";
       expect(result.isError).toBeFalsy();
       expect(text).toContain("1/4 complete, 3 incomplete, 0 failed");
-      expect(text.match(/No known direct/g)).toHaveLength(1);
+      expect(text.match(/No known advisories/g)).toHaveLength(1);
       expect(text).toContain("Inspected version unconfirmed");
       expect(text).toContain("Inspected version: 1.0");
-      expect(text).toContain("unsupported");
-      expect(text).toContain("GHSA-1 | unknown | CVSS 8 | malicious");
+      expect(text).toContain("not supported");
+      expect(text).toContain("  MALWARE | high  GHSA-1  [unknown]");
       expect(text.split("https://example.test/1")).toHaveLength(2);
       expect(text.includes("CVE-1")).toBe(verbose);
       expect(text).toContain("Example title");
-      expect(text).toContain("Source-reported fixes: 1.1, 1.5.2");
-      expect(text).toContain("Verified upgrades: 2.0");
+      expect(text).toMatch(/fixed in +1\.1, 1\.5\.2 \(source-reported\)/);
+      expect(text).toContain(
+        '  pkg_upgrade_review registry="npm" package_name="demo" current_version="1.0" target_version="2.0"',
+      );
       expect(text).toContain("Check upstream");
     }
   });

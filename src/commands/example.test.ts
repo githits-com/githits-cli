@@ -16,13 +16,13 @@ import {
 
 describe("Example registration", () => {
   it.each([
-    { args: [""], field: "query" },
-    { args: ["\ufeff"], field: "query" },
-    { args: ["why", "--lang", "\u0085"], field: "--lang" },
-    { args: ["why", "-l", " "], field: "--lang" },
-  ])(
-    "rejects blank arguments before the action: %j",
-    async ({ args, field }) => {
+    ["empty query", [""], "query"],
+    ["byte order mark query", ["\ufeff"], "query"],
+    ["next line language", ["why", "--lang", "\u0085"], "--lang"],
+    ["space language", ["why", "-l", " "], "--lang"],
+  ] as const)(
+    "rejects blank arguments before the action: %s",
+    async (_label, args, field) => {
       const program = new Command().exitOverride();
       program.hook("preAction", (_, command) =>
         validateExampleCommandBeforeAction(command),

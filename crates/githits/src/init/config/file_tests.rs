@@ -255,6 +255,7 @@ fn codex_profile_migration_and_recovery() {
         shape: Shape::Stdio,
         http: false,
         path: path.clone(),
+        conflicting_path: None,
         ..route
     };
     assert_eq!(execute(&local, Install).unwrap(), Change::Updated);
@@ -289,6 +290,7 @@ fn fixture(path: &Path) -> Route<'static> {
         shape: Shape::Url,
         http: true,
         directory_url: None,
+        conflicting_path: None,
     }
 }
 

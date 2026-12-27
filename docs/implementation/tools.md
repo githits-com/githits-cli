@@ -178,7 +178,7 @@ callable.
 | `pkg_vulns` | `target` (package string) or `targets` (1–30 exact pins), `min_severity?`, `advisory_scope?`, `include_withdrawn?`, `include_transitive?`, `details?`, `verbose?`, `format?` | Check package vulnerabilities and full advisory reports; never rely on memory. Batches accept only `verbose` and `format` alongside `targets`. For one `target`, set `details: true` for full current source Markdown and typed metadata on direct rows. Use current evidence, not memory or cutoff disclaimers; distinguish selected-version risk from package history. Transitive evidence is opt-in and adds graph-analysis cost; selected fields define filter/scope limits. |
 | `pkg_deps` | `target` (package string), `lifecycle?`, `include_importers?`, `include_issues?`, `max_depth?`, `format?` | Inspect what a package depends on, directly or transitively. Direct runtime dependencies are the default; fields opt into other groups, transitive footprint, importer provenance or issue analysis. Public graphs are not application lockfile/reachability evidence. |
 | `pkg_changelog` | `target`, `limit?`, `changes?`, `omit_bodies?`, `verbatim?`, `verbose?`, `body_lines?`, `format?` | All parsed statements with available classifications; `changes` filters before pagination. `verbatim` shows original notes instead; `verbose` is its deprecated alias. Body omission shows only the timeline. Latest mode caps entries; pins select one release; `@from..to` excludes `from` and includes `to`. Empty selections succeed. |
-| `pkg_upgrade_review` | `registry?`, `package_name?`, `current_version?`, `target_version?`, `packages?`, `changes?: string`, `skip_transitive_security?`, `include_dependency_issues?`, `min_severity?`, `verbose?`, `format?` | Compare package releases for advisories, breaking changes and upstream support. Use summary JSON for support schedules and verbose for full statements and dependency details. `changes` accepts `actionable`, `important`, or `all`; omitted or blank means focused. Filters affect previews, matches and quotes. Whole-range counts and ranking stay fixed. Reports facts without an upgrade verdict; supports up to 30 packages. |
+| `pkg_upgrade_review` | `target?` with `from?`/`to?` (as in `code_diff`) or as a range (as in `pkg_changelog`), or `registry?`, `package_name?`, `current_version?`, `target_version?`, or `packages?`, `changes?: string`, `skip_transitive_security?`, `include_dependency_issues?`, `min_severity?`, `verbose?`, `format?` | Compare package releases for advisories, breaking changes and upstream support. Use summary JSON for support schedules and verbose for full statements and dependency details. `changes` accepts `actionable`, `important`, or `all`; omitted or blank means focused. Filters affect previews, matches and quotes. Whole-range counts and ranking stay fixed. Reports facts without an upgrade verdict; supports up to 30 packages. |
 | `read` | `target` (string), `path?`, `selector?`, `start_line?`, `end_line?`, `wait_timeout_ms?`, `format?` | Pass a code file target + path, an explicit `site:` target + target-relative page path, a compact `target#symbol` or selector, or another emitted docs target to unified backend read; the returned type determines code/docs presentation. Preserve emitted site action values exactly; do not repeat the target's scope in the path. `/` reads the site's landing page. HTTP(S) docs fragments select sections unless explicit bounds override them. Text displays 150/300 lines; exact-file code caps before fetching, while docs JSON keeps the backend selection. The backend applies wait where relevant. See [unified read](unified-read.md). |
 | `grep` | `targets` (ordered `{target, corpus?, path_selectors?}` objects), `pattern`, `pattern_type?`, `ignore_case?`, `context_lines_before?`, `context_lines_after?`, `max_matches?`, `cursor?`, `wait_timeout_ms?`, `format?` | Search known regex or literal matches across package, repository, and explicit site targets. Regex, case-sensitive matching, zero context, all indexed repository files, 100 matches, and a 30,000 ms first-page preparation wait are the defaults. Package targets also include selected hosted docs. Follow exact read locators and replay partial pages with the same targets and controls. Legacy repository-file filters remain on CLI `githits code grep`. See [unified grep](unified-grep.md). |
 
@@ -204,8 +204,13 @@ pin for latest. `pkg_changelog` also accepts `@from..to` intervals.
 `pkg_info` accepts `npm:express`, `npm:express@4.21.2`, or `npm:express@4`. These tools accept
 package coordinates, not repository, site, or read locators. Scoped npm and Maven
 names retain their `@` and `:` respectively. Their old separate coordinate inputs
-are removed, not aliases. `pkg_upgrade_review` still uses the structured inputs
-listed above; CLI positional specs and options for it are unchanged.
+are removed, not aliases. `pkg_upgrade_review` keeps its structured inputs and
+also accepts one package as `target`: unversioned with `from` and `to` (the
+`code_diff` vocabulary) or a range such as `npm:zod@4.3.6..4.4.3` (the
+`pkg_changelog` vocabulary). Agents reach for both forms across tools; mixing
+forms, a range with `from`/`to`, or a single version in `target` is an argument
+error. CLI positional specs and
+options for it are unchanged.
 
 Package input spelling accepts `cargo:` as an alias for `crates:` (public
 crates.io), including structured registry inputs. Canonical identities remain
@@ -235,10 +240,11 @@ while historical rows have empty matched-range and fix arrays. The required
 higher fix is known; `nearestFixedVersion` is omitted in that case.
 Optional advisory-wide `affectedRanges` and `fixedIn` arrays are omitted when
 unavailable and remain distinct from those occurrence-specific fields. JSON is
-complete and lossless. CLI compact text shows every selected direct and
-transitive row; MCP compact text caps selected rows at five and uses the
-MCP-native `use verbose=true or format=json` hint. Verbose text changes detail,
-not CLI row completeness, and shows every selected occurrence. Transitive
+complete and lossless. CLI and MCP compact text show every selected direct
+and transitive row. Verbose text changes detail, not row completeness. A compact affected transitive row is the headline (severity,
+`package@version`, ID, citation marker, then `fix <nearest>` or, without a
+higher fix, `affected <ranges>, no fix reported`) and the title; when that
+headline does not fit, the `matched` and `nearest fix` rows stay. Transitive
 detail labels align at the package coordinate: affected rows show `matched`,
 `nearest fix`, non-redundant `higher fixes`, then aliases; historical verbose
 rows show `advisory ranges`, `advisory fixes`, then aliases. CLI `--json` and
@@ -478,7 +484,14 @@ explicit selector. Within a successful `info`, `version` and `publishedAt` descr
 `latestVersion` and `latestVersionPublishedAt` describe the observed registry
 pointer, and `registryLatestDifference` explains a native default when available.
 Downloads and GitHub
-popularity are package-wide observations. `registryRepository` describes the
+popularity are package-wide observations. JSON `github.observedAt` is when
+those repository facts were last read. `github.availability` is the last
+confirmed result (`AVAILABLE`, `NOT_FOUND` or `REPLACED`) and
+`github.availabilityCheckedAt` its date. An absent `availability` means
+unconfirmed, not gone. `NOT_FOUND` also covers projects made private, so text
+never says "deleted". Text adds a status line below the repository only for
+`NOT_FOUND` and `REPLACED`; other and unknown values stay in JSON.
+`registryRepository` describes the
 selected artifact repository, while `repository` gives the package source
 repository. Unpinned JSON `license` carries the display label. Pinned JSON
 `license` carries a release-qualified value when present. The `licenseInfo`
@@ -498,7 +511,7 @@ Only explicit `--verbose` or `verbose: true` selects `publishedArtifacts`.
 This can request missing NuGet originals for every applicable target, even
 with a known license. Use verbose JSON for the archive URL, original availability
 and `files[].retrieval` coordinates. Use the parent registry, name and resolved
-version together with the raw member path, archive SHA-256 and reader revision. Neither query selects license file bodies.
+version together with the raw member path, archive SHA-256 and, in TypeScript only, reader revision. The native client omits the internal reader revision from text and JSON. Neither query selects license file bodies.
 The shared selection must fit one 30-target operation. Verify changes with the
 maximum mixed batch in the CLI smoke suite.
 
@@ -557,9 +570,9 @@ for errors and coverage. The following single-report rules apply to `target`.
 
 #### Single package
 
-**Filter-aware summary.** `min_severity`, `advisory_scope`, and `include_withdrawn` are passed straight through to the service. `summary.total` always means advisories affecting the inspected version, preserving the risk signal even when `advisory_scope:"non_affecting"` returns only non-affecting rows. `advisory_scope` defaults to `affected`; `non_affecting` lists non-affecting package advisories that do not affect the inspected version; `all` lists affected + non-affecting + unknown rows. Explicit filters and non-default scope are echoed as top-level `filter` in JSON (`{minSeverity?, advisoryScope?, includeWithdrawn?: true}`) and as `Filter` / `Scope` lines in text. Defaults and explicit `include_withdrawn:false` do not echo.
+**Filter-aware summary.** `min_severity`, `advisory_scope`, and `include_withdrawn` are passed straight through to the service. `summary.total` always means advisories affecting the inspected version, preserving the risk signal even when `advisory_scope:"non_affecting"` returns only non-affecting rows. `advisory_scope` defaults to `affected`; `non_affecting` lists non-affecting package advisories that do not affect the inspected version; `disputed` lists the non-affecting advisories a package source says affect it (direct rows only); `all` lists affected + non-affecting + unknown rows. Explicit filters and non-default scope are echoed as top-level `filter` in JSON (`{minSeverity?, advisoryScope?, includeWithdrawn?: true}`) and as `Filter` / `Scope` lines in text. Defaults and explicit `include_withdrawn:false` do not echo.
 
-**Compact text vs verbose/JSON.** CLI default text renders every selected direct and transitive advisory row with no advisory-row cap. MCP compact text caps the selected advisory list at 5 rendered rows and appends its surface-native hint (`use verbose=true or format=json`). Hidden-advisory counts are derived from the rendered advisory array, not backend summary counts. `--verbose` / `verbose:true` adds aliases, dates where relevant, and complete range/fix evidence without changing CLI row completeness; MCP verbose text shows all rows and full detail rows. JSON is never capped. Verbose JSON expands evidence.
+**Compact text vs verbose/JSON.** CLI and MCP default text render every selected direct and transitive advisory row with no advisory-row cap. `--verbose` / `verbose:true` adds aliases, dates where relevant, and complete range/fix evidence without changing row completeness. JSON is never capped. Verbose JSON expands evidence.
 
 Withdrawn package advisory headlines include `[withdrawn]` in plain and colored
 text. Compact summaries that exceed the available width wrap beneath the

@@ -320,11 +320,20 @@ impl ToolError {
             },
             ApiError::InvalidRequest { code, detail } => Self {
                 details: code.map(|code| json!({"apiCode": code})),
-                ..Self::argument(
-                    detail
+                ..Self::argument(match (target, detail.as_deref()) {
+                    (Some(target), Some(reason))
+                        if reason.starts_with("registry: is not supported by ") =>
+                    {
+                        format!(
+                            "Registry '{}' {}",
+                            target.registry,
+                            &reason["registry: ".len()..]
+                        )
+                    }
+                    _ => detail
                         .filter(|detail| !detail.trim().is_empty())
                         .unwrap_or(message),
-                )
+                })
             },
             ApiError::InvalidConfiguration | ApiError::ClientBuild(_) => Self::argument(message),
             ApiError::AuthenticationRefreshRateLimited {
@@ -538,7 +547,7 @@ pub(crate) fn repository_details(
             .flatten()
             .next()
         && !reference.r#ref.contains('#')
-        && let Some(action) = retry(&format!("{repo}@{}", reference.r#ref))
+        && let Some(action) = retry(&format!("{}@{}", repo.replace('@', "%40"), reference.r#ref))
     {
         details["action"] = json!(action);
     }

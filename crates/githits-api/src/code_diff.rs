@@ -17,6 +17,8 @@ pub struct CodeDiffRequest<'a> {
     pub target: CodeDiffTarget<'a>,
     #[serde(skip)]
     pub fields: CodeDiffFields,
+    #[serde(skip)]
+    pub resolution_details: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_files: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -82,6 +84,8 @@ pub struct CodeDiffPackage {
 
 #[derive(Debug, Deserialize)]
 pub struct CodeDiffResolution {
+    #[serde(default, deserialize_with = "crate::discovery::selected_release")]
+    pub release_correspondence: Option<Option<String>>,
     pub requested: String,
     pub resolved_version: Option<String>,
     pub ref_kind: String,
@@ -155,6 +159,9 @@ pub enum CodeDiffError {
 pub struct CodeDiffProblem {
     #[serde(flatten)]
     pub common: PublicProblem,
+    pub package: Option<CodeDiffPackage>,
+    pub from_resolution: Option<CodeDiffResolution>,
+    pub to_resolution: Option<CodeDiffResolution>,
     pub side: Option<CodeDiffSide>,
     pub registry: Option<String>,
     pub repo_url: Option<String>,
@@ -189,10 +196,14 @@ impl CodeDiffApi for ApiClient {
         request: &CodeDiffRequest<'_>,
     ) -> Result<CodeDiffResponse, CodeDiffError> {
         let url = self.url(["v1", "code", "diff"])?;
+        let mut fields = request.fields.selector().to_owned();
+        if request.resolution_details {
+            fields.push_str(",resolution_details");
+        }
         let http_request = self
             .http
             .post(url.clone())
-            .query(&[("fields", request.fields.selector())])
+            .query(&[("fields", fields)])
             .json(request);
         let response = self.send(http_request, "POST", url.path()).await?;
         if response.status.is_success() {

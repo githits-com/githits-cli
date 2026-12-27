@@ -204,6 +204,10 @@ expect(configPath).toBe(
 
 Do not assert mixed path strings such as `C:\\Users\\test/AppData/Roaming/githits`. Those fixtures are neither real POSIX nor real Windows paths, and they can hide Windows-only bugs. Prefer computed expectations via `node:path` (`win32` for Windows, default `join` or POSIX-style mocks for POSIX-only tests).
 
+### 6. Spy on `process.exit` When a Command Can Exit
+
+CLI command actions call `process.exit(1)` on errors. A test that expects an exit must spy on `process.exit` and make the spy throw a sentinel it catches, as the parity helpers do. The test preload (`test/preload.ts`, set in `bunfig.toml`) replaces `process.exit` with a function that throws, so an unexpected exit fails that test instead of ending the `bun test` run without a summary. Services report a throwing `fetch` or service mock as a request failure, so an assertion inside a mock surfaces only as the command's error text: record the request and assert after the command returns, or keep the first mock failure and rethrow it from the exit spy.
+
 ## Running Tests
 
 CLI and MCP smoke suites use disposable homes. Scoped live probes default to

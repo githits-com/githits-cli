@@ -1,4 +1,5 @@
 mod error;
+
 mod output;
 
 use crate::{Format, ToolError};

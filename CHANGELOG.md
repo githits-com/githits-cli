@@ -5,6 +5,53 @@ changes use independent files under [`changes/`](changes/README.md) and are
 consolidated here only during release preparation. Dated, versioned sections
 are historical records and change only to correct blatant factual errors.
 
+## [githits 0.48.0] - 2026-12-21
+
+### Added
+
+- **Upgrade reviews** - `githits pkg upgrade-review` and `pkg_upgrade_review` now show how an upgrade changes software bundled with a package, such as OpenSSL. For each component with known advisories, you see the versions on both sides, how many advisories affect the target and how many the upgrade fixes.
+- **`pkg_upgrade_review` accepts a `target`** - The MCP tool also takes one package as `target`: either unversioned (for example `npm:zod`) with `from` and `to`, as in `code_diff`, or a range such as `npm:zod@4.3.6..4.4.3`, as in `pkg_changelog`. Agents often used those forms and had their calls rejected. The existing fields and `packages[]` batches are unchanged; mixing forms returns an argument error.
+- **Antigravity Marketplace plugin** - `plugins/antigravity/` packages GitHits as a native Antigravity plugin for the Antigravity Marketplace: the hosted MCP server, the four GitHits skills, a logo, suggested prompts and a detail-page README. It passes `agy plugin validate --strict` with no findings, and CI checks that on every change.
+- **CLI setup instructions** - Choosing the CLI with supporting skills in `githits init` now also adds a short block that points agents to `githits-code` and `githits-package`, for selected agents that have an instruction file such as `CLAUDE.md`, `AGENTS.md` or `GEMINI.md`. A file that already has a GitHits block, including the MCP block, is left unchanged. `githits init uninstall` removes the block.
+
+### Changed
+
+- **Agent instruction block** - The block that `githits init` writes into agent instruction files now says to use GitHits first for public dependency code and docs, to treat GitHits as the dependency checkout and to keep lookups within the normal workflow. Rerun `githits init` with MCP setup to replace an earlier block.
+- **Explicit setup consent in onboarding** - The onboarding skill now waits for an explicit yes in chat before every setup run, even when tools were named earlier, and names each tool, the scope, the MCP server, the skills and the instruction files it will change. A host's own permission prompt no longer counts as that approval.
+- **Pinned Pi adapter** - `githits init` installs the Pi MCP adapter at a tested version (`npm:pi-mcp-adapter@7.0.1`) instead of the latest release. `githits uninstall` still removes any installed version. Pi's `pi update` skips pinned packages; GitHits releases update the pin.
+- **No install command in MCP update errors** - `UPDATE_REQUIRED` errors from MCP tools no longer include `npm i -g githits@latest`, which does not apply to a hosted server. The CLI still shows its update command.
+- **Package skill** - The `githits-package` skill keeps dependency reviews on the proposed change: it checks retained and bundled dependencies, verifies findings against the resolved build, and compares caller behavior before and after an upgrade. Its reference covers version selection, batch lookups, advisory evidence and recovery.
+- **CI test reporting** - Retain JUnit results for the Linux and Windows unit suites and native setup comparisons so CI test outcomes can be inspected per job.
+
+### Fixed
+
+- **Claude Code plugin kept during setup** - `githits init` and `githits uninstall` no longer remove the GitHits Claude Code plugin or its marketplace. For user-level setup, unless `--local` is given, an enabled plugin that already provides the hosted GitHits MCP server marks Claude Code as configured: init adds no second server and still installs requested skills and instructions. Sign in to the plugin's server from `/mcp` in Claude Code.
+- **Browser sign-in** - GitHits now finds a free port on first sign-in and when the saved port is unavailable. If a port you set with `--port` is unavailable, GitHits stops and explains how to choose another.
+- **Changelog and upgrade review output** - The CLI and MCP tools explain why commit-based changelog analysis is pending or unavailable and keep follow-up commands on one line for copying. JSON analysis notices carry the original reason codes, and compact upgrade reviews group releases by reason.
+- **Code diff** - Missing-version errors show alternatives once and use package versions instead of commit IDs when available. JSON retains the full refs.
+- **Conflicting advisory fixes** - Vulnerability reports explain when GitHub lists the inspected version as fixed but the project's advisory still lists it as affected. The finding stays affected. Package overviews and batches that cannot identify the advisory point to the full report. Unrecognized assessment codes remain available in JSON and no longer appear in text.
+- **Severity filters** - Vulnerability reports and upgrade reviews now explain when no findings match the selected severity and how to include lower ratings or unrated findings. An empty filtered result no longer implies that the version or its dependencies are unaffected.
+- **Upgrade reviews** - Transitive dependency rows now label the highest severity separately from the total number of affected findings.
+
+## [@githits/mcp 0.48.0] - 2026-12-21
+
+### Added
+
+- **Upgrade reviews** - `githits pkg upgrade-review` and `pkg_upgrade_review` now show how an upgrade changes software bundled with a package, such as OpenSSL. For each component with known advisories, you see the versions on both sides, how many advisories affect the target and how many the upgrade fixes.
+- **`pkg_upgrade_review` accepts a `target`** - The MCP tool also takes one package as `target`: either unversioned (for example `npm:zod`) with `from` and `to`, as in `code_diff`, or a range such as `npm:zod@4.3.6..4.4.3`, as in `pkg_changelog`. Agents often used those forms and had their calls rejected. The existing fields and `packages[]` batches are unchanged; mixing forms returns an argument error.
+
+### Changed
+
+- **No install command in MCP update errors** - `UPDATE_REQUIRED` errors from MCP tools no longer include `npm i -g githits@latest`, which does not apply to a hosted server. The CLI still shows its update command.
+
+### Fixed
+
+- **Changelog and upgrade review output** - The CLI and MCP tools explain why commit-based changelog analysis is pending or unavailable and keep follow-up commands on one line for copying. JSON analysis notices carry the original reason codes, and compact upgrade reviews group releases by reason.
+- **Code diff** - Missing-version errors show alternatives once and use package versions instead of commit IDs when available. JSON retains the full refs.
+- **Conflicting advisory fixes** - Vulnerability reports explain when GitHub lists the inspected version as fixed but the project's advisory still lists it as affected. The finding stays affected. Package overviews and batches that cannot identify the advisory point to the full report. Unrecognized assessment codes remain available in JSON and no longer appear in text.
+- **Severity filters** - Vulnerability reports and upgrade reviews now explain when no findings match the selected severity and how to include lower ratings or unrated findings. An empty filtered result no longer implies that the version or its dependencies are unaffected.
+- **Upgrade reviews** - Transitive dependency rows now label the highest severity separately from the total number of affected findings.
+
 ## [githits 0.47.0] - 2026-12-17
 
 ### Added

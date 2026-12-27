@@ -1,7 +1,6 @@
 use super::{ResolveTargetOutcome, ResolveTargetSyntax, confident, status_actionable};
 use crate::format::{compact_number, repository_name, sanitize, shell_quote, wrap};
 use githits_api::{ResolveTargetCandidate, ResolveTargetMaliciousEvidence};
-use std::collections::HashSet;
 use unicode_width::UnicodeWidthStr;
 
 #[derive(Clone, Copy)]
@@ -61,11 +60,6 @@ impl ResolveTargetOutcome {
             }
         }
 
-        let protected = response
-            .protected_matches
-            .iter()
-            .map(String::as_str)
-            .collect::<HashSet<_>>();
         if !response.targets.is_empty() {
             output.lines.push("Targets:".to_owned());
         } else if cli {
@@ -76,7 +70,7 @@ impl ResolveTargetOutcome {
             .chunk_by(|left, right| left.group_key.is_some() && left.group_key == right.group_key)
             .enumerate()
         {
-            output.group(group, index + 1, &protected);
+            output.group(group, index + 1);
         }
         if response.related_targets_truncated {
             output.note(
@@ -102,9 +96,7 @@ impl ResolveTargetOutcome {
             .any(|candidate| candidate.r#match.is_some() && !status_actionable(candidate));
         if let Some(best) = confident_best.filter(|_| next.is_none()) {
             if status_actionable(best) {
-                output.warning(
-                    "The public API supplied a canonical identity without a native replay locator.",
-                );
+                output.warning("Native search does not support this target address.");
             }
         } else if (response.ambiguous || self.best().is_some() && next.is_none()) && blocked_direct
         {
@@ -204,7 +196,7 @@ impl Text {
         }
     }
 
-    fn group(&mut self, group: &[ResolveTargetCandidate], index: usize, protected: &HashSet<&str>) {
+    fn group(&mut self, group: &[ResolveTargetCandidate], index: usize) {
         let plan = GroupEvidence {
             repository: group.iter().any(|candidate| candidate.kind == "repository"),
             site: group.iter().any(|candidate| candidate.kind == "site"),
@@ -245,7 +237,7 @@ impl Text {
                 }
             };
             let mut fields = vec![line];
-            if protected.contains(candidate.target.as_str()) {
+            if candidate.r#match.as_ref().is_some_and(|m| m.protected) {
                 fields.push("protected exact-name match".into());
             }
             fields.extend(plan.fields(candidate, self.options.verbose));

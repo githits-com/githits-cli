@@ -18,9 +18,10 @@ Generation coverage is independent of assessment status: GENERATED, PENDING or
 NOT_GENERATED does not replace WITHOUT_NOTES or UNPARSEABLE. Generated-empty
 releases say `No actionable statements (generated from commits).` This describes
 the generated statements, not an absence of changes or risk. Pending generation
-explains whether GitHits is still checking commits or did not finish checking them
-and points to an exact-version retry under the release heading. Unavailable generation names
-the limitation and includes the reason when the API supplies it. An exact release
+explains the known job state and puts the exact-version retry on its own line
+under the release heading. Unavailable generation explains known reasons.
+JSON retains the original generation reason, including codes the formatter has
+yet to learn. An exact release
 with `hasChangelog: false`, or coverage marked WITHOUT_NOTES, describes upstream
 notes unavailable to that request. The source may have notes that GitHits has
 not acquired.

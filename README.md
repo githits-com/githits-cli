@@ -86,13 +86,20 @@ canonical MCP transport. Use `--remote` or
 `--local` to choose a profile explicitly; the flags are mutually exclusive and
 an explicit staged install can migrate the selected canonical configuration.
 Init does not switch profiles automatically when setup fails. The `--local`
-profile uses hosted MCP for remote-only tools such as Cursor.
+profile keeps hosted MCP for Grok Build (Cursor).
 
 Remote setup leaves authentication to the coding host. Local OAuth flags such
 as `--no-browser` and `--port` apply only when setting up the local CLI MCP.
 With supporting guidance selected, remote setup installs `githits-mcp` and
 verified host guidance blocks; it
 preserves any additional CLI skills already installed.
+
+For ChatGPT or Codex, you can also open the
+[official GitHits plugin](https://chatgpt.com/plugins/plugin_asdk_app_6ae059be511481918e3573fb5885dbb8)
+and choose **Connect**. If Codex CLI reports that plugin as installed and
+enabled, user-level `githits init` reuses it when there is no direct GitHits
+entry. Project setup and explicit `--local` still use direct MCP. Manage the
+plugin separately in ChatGPT or Codex.
 
 Claude Desktop requires a manual directory handoff in either MCP profile:
 open [the GitHits connector in Claude](https://claude.ai/directory/githits)
@@ -102,10 +109,32 @@ connector as ready. Existing local Desktop configuration remains untouched
 until you choose to remove it with `githits uninstall`; disconnect the hosted
 connector in Claude.
 
-Init can configure or direct you to manual setup for Claude Code, Cursor,
-Windsurf, VS Code / Copilot, Cline, Claude Desktop, Codex CLI, Pi, Gemini CLI,
-Google Antigravity, OpenCode, Hermes Agent, Zed, Junie, Qwen Code, Kiro,
-Kilo Code, Factory Droid, and Amazon Q CLI.
+Init supports Claude Code, Grok Build (Cursor), VS Code, VS Code
+Insiders, GitHub Copilot CLI, Devin CLI and Devin Local, Cline CLI, Claude
+Desktop, Codex CLI, Pi, Google Antigravity, OpenCode, Hermes Agent, Zed,
+Junie, Qwen Code, Kiro and Kiro CLI, Kilo Code, and Factory Droid. Existing
+Windsurf, Gemini CLI and Amazon Q CLI installations remain supported.
+
+For native Copilot configuration, choose **GitHub Copilot CLI**. It uses
+the [portable configuration shared with VS Code](https://code.visualstudio.com/docs/agents/reference/mcp-configuration).
+The VS Code and Insiders choices manage their separate editor profiles.
+Select only the route you need to avoid registering GitHits twice.
+In WSL, setup detects existing Linux editor profiles only. Run setup in
+Windows to configure a Windows editor.
+If you use both installed and portable editions, run setup with
+`VSCODE_PORTABLE` set only when targeting the portable profile.
+
+For **Grok Build (Cursor)**, select `cursor` in staged setup. GitHits uses
+the [desktop MCP file](https://docs.grok.com/build/agents-window/mcp).
+The TUI also reads it when Cursor compatibility is enabled. Run `grok inspect`
+before adding a separate server. [Native TUI settings](https://docs.grok.com/build/features/mcp-servers)
+take precedence.
+
+For **Cline CLI**, use `cline mcp` and choose **Authorize OAuth** for GitHits
+after hosted setup. For the [Cline editor extension](https://docs.cline.bot/mcp/mcp-overview),
+open **MCP Servers > Configure > Configure MCP Servers** to find its active
+file. If it differs from the CLI file, set `CLINE_MCP_SETTINGS_PATH` to that
+file for setup and removal. Authenticate in the client you use.
 
 After setup, open your coding agent and work normally. Many agents call GitHits
 when they need source-backed context. If your agent starts guessing, prompt it
@@ -191,8 +220,9 @@ npx githits@latest read https://expressjs.com/en/4x/api/ --lines 20-80
 ### Check an advisory against a build
 
 Run one direct check for both releases. Each advisory lists source-reported
-fixes when known. These can span several branches. Use **Verified upgrades**
-for package-level candidates and `--json` for the structured evidence.
+fixes when known. These can span several branches. The opening of each result
+says which upgrade is verified to fix all of them. Use `--json` for the
+structured evidence.
 
 ```sh
 npx githits@latest pkg vulns vcpkg:libgit2@1.9.6 vcpkg:libgit2@1.9.7
@@ -424,6 +454,16 @@ For project-local MCP config, run:
 npx githits@latest init --project
 ```
 
+To configure hosted MCP for Google Antigravity alone, run this from the
+project root. `--no-guidance` skips shared skills and instructions.
+
+```sh
+npx githits@latest init --project --install-agents google-antigravity --remote --no-guidance
+```
+
+This writes `.agents/mcp_config.json`. Start `agy` in the project and open
+[`/mcp`](https://antigravity.google/docs/mcp/?tab=cli) to sign in to GitHits.
+
 Project setup is available only for tools with verified project-local MCP
 support. The selected local or remote profile controls the generated MCP
 transport. Fresh staged setup without a profile selector is local-first; on
@@ -457,7 +497,8 @@ symlinks (`CLAUDE.md` and `GEMINI.md`) to the canonical `AGENTS.md`:
 - `.cursor-plugin/plugin.json`
 - `.mcp.json`
 - `gemini-extension.json`
-- `plugin.json` (Google Antigravity)
+- `plugin.json` (Agent Plugins)
+- `.antigravity-plugin/plugin.json` (Google Antigravity)
 - `mcp_config.json` (Google Antigravity)
 - `AGENTS.md`
 - `CLAUDE.md`
@@ -466,15 +507,16 @@ symlinks (`CLAUDE.md` and `GEMINI.md`) to the canonical `AGENTS.md`:
 
 The root skill tree is shared by all supported hosts. Every plugin and extension
 install uses the hosted remote MCP and the four canonical skills, including
-Claude, Codex, Cursor, Gemini CLI, Google Antigravity, and VS Code/GitHub
+Claude, Codex, Grok Build (Cursor), Gemini CLI, Google Antigravity, and VS Code/GitHub
 Copilot OpenPlugin. Direct `githits init` offers separate remote and local
 profiles with a separate guidance selector: guided remote setup installs
 `githits-mcp` with verified host guidance,
 while local-guided setup installs the four canonical skills and configures
-local stdio where supported. Remote-only tools such as Cursor use hosted MCP
+local stdio where supported. Grok Build (Cursor) uses hosted MCP
 even in the local profile. Direct CLI setup installs the code/package skills
 and retains existing MCP settings. The repository root is a native Antigravity plugin
-through `plugin.json`, `mcp_config.json`, and the shared `skills/` tree.
+through `.antigravity-plugin/plugin.json`, `mcp_config.json`, and the shared
+`skills/` tree; `plugins/antigravity/` is the Antigravity Marketplace payload.
 Generated manifests are refreshed with `bun run plugins:generate` and
 validated with `bun run plugins:check`.
 

@@ -6,6 +6,7 @@ const SMOKE_ROOT_ENV_KEYS = new Set([
   "HOME",
   "USERPROFILE",
   "XDG_CONFIG_HOME",
+  "GEMINI_CLI_HOME",
   "APPDATA",
 ]);
 

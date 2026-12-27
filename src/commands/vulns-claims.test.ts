@@ -1,5 +1,6 @@
 import { describe, expect, it, mock } from "bun:test";
 import type { AdvisoryLookup } from "@githits/core-internal";
+import { publisherName } from "@githits/mcp/internal";
 import denseGroups from "../../crates/githits-api/tests/fixtures/dense-publisher-claim-groups.json";
 import groups from "../../crates/githits-api/tests/fixtures/publisher-claim-groups.json";
 import { parseAdvisoryLookups } from "../../packages/core-internal/src/services/advisory-lookup-schema.js";
@@ -10,7 +11,6 @@ import {
 } from "../../packages/core-internal/src/services/advisory-test-helpers.js";
 import { readAdvisoryReports } from "./vulns.js";
 import { formatVulns } from "./vulns-format.js";
-import { publisherName } from "./vulns-publication-format.js";
 import { buildVulnsResponse } from "./vulns-response.js";
 
 // The same REST fixture qualifies both transports; only wire casing differs.

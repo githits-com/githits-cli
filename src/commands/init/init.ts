@@ -61,16 +61,18 @@ import {
   CURSOR_REMOTE_VERIFICATION_INSTRUCTIONS,
   detectAgentAvailability,
   GITHITS_MCP_INVOCATION,
+  GROK_TUI_INSTRUCTION,
   getAgentSetupConfig,
   getInitAgentDefinitions,
-  getPiAgentDir,
+  hostPluginReason,
   type InitSetupMode,
   type InitSetupScope,
   type ManagedBlockSetup,
-  PI_GLOBAL_SETTINGS_WARNING,
-  type PiInspectionFailure,
+  piNativeConfig,
+  projectConfigFiles,
   REMOTE_MCP_VERIFICATION_INSTRUCTION,
-  relativeCodexHome,
+  recheckProjectFile,
+  resolveConfigLocation,
   type ScanProgress,
   type ScanResult,
   type SetupConfig,
@@ -78,15 +80,20 @@ import {
   type SkillSetup,
   scanAgents,
   userConfigFile,
+  userRemovalPaths,
 } from "./agent-definitions.js";
+import { findClaudeGitHitsPlugin } from "./claude-plugin.js";
+import { CODEX_PLUGIN_LIST_COMMAND } from "./codex-plugin.js";
+import { getVSCodeHome, relativeCodexHome } from "./config-homes.js";
 import {
+  GITHITS_CLI_GUIDANCE_BLOCK,
+  GITHITS_CLI_VSCODE_INSTRUCTIONS_HEADER,
   GITHITS_GUIDANCE_BLOCK,
   GITHITS_GUIDANCE_MARKER,
   GITHITS_MCP_SKILL_NAME,
   GITHITS_SKILL_CATALOG,
   GITHITS_SKILL_SOURCE_PATHS,
   GITHITS_VSCODE_INSTRUCTIONS_HEADER,
-  GUIDANCE_INSTRUCTIONS,
   GUIDANCE_SKILL_TARGETS,
   getSkillFilePaths,
   HISTORICAL_GUIDANCE_SKILL_TARGETS,
@@ -94,8 +101,10 @@ import {
 } from "./guidance-assets.js";
 import {
   containsGuidance,
+  guidanceBase,
   partitionGuidance,
   removableSkillFiles,
+  resolveGuidanceInstructionPath,
   unprotectedGuidance,
 } from "./guidance-paths.js";
 import { runHostAuthentication } from "./host-auth.js";
@@ -108,9 +117,6 @@ import {
   formatCliCommand,
   formatConfigPath,
   formatPiExecutable,
-  formatPiInspectionFailure,
-  formatPiInspectionSummary,
-  formatPiRemovalRecovery,
   type RemovalRecovery,
   renderChangeRows,
   type SetupChange,
@@ -123,14 +129,12 @@ import {
   executeCliSetup,
   executeCliUninstall,
   executeCompositeSetup,
-  executeCompositeUninstall,
   executeConfigFileSetup,
   executeConfigFileUninstall,
   executeManagedBlockSetup,
   executeManagedBlockUninstall,
   executeSkillSetup,
   executeSkillUninstall,
-  type FailedCheck,
   type FileProblem,
   fileProblemMessage,
   getConfigUninstallCheckStatus,
@@ -231,6 +235,8 @@ interface AgentOutcome {
     | "manual_action_required";
   manualAction?: { url: string; instructions: string[] };
   message?: string;
+  /** Why an already configured tool needed no setup, such as a plugin. */
+  reason?: string;
   /** Paths written / commands run, for display and `--json` auditing. */
   changes?: SetupChange[];
 }
@@ -282,7 +288,6 @@ interface StagedDetection {
 
 /** Tracks per-agent uninstall outcome for the summary */
 interface AgentUninstallOutcome {
-  piRecovery?: string;
   checkRecovery?: "before" | "after" | "listed" | RemovalRecovery;
   invalidUtf8?: boolean;
   id: string;
@@ -316,8 +321,6 @@ type UninstallInspectionResult =
       status: "failed";
       message: string;
       invalidUtf8?: boolean;
-      verifiedFile?: ConfigFileSetup;
-      piFailure?: PiInspectionFailure;
     };
 
 interface UninstallScanResult {
@@ -448,23 +451,6 @@ function getLegacyProjectSetupStatePath(
     "init",
     "project-setup.json",
   );
-}
-
-function getPiConfigFileUninstall(
-  agent: AgentDefinition,
-  fileSystemService: FileSystemService,
-): ConfigFileSetup | null {
-  if (agent.id !== "pi") {
-    return null;
-  }
-  const uninstallConfig = agent.getUninstallConfig?.(fileSystemService);
-  if (uninstallConfig?.method !== "composite") {
-    return null;
-  }
-  const configStep = uninstallConfig.steps
-    .map(({ step }) => step)
-    .find((step): step is ConfigFileSetup => step.method === "config-file");
-  return configStep ?? null;
 }
 
 /** Style a CLI command so it stands out from surrounding text. */
@@ -1005,7 +991,7 @@ function printInitIntro(useColors: boolean): void {
   printInitProse("  No cloning or local indexing required.");
   console.log();
   printInitProse(
-    "  Works with Cursor, Claude Code, Codex, OpenCode, Pi, VS Code, Windsurf, and more.",
+    "  Works with Grok Build (Cursor), Claude Code, Codex, OpenCode, Pi, VS Code, Windsurf, and more.",
   );
   console.log();
   printInitProse("  More info: https://docs.githits.com");
@@ -1071,14 +1057,11 @@ function getGuidanceSkillSetups(
   scope: InitSetupScope,
   skillNames?: readonly string[],
 ): SkillSetup[] {
-  const basePath =
-    scope === "project"
-      ? fileSystemService.getCwd()
-      : fileSystemService.getHomeDir();
   const seen = new Set<string>();
   const setups: SkillSetup[] = [];
 
   for (const agent of agents) {
+    const basePath = guidanceBase(agent.id, scope, fileSystemService);
     const relativeTargets = GUIDANCE_SKILL_TARGETS[agent.id]?.[scope] ?? [];
     for (const relativeTarget of relativeTargets) {
       for (const skill of GITHITS_SKILL_CATALOG.filter((skill) =>
@@ -1115,13 +1098,10 @@ function getHistoricalGuidanceSkillSetups(
   fileSystemService: FileSystemService,
   scope: InitSetupScope,
 ): SkillSetup[] {
-  const basePath =
-    scope === "project"
-      ? fileSystemService.getCwd()
-      : fileSystemService.getHomeDir();
   const seen = new Set<string>();
   const setups: SkillSetup[] = [];
   for (const agent of agents) {
+    const basePath = guidanceBase(agent.id, scope, fileSystemService);
     const relativeTargets =
       HISTORICAL_GUIDANCE_SKILL_TARGETS[agent.id]?.[scope] ?? [];
     for (const relativeTarget of relativeTargets) {
@@ -1218,31 +1198,46 @@ function getInstructionTargetSetup(
   agentId: string,
   fileSystemService: FileSystemService,
   scope: InitSetupScope,
+  variant: GuidanceBlockVariant = "mcp",
 ): ManagedBlockSetup | null {
-  const target = GUIDANCE_INSTRUCTIONS[agentId]?.[scope];
-  if (!target) return null;
-  const base =
-    scope === "project"
-      ? fileSystemService.getCwd()
-      : fileSystemService.getHomeDir();
+  const targetPath = resolveGuidanceInstructionPath(
+    agentId,
+    scope,
+    fileSystemService,
+  );
+  if (!targetPath) return null;
+  const cli = variant === "cli";
   return getGuidanceManagedBlock(
-    fileSystemService.joinPath(base, ...target.split("/")),
-    scope === "user" && agentId === "vscode"
-      ? GITHITS_VSCODE_INSTRUCTIONS_HEADER
+    targetPath,
+    scope === "user" && (agentId === "vscode" || agentId === "vscode-insiders")
+      ? cli
+        ? GITHITS_CLI_VSCODE_INSTRUCTIONS_HEADER
+        : GITHITS_VSCODE_INSTRUCTIONS_HEADER
       : undefined,
+    variant,
   );
 }
+
+/**
+ * Which managed instruction block a setup writes. MCP setups write the MCP
+ * block and replace a CLI block. CLI-only setups write the CLI block only
+ * where no other GitHits block exists, so a configured MCP block wins.
+ */
+type GuidanceBlockVariant = "mcp" | "cli";
 
 function getGuidanceManagedBlock(
   targetPath: string,
   fileHeader?: string,
+  variant: GuidanceBlockVariant = "mcp",
 ): ManagedBlockSetup {
   return {
     method: "managed-block",
     targetPath,
     ...(fileHeader ? { fileHeader } : {}),
     marker: GITHITS_GUIDANCE_MARKER,
-    blockContent: GITHITS_GUIDANCE_BLOCK,
+    ...(variant === "cli"
+      ? { blockContent: GITHITS_CLI_GUIDANCE_BLOCK, keepNonCliBlock: true }
+      : { blockContent: GITHITS_GUIDANCE_BLOCK }),
   };
 }
 
@@ -1250,11 +1245,17 @@ function getGuidanceInstructionSetups(
   agents: AgentDefinition[],
   fileSystemService: FileSystemService,
   scope: InitSetupScope,
+  variant: GuidanceBlockVariant = "mcp",
 ): ManagedBlockSetup[] {
   const seen = new Set<string>();
   const setups: ManagedBlockSetup[] = [];
   for (const agent of agents) {
-    const setup = getInstructionTargetSetup(agent.id, fileSystemService, scope);
+    const setup = getInstructionTargetSetup(
+      agent.id,
+      fileSystemService,
+      scope,
+      variant,
+    );
     if (!setup || seen.has(setup.targetPath)) continue;
     seen.add(setup.targetPath);
     setups.push(setup);
@@ -1471,9 +1472,7 @@ function buildInitAgentChoices(
         const label =
           blocked?.resolvedSetupCheckStatus === "disabled"
             ? "disabled"
-            : blocked && hasServerConflict(blocked)
-              ? "conflict"
-              : "settings unreadable";
+            : (setupBlocker(blocked) ?? "settings unreadable");
         return {
           name: blocked ? `${entry.name} (${label})` : entry.name,
           value: entry.id,
@@ -1540,7 +1539,7 @@ function getInteractiveInitSelection(
     .filter((agent): agent is AgentDefinition => Boolean(agent));
   const guidanceAgents = installSupportingGuidance
     ? getGuidanceTargetAgents(
-        selectedAgents.filter((agent) => !hasServerConflict(agent)),
+        selectedAgents.filter((agent) => !setupBlocker(agent)),
         fileSystemService,
         scope,
       )
@@ -1588,12 +1587,8 @@ function printScanSummary(
       agent.name,
       agent.resolvedSetupCheckStatus === "disabled"
         ? "disabled"
-        : hasServerConflict(agent)
-          ? "conflict"
-          : agent.resolvedSetupCheckStatus === "probe_failed" ||
-              agent.resolvedFileError
-            ? "unreadable"
-            : "needs setup",
+        : (setupBlocker(agent) ??
+            (isSetupBlocked(agent) ? "unreadable" : "needs setup")),
       useColors,
     );
   }
@@ -1689,7 +1684,15 @@ async function buildStagedDetection(
     }
   }
   for (const agent of scan.alreadyConfigured) {
-    statuses.set(agent.id, { status: "already_configured" });
+    statuses.set(
+      agent.id,
+      agent.mcpPlugin
+        ? {
+            status: "already_configured",
+            reason: hostPluginReason(agent.id, agent.mcpPlugin),
+          }
+        : { status: "already_configured" },
+    );
   }
   for (const agent of scan.notDetected) {
     statuses.set(agent.id, { status: "not_detected" });
@@ -1928,11 +1931,9 @@ function printAgenticDetectSummary(
     for (const entry of detected) {
       const status =
         entry.status === "probe_failed"
-          ? scan.needsSetup.some(
-              (agent) => agent.id === entry.id && hasServerConflict(agent),
-            )
-            ? "conflict"
-            : "unreadable"
+          ? (setupBlocker(
+              scan.needsSetup.find((agent) => agent.id === entry.id),
+            ) ?? "unreadable")
           : entry.status.replaceAll("_", " ");
       console.log(
         `  ${entry.id.padEnd(18)} ${entry.name.padEnd(21)} ${status.padEnd(19)} ${entry.guidanceStatus.replaceAll("_", " ")}`,
@@ -1940,7 +1941,7 @@ function printAgenticDetectSummary(
       if (entry.status === "needs_setup" && entry.sharedConfigNotice)
         printInitProse(`  ${entry.sharedConfigNotice}`);
       if (needsRecovery(entry)) printInitProse(`  ${entry.reason}`);
-      if (entry.status === "unsupported_project_config" && entry.reason) {
+      else if (entry.reason) {
         console.log(`  ${"".padEnd(18)} ${"".padEnd(21)} ${entry.reason}`);
       }
     }
@@ -2468,6 +2469,8 @@ function getAgenticReloadInstruction(scope: InitSetupScope): string {
     : "Open a new coding agent session so it reloads MCP configuration and any supporting instructions.";
 }
 
+const PLUGIN_TIMEOUT_GUIDANCE =
+  "Guidance was skipped because the Codex plugin check timed out. Run setup again to install it.";
 const CONFLICT_GUIDANCE =
   "Skipped until the GitHits entry above is fixed. Running setup again installs it.";
 
@@ -2487,7 +2490,11 @@ function buildAgenticGuidanceInstruction(
     case "already_configured":
       return "GitHits supporting instructions were already configured.";
     case "skipped":
-      if (guidance.message === CONFLICT_GUIDANCE) return guidance.message;
+      if (
+        guidance.message === CONFLICT_GUIDANCE ||
+        guidance.message === PLUGIN_TIMEOUT_GUIDANCE
+      )
+        return guidance.message;
       return `No verified guidance target exists for the selected tools${guidance.message ? `: ${guidance.message}` : ""}. Rerunning the same command will not install supporting instructions.`;
     case "failed":
       if (guidance.retryCommand)
@@ -2497,6 +2504,7 @@ function buildAgenticGuidanceInstruction(
 }
 
 interface StagedConnections {
+  copilotNotice?: string;
   usable: AgentDefinition[];
   targets: AgentDefinition[];
   requested: boolean;
@@ -2590,6 +2598,8 @@ function printAgenticInstallJson(
             ? [failedSignInAdvice(outcomes)]
             : []),
         ];
+  if (connections.copilotNotice)
+    instructions.unshift(connections.copilotNotice);
   if (canAuthenticate && outcomes.some((o) => o.unconfirmed))
     instructions.unshift(
       failedSignInAdvice(outcomes.filter((o) => o.unconfirmed)),
@@ -2679,7 +2689,7 @@ async function runInstallAgentsMode(
     getInitAgentDefinitions(initSetupMode(options)),
     fileSystemService,
     execService,
-    { scope },
+    { scope, reusePlugins: requestedIds },
   );
   const validation = validateInstallAgentIds(scan, requestedIds);
   if (!validation.ok) {
@@ -2736,24 +2746,17 @@ async function runInstallAgentsMode(
     options.json ? "json" : "text",
   );
   outcomes.push(...manualAgents.map(manualOutcome));
+  const guidanceAgents = agents.filter((agent) => !setupBlocker(agent));
   const guidance = guidanceRequested
     ? await installGuidance(
-        agents.filter((agent) => !hasServerConflict(agent)),
+        guidanceAgents,
         fileSystemService,
         execService,
         scope,
         setupProfile,
       )
     : null;
-  if (
-    guidance?.status === "skipped" &&
-    getGuidanceTargetAgents(
-      agents.filter(hasServerConflict),
-      fileSystemService,
-      scope,
-    ).length > 0
-  )
-    guidance.message = CONFLICT_GUIDANCE;
+  explainSkippedGuidance(guidance, agents, fileSystemService, scope);
   const usableIds = new Set(
     outcomes
       .filter(
@@ -2774,6 +2777,7 @@ async function runInstallAgentsMode(
       fileSystemService,
       useColors,
       scope,
+      guidanceAgents,
     );
   }
 
@@ -2797,6 +2801,26 @@ async function runInstallAgentsMode(
     process.exitCode = 1;
   }
 
+  const copilotNotice =
+    scope === "project" &&
+    outcomes.some((outcome) =>
+      outcome.changes?.some(
+        (change) =>
+          change.kind === "config-file" &&
+          change.change === "created" &&
+          change.path ===
+            fileSystemService.joinPath(fileSystemService.getCwd(), ".mcp.json"),
+      ),
+    ) &&
+    (await fileSystemService.exists(
+      fileSystemService.joinPath(
+        fileSystemService.getCwd(),
+        ".github",
+        "mcp.json",
+      ),
+    ))
+      ? "Copilot CLI now reads .mcp.json instead of .github/mcp.json. Check the shared file for other servers you still need."
+      : undefined;
   if (options.json) {
     printAgenticInstallJson(
       outcomes,
@@ -2806,6 +2830,7 @@ async function runInstallAgentsMode(
       guidanceRequested,
       {
         usable: usableAgents,
+        copilotNotice,
         targets,
         requested: mcpSetupRequested,
         hostedOnly: hostManagedOnly,
@@ -2820,6 +2845,10 @@ async function runInstallAgentsMode(
   if (agents.length === 0) return;
   const installedAny = outcomes.some((outcome) => outcome.status === "success");
   const changesMade = setupChanged(outcomes, guidance);
+  const pluginOnly =
+    targets.length === 1 &&
+    targets[0]?.id === "codex-cli" &&
+    targets[0].mcpPlugin;
   console.log();
   if (failed.length === 0) {
     console.log(
@@ -2827,13 +2856,18 @@ async function runInstallAgentsMode(
         ? "GitHits MCP installation complete."
         : "GitHits MCP was already configured.",
     );
-    console.log();
-    if (targets.length)
+    if (targets.length && !pluginOnly) {
+      console.log();
       printMcpServerSummary(useColors, installedAny, targets, scope);
+    }
   } else {
     console.log("GitHits MCP installation completed with errors.");
   }
   console.log();
+  if (copilotNotice) {
+    printInitProse(`  ${copilotNotice}`);
+    console.log();
+  }
   const sharedGuidanceReady = hasSharedGuidanceOutcome(
     guidance,
     fileSystemService,
@@ -2866,7 +2900,8 @@ async function runInstallAgentsMode(
         printAgenticLoginInstructions(useColors, authStatus);
       } else printAgenticAuthNotChecked(useColors);
     }
-    printRemoteInstructions(usableAgents);
+    // Plugin-only setup already separates the banner and guidance from sign-in.
+    printRemoteInstructions(usableAgents, !pluginOnly);
     if (!mcpSetupRequested)
       printInitProse("No MCP changes were needed; sign-in was not checked.");
     printInitProse("  Verify the setup without running init again:");
@@ -3430,9 +3465,14 @@ async function sharedUninstallEntry(
   const resolve = (path: string): Promise<string> =>
     fs.realpath(path).catch(() => path);
   const users = await Promise.all(
-    retained.map(async (agent) => {
+    retained.flatMap((agent) => {
       const setup = userConfigFile(agent, fs);
-      return { name: agent.name, setup, path: await resolve(setup.configPath) };
+      return Array.from(userRemovalPaths(agent, fs), async (configPath) => ({
+        name: agent.name,
+        setup,
+        configPath,
+        path: await resolve(configPath),
+      }));
     }),
   );
   for (const { name, setup } of selected) {
@@ -3448,7 +3488,7 @@ async function sharedUninstallEntry(
         selected: name,
         retained: other.name,
         path,
-        userPath: other.setup.configPath,
+        userPath: other.configPath,
       };
   }
 }
@@ -3478,7 +3518,13 @@ async function getProjectUninstallPlan(
   for (const agent of agentDefinitions) {
     const setup = getAgentSetupConfig(agent, fileSystemService, "project");
     if (!setup) continue;
-    for (const configSetup of getConfigFileSetups(setup)) {
+    const files = getConfigFileSetups(setup);
+    // Pi's file depends on whether it used pi-mcp-adapter at setup time.
+    if (agent.id === "pi")
+      files.push(piNativeConfig(fileSystemService, "project"));
+    for (const configSetup of files.flatMap((file) =>
+      projectConfigFiles(agent.id, fileSystemService, file),
+    )) {
       const key = `${configSetup.configPath}\0${configSetup.serversKey}\0${configSetup.serverName.toLowerCase()}`;
       if (seenConfig.has(key)) continue;
       seenConfig.add(key);
@@ -3999,9 +4045,7 @@ function uninstallOutcomeRows(
           ? "still configured"
           : outcome.checkRecovery
             ? "could not confirm removal"
-            : outcome.piRecovery
-              ? "pi-mcp-adapter left unchanged"
-              : (outcome.message ?? "uninstall failed"),
+            : (outcome.message ?? "uninstall failed"),
     });
   } else if (rows.length === 0) {
     rows.push({
@@ -4081,55 +4125,13 @@ async function uninstallSelectedAgents(
           ? await executeConfigFileUninstall(uninstallConfig, fileSystemService)
           : uninstallConfig.method === "skill"
             ? await executeSkillUninstall(uninstallConfig, fileSystemService)
-            : uninstallConfig.method === "managed-block"
-              ? await executeManagedBlockUninstall(
-                  uninstallConfig,
-                  fileSystemService,
-                )
-              : await executeCompositeUninstall(
-                  uninstallConfig,
-                  fileSystemService,
-                  execService,
-                );
+            : await executeManagedBlockUninstall(
+                uninstallConfig,
+                fileSystemService,
+              );
 
     let checkRecovery: AgentUninstallOutcome["checkRecovery"];
-    const inspectionFailure = agent.resolvedUninstallConfig?.inspectionFailure;
-    if (inspectionFailure) {
-      const reason = result.status === "failed" ? `${result.message} ` : "";
-      result = {
-        ...result,
-        status: "failed",
-        message: `${reason}${inspectionFailure.message}`,
-      };
-    } else if (
-      !agent.skipUninstallVerification &&
-      result.status !== "failed" &&
-      setupConfig.method === "composite" &&
-      uninstallConfig.method === "composite"
-    ) {
-      const check = await inspectCompositeRemoval(
-        agent,
-        setupConfig,
-        fileSystemService,
-        execService,
-      );
-      if (check.status !== "not_configured") {
-        if (check.status === "configured") checkRecovery = check.recovery;
-        if (check.status === "probe_failed" && check.piFailure)
-          checkRecovery = "listed";
-        result = {
-          ...result,
-          status: "failed",
-          invalidUtf8: check.status === "probe_failed" && check.invalidUtf8,
-          message:
-            check.status === "probe_failed"
-              ? check.piFailure
-                ? check.message
-                : `Could not confirm GitHits removal from ${agent.name}. ${check.message}`
-              : check.message,
-        };
-      }
-    } else if (
+    if (
       // A CLI can report absence while its effective settings still list GitHits.
       (result.status === "removed" ||
         (uninstallConfig.method === "cli" &&
@@ -4160,7 +4162,6 @@ async function uninstallSelectedAgents(
       status: result.status,
       message: result.status === "failed" ? result.message : undefined,
       invalidUtf8: result.invalidUtf8,
-      piRecovery: inspectionFailure?.recovery,
       checkRecovery,
       warnings: result.warnings,
       changes: result.changes,
@@ -4185,9 +4186,31 @@ async function runUserMcpUninstall(
   deps: InitDependencies,
   useColors: boolean,
 ): Promise<void> {
+  // A cancelled, rejected or empty selection changed nothing; skip the note.
+  if ((await removeUserMcp(options, deps, useColors)) === "stopped") return;
+  // Uninstall never removes plugins; say so when one still provides GitHits.
+  const plugin = await findClaudeGitHitsPlugin(deps.execService);
+  if (plugin) {
+    printInitProse(
+      `  The ${plugin} Claude Code plugin still provides GitHits. To remove it, use /plugin in Claude Code.`,
+    );
+    console.log();
+  }
+}
+
+async function removeUserMcp(
+  options: InitUninstallOptions,
+  deps: InitDependencies,
+  useColors: boolean,
+): Promise<"stopped" | undefined> {
   const { fileSystemService, promptService, execService } = deps;
 
-  const scan = await scanAgentsForUninstall(fileSystemService, execService);
+  const userAgents = userRemovalAgents();
+  const scan = await scanAgentsForUninstall(
+    userAgents,
+    fileSystemService,
+    execService,
+  );
   if (!scan.configured.length && !scan.failed.length && options.keepGuidance) {
     printInitProse("  Nothing to uninstall.");
     return;
@@ -4215,7 +4238,7 @@ async function runUserMcpUninstall(
     } catch (err) {
       if (err instanceof ExitPromptError) {
         console.log("\n  Uninstall cancelled. No changes made.\n");
-        return;
+        return "stopped";
       }
       throw err;
     }
@@ -4228,34 +4251,45 @@ async function runUserMcpUninstall(
   ) {
     printTask("skipped", "Uninstall skipped", "no tools selected", useColors);
     console.log();
-    return;
+    return "stopped";
   }
 
   const selectedIds = new Set(toRemove.map((agent) => agent.id));
+  // One choice per host, one transaction and verification per file.
+  const removals = toRemove.flatMap(
+    (agent) =>
+      agent.removalFiles?.map((file) => ({
+        ...agent,
+        resolvedSetupConfig: file,
+        resolvedUninstallConfig: file,
+      })) ?? [agent],
+  );
   const shared = await sharedUninstallEntry(
-    toRemove.map((agent) => ({
+    removals.map((agent) => ({
       name: agent.name,
-      setup: userConfigFile(agent, fileSystemService),
+      setup:
+        agent.resolvedSetupConfig?.method === "config-file"
+          ? agent.resolvedSetupConfig
+          : userConfigFile(agent, fileSystemService),
     })),
-    options.yes
-      ? []
-      : agentDefinitions.filter((agent) => !selectedIds.has(agent.id)),
+    options.yes ? [] : userAgents.filter((agent) => !selectedIds.has(agent.id)),
     fileSystemService,
   );
   if (shared) {
-    return rejectUninstall(
+    rejectUninstall(
       `${shared.selected} and ${shared.retained} share the GitHits entry in \`${formatConfigPath(shared.path, fileSystemService)}\`.`,
       "To remove GitHits from only one tool, give them separate config files.\n  To choose again, run:",
       options,
       useColors,
     );
+    return "stopped";
   }
   const labelWidth = toRemove.reduce(
     (width, agent) => Math.max(width, agent.name.length),
     options.keepGuidance ? 0 : "GitHits guidance".length,
   );
   const selectedOutcomes = await uninstallSelectedAgents(
-    toRemove,
+    removals,
     fileSystemService,
     execService,
     useColors,
@@ -4300,8 +4334,16 @@ async function runUserMcpUninstall(
     }
   }
 
-  const removed = outcomes.filter((o) => o.status === "removed").length;
-  const failed = outcomes.filter((o) => o.status === "failed").length;
+  // Multiple files can belong to one selected tool. A partial failure counts once.
+  const failedIds = new Set(
+    outcomes.filter((o) => o.status === "failed").map((o) => o.id),
+  );
+  const failed = failedIds.size;
+  const removed = new Set(
+    outcomes
+      .filter((o) => o.status === "removed" && !failedIds.has(o.id))
+      .map((o) => o.id),
+  ).size;
   const guidanceRemoved = guidanceOutcome?.status === "removed";
   const guidanceFailed = guidanceOutcome?.status === "failed";
   const manualRepair = guidanceOutcome?.failures?.some(
@@ -4342,8 +4384,7 @@ async function runUserMcpUninstall(
     );
     const sharedRetry =
       guidanceFailed ||
-      outcomes.filter((o) => o.checkRecovery || o.piRecovery || o.invalidUtf8)
-        .length > 1;
+      outcomes.filter((o) => o.checkRecovery || o.invalidUtf8).length > 1;
     for (const outcome of outcomes.filter((o) => o.status === "failed")) {
       const recovery = outcome.invalidUtf8
         ? sharedRetry
@@ -4363,9 +4404,8 @@ async function runUserMcpUninstall(
             )
           : detail;
       if (typeof outcome.checkRecovery === "object") {
-        const { command, check } = outcome.checkRecovery;
+        const { check } = outcome.checkRecovery;
         printInitProse(`    - ${message}`);
-        if (command) console.log(`        ${command}`);
         printInitProse(
           `      ${check}${sharedRetry ? "." : ", then run this again:"}`,
         );
@@ -4378,14 +4418,6 @@ async function runUserMcpUninstall(
             : ", then run uninstall again:";
         printInitProse(`    - ${message}${next}`);
         if (!sharedRetry) console.log(`\n        ${retry}`);
-      } else if (outcome.piRecovery) {
-        console.log(
-          formatPiInspectionSummary(
-            { message, recovery: outcome.piRecovery },
-            sharedRetry ? undefined : retry,
-            process.stdout.columns,
-          ),
-        );
       } else if (guidanceFailed) {
         printInitProse(
           `    - ${outcome.name}: ${message.replace(/, then run uninstall again\.$/, ".")}${recovery}`,
@@ -4425,6 +4457,7 @@ async function verifyAgentConfigured(
 }> {
   const postCheck = await scanAgents([agent], fileSystemService, execService, {
     scope,
+    reusePlugins: false,
   });
   const checkedAgent = [
     ...postCheck.alreadyConfigured,
@@ -4440,6 +4473,8 @@ async function verifyAgentConfigured(
     };
   }
   if (checkedAgent?.resolvedSetupCheckStatus === "probe_failed") {
+    if (hasServerConflict(checkedAgent))
+      agent.resolvedFileError = checkedAgent.resolvedFileError;
     return {
       ok: false,
       message: checkFailure(
@@ -4502,9 +4537,12 @@ function disabledEntryMessage(
 }
 
 // The JSON form can print private headers and environment values.
-function codexCheckCommand(fs: FileSystemService): string {
+function codexCheckCommand(
+  fs: FileSystemService,
+  command = "codex mcp get githits",
+): string {
   const home = relativeCodexHome(fs);
-  return `From your home folder,${home ? ` with \`CODEX_HOME\` set to \`${home}\`,` : ""} run \`codex mcp get githits\``;
+  return `From your home folder,${home ? ` with \`CODEX_HOME\` set to \`${home}\`,` : ""} run \`${command}\``;
 }
 
 /** Describe the actual failed check, including a failed alternate transport. */
@@ -4512,7 +4550,7 @@ export function checkFailure(
   agent: AgentDefinition,
   fs: FileSystemService,
   phase: "before" | "setup" | "uninstall" = "before",
-  check: FailedCheck | undefined = agent.failedCheck,
+  check: AgentDefinition["failedCheck"] = agent.failedCheck,
   scope: InitSetupScope = "user",
 ): string {
   const lead =
@@ -4521,6 +4559,8 @@ export function checkFailure(
       : phase === "uninstall"
         ? `Could not confirm GitHits removal from ${agent.name}.`
         : `Could not check ${agent.name}.`;
+  if (check?.kind === "codex-plugin-timeout")
+    return `The Codex plugin check timed out. ${codexCheckCommand(fs, CODEX_PLUGIN_LIST_COMMAND)} and wait for it to finish`;
   if (check?.kind === "command") {
     const action =
       agent.id === "codex-cli"
@@ -4701,13 +4741,10 @@ function buildGuidanceTargetLabels(
   fileSystemService: FileSystemService,
   scope: InitSetupScope,
 ): Map<string, string> {
-  const basePath =
-    scope === "project"
-      ? fileSystemService.getCwd()
-      : fileSystemService.getHomeDir();
   const labelsByTarget = new Map<string, AgentDefinition[]>();
 
   for (const agent of agents) {
+    const basePath = guidanceBase(agent.id, scope, fileSystemService);
     const relativeSkillTargets =
       GUIDANCE_SKILL_TARGETS[agent.id]?.[scope] ?? [];
     for (const relativeTarget of relativeSkillTargets) {
@@ -4793,7 +4830,7 @@ function agentOutcomeRows(
       tone: "ok",
       label: outcome.name,
       verb: "configured",
-      detail: "",
+      detail: outcome.reason ?? "",
     });
   }
   return rows;
@@ -4813,17 +4850,25 @@ function printMcpServerSummary(
   agents: AgentDefinition[],
   scope: InitSetupScope,
 ): void {
+  // A plugin names its own server; describe it by the plugin instead.
   const groups = new Map<string, AgentDefinition[]>();
   for (const agent of agents) {
-    const key = agentServerName(agent.id, scope);
+    // The outcome already reports plugin enablement. Codex exposes no endpoint.
+    if (agent.id === "codex-cli" && agent.mcpPlugin) continue;
+    const key = agent.mcpPlugin
+      ? `plugin:${agent.mcpPlugin}`
+      : agentServerName(agent.id, scope);
     const group = groups.get(key) ?? [];
     group.push(agent);
     groups.set(key, group);
   }
   for (const [key, group] of groups) {
-    const verb = installed
-      ? `Configured MCP server "${key}"`
-      : `MCP server "${key}" already configured`;
+    const plugin = group[0]?.mcpPlugin;
+    const verb = plugin
+      ? `MCP server from the ${plugin} plugin already configured`
+      : installed
+        ? `Configured MCP server "${key}"`
+        : `MCP server "${key}" already configured`;
     const transport = describeMcpTransport(group, "summary");
     const columns = process.stdout.columns ?? DEFAULT_INIT_PROSE_WIDTH;
     // Reserve two columns for the success prefix while keeping continuations
@@ -4882,16 +4927,65 @@ async function installSelectedAgents(
     }
   };
 
-  for (const agent of agents) {
+  // Create the checkout entry before Copilot resolves its committed fallback.
+  // Leave the relative order of unrelated targets unchanged.
+  const ordered = agents.map((agent, index) => ({ agent, index }));
+  if (scope === "project") {
+    const copilot = ordered.findIndex(
+      ({ agent }) => agent.id === "github-copilot-cli",
+    );
+    const writer = ordered.findLastIndex(
+      ({ agent }) =>
+        agent.id === "claude-code" ||
+        (agent.id === "pi" && !agent.resolvedSetupContext?.piNative),
+    );
+    if (copilot >= 0 && copilot < writer) {
+      const moved = ordered.splice(copilot, 1);
+      ordered.splice(writer, 0, ...moved);
+    }
+  }
+  // Keep the requested order in reports and sign-in instructions.
+  for (const { agent, index } of ordered) {
+    // Recheck file locations after confirmation and any earlier host writes.
+    const configAtScan = agent.resolvedSetupConfig;
+    const copilotProject =
+      scope === "project" && agent.id === "github-copilot-cli";
+    if (
+      (!agent.resolvedFileError || copilotProject) &&
+      configAtScan?.method === "config-file"
+    ) {
+      const config = await resolveConfigLocation(
+        agent.id,
+        fileSystemService,
+        scope,
+        configAtScan,
+      );
+      agent.resolvedSetupConfig = config;
+      if (copilotProject && config.configPath !== configAtScan.configPath) {
+        await recheckProjectFile(agent, config, fileSystemService, execService);
+        if (agent.resolvedSetupCheckStatus === "configured")
+          alreadyConfiguredIds.add(agent.id);
+        else alreadyConfiguredIds.delete(agent.id);
+      } else if (config.conflictingPath) {
+        agent.resolvedFileError = {
+          kind: "locations",
+          path: config.configPath,
+          other: config.conflictingPath,
+        };
+        agent.resolvedSetupCheckStatus = "probe_failed";
+        alreadyConfiguredIds.delete(agent.id);
+      }
+    }
     if (alreadyConfiguredIds.has(agent.id)) {
       const config = getResolvedSetupConfig(agent, fileSystemService);
       const outcome: AgentOutcome = {
         id: agent.id,
         name: agent.name,
         status: "already_configured",
-        changes: describeConfigAsUnchanged(config),
+        changes: unchangedSetupChanges(agent, config),
+        ...pluginReason(agent),
       };
-      outcomes.push(outcome);
+      outcomes[index] = outcome;
       printRows(outcome, getSetupCheckDetail(config, fileSystemService));
       continue;
     }
@@ -4940,7 +5034,7 @@ async function installSelectedAgents(
     } else if (result.retrySetup) {
       if (
         result.changes?.some((change) => change.change === "ran") ||
-        (commandOptions.guidanceRequested && !hasServerConflict(agent)) ||
+        (commandOptions.guidanceRequested && !setupBlocker(agent)) ||
         agents.length > 1
       ) {
         outcome.message = result.message.replace(
@@ -4959,7 +5053,7 @@ async function installSelectedAgents(
       const retry = formatInstallCommand([agent.id], scope, commandOptions);
       outcome.message += ` Retry with \`${retry}${stagedOutput === "json" ? " --json" : ""}\`.`;
     }
-    outcomes.push(outcome);
+    outcomes[index] = outcome;
     printRows(outcome, getSetupCheckDetail(config, fileSystemService));
   }
 
@@ -5038,9 +5132,25 @@ function describeAlreadyConfiguredAgents(
       id: agent.id,
       name: agent.name,
       status: "already_configured",
-      changes: describeConfigAsUnchanged(config),
+      changes: unchangedSetupChanges(agent, config),
+      ...pluginReason(agent),
     };
   });
+}
+
+/** Why init left an already configured tool to its plugin. */
+function pluginReason(agent: AgentDefinition): { reason?: string } {
+  return agent.mcpPlugin
+    ? { reason: hostPluginReason(agent.id, agent.mcpPlugin) }
+    : {};
+}
+
+/** A plugin-provided server has no direct setup commands to report. */
+function unchangedSetupChanges(
+  agent: AgentDefinition,
+  config: SetupConfig,
+): AgentOutcome["changes"] {
+  return agent.mcpPlugin ? [] : describeConfigAsUnchanged(config);
 }
 
 function printChangeRowsSection(
@@ -5070,7 +5180,7 @@ function printInstallOutcomeSections(
   fileSystemService: FileSystemService,
   useColors: boolean,
   scope: InitSetupScope,
-  guidanceAgents: AgentDefinition[] = agents,
+  guidanceAgents: AgentDefinition[],
 ): void {
   const agentsById = new Map(agents.map((agent) => [agent.id, agent]));
   const mcpRows = outcomes.flatMap((outcome) => {
@@ -5156,8 +5266,39 @@ function printGuidanceUninstallOutcome(
   }
 }
 
+/** These failures leave the intended guidance profile or target unresolved. */
+function setupBlocker(
+  agent: AgentDefinition | undefined,
+): "plugin timeout" | "conflict" | undefined {
+  if (!agent) return undefined;
+  if (agent.failedCheck?.kind === "codex-plugin-timeout")
+    return "plugin timeout";
+  return hasServerConflict(agent) ? "conflict" : undefined;
+}
+
+function explainSkippedGuidance(
+  guidance: GuidanceOutcome | null,
+  agents: AgentDefinition[],
+  fs: FileSystemService,
+  scope: InitSetupScope,
+): void {
+  if (guidance?.status !== "skipped") return;
+  const blocked = getGuidanceTargetAgents(
+    agents.filter(setupBlocker),
+    fs,
+    scope,
+  );
+  if (blocked.length)
+    guidance.message = blocked.some(
+      (agent) => agent.failedCheck?.kind === "codex-plugin-timeout",
+    )
+      ? PLUGIN_TIMEOUT_GUIDANCE
+      : CONFLICT_GUIDANCE;
+}
+
 function hasServerConflict(agent: AgentDefinition): boolean {
   return (
+    agent.resolvedFileError?.kind === "locations" ||
     agent.resolvedFileError?.kind === "duplicates" ||
     agent.resolvedFileError?.kind === "alias"
   );
@@ -5444,6 +5585,28 @@ async function verifyAgentUnconfigured(
   message?: string;
   checkRecovery?: AgentUninstallOutcome["checkRecovery"];
 }> {
+  // Verify the exact file just edited, even if another layer still has GitHits.
+  if (agent.id === "pi" || agent.removalFiles) {
+    const config =
+      agent.resolvedUninstallConfig?.method === "config-file"
+        ? agent.resolvedUninstallConfig
+        : userConfigFile(agent, fileSystemService);
+    const check = await getConfigUninstallCheckStatus(
+      config,
+      fileSystemService,
+    );
+    if (check.status === "not_configured") return { ok: true };
+    return {
+      ok: false,
+      message:
+        check.status === "failed"
+          ? `Could not confirm GitHits removal from ${agent.name}. ${check.message}`
+          : `${agent.name} still lists GitHits after removal.`,
+      checkRecovery: {
+        check: `Check ${setupConfigPaths(config, fileSystemService).join(", ")} for the GitHits entry`,
+      },
+    };
+  }
   const postCheck = await scanAgents([agent], fileSystemService, execService);
   const checkedAgent = [
     ...postCheck.alreadyConfigured,
@@ -5504,25 +5667,9 @@ async function inspectSetupForUninstall(
         message: `${agent.name} does not have a verified uninstall check.`,
       };
     }
-    // Keep only the reason from this check. Pi may include private settings in stderr.
-    let settingsFailed = false;
     const check = config.check;
-    const evaluate =
-      check.kind === "command" && agent.id === "pi"
-        ? check.evaluateResult
-        : undefined;
     const checkStatus = await dispatchSetupCheck(
-      check.kind === "command" && evaluate
-        ? {
-            ...check,
-            evaluateResult(result) {
-              settingsFailed = result.stderr.includes(
-                PI_GLOBAL_SETTINGS_WARNING,
-              );
-              return evaluate(result);
-            },
-          }
-        : check,
+      check,
       fileSystemService,
       execService,
     );
@@ -5537,21 +5684,6 @@ async function inspectSetupForUninstall(
     return {
       status: "failed",
       message: checkFailure(agent, fileSystemService, "uninstall", check),
-      piFailure:
-        agent.id === "pi" && check.kind === "command"
-          ? formatPiInspectionFailure(
-              check.command,
-              settingsFailed
-                ? formatConfigPath(
-                    fileSystemService.joinPath(
-                      getPiAgentDir(fileSystemService),
-                      "settings.json",
-                    ),
-                    fileSystemService,
-                  )
-                : undefined,
-            )
-          : undefined,
     };
   }
 
@@ -5559,74 +5691,37 @@ async function inspectSetupForUninstall(
     return "not_configured";
   }
 
-  const result = await inspectCompositeRemoval(
-    agent,
-    config,
-    fileSystemService,
-    execService,
-  );
-  return result.status === "probe_failed"
-    ? { ...result, status: "failed" }
-    : result.status;
-}
-
-/** Setup requires every part. Removal is complete only when all parts are absent. */
-export async function inspectCompositeRemoval(
-  agent: AgentDefinition,
-  config: CompositeSetup,
-  fs: FileSystemService,
-  exec: ExecService,
-): Promise<
-  | { status: "not_configured" }
-  | { status: "configured"; message: string; recovery: RemovalRecovery }
-  | {
-      status: "probe_failed";
-      message: string;
-      invalidUtf8?: boolean;
-      verifiedFile?: ConfigFileSetup;
-      piFailure?: PiInspectionFailure;
-    }
-> {
-  let remaining: SetupStep | undefined;
-  let verifiedFile: ConfigFileSetup | undefined;
-  let failure:
-    | Extract<UninstallInspectionResult, { status: "failed" }>
-    | undefined;
-  for (const step of config.steps) {
-    const check = await inspectSetupForUninstall(agent, step, fs, exec);
-    if (typeof check === "object") failure ??= check;
-    if (check === "configured") {
-      remaining ??= step;
-      if (step.method === "config-file") verifiedFile = step;
-    }
-  }
-  if (failure) return { ...failure, status: "probe_failed", verifiedFile };
-  if (!remaining) return { status: "not_configured" };
-  if (remaining.method === "cli" && remaining.check?.kind === "command") {
-    return {
-      status: "configured",
-      message: "Pi still lists pi-mcp-adapter under User packages. Remove it:",
-      recovery: formatPiRemovalRecovery(
-        remaining.check.command,
-        process.platform,
-      ),
-    };
-  }
   return {
-    status: "configured",
-    message: "Pi is still configured.",
-    recovery: {
-      check: `Check ${setupConfigPaths(config, fs).join(", ")}`,
-    },
+    status: "failed",
+    message: `${agent.name} does not have a verified uninstall check.`,
   };
 }
 
+/** Portable VS Code shares a single settings file and guidance across editions. */
+function userRemovalAgents(): AgentDefinition[] {
+  if (!process.env.VSCODE_PORTABLE) return agentDefinitions;
+  return agentDefinitions
+    .filter((agent) => agent.id !== "vscode-insiders")
+    .map(
+      (agent): AgentDefinition =>
+        agent.id === "vscode"
+          ? {
+              ...agent,
+              name: "VS Code portable (shared profile)",
+              detectionMethod: "path",
+              detectPaths: (fs) => [getVSCodeHome(fs, false)],
+            }
+          : agent,
+    );
+}
+
 async function scanAgentsForUninstall(
+  userAgents: AgentDefinition[],
   fileSystemService: FileSystemService,
   execService: ExecService,
 ): Promise<UninstallScanResult> {
   const setupScan = await scanAgents(
-    agentDefinitions,
+    userAgents,
     fileSystemService,
     execService,
   );
@@ -5639,7 +5734,31 @@ async function scanAgentsForUninstall(
   for (const agent of [
     ...setupScan.alreadyConfigured,
     ...setupScan.needsSetup,
+    ...setupScan.notDetected,
   ]) {
+    const missing = setupScan.notDetected.includes(agent);
+    const paths = userRemovalPaths(agent, fileSystemService);
+    if (paths.size > 1) {
+      const removalFiles: ConfigFileSetup[] = [];
+      const config = userConfigFile(agent, fileSystemService);
+      for (const configPath of paths) {
+        const file = { ...config, configPath };
+        const check = await getConfigUninstallCheckStatus(
+          file,
+          fileSystemService,
+        );
+        if (check.status === "configured") removalFiles.push(file);
+        if (check.status === "failed") {
+          result.failed.push({ id: agent.id, name: agent.name, ...check });
+        }
+      }
+      if (removalFiles.length)
+        result.configured.push({ ...agent, removalFiles });
+      else if (!missing && !result.failed.some((item) => item.id === agent.id))
+        result.notConfigured.push(agent);
+      continue;
+    }
+    if (missing) continue;
     const config = getResolvedSetupConfig(agent, fileSystemService);
     const knownStatus = await uninstallCheckStatus(
       agent,
@@ -5674,21 +5793,12 @@ async function scanAgentsForUninstall(
       result.configured.push(agent);
     } else if (check === "not_configured") {
       result.notConfigured.push(agent);
-    } else if (check.piFailure && check.verifiedFile) {
-      result.configured.push({
-        ...agent,
-        resolvedUninstallConfig: {
-          ...check.verifiedFile,
-          inspectionFailure: check.piFailure,
-        },
-      });
     } else {
       result.failed.push({
         id: agent.id,
         name: agent.name,
         status: "failed",
-        message: check.piFailure?.message ?? check.message,
-        piRecovery: check.piFailure?.recovery,
+        message: check.message,
         checkRecovery:
           config.method === "cli" && !agent.resolvedFileError
             ? "before"
@@ -5699,21 +5809,18 @@ async function scanAgentsForUninstall(
   }
 
   for (const agent of setupScan.notDetected) {
-    const piConfigUninstall = getPiConfigFileUninstall(
-      agent,
-      fileSystemService,
-    );
-    if (!piConfigUninstall) {
-      continue;
-    }
+    // Remote Codex setup owns a direct TOML entry even after the binary disappears.
+    // Pi setup also leaves its entry in a file.
+    if (agent.id !== "codex-cli" && agent.id !== "pi") continue;
+    const config = userConfigFile(agent, fileSystemService);
     const check = await getConfigUninstallCheckStatus(
-      piConfigUninstall,
+      config,
       fileSystemService,
     );
     if (check.status === "configured") {
       result.configured.push({
         ...agent,
-        resolvedUninstallConfig: piConfigUninstall,
+        resolvedUninstallConfig: config,
         skipUninstallVerification: true,
       });
     } else if (check.status === "failed") {
@@ -5779,10 +5886,12 @@ async function runCliSkillsSetup(
     console.log("  Nothing selected, no changes made.");
     return;
   }
-  const steps = getGuidanceSkillSetups(selected, fs, scope, [
+  const skillSteps = getGuidanceSkillSetups(selected, fs, scope, [
     "githits-code",
     "githits-package",
   ]);
+  const blockSteps = getGuidanceInstructionSetups(selected, fs, scope, "cli");
+  const steps = [...skillSteps, ...blockSteps];
   const config: CompositeSetup = { method: "composite", steps };
   const alreadyInstalled = await isSetupAlreadyConfigured(config, fs, exec);
   if (!alreadyInstalled) {
@@ -5794,11 +5903,18 @@ async function runCliSkillsSetup(
     printInitProse(
       "    Install githits-code and githits-package, including their reference files:",
     );
-    for (const step of steps)
+    for (const step of skillSteps)
       for (const relativePath of getSkillFilePaths(step.skillName))
         console.log(
           `      ${formatConfigPath(fs.joinPath(fs.getDirname(step.targetPath), ...relativePath.split("/")), fs)}`,
         );
+    if (blockSteps.length) {
+      printInitProse(
+        "    Add GitHits CLI instructions unless a GitHits block is already present:",
+      );
+      for (const step of blockSteps)
+        console.log(`      ${formatConfigPath(step.targetPath, fs)}`);
+    }
     printInitProse(
       "    These skills use the GitHits CLI or npx; a global CLI install is not required.",
     );
@@ -5831,7 +5947,7 @@ async function runCliSkillsSetup(
         status: "already_configured",
         message: "CLI skills already installed",
         changes: steps.map((step) => ({
-          kind: "skill",
+          kind: step.method === "managed-block" ? "managed-block" : "skill",
           path: step.targetPath,
           change: "unchanged",
         })),
@@ -5849,7 +5965,7 @@ async function runCliSkillsSetup(
     message:
       verified || result.status === "failed"
         ? result.message
-        : "CLI skill verification failed.",
+        : "CLI skill or instruction verification failed.",
     changes: result.changes,
   };
   if (result.retrySetup) {
@@ -6313,25 +6429,25 @@ export async function initAction(
     fileSystemService,
   );
   const outcomes = [...mcpOutcomes, ...reportingOutcomes];
+  const guidanceAgents = selection.guidanceAgents.filter(
+    (agent) => !setupBlocker(agent),
+  );
   const guidanceOutcome =
     !noActions && installSupportingGuidance
       ? await installGuidance(
-          selection.guidanceAgents.filter((agent) => !hasServerConflict(agent)),
+          guidanceAgents,
           fileSystemService,
           execService,
           setupScope,
           setupProfile,
         )
       : null;
-  if (
-    guidanceOutcome?.status === "skipped" &&
-    getGuidanceTargetAgents(
-      selection.mcpAgents.filter(hasServerConflict),
-      fileSystemService,
-      setupScope,
-    ).length > 0
-  )
-    guidanceOutcome.message = CONFLICT_GUIDANCE;
+  explainSkippedGuidance(
+    guidanceOutcome,
+    selection.mcpAgents,
+    fileSystemService,
+    setupScope,
+  );
   printInstallOutcomeSections(
     outcomes,
     [...selection.mcpAgents, ...selection.unchangedAgents],
@@ -6339,7 +6455,7 @@ export async function initAction(
     fileSystemService,
     useColors,
     setupScope,
-    selection.guidanceAgents,
+    guidanceAgents,
   );
 
   const configured = mcpOutcomes.filter((o) => o.status === "success").length;
@@ -6540,9 +6656,10 @@ Claude Desktop connects through the GitHits directory.`;
 const INIT_UNINSTALL_DESCRIPTION = `Remove GitHits MCP server configuration from your coding agents.
 
 In interactive mode, asks whether to remove user-level coding-agent config or
-project-level MCP config. Removes only GitHits MCP/plugin entries with your
-confirmation. Interactive uninstall removes guidance only for the tools you
-select and keeps guidance that other detected tools still use. With --yes,
+project-level MCP config. Removes only GitHits MCP entries with your
+confirmation. Claude Code and Codex plugins stay installed.
+Interactive uninstall removes guidance only for the tools you select
+and keeps guidance that other detected tools still use. With --yes,
 it covers the whole chosen scope.
 Project uninstall leaves your user-level tool config and guidance unchanged.
 Cleanup includes all four canonical skills even after remote setup.
@@ -6688,17 +6805,22 @@ function remoteInstructions(agents: AgentDefinition[]): string[] {
       agents.filter(usesHostedMcp).map((agent) => [agent.id, agent]),
     ).values(),
   ];
-  return remote.flatMap((agent) =>
-    agent.id === "cursor"
-      ? [...CURSOR_REMOTE_VERIFICATION_INSTRUCTIONS]
-      : [
-          `${agent.name} connects to ${CURSOR_REMOTE_MCP_URL} and handles GitHits sign-in itself.`,
-          ...(agent.remoteInstructions ?? []),
-        ],
-  );
+  return remote.flatMap((agent) => {
+    if (agent.id === "cursor")
+      return [...CURSOR_REMOTE_VERIFICATION_INSTRUCTIONS];
+    const steps = agent.remoteInstructions ?? [];
+    if (agent.id === "codex-cli" && agent.mcpPlugin) return steps;
+    return [
+      `${agent.name} connects to ${CURSOR_REMOTE_MCP_URL} and handles GitHits sign-in itself.`,
+      ...steps,
+    ];
+  });
 }
 /** Human completion focuses on sign-in; structured instructions retain verification. */
-function printRemoteInstructions(agents: AgentDefinition[]): boolean {
+function printRemoteInstructions(
+  agents: AgentDefinition[],
+  leadingBlank = true,
+): boolean {
   const remote = [
     ...new Map(
       agents.filter(usesHostedMcp).map((agent) => [agent.id, agent]),
@@ -6706,14 +6828,18 @@ function printRemoteInstructions(agents: AgentDefinition[]): boolean {
   ];
   if (!remote.length) return false;
   const useColors = shouldUseColors();
-  const target = remote.length === 1 ? remote[0]!.name : "each tool";
-  printInitProse(`\n  Complete sign-in in ${target}:\n`);
+  const signInHost = (agent: AgentDefinition): string =>
+    agent.id === "codex-cli" && agent.mcpPlugin ? "ChatGPT" : agent.name;
+  const target = remote.length === 1 ? signInHost(remote[0]!) : "each tool";
+  if (leadingBlank) console.log();
+  printInitProse(`  Complete sign-in in ${target}:\n`);
   for (const agent of remote) {
     if (remote.length > 1)
-      console.log(`  ${colorize(agent.name, "bold", useColors)}`);
+      console.log(`  ${colorize(signInHost(agent), "bold", useColors)}`);
     if (agent.id === "cursor") {
       printInitProse(`    ${CURSOR_MCP_UI_INSTRUCTION}`);
-      printInitProse("    Or, if you use Cursor CLI:");
+      printInitProse(`    ${GROK_TUI_INSTRUCTION}`);
+      printInitProse("    For the legacy Cursor CLI:");
       console.log(
         `      ${formatCommand(CURSOR_MCP_LOGIN_COMMAND, useColors)}`,
       );

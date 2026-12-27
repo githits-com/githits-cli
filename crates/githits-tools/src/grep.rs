@@ -4,8 +4,8 @@ mod text;
 
 use crate::{Format, ToolError};
 use githits_api::{
-    GrepApi, GrepCorpus, GrepHit, GrepHitEvidence, GrepPathSelector, GrepPatternType, GrepRequest,
-    GrepResponse, GrepTarget, MAX_GREP_WAIT_TIMEOUT_MS,
+    GrepApi, GrepCorpus, GrepGroup, GrepHit, GrepHitEvidence, GrepPathSelector, GrepPatternType,
+    GrepRequest, GrepResponse, GrepSelectorKind, GrepTarget, MAX_GREP_WAIT_TIMEOUT_MS,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -129,7 +129,33 @@ impl GrepInput {
             .targets
             .into_iter()
             .map(GrepInputTarget::prepare)
-            .collect::<Result<_, _>>()?;
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut fields = Vec::new();
+        let package = |target: &GrepTarget| {
+            !is_site_grep_target(&target.target)
+                && crate::repository_target::parse_repository_target(&target.target).is_none()
+        };
+        // Only package release assessments appear in text. JSON also preserves
+        // repository identities. Site-only searches have no logical source rows.
+        if targets.iter().any(|t| {
+            if self.format == Format::Json {
+                !is_site_grep_target(&t.target)
+            } else {
+                package(t)
+            }
+        }) {
+            fields.push(GrepGroup::ResolutionDetails);
+        }
+        if targets.iter().any(|t| {
+            t.path_selectors
+                .iter()
+                .any(|s| matches!(s.kind, GrepSelectorKind::Exact | GrepSelectorKind::Prefix))
+                && package(t)
+        }) {
+            fields.push(GrepGroup::PathWarnings);
+        }
+        // A ready scope can share a page with pending work, including on continuation.
+        fields.push(GrepGroup::IndexingEstimates);
         let effective_before = before.min(i64::from(MAX_CONTEXT)) as u8;
         let effective_after = after.min(i64::from(MAX_CONTEXT)) as u8;
         let context_clamping = (before > i64::from(MAX_CONTEXT) || after > i64::from(MAX_CONTEXT))
@@ -141,6 +167,7 @@ impl GrepInput {
             });
         Ok(GrepSearch {
             request: GrepRequest {
+                fields,
                 targets,
                 pattern: self.pattern,
                 pattern_type: self.pattern_type.unwrap_or(GrepPatternType::Regex),
@@ -321,6 +348,35 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn selects_evidence_by_input_and_format() {
+        use GrepGroup::*;
+        for (target, format, kind, resolution, warning) in [
+            ("github:expressjs/express", "text", None, false, false),
+            (
+                "github:expressjs/express",
+                "json",
+                Some("prefix"),
+                true,
+                false,
+            ),
+            ("site:docs.example.test", "json", None, false, false),
+            ("npm:express", "text", Some("glob"), true, false),
+            ("npm:express@5.2.1", "text", Some("exact"), true, true),
+            ("npm:express", "json", Some("prefix"), true, true),
+        ] {
+            let selectors = kind
+                .map(|kind| json!({"kind":kind,"value":"src"}))
+                .into_iter()
+                .collect::<Vec<_>>();
+            let input:GrepInput=serde_json::from_value(json!({"targets":[{"target":target,"path_selectors":selectors}],"pattern":"test","format":format,"cursor":"next"})).unwrap();
+            let fields = input.prepare(GrepSyntax::Mcp).unwrap().request.fields;
+            assert_eq!(fields.contains(&ResolutionDetails), resolution, "{target}");
+            assert_eq!(fields.contains(&PathWarnings), warning, "{target}");
+            assert!(fields.contains(&IndexingEstimates));
+        }
+    }
+
+    #[test]
     fn grep_advertises_native_limits_and_defaults() {
         let descriptor = crate::grep_definition();
         assert!(
@@ -383,5 +439,145 @@ mod tests {
                 }
             }),
         );
+    }
+}
+
+#[cfg(test)]
+mod selected_evidence {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn render(page: &GrepResponse, syntax: GrepSyntax) -> String {
+        text::render(
+            page,
+            &["github:git/git@v2.41.0-rc2".into()],
+            GrepTextOptions {
+                syntax,
+                width: 160,
+                color: false,
+            },
+        )
+    }
+
+    #[test]
+    fn shared_preparation_groups_aliases_and_keeps_nested_advice_with_hits() {
+        let explicit = "github:owner/repo@release";
+        for (pending, aliases, expected) in [
+            (
+                vec!["npm:cold", "npm:cold"],
+                vec!["npm:cold"],
+                "Requested: npm:cold\n      Search hosted documentation instead: site:docs.example.test",
+            ),
+            (
+                vec!["npm:cold", "npm:alias", "npm:cold"],
+                vec!["npm:cold", "npm:alias"],
+                "Requested: npm:cold\n      Search hosted documentation instead: site:docs.example.test\n    Requested: npm:alias",
+            ),
+            (
+                vec![explicit],
+                vec![explicit, "npm:alias"],
+                "Requested: github:owner/repo@release\n    Requested: npm:alias",
+            ),
+        ] {
+            let mut fixture: Value = serde_json::from_str(include_str!(
+                "../../githits-api/tests/fixtures/grep-selected.json"
+            ))
+            .unwrap();
+            let mut requested = vec!["npm:express".to_owned(), "site:expressjs.com".to_owned()];
+            let mut inputs = Vec::new();
+            for target in pending {
+                inputs.push(json!({
+                    "input_index":requested.len(), "target":target,"reason":"repository_indexing","retryable":true,
+                    "progress_ref":"private-progress",
+                    "suggested_site_targets":(target=="npm:cold" && !inputs.is_empty()).then_some(["site:docs.example.test"])
+                }));
+                requested.push(target.to_owned());
+            }
+            fixture["unavailable_targets"] = json!(inputs);
+            fixture["indexing_estimates"] = json!([{
+                "kind":"repository","targets":aliases,"repo_url":"https://github.com/owner/repo",
+                "commit_sha":"b".repeat(40),"estimate":{"lower_seconds":100,"upper_seconds":120}
+            }]);
+            let page: GrepResponse = serde_json::from_value(fixture).unwrap();
+            for syntax in [GrepSyntax::Mcp, GrepSyntax::Cli] {
+                let text = text::render(
+                    &page,
+                    &requested,
+                    GrepTextOptions {
+                        syntax,
+                        width: 160,
+                        color: false,
+                    },
+                );
+                assert!(text.contains(expected), "{text}");
+                assert_eq!(text.matches("estimated total: 100-120s").count(), 1);
+                assert_eq!(text.matches("Requested: ").count(), aliases.len());
+                assert!(text.find("Preparing:").unwrap() < text.find("[1]").unwrap());
+                assert!(!text.contains("private-progress"));
+            }
+        }
+    }
+
+    #[test]
+    fn documentation_work_alongside_hits_offers_a_fresh_search_without_a_retryable_input() {
+        let mut fixture: Value = serde_json::from_str(include_str!(
+            "../../githits-api/tests/fixtures/grep-selected.json"
+        ))
+        .unwrap();
+        fixture["indexing_estimates"] = json!([{"kind":"documentation","targets":["site:docs.example.test"],"unavailable_reason":"no_history"}]);
+        fixture["next_cursor"] = Value::Null;
+        fixture["traversal"] = json!("complete");
+        let page: GrepResponse = serde_json::from_value(fixture).unwrap();
+        let text = render(&page, GrepSyntax::Mcp);
+        assert!(text.contains("site:docs.example.test (preparing documentation, no estimate yet)"));
+        assert!(text.contains("To check for newer results, repeat this grep."));
+        assert!(text.contains("Use wait_timeout_ms=30000; omit cursor."));
+    }
+
+    #[test]
+    fn pending_work_retains_aliases_and_ref_only_alternatives() {
+        // Recorded pending page with the selected groups transcribed from the
+        // corresponding production tool response and opaque references replaced.
+        let mut page: GrepResponse = serde_json::from_str(include_str!(
+            "../../githits-api/tests/fixtures/grep-indexing.json"
+        ))
+        .unwrap();
+        let data = json_output::format(&page, None);
+        let resolution = &data["targetResolutions"][0]["targetResolution"];
+        assert_eq!(resolution["availableRefs"][0], json!({"ref":"v2.43.0"}));
+        assert_eq!(
+            resolution["resolvedRequested"]["releaseCorrespondence"],
+            Value::Null
+        );
+        assert!(resolution.get("served").is_none());
+        assert_eq!(data["indexingEstimates"][0]["estimate"]["sampleCount"], 5);
+        let text = render(&page, GrepSyntax::Cli);
+        assert_eq!(text.matches("(indexing").count(), 1);
+        assert!(text.contains("github:git/git@79bdd487 (indexing, estimated total: 5-15s)"));
+        assert!(text.contains("Requested: github:git/git@v2.41.0-rc2"));
+        page.indexing_estimates.as_mut().unwrap()[0]
+            .estimate
+            .as_mut()
+            .unwrap()
+            .upper_seconds = Some(42);
+        assert!(render(&page, GrepSyntax::Mcp).contains("wait_timeout_ms=60000"));
+        assert!(render(&page, GrepSyntax::Cli).contains("--wait 60000"));
+    }
+
+    #[test]
+    fn unvisited_source_is_selected_not_searched() {
+        let mut fixture: Value = serde_json::from_str(include_str!(
+            "../../githits-api/tests/fixtures/grep-selected.json"
+        ))
+        .unwrap();
+        fixture["target_resolutions"][0]["target_resolution"]["served"]["release_correspondence"] =
+            json!("tag_inferred");
+        let page: GrepResponse = serde_json::from_value(fixture.clone()).unwrap();
+        let note = "github:expressjs/express@v5.2.1 (commit 0123456, version tag, match to express@5.2.1 unconfirmed)";
+        assert!(render(&page, GrepSyntax::Cli).contains(&format!("Source: {note}")));
+        fixture["hits"] = json!([]);
+        fixture["targets"][0]["readiness"] = json!("unspecified");
+        let page: GrepResponse = serde_json::from_value(fixture).unwrap();
+        assert!(render(&page, GrepSyntax::Mcp).contains(&format!("Selected source: {note}")));
     }
 }

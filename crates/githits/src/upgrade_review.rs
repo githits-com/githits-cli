@@ -28,7 +28,7 @@ pub(crate) struct UpgradeReviewArgs {
     /// Compare transitive dependency issue summaries.
     #[arg(long)]
     dependency_issues: bool,
-    /// Minimum direct advisory severity: low, medium, high, or critical.
+    /// Minimum severity for direct and dependency findings. Use medium, high, or critical. Set low or omit the filter to include unrated findings.
     #[arg(long)]
     min_severity: Option<String>,
     /// Changelog filter: actionable, important, or all (default: focused).

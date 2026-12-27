@@ -26,6 +26,7 @@ fn repository(fields: CodeDiffFields) -> CodeDiffRequest<'static> {
             from_ref: "main",
             to_ref: "release/next",
         },
+        resolution_details: false,
         fields,
         max_files: None,
         max_patch_bytes: None,
@@ -56,6 +57,7 @@ async fn sends_flat_package_target_and_decodes_partial_patch_success() {
                 from_version: "1.0",
                 to_version: "2.0.0",
             },
+            resolution_details: true,
             fields: CodeDiffFields::Patch,
             max_files: Some(2),
             max_patch_bytes: Some(1024),
@@ -66,7 +68,10 @@ async fn sends_flat_package_target_and_decodes_partial_patch_success() {
         .unwrap();
     let wire = capture.await.unwrap();
     let (headers, body) = wire.split_once("\r\n\r\n").unwrap();
-    assert!(headers.starts_with("POST /v1/code/diff?fields=files.patch HTTP/1.1\r\n"));
+    assert!(
+        headers
+            .starts_with("POST /v1/code/diff?fields=files.patch%2Cresolution_details HTTP/1.1\r\n")
+    );
     assert_eq!(
         serde_json::from_str::<Value>(body).unwrap(),
         json!({"registry":"npm","name":"@fixture/example","from_version":"1.0","to_version":"2.0.0",

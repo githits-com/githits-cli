@@ -364,35 +364,33 @@ describe("unified read contract", () => {
     "http://github.com/owner/repo",
     "https://codeberg.org/owner/repo",
     "https://gitlab.com/group/subgroup/project",
+    "https://gitlab.gnome.org/GNOME/pygobject",
+    "ssh://git@gitlab.gnome.org/GNOME/pygobject",
+    "git@gitlab.gnome.org:GNOME/pygobject",
     "github:owner/repo@release/v1",
     "github:owner/repo@release/v1",
     "github:owner/repo@release/v1@patch",
-  ])(
-    "passes accepted compact target %s byte-for-byte to code",
-    async (target) => {
-      const { services, tool } = setup();
-      await tool.handler({
-        target,
-        path: " src/client.ts ",
-        wait_timeout_ms: 210000,
-      });
-      expect(services.readService.read).toHaveBeenCalledWith({
-        target,
-        path: " src/client.ts ",
-        startLine: 1,
-        endLine: 150,
-        waitTimeoutMs: 210000,
-      });
-      expect(services.readService.read).toHaveBeenCalledTimes(1);
-    },
-  );
+  ])("passes accepted target %s byte-for-byte to code", async (target) => {
+    const { services, tool } = setup();
+    await tool.handler({
+      target,
+      path: " src/client.ts ",
+      wait_timeout_ms: 210000,
+    });
+    expect(services.readService.read).toHaveBeenCalledWith({
+      target,
+      path: " src/client.ts ",
+      startLine: 1,
+      endLine: 150,
+      waitTimeoutMs: 210000,
+    });
+    expect(services.readService.read).toHaveBeenCalledTimes(1);
+  });
 
   it.each([
     "git://github.com/owner/repo",
     "git+https://github.com/owner/repo",
-    "ssh://git@github.com/owner/repo",
     "git+ssh://git@github.com/owner/repo",
-    "git@github.com:owner/repo",
   ])("rejects backend-only transport %s before read", async (target) => {
     const { services, tool } = setup();
     const result = await tool.handler({ target, path: "src/client.ts" });

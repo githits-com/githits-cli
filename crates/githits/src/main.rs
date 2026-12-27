@@ -34,7 +34,7 @@ use clap::error::ErrorKind;
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser, Subcommand};
 use githits_tools::{
     ApiClient, Format, PkgInfoInput, RequestDiagnostics, Target, TextOptions, ToolError,
-    format_pkg_info_batch, format_pkg_info_json, format_text,
+    format_pkg_info_batch, format_pkg_info_json, format_text, quote_cli_arg,
 };
 use serde_json::json;
 use std::env;
@@ -149,7 +149,7 @@ Examples:
         /// Repeat for a batch of up to 30 package specs.
         #[arg(long = "package", value_name = "SPEC")]
         packages: Vec<String>,
-        /// Show lifecycle sources, publisher details, GitHub metadata and changelog notes.
+        /// Show license evidence (may request missing NuGet originals), lifecycle sources, publisher details, GitHub metadata and changelog notes.
         #[arg(short, long)]
         verbose: bool,
         /// Emit JSON.
@@ -196,6 +196,19 @@ async fn main() -> ExitCode {
 }
 
 async fn run_cli(argv: &[OsString]) -> ExitCode {
+    // Commander handles version before dispatching setup or removal, even
+    // after another option. A literal "--" ends option processing.
+    if argv
+        .get(1)
+        .is_some_and(|arg| arg == "init" || arg == "uninstall")
+        && argv[2..]
+            .iter()
+            .take_while(|arg| *arg != "--")
+            .any(|arg| arg == "--version" || arg.as_encoded_bytes().starts_with(b"-V"))
+    {
+        println!("{CLIENT_VERSION}");
+        return ExitCode::SUCCESS;
+    }
     let (cli, auto_login) = match parse_cli(argv) {
         Ok(parsed) => parsed,
         Err(exit) => return exit,
@@ -203,8 +216,11 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
     match cli.command {
         Command::Auth { command } => command.run().await,
         Command::Login(args) => args.run().await,
-        Command::Init(args) => args.run().await,
-        Command::Uninstall(args) => args.run().await,
+        Command::Init(args) => args.run(&argv[2..]).await,
+        Command::Uninstall(args) => match args.operand_error(&argv[2..]) {
+            Some(exit) => exit,
+            None => args.run().await,
+        },
         Command::Logout => auth::logout().await,
         Command::Code {
             command: CodeCommand::Diff(args),
@@ -250,6 +266,7 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
             let options = TextOptions {
                 width: crate::terminal::stdout_width(80),
                 color: crate::terminal::stdout_color(),
+                vulnerability_syntax: Some(githits_tools::VulnerabilitySyntax::Cli),
                 unresolved_advisory_action: Some(|target| {
                     format!(
                         "githits pkg vulns '{}' --scope unknown",
@@ -328,11 +345,12 @@ Guided setup adds MCP and skills.
 {highlight}Claude Code{reset}
   claude mcp add --transport stdio githits -- npx -y githits@latest mcp start
 
-{highlight}Cursor{reset}
+{highlight}Grok Build (Cursor){reset}
   User: ~/.cursor/mcp.json
   Project: .cursor/mcp.json
 {dim}  {{ "mcpServers": {{ "GitHits": {{ "url": "https://mcp.githits.com" }} }} }}{reset}
-  Sign in under Customize > MCPs.
+  Sign in on desktop under Customize > MCPs.
+  For the TUI, check `grok inspect` for the server source before using /mcps.
 
 {highlight}VS Code{reset}
   Project: .vscode/mcp.json
@@ -588,18 +606,6 @@ fn retry_package_command(original: &[String], spec: &str, target: &str) -> Strin
     format!("Try: githits {args}")
 }
 
-fn quote_cli_arg(argument: &str) -> String {
-    if !argument.is_empty()
-        && argument
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"_:@%+=,./-".contains(&byte))
-    {
-        argument.to_owned()
-    } else {
-        githits_tools::shell_quote(argument)
-    }
-}
-
 fn rate_limited(message: &str, response: &reqwest::Response) -> Failure {
     Failure::rate_limited(
         message,
@@ -612,6 +618,11 @@ fn rate_limited(message: &str, response: &reqwest::Response) -> Failure {
 
 fn configuration(message: &str) -> Failure {
     Failure::new("INVALID_ARGUMENT", message, false)
+}
+
+// Match JavaScript String.trim for environment values shared with the published CLI.
+fn trim_js(value: &str) -> &str {
+    value.trim_matches(|ch: char| ch == '\u{feff}' || (ch.is_whitespace() && ch != '\u{0085}'))
 }
 
 fn parse_cli_number(

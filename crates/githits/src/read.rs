@@ -68,6 +68,7 @@ impl ReadArgs {
         if let Err(exit) = crate::AutoLogin::after_validation(auto_login, &read).await {
             return exit;
         }
+        let target = read.as_ref().ok().map(|q| q.target().to_owned());
         let result = async {
             let read = read?;
             let environment = crate::Environment::from_env()?;
@@ -95,6 +96,13 @@ impl ReadArgs {
                 crate::ref_retry::cli(&mut error);
                 if json {
                     eprintln!("{}", error.json());
+                } else if error.code == "INDEXING"
+                    && let Some(target) = target
+                {
+                    eprintln!(
+                        "{}",
+                        githits_tools::format_read_indexing(&error, &target, options.width)
+                    );
                 } else {
                     eprintln!("{}", error_text(&error, options.width));
                 }

@@ -61,7 +61,7 @@ async fn sends_one_encoded_package_segment_and_only_selected_groups() {
         "&fields=dependencies.direct%2Cdependencies.groups%2Cdependencies.importers%2Cdependencies.issues",
         "&lifecycle=runtime%2Cdevelopment&max_depth=2 HTTP/1.1\r\n"
     )));
-    assert_eq!(result.package.version.as_deref(), Some("1.2.3"));
+    assert_eq!(result.package.identity.version.as_deref(), Some("1.2.3"));
     assert_eq!(result.analysis.traversal, DependencyTraversal::DepthLimited);
     let evidence = result.dependencies;
     assert_eq!(
@@ -83,6 +83,10 @@ async fn sends_one_encoded_package_segment_and_only_selected_groups() {
 async fn omits_empty_query_values_and_keeps_unavailable_groups_absent() {
     for (groups, query) in [
         (&[][..], ""),
+        (
+            &[DependencyGroup::RegistryRepository][..],
+            "?fields=package.registry_repository",
+        ),
         (
             &[DependencyGroup::Direct][..],
             "?fields=dependencies.direct",

@@ -132,11 +132,38 @@ fn installed_skill(root: &Path) -> PathBuf {
 }
 
 #[test]
+fn unavailable_cwd_warns_for_relative_but_not_absolute_gemini_home() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut warnings = Vec::new();
+    let data = data();
+    for home in [dir.path().to_str().unwrap(), "private-relative-home"] {
+        warnings.clear();
+        maintain(
+            Some(dir.path()),
+            None,
+            Some(home),
+            &data,
+            CURRENT,
+            &version(),
+            &mut |warning| warnings.push(warning.to_owned()),
+        );
+        let mut expected =
+            vec!["GitHits MCP skill maintenance skipped an unreadable project skill scope."];
+        if home == "private-relative-home" {
+            expected.push("GitHits MCP skill maintenance skipped an unreadable Gemini home.");
+        }
+        assert_eq!(warnings, expected);
+    }
+}
+
+#[test]
 fn maintains_only_existing_known_skills_in_each_scope() {
     let sandbox = tempfile::tempdir().unwrap();
     let home = sandbox.path().join("home");
     let cwd = sandbox.path().join("cwd");
     let historical = installed_skill(&home.join(".agents/skills"));
+    let custom = installed_skill(&sandbox.path().join("profile/.agents/skills"));
+    fs::write(&custom, render_managed(OLD, "0.42.0").unwrap()).unwrap();
     let modified = installed_skill(&home.join(".claude/skills"));
     let managed = installed_skill(&cwd.join(".agents/skills"));
     let non_utf8 = installed_skill(&cwd.join(".claude/skills"));
@@ -155,12 +182,14 @@ fn maintains_only_existing_known_skills_in_each_scope() {
     maintain(
         Some(&home),
         Some(&cwd),
+        Some("../profile"),
         &data(),
         CURRENT,
         &version(),
         &mut |warning| warnings.push(warning.to_owned()),
     );
     let replacement = render_managed(CURRENT, "0.43.0").unwrap();
+    assert_eq!(fs::read_to_string(custom).unwrap(), replacement);
     assert_eq!(fs::read_to_string(historical).unwrap(), replacement);
     assert_eq!(fs::read_to_string(managed).unwrap(), replacement);
     assert_eq!(fs::read_to_string(modified).unwrap(), edited);
@@ -198,6 +227,7 @@ fn preserves_supported_aliases_and_mode_and_skips_escaping_aliases() {
         maintain(
             Some(&home),
             Some(&cwd),
+            None,
             &data(),
             CURRENT,
             &version(),

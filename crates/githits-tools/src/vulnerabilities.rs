@@ -4,10 +4,15 @@ pub use batch::{VulnerabilityBatchOutcome, VulnerabilityBatchQuery};
 mod project;
 pub(crate) use project::severity_band;
 pub use project::{encode_uri_component, visible_summary};
+pub(crate) mod source_checks;
 mod text;
 
+pub(crate) use text::{
+    INCOMPLETE_ASSESSMENT, NO_DEPENDENCY_MATCH, advisory_gap_message, advisory_lookup_command,
+    assessment_reason, compact_coverage_gaps, keep_lookup_whole, no_severity_match,
+    reviewed_fix_notice, reviewed_fix_pointer, severity_filter_hint, severity_name,
+};
 pub use text::{VulnerabilitySyntax, VulnerabilityTextOptions};
-pub(crate) use text::{assessment_reason, compact_coverage_gaps};
 
 use crate::{ApiError, Format, Target, ToolError};
 use githits_api::{
@@ -36,8 +41,6 @@ pub struct VulnerabilityInput {
     pub format: Format,
 }
 
-const MCP_PREVIEW: u16 = 5;
-
 pub struct VulnerabilityQuery {
     target: Target,
     scope: Option<VulnerabilityScope>,
@@ -47,7 +50,6 @@ pub struct VulnerabilityQuery {
     details: bool,
     json_output: bool,
     include_transitive: bool,
-    compact_mcp: bool,
 }
 
 struct RelatedAdvisories {
@@ -107,6 +109,7 @@ impl VulnerabilityInput {
                 "non_affecting" => Ok(NonAffecting),
                 "unknown" => Ok(Unknown),
                 "all" => Ok(All),
+                "disputed" => Err(disputed_scope_unsupported(&self.target, syntax)),
                 _ => Err(ToolError::argument(format!("Unsupported advisory scope '{raw}'. Expected one of: affected, non_affecting, unknown, all."))),
             }).transpose()?;
         if self.include_transitive == Some(true) && target.registry == "vcpkg" {
@@ -122,12 +125,31 @@ impl VulnerabilityInput {
             details: self.details == Some(true),
             verbose: self.verbose == Some(true),
             include_transitive: self.include_transitive == Some(true),
-            compact_mcp: syntax == VulnerabilitySyntax::Mcp
-                && self.format == Format::Text
-                && self.verbose != Some(true),
             json_output: self.format == Format::Json,
         })
     }
+}
+
+/// The shared descriptor advertises `disputed`, but this client cannot list
+/// disputed exclusions until the public API passes package finding analysis
+/// through. Name the clients that can.
+fn disputed_scope_unsupported(target: &str, syntax: VulnerabilitySyntax) -> ToolError {
+    let target = target.trim();
+    // The npm CLI command is shell syntax; the MCP call quotes as JSON.
+    let cli = format!(
+        "npx githits pkg vulns {} --scope disputed",
+        crate::format::shell_quote(target)
+    );
+    let what = "To list non-affecting advisories a package source disputes";
+    ToolError::argument(match syntax {
+        VulnerabilitySyntax::Mcp => format!(
+            "This client does not support advisory_scope=\"disputed\" yet. {what}, call pkg_vulns target={} advisory_scope=\"disputed\" on the hosted GitHits MCP server (https://mcp.githits.com), or run the npm CLI: {cli}",
+            serde_json::json!(target)
+        ),
+        VulnerabilitySyntax::Cli => format!(
+            "This client does not support --scope disputed yet. {what}, run the npm CLI: {cli}, or use the hosted GitHits MCP server (https://mcp.githits.com)."
+        ),
+    })
 }
 
 impl VulnerabilityQuery {
@@ -137,6 +159,7 @@ impl VulnerabilityQuery {
     ) -> Result<VulnerabilityOutcome, ToolError> {
         let mut fields = vec![
             Coverage,
+            VulnerabilityGroup::SourceChecks,
             Advisories,
             UpgradePaths,
             Bundled,
@@ -155,8 +178,7 @@ impl VulnerabilityQuery {
             name: &self.target.name,
             version: self.target.version.as_deref(),
             fields: &fields,
-            transitive_advisory_limit: (self.include_transitive && self.compact_mcp)
-                .then_some(MCP_PREVIEW),
+            transitive_advisory_limit: None,
             scope: self.scope,
             min_severity: self.min_severity,
             include_withdrawn: self.include_withdrawn,
@@ -302,6 +324,25 @@ impl VulnerabilityQuery {
         if report.filters != expected {
             return Err(malformed());
         }
+        if let Some(page) = report
+            .vulnerabilities
+            .transitive
+            .as_ref()
+            .and_then(|graph| graph.advisories.as_ref())
+        {
+            for row in &page.entries {
+                let consistent = match &row.nearest_fixed_version {
+                    Some(nearest) => {
+                        row.assessment_status == "affected"
+                            && row.higher_fixed_versions.contains(nearest)
+                    }
+                    None => row.higher_fixed_versions.is_empty(),
+                };
+                if !consistent {
+                    return Err(malformed());
+                }
+            }
+        }
         Ok(report)
     }
 
@@ -337,11 +378,6 @@ impl VulnerabilityQuery {
                 return Err(malformed());
             }
             if wanted.as_ref().is_some_and(HashSet::is_empty) {
-                return Ok(rows);
-            }
-            if self.compact_mcp && !self.details && request.fields.contains(&Related) {
-                // Validate the entire first page before limiting the preview.
-                rows.truncate(usize::from(MCP_PREVIEW));
                 return Ok(rows);
             }
             if !page.page_info.has_next_page {

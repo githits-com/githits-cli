@@ -169,9 +169,9 @@ describe("pkgInfoAction", () => {
       createDeps({ packageIntelligenceService: service }),
     );
     const output = writes.join("");
-    expect(output).toContain("Latest: none affected");
+    expect(output).toContain("None known to affect this version");
     expect(output).toContain(
-      "Native history: 5 known advisories across all versions",
+      "All versions: 5 known advisories for the package itself",
     );
     expect(output).not.toContain("Inspect history");
     expect(output).not.toContain("advisory_scope");
@@ -509,7 +509,7 @@ for (const mode of [
             expect(payload.vulnerabilities).toBeUndefined();
             expect(payload.securityError).toEqual(summary.securityError);
             expect(payload.advisoryHistory.total).toBe(5);
-          } else expect(text).toContain("Latest: unavailable");
+          } else expect(text).toContain("Not available");
         }
         if (mode === "history") {
           if (json) {
@@ -519,7 +519,7 @@ for (const mode of [
             expect(payload.advisoryHistoryError).toEqual(
               summary.advisoryHistoryError,
             );
-          } else expect(text).toContain("Native history: unavailable");
+          } else expect(text).toContain("All versions: not available");
         }
 
         if (json) {

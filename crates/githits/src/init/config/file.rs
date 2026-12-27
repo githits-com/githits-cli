@@ -18,6 +18,7 @@ pub enum Change {
 
 #[derive(Debug)]
 pub enum Diagnostic {
+    Locations(PathBuf),
     Encoding,
     Syntax(String),
 }
@@ -28,6 +29,7 @@ pub enum Error {
     Read(io::Error),
     InvalidUtf8,
     Duplicates(Vec<String>),
+    Locations(PathBuf),
     NonExactAlias(String),
     InvalidConfig(Option<String>),
     Disabled,
@@ -35,6 +37,15 @@ pub enum Error {
     Preservation,
     Write(io::Error),
     Verification(Change, Check, Option<Diagnostic>),
+}
+
+impl Error {
+    pub fn is_conflict(&self) -> bool {
+        matches!(
+            self,
+            Self::Locations(_) | Self::Duplicates(_) | Self::NonExactAlias(_)
+        )
+    }
 }
 
 /// Resolve only existing targets. Before creating a new file, distinguish a
@@ -116,9 +127,19 @@ fn replace(target: &Path, content: &str, existed: bool) -> io::Result<()> {
 /// Removal owns matching keys even when the entry itself is malformed.
 /// Validate the surrounding document before offering it. Execution re-reads it.
 pub fn has_entry(route: &Route<'_>) -> Result<bool, Error> {
+    if let Some(other) = &route.conflicting_path {
+        return Err(Error::Locations(other.clone()));
+    }
     let bytes = match fs::read(&route.path) {
         Ok(bytes) => bytes,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Ok(false);
+        }
         Err(e) => return Err(Error::Read(e)),
     };
     let text = String::from_utf8_lossy(&bytes);
@@ -152,6 +173,9 @@ pub fn has_entry(route: &Route<'_>) -> Result<bool, Error> {
 }
 
 pub fn execute(route: &Route<'_>, action: Action, mode: super::Selection) -> Result<Change, Error> {
+    if let Some(other) = &route.conflicting_path {
+        return Err(Error::Locations(other.clone()));
+    }
     let installing = action == Action::Install;
     if route.method == Method::Cli || (installing && route.directory_url.is_some()) {
         return Err(Error::Unsupported);

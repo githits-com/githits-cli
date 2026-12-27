@@ -90,7 +90,6 @@ describe("mapCodeNavigationError", () => {
       details: {
         currentVersion: "0.2.0",
         reason: "Backend protocol changed",
-        updateCommand: "npm i -g githits@latest",
       },
     });
   });
@@ -458,6 +457,59 @@ describe("mapCodeNavigationError", () => {
       message: "Query too long",
       retryable: false,
     });
+  });
+
+  it("chooses repository URL next steps from structured facts, not message text", () => {
+    const cases = [
+      [
+        "git.example.org is not a supported repository host.",
+        "unsupported_host",
+        "If the repository has a public mirror on a supported host, use the mirror's URL.\nTo request support for this host, contact support@githits.com.",
+      ],
+      [
+        "Repository URL must be a supported public URL.",
+        "invalid_url",
+        "Check the repository's public HTTPS clone URL.\nIf it is correct, contact support@githits.com.",
+      ],
+      [
+        "Repository target must be a supported public URL.",
+        "invalid_url",
+        "Check the repository's public HTTPS clone URL.\nIf it is correct, contact support@githits.com.",
+      ],
+    ] as const;
+    for (const [message, rejection, action] of cases) {
+      expect(
+        mapCodeNavigationError(
+          new CodeNavigationValidationError(message, rejection),
+        ),
+      ).toEqual({
+        code: "INVALID_ARGUMENT",
+        message,
+        retryable: false,
+        details: { action },
+      });
+      expect(
+        mapCodeNavigationError(
+          new CodeDiffError(message, {
+            code: "VALIDATION_ERROR",
+            retryable: false,
+            repositoryUrlRejection: rejection,
+          }),
+        ),
+      ).toEqual({
+        code: "INVALID_ARGUMENT",
+        message,
+        retryable: false,
+        details: { action },
+      });
+    }
+    expect(
+      mapCodeNavigationError(
+        new CodeDiffError("Repository URL must be a supported public URL.", {
+          code: "VALIDATION_ERROR",
+        }),
+      ).details,
+    ).toBeUndefined();
   });
 
   it("classifies CodeNavigationBackendError with INTERNAL_ERROR as BACKEND_ERROR (non-retryable default)", () => {

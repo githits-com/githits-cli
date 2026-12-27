@@ -57,7 +57,6 @@ describe("mapPackageIntelligenceError", () => {
       details: {
         currentVersion: "0.2.0",
         reason: "Backend protocol changed",
-        updateCommand: "npm i -g githits@latest",
       },
     });
   });

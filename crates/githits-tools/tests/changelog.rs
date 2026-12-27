@@ -16,6 +16,8 @@ enum Call {
         groups: Vec<DataGroup>,
     },
     Timeline {
+        registry: String,
+        version: Option<String>,
         name: String,
         from: Option<String>,
         to: Option<String>,
@@ -65,6 +67,8 @@ impl ChangelogApi for Fixture {
         request: ChangelogRequest<'_>,
     ) -> Result<ChangelogTimeline, ApiError> {
         self.calls.lock().unwrap().push(Call::Timeline {
+            registry: request.registry.to_owned(),
+            version: request.version.map(str::to_owned),
             name: request.name.to_owned(),
             from: request.from_version.map(str::to_owned),
             to: request.to_version.map(str::to_owned),
@@ -126,6 +130,13 @@ fn timeline(items: Vec<Value>, total: u32, remaining: u32, next: Option<u32>) ->
     })
 }
 
+fn exact_timeline(items: Vec<Value>, total: u32, remaining: u32, next: Option<u32>) -> Value {
+    let mut result = timeline(items, total, remaining, next);
+    result["mode"] = json!("exact");
+    result["package"].as_object_mut().unwrap().remove("limit");
+    result
+}
+
 #[tokio::test]
 async fn renders_statement_context_and_host_specific_recovery() {
     let mut classified = statement(0);
@@ -177,17 +188,30 @@ async fn renders_statement_context_and_host_specific_recovery() {
         assert!(text.contains("          ```text\n          cfg = old\n          ```\n"));
         assert!(text.contains(&format!("Context truncated; {hint}.")));
         assert!(text.contains(&format!("Statement truncated; {hint}.")));
-        assert!(text.contains(&format!("Please retry later with {recovery}")));
+        assert!(
+            text.lines()
+                .any(|line| line == format!("  Please retry later with {recovery}"))
+        );
     }
 }
 
 #[tokio::test]
-async fn exact_statement_composition_keeps_authoritative_entry_metadata() {
+async fn exact_statements_keep_package_metadata_and_commit_citations() {
     let mut item = statement(0);
     item["classification"]["tier_confidence"] = json!(1.0);
     item["classification"]["kind_confidence"] = json!(0.875);
-    let api = Fixture::new([Ok(package()), Ok(timeline(vec![item], 1, 0, None))]);
-    let response = input("npm:@fixture/example@2.0.0", Format::Json)
+    item["source"] = json!("generated");
+    item["commits"] = json!(["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]);
+    item["commits_omitted"] = json!(4);
+    let mut exact = exact_timeline(vec![item], 1, 0, None);
+    exact["source"] = json!("package_version");
+    exact["statements"]["coverage"][0]["generation"] = json!({"status":"generated"});
+    exact["entries"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("html_url");
+    let api = Fixture::new([Ok(package()), Ok(exact)]);
+    let response = input("npm:@fixture/example@2", Format::Json)
         .prepare()
         .unwrap()
         .run(&api)
@@ -195,13 +219,19 @@ async fn exact_statement_composition_keeps_authoritative_entry_metadata() {
         .unwrap()
         .json();
     assert_eq!(response["mode"], "exact");
-    assert_eq!(response["filter"], json!({"version":"2.0.0"}));
+    assert_eq!(response["filter"], json!({"version":"2"}));
     assert_eq!(
         response["entries"]["items"][0]["publishedAt"],
         "2025-03-01T00:00:00Z"
     );
+    assert_eq!(response["source"], "changelog_file");
+    assert_eq!(response["entries"]["items"][0]["htmlUrl"], NOTES);
     assert_eq!(response["entries"]["items"][0]["hasChangelog"], true);
     assert_eq!(response["statements"]["count"], 1);
+    assert_eq!(
+        response["statements"]["coverage"][0]["generation"],
+        json!({"status":"generated"})
+    );
     let classification = &response["statements"]["items"][0]["classification"];
     assert_eq!(classification["tierConfidence"].to_string(), "1");
     assert_eq!(classification["kindConfidence"], 0.875);
@@ -210,127 +240,72 @@ async fn exact_statement_composition_keeps_authoritative_entry_metadata() {
         "should_know"
     );
     assert!(response["statements"]["items"][0].get("fullText").is_none());
+    assert_eq!(
+        response["statements"]["items"][0]["commits"],
+        json!(["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"])
+    );
+    assert_eq!(response["statements"]["items"][0]["commitsOmitted"], 4);
     let calls = api.calls.lock().unwrap();
-    assert!(matches!(&calls[0], Call::Package {version, groups}
-        if version.as_deref() == Some("2.0.0") && groups == &[DataGroup::ChangelogBody, DataGroup::VersionRecovery, DataGroup::RecentChangelogs]));
-    assert!(matches!(&calls[1], Call::Timeline {to, limit, groups, ..}
-        if to.as_deref() == Some("2.0.0") && *limit == Some(1) && groups.contains(&ChangelogGroup::StatementFullText)));
+    assert!(matches!(&calls[..], [
+        Call::Package {version: requested, groups: package_groups},
+        Call::Timeline {version, from: None, to: None, limit: None, groups, ..}
+    ] if requested.as_deref() == Some("2")
+        && package_groups == &[DataGroup::ChangelogMetadata, DataGroup::VersionRecovery]
+        && version.as_deref() == Some("2.0.0")
+        && groups.contains(&ChangelogGroup::StatementFullText)
+        && !groups.contains(&ChangelogGroup::EntryBodies)));
 }
 
 #[tokio::test]
-async fn release_statements_require_equal_bodies_and_do_not_refetch_them_on_later_pages() {
-    let url = "https://github.com/example/project/releases/tag/2.0.0";
-    let mut exact = package();
-    let selected = &mut exact["selected_version"];
-    selected["changelog"]["detail_source"] = json!("releases");
-    selected["changelog"]["entry"]["html_url"] = json!(url);
-    selected["changelog"]["entry"]["body"] = json!("## Original notes");
-    selected["recent_changelogs"][0]["html_url"] = json!(url);
-
-    let mut first = timeline(vec![statement(0)], 2, 1, Some(1));
-    first["source"] = json!("releases");
-    first["entries"][0]["html_url"] = json!(url);
-    first["entries"][0]["body"] = json!("## Original notes");
-    let mut second = first.clone();
-    second["entries"][0].as_object_mut().unwrap().remove("body");
-    second["statements"]["items"] = json!([statement(1)]);
-    second["statements"]["next_offset"] = json!(null);
-    second["statements"]["has_more"] = json!(false);
-    second["statements"]["remaining_count"] = json!(0);
-    let api = Fixture::new([Ok(exact.clone()), Ok(first.clone()), Ok(second)]);
-    let result = input("npm:@fixture/example@2.0.0", Format::Json)
-        .prepare()
-        .unwrap()
-        .run(&api)
-        .await
-        .unwrap()
-        .json();
-    assert_eq!(result["statements"]["count"], 2);
-    assert!(result["entries"]["items"][0].get("body").is_none());
-    {
-        let calls = api.calls.lock().unwrap();
-        assert!(
-            matches!(&calls[1], Call::Timeline { groups, offset: None, .. }
-            if groups.contains(&ChangelogGroup::EntryBodies))
-        );
-        assert!(
-            matches!(&calls[2], Call::Timeline { groups, offset: Some(1), .. }
-            if !groups.contains(&ChangelogGroup::EntryBodies) && !groups.contains(&ChangelogGroup::Entries))
-        );
-    }
-
-    for replacement in [Value::Null, json!("## Changed release notes")] {
-        first["entries"][0]["body"] = replacement;
-        let api = Fixture::new([Ok(exact.clone()), Ok(first.clone())]);
+async fn exact_statement_pages_keep_the_same_release_and_generation_evidence() {
+    let mut first = exact_timeline(vec![statement(0)], 2, 1, Some(1));
+    first["statements"]["coverage"][0]["generation"] =
+        json!({"status":"pending","reason":"generating"});
+    let mut next = first.clone();
+    next["statements"]["items"] = json!([statement(1)]);
+    next["statements"]["next_offset"] = json!(null);
+    next["statements"]["has_more"] = json!(false);
+    next["statements"]["remaining_count"] = json!(0);
+    for changed in [false, true] {
+        let mut next = next.clone();
+        if changed {
+            next["statements"]["coverage"][0]["generation"] = json!({"status":"generated"});
+        }
+        let api = Fixture::new([Ok(package()), Ok(first.clone()), Ok(next)]);
         let result = input("npm:@fixture/example@2.0.0", Format::Json)
             .prepare()
             .unwrap()
             .run(&api)
-            .await
-            .unwrap()
-            .json();
-        assert!(result.get("statements").is_none());
-        assert_eq!(result["entries"]["items"][0]["htmlUrl"], url);
-        assert_eq!(
-            result["analysis"][0]["kind"],
-            "exact_statements_unavailable"
-        );
+            .await;
+        assert!(matches!(&api.calls.lock().unwrap()[2],
+            Call::Timeline { version, groups, offset: Some(1), .. }
+            if version.as_deref() == Some("2.0.0") && !groups.contains(&ChangelogGroup::Entries)));
+        if changed {
+            assert!(result.unwrap_err().retryable);
+        } else {
+            assert_eq!(result.unwrap().json()["statements"]["count"], 2);
+        }
     }
 }
 
 #[tokio::test]
-async fn exact_statements_are_unavailable_when_note_provenance_cannot_be_certified() {
-    for field in ["version", "normalized_version", "html_url", "source"] {
-        let mut candidate = timeline(vec![statement(0)], 1, 0, None);
-        if field == "source" {
-            candidate["source"] = json!("releases");
+async fn exact_statements_reject_a_different_release() {
+    for mismatch in ["entry", "package"] {
+        let mut wrong = exact_timeline(vec![statement(0)], 1, 0, None);
+        if mismatch == "entry" {
+            wrong["entries"][0]["version"] = json!("2.1.0");
         } else {
-            candidate["entries"][0][field] = json!("other");
+            wrong["package"]["to_version"] = json!("2.1.0");
         }
-        let api = Fixture::new([Ok(package()), Ok(candidate)]);
-        let response = input("npm:@fixture/example@2.0.0", Format::Json)
+        let api = Fixture::new([Ok(package()), Ok(wrong)]);
+        let error = input("npm:@fixture/example@2.0.0", Format::Json)
             .prepare()
             .unwrap()
             .run(&api)
             .await
-            .unwrap()
-            .json();
-        assert_eq!(response["entries"]["items"][0]["htmlUrl"], NOTES, "{field}");
-        assert_eq!(
-            response["analysis"][0]["kind"], "exact_statements_unavailable",
-            "{field}"
-        );
-        assert!(response.get("statements").is_none(), "{field}");
+            .unwrap_err();
+        assert_eq!(error.code, "PROTOCOL_ERROR");
     }
-    let mut unlinked = package();
-    unlinked["selected_version"]["recent_changelogs"] = json!(null);
-    let api = Fixture::new([Ok(unlinked)]);
-    let response = input("npm:@fixture/example@2.0.0", Format::Text)
-        .prepare()
-        .unwrap()
-        .run(&api)
-        .await
-        .unwrap()
-        .json();
-    assert_eq!(response["analysis"][0]["version"], "2.0.0");
-    assert_eq!(api.calls.lock().unwrap().len(), 1);
-    let mut mutable = package();
-    let branch = "https://github.com/example/project/blob/main/CHANGES.md#L1-L5";
-    mutable["selected_version"]["changelog"]["entry"]["html_url"] = json!(branch);
-    mutable["selected_version"]["recent_changelogs"][0]["html_url"] = json!(branch);
-    let api = Fixture::new([Ok(mutable)]);
-    let response = input("npm:@fixture/example@2.0.0", Format::Text)
-        .prepare()
-        .unwrap()
-        .run(&api)
-        .await
-        .unwrap()
-        .json();
-    assert_eq!(
-        response["analysis"][0]["kind"],
-        "exact_statements_unavailable"
-    );
-    assert_eq!(api.calls.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -438,23 +413,50 @@ async fn distinguishes_changed_coverage_from_a_nonadvancing_page() {
 }
 
 #[tokio::test]
-async fn exact_pub_keeps_package_evidence_without_calling_the_unavailable_timeline() {
-    let mut exact = package();
-    exact["package"]["registry"] = json!("pub");
-    exact["package"]["name"] = json!("collection");
-    let api = Fixture::new([Ok(exact)]);
-    let json = input("pub:collection@2.0.0", Format::Json)
-        .prepare()
-        .unwrap()
-        .run(&api)
-        .await
-        .unwrap()
-        .json();
-    assert_eq!(json["registry"], "pub");
-    assert_eq!(json["entries"]["items"][0]["hasChangelog"], true);
-    assert_eq!(json["analysis"][0]["kind"], "exact_statements_unavailable");
-    assert!(matches!(&api.calls.lock().unwrap()[..],
-        [Call::Package {groups,..}] if !groups.contains(&DataGroup::RecentChangelogs)));
+async fn pub_uses_the_same_exact_and_timeline_statement_requests() {
+    for version in [Some("2.0.0"), None] {
+        let mut page = if version.is_some() {
+            exact_timeline(vec![statement(0)], 1, 0, None)
+        } else {
+            timeline(vec![statement(0)], 1, 0, None)
+        };
+        page["package"]["registry"] = json!("pub");
+        page["package"]["name"] = json!("collection");
+        let mut responses = Vec::new();
+        if version.is_some() {
+            let mut exact = package();
+            exact["package"] = json!({"registry":"pub","name":"collection"});
+            responses.push(Ok(exact));
+        }
+        responses.push(Ok(page));
+        let api = Fixture::new(responses);
+        let target = if version.is_some() {
+            "pub:collection@2.0.0"
+        } else {
+            "pub:collection"
+        };
+        let report = input(target, Format::Json)
+            .prepare()
+            .unwrap()
+            .run(&api)
+            .await
+            .unwrap();
+        let data = report.json();
+        assert_eq!(data["registry"], "pub");
+        assert_eq!(data["statements"]["count"], 1);
+        assert!(data.get("analysis").is_none());
+        assert!(
+            matches!(api.calls.lock().unwrap().last(),Some(Call::Timeline{registry,version:requested,groups,..}) if registry=="pub" && requested.as_deref()==version && groups.contains(&ChangelogGroup::Statements))
+        );
+        for syntax in [ChangelogSyntax::Cli, ChangelogSyntax::Mcp] {
+            let text = report.text(ChangelogTextOptions {
+                syntax,
+                width: 100,
+                color: false,
+            });
+            assert!(text.contains("Version change"), "{text}");
+        }
+    }
 }
 
 #[tokio::test]
@@ -481,24 +483,214 @@ async fn recovery_prefers_the_first_suggestion_and_preserves_the_typed_latest_ve
 }
 
 #[tokio::test]
-async fn exact_release_without_notes_keeps_its_metadata_without_a_statement_gap_notice() {
+async fn exact_release_without_notes_explains_pending_analysis_and_keeps_retry_intact() {
     let mut exact = package();
     let changelog = &mut exact["selected_version"]["changelog"];
     changelog["has_changelog"] = json!(false);
     changelog["detail_source"] = Value::Null;
     changelog["entry"]["html_url"] = Value::Null;
-    let api = Fixture::new([Ok(exact)]);
-    let output = input("npm:@fixture/example@2.0.0", Format::Json)
+    let mut evidence = exact_timeline(vec![], 0, 0, None);
+    evidence["source"] = json!("package_version");
+    evidence["statements"]["coverage"][0]["status"] = json!("without_notes");
+    evidence["statements"]["coverage"][0]["generation"] =
+        json!({"status":"pending","reason":"budget"});
+    let api = Fixture::new([Ok(exact), Ok(evidence)]);
+    let report = input("npm:@fixture/example@2.0.0", Format::Text)
         .prepare()
         .unwrap()
         .run(&api)
         .await
-        .unwrap()
-        .json();
+        .unwrap();
+    let output = report.json();
     assert_eq!(output["entries"]["items"][0]["hasChangelog"], false);
-    assert!(output.get("analysis").is_none());
-    assert!(output.get("statements").is_none());
-    assert_eq!(api.calls.lock().unwrap().len(), 1);
+    assert_eq!(output["analysis"][0]["reason"], "budget");
+    assert_eq!(output["analysis"][0]["kind"], "commit_analysis_incomplete");
+    for (syntax, retry) in [
+        (
+            ChangelogSyntax::Cli,
+            "githits pkg changelog npm:@fixture/example@2.0.0",
+        ),
+        (
+            ChangelogSyntax::Mcp,
+            r#"pkg_changelog {"target":"npm:@fixture/example@2.0.0"}"#,
+        ),
+    ] {
+        let text = report.text(ChangelogTextOptions {
+            syntax,
+            width: 40,
+            color: false,
+        });
+        assert!(
+            text.split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .contains("GitHits couldn't queue or confirm commit analysis.")
+        );
+        assert!(
+            text.lines()
+                .any(|line| line == format!("  Please retry later with {retry}"))
+        );
+        assert_eq!(text.matches("Upstream release notes").count(), 1);
+        assert!(!text.contains("budget"));
+    }
+}
+
+#[tokio::test]
+async fn empty_generated_changelog_explains_that_commit_analysis_finished() {
+    let mut wire = timeline(vec![], 0, 0, None);
+    wire["statements"]["coverage"][0]["status"] = json!("without_notes");
+    wire["statements"]["coverage"][0]["generation"] = json!({"status":"generated"});
+    let report = input("npm:@fixture/example", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&Fixture::new([Ok(wire)]))
+        .await
+        .unwrap();
+    for syntax in [ChangelogSyntax::Cli, ChangelogSyntax::Mcp] {
+        let text = report.text(ChangelogTextOptions {
+            syntax,
+            width: 40,
+            color: false,
+        });
+        let prose = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            prose.contains("No actionable statements (generated from commits)."),
+            "{text}"
+        );
+        assert!(
+            !prose.contains("No statements match this filter."),
+            "{text}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn generation_reasons_use_the_same_phrases_as_typescript() {
+    for (status, reason, message) in [
+        (
+            "not_generated",
+            "no_repository",
+            "Commit-based changelog analysis was unavailable (no linked source repository).",
+        ),
+        (
+            "not_generated",
+            "unsupported_host",
+            "Commit-based changelog analysis was unavailable (unsupported source repository).",
+        ),
+        (
+            "not_generated",
+            "no_step",
+            "Commit-based changelog analysis was unavailable (no dated release pair to compare).",
+        ),
+        (
+            "not_generated",
+            "version_not_found",
+            "Commit-based changelog analysis was unavailable (release not found in the repository, rechecked on request after a day).",
+        ),
+        (
+            "not_generated",
+            "repository_mismatch",
+            "Commit-based changelog analysis was unavailable (linked repository doesn't match the release source, rechecked on request after a day).",
+        ),
+        (
+            "not_generated",
+            "failed",
+            "Commit-based changelog analysis was unavailable (analysis failed and can be retried after six hours).",
+        ),
+        (
+            "not_generated",
+            "no_change",
+            "Commit-based changelog analysis was unavailable (both releases point to the same commit).",
+        ),
+        (
+            "not_generated",
+            "tree_truncated",
+            "Commit-based changelog analysis was unavailable (repository file list was incomplete).",
+        ),
+        (
+            "not_generated",
+            "no_authority",
+            "Commit-based changelog analysis was unavailable (no unique source directory could be verified for the package).",
+        ),
+        (
+            "not_generated",
+            "directory_unverified",
+            "Commit-based changelog analysis was unavailable (couldn't verify the package's source directory).",
+        ),
+        (
+            "not_generated",
+            "directory_names_other",
+            "Commit-based changelog analysis was unavailable (the source directory belongs to another package).",
+        ),
+        (
+            "not_generated",
+            "cargo_directory_unverified",
+            "Commit-based changelog analysis was unavailable (the crate archive didn't confirm the source directory).",
+        ),
+        (
+            "not_generated",
+            "manifest_scope_unverified",
+            "Commit-based changelog analysis was unavailable (the package manifest didn't confirm the source directory).",
+        ),
+        (
+            "not_generated",
+            "directories_differ",
+            "Commit-based changelog analysis was unavailable (the releases use different source directories).",
+        ),
+        (
+            "not_generated",
+            "no_scoped_changes",
+            "Commit-based changelog analysis was unavailable (no changes found in the package's source).",
+        ),
+        (
+            "not_generated",
+            "diff_incomplete",
+            "Commit-based changelog analysis was unavailable (the commit comparison was incomplete).",
+        ),
+        (
+            "pending",
+            "generating",
+            "GitHits commit analysis is queued or running.",
+        ),
+        (
+            "pending",
+            "budget",
+            "GitHits couldn't queue or confirm commit analysis.",
+        ),
+        (
+            "not_generated",
+            "future_exclusion",
+            "Commit-based changelog analysis was unavailable.",
+        ),
+        (
+            "pending",
+            "future_pending",
+            "GitHits didn't finish checking the commits.",
+        ),
+    ] {
+        let mut wire = timeline(vec![], 0, 0, None);
+        wire["statements"]["coverage"][0]["generation"] = json!({"status":status,"reason":reason});
+        let report = input("npm:@fixture/example", Format::Text)
+            .prepare()
+            .unwrap()
+            .run(&Fixture::new([Ok(wire)]))
+            .await
+            .unwrap();
+        let notice = &report.json()["analysis"][0];
+        assert_eq!(notice["reason"], reason);
+        assert_eq!(notice["message"], message);
+        assert_eq!(notice.get("retry").is_some(), status == "pending");
+        for syntax in [ChangelogSyntax::Cli, ChangelogSyntax::Mcp] {
+            let text = report.text(ChangelogTextOptions {
+                syntax,
+                width: 40,
+                color: false,
+            });
+            let prose = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(prose.contains(message), "{reason}: {text}");
+            assert!(!text.contains(&format!("({reason})")), "{text}");
+        }
+    }
 }
 
 #[tokio::test]

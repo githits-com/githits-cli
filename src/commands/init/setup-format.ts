@@ -12,11 +12,7 @@ import { colorize, type colors, shellQuoteExact } from "@githits/mcp/internal";
 
 export { formatConfigPath } from "../../services/config-diagnostics.js";
 
-import type {
-  CliCommand,
-  PiInspectionFailure,
-  SetupConfig,
-} from "./agent-definitions.js";
+import type { CliCommand, SetupConfig } from "./agent-definitions.js";
 
 /** Width used when stdout does not expose a terminal size. */
 export const DEFAULT_INIT_PROSE_WIDTH = 80;
@@ -255,54 +251,8 @@ export function formatPiExecutable(
       : shellQuoteExact(command);
 }
 
-export function formatPiInspectionFailure(
-  command: string,
-  settings?: string,
-): PiInspectionFailure {
-  const list = `\`${formatPiExecutable(command, process.platform)} list\``;
-  return settings
-    ? {
-        message: `Pi could not read \`${settings}\`. GitHits left the pi-mcp-adapter package unchanged.`,
-        recovery: `Fix the file and run ${list} to check it`,
-      }
-    : {
-        message: `Could not check the pi-mcp-adapter package because ${list} failed. GitHits left the package unchanged.`,
-        recovery: `Run ${list} to see the error`,
-      };
-}
-
-export function formatPiInspectionSummary(
-  failure: PiInspectionFailure,
-  retry: string | undefined,
-  columns?: number,
-): string {
-  const reason = wrapInitProse(`    - Pi: ${failure.message}`, columns);
-  if (!retry)
-    return [
-      ...reason,
-      ...wrapInitProse(`      ${failure.recovery}.`, columns),
-    ].join("\n");
-  const recovery = wrapInitProse(
-    `${failure.recovery}, then run this again:`,
-    columns,
-  );
-  return [...reason, "", ...recovery, "", `  ${retry}`].join("\n");
-}
-
 export interface RemovalRecovery {
-  command?: string;
   check: string;
-}
-
-export function formatPiRemovalRecovery(
-  command: string,
-  platform: NodeJS.Platform,
-): RemovalRecovery {
-  const pi = formatPiExecutable(command, platform);
-  return {
-    command: `${pi} remove npm:pi-mcp-adapter`,
-    check: `Check that \`${pi} list\` no longer shows it under User packages`,
-  };
 }
 
 /** Render a CLI command + args as a copy-pasteable string. */

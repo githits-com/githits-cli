@@ -152,10 +152,7 @@ impl LoginArgs {
             let parsed = parse_port(port).ok()?;
             (port == parsed.to_string()).then_some(parsed)
         });
-        let port = match self.port.or(saved_port) {
-            Some(port) => port,
-            None => random_port()?,
-        };
+        let (listener, port) = Callback::bind(self.port, saved_port).await?;
         let redirect = format!("http://127.0.0.1:{port}/callback");
         let mut attributed = Url::parse(&redirect).expect("validated loopback redirect URI");
         set_query(
@@ -193,7 +190,7 @@ impl LoginArgs {
                 ("code_challenge_method", "S256"),
             ],
         );
-        let callback = Callback::start(port, state).await?;
+        let callback = Callback::start(listener, state);
         if self.no_browser {
             write("Open this URL in your browser:\n");
         } else {
@@ -297,10 +294,6 @@ fn random<const N: usize>() -> Result<[u8; N], Failure> {
     getrandom::fill(&mut bytes)
         .map_err(|_| protocol_error("Could not generate sign-in randomness."))?;
     Ok(bytes)
-}
-
-fn random_port() -> Result<u16, Failure> {
-    Ok(8000 + u16::from_ne_bytes(random()?) % 2000)
 }
 
 pub(super) fn final_save_failure(error: Failure) -> Failure {

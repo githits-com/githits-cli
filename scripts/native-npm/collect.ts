@@ -1,17 +1,11 @@
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFile, mkdir, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import root from "../../package.json";
 import { dependencies } from "./control.ts";
-import {
-  checkNotices,
-  noticesFile,
-  platformNotices,
-  stdNotices,
-  stdNoticesPath,
-} from "./notices.ts";
+import { noticesFile, stdNotices, writeNotices } from "./notices.ts";
 import { prepare, versions } from "./versions.ts";
 
 export interface Target {
@@ -38,10 +32,7 @@ export async function packageBinary(
     execFileSync(path, ["--version"], { encoding: "utf8" }).trim(),
     `githits ${release.candidate}`,
   );
-  const notices = await platformNotices(target.triple);
-  checkNotices(target, notices);
-  await copyFile(stdNoticesPath(), join(dir, stdNotices));
-  await writeFile(join(dir, noticesFile), notices);
+  await writeNotices(dir, target);
   const manifest = {
     stdNoticesSha256: await digest(join(dir, stdNotices)),
     noticesSha256: await digest(join(dir, noticesFile)),

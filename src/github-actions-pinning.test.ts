@@ -22,6 +22,7 @@ const privilegedJobs = new Map<string, string>([
 interface WorkflowJob {
   if?: string;
   permissions?: Record<string, string>;
+  steps?: { if?: string; uses?: string; with?: Record<string, unknown> }[];
   uses?: string;
 }
 
@@ -102,6 +103,28 @@ describe("GitHub Actions supply-chain pins", () => {
 
       const jobs = workflow.jobs ?? {};
       const privilegedJob = privilegedJobs.get(workflowName);
+      if (
+        workflowName === "native-preview.yml" ||
+        workflowName === "native-rehearsal.yml"
+      ) {
+        const caches = jobs.build?.steps?.filter(({ uses }) =>
+          uses?.startsWith("Swatinem/rust-cache@"),
+        );
+        expect(caches).toHaveLength(1);
+        const cache = caches?.[0];
+        if (workflowName === "native-preview.yml") {
+          expect(cache?.if).toBe(
+            "github.event_name == 'pull_request' || !inputs.publish",
+          );
+          expect(cache?.with?.["save-if"]).toBe(
+            "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.publish }}",
+          );
+        } else {
+          expect(cache?.with?.["save-if"]).toBe(
+            "${{ inputs.commit == github.sha && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}",
+          );
+        }
+      }
       if (workflowName === "native-preview.yml") {
         expect(jobs.publish?.permissions).toEqual({ contents: "write" });
         expect(jobs.publish?.if).toBe(

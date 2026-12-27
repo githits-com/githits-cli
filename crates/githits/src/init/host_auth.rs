@@ -23,6 +23,10 @@ pub(super) struct Hosted<'a> {
     pub authenticated: Vec<&'a str>,
     pub cancelled: bool,
     pub claude_login: Option<String>,
+    /// Sign-in step for Pi's built-in MCP client.
+    pub pi_sign_in: Option<String>,
+    /// Hosts whose plugin owns sign-in.
+    pub plugins: Vec<&'a str>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -120,6 +124,7 @@ impl Context {
             "XDG_CACHE_HOME",
             "OPENCODE_CONFIG",
             "OPENCODE_CONFIG_DIR",
+            "KILO_CONFIG_DIR",
         ]
         .into_iter()
         .filter_map(|key| {
@@ -263,7 +268,12 @@ impl<'a> Hosted<'a> {
             .iter()
             .filter_map(|(&id, &host)| {
                 let family = Family::for_host(id, scope, managed_claude)?;
-                let available = scans[id].available.as_ref()?;
+                let scan = scans.get(id)?;
+                // Plugin connections do not use direct server login.
+                if scan.plugin.is_some() {
+                    return None;
+                }
+                let available = scan.available.as_ref()?;
                 let binary = match &available.command {
                     Some(path) => path.to_str()?,
                     None => host.binary.as_deref()?,

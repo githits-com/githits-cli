@@ -1,11 +1,11 @@
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
+import { copyFile, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 
 export const stdNotices = "COPYRIGHT-library.html";
-export function stdNoticesPath(): string {
+function stdNoticesPath(): string {
   const sysroot = execFileSync("rustc", ["--print", "sysroot"], {
     cwd: join(import.meta.dir, "../.."),
     encoding: "utf8",
@@ -51,7 +51,7 @@ function terms(file: string): string {
 }
 
 /** Use the target's normal dependency graph, excluding tests and build tools. */
-export async function platformNotices(triple: string): Promise<string> {
+async function platformNotices(triple: string): Promise<string> {
   const { packages }: { packages: Crate[] } = JSON.parse(
     cargo(["metadata", "--filter-platform", triple, "--format-version", "1"]),
   );
@@ -147,4 +147,15 @@ export function checkNotices(
       `Missing musl copyright and license for ${triple}`,
     );
   }
+}
+
+/** Emit the same build-host notices for npm packages and standalone previews. */
+export async function writeNotices(
+  dir: string,
+  target: { os: string; triple: string },
+): Promise<void> {
+  const notices = await platformNotices(target.triple);
+  checkNotices(target, notices);
+  await copyFile(stdNoticesPath(), join(dir, stdNotices));
+  await writeFile(join(dir, noticesFile), notices);
 }

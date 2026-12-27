@@ -1,5 +1,9 @@
 {
   "claudeUserConfig": ".claude.json",
+  "codexPlugin": {
+    "marketplace": "openai-curated-remote",
+    "sourceId": "plugin_asdk_app_6ae059be511481918e3573fb5885dbb8"
+  },
   "lookupTimeoutMs": 2000,
   "globalTimeoutMs": 3000,
   "globalBins": [
@@ -20,6 +24,13 @@
     }
   ],
   "windowsPi": ["pi.cmd", "pi.exe", "pi"],
+  "piAdapter": { "package": "npm:pi-mcp-adapter", "version": "7.0.1" },
+  "piNative": {
+    "since": [0, 99],
+    "project": ".pi/mcp.json",
+    "local": "piNative",
+    "remote": "piNativeHttp"
+  },
   "hosts": {
     "claude-code": {
       "name": "Claude Code",
@@ -32,7 +43,7 @@
       "method": "cli"
     },
     "cursor": {
-      "name": "Cursor",
+      "name": "Grok Build (Cursor)",
       "paths": ["home/.cursor"],
       "user": "home/.cursor/mcp.json",
       "project": ".cursor/mcp.json",
@@ -49,17 +60,55 @@
     },
     "vscode": {
       "name": "VS Code / Copilot",
-      "paths": ["app/Code"],
-      "user": "app/Code/User/mcp.json",
+      "binary": "code",
+      "probe": "vscode",
+      "paths": ["vscode"],
+      "user": "vscode/User/mcp.json",
       "project": ".vscode/mcp.json",
       "key": "servers",
       "local": "typed",
       "remote": "http"
     },
+    "vscode-insiders": {
+      "name": "VS Code Insiders",
+      "binary": "code-insiders",
+      "probe": "vscode",
+      "paths": ["vscodeInsiders"],
+      "user": "vscodeInsiders/User/mcp.json",
+      "project": ".vscode/mcp.json",
+      "key": "servers",
+      "local": "typed",
+      "remote": "http"
+    },
+    "github-copilot-cli": {
+      "name": "GitHub Copilot CLI",
+      "binary": "copilot",
+      "markerFiles": ["config.json", "mcp-config.json"],
+      "paths": ["copilot"],
+      "user": "copilot/mcp-config.json",
+      "project": ".mcp.json",
+      "projectAlternatives": [".github/mcp.json"],
+      "projectLayer": "fallback",
+      "local": "typed",
+      "projectLocal": "stdio",
+      "remote": "http"
+    },
+    "devin": {
+      "name": "Devin",
+      "binary": "devin",
+      "paths": ["devin"],
+      "user": "devin/mcp_config.json",
+      "project": ".devin/mcp_config.json",
+      "projectAlternatives": [".devin/mcp_config.local.json"],
+      "projectLayer": "override",
+      "local": "stdio",
+      "remote": "devinHttp"
+    },
     "cline": {
-      "name": "Cline",
-      "paths": ["home/.cline"],
-      "user": "home/.cline/data/settings/cline_mcp_settings.json",
+      "name": "Cline CLI",
+      "binary": "cline",
+      "paths": ["cline"],
+      "user": "clineSettings",
       "unsupported": "Project-level MCP config not verified",
       "local": "stdio",
       "remote": "streamableHttp"
@@ -112,7 +161,8 @@
     },
     "google-antigravity": {
       "name": "Google Antigravity",
-      "paths": ["home/.gemini/antigravity"],
+      "binary": "agy",
+      "paths": ["home/.gemini/antigravity", "home/.gemini/antigravity-cli"],
       "user": "home/.gemini/config/mcp_config.json",
       "project": ".agents/mcp_config.json",
       "local": "stdio",
@@ -129,6 +179,16 @@
       ],
       "user": "opencode/opencode.json",
       "project": "opencode.json",
+      "userAlternatives": ["opencode/opencode.jsonc"],
+      "windowsLegacy": [
+        "app/opencode/opencode.json",
+        "app/opencode/opencode.jsonc"
+      ],
+      "projectAlternatives": [
+        "opencode.jsonc",
+        ".opencode/opencode.json",
+        ".opencode/opencode.jsonc"
+      ],
       "key": "mcp",
       "local": "array",
       "remote": "remote"
@@ -136,6 +196,8 @@
     "hermes-agent": {
       "name": "Hermes Agent",
       "binary": "hermes-agent",
+      "alternative": "hermes",
+      "alternativeVersionPrefix": "Hermes Agent v",
       "paths": ["hermes"],
       "user": "hermes/config.yaml",
       "unsupported": "Hermes Agent project-level MCP config not verified",
@@ -147,8 +209,9 @@
     "zed": {
       "name": "Zed",
       "binary": "zed",
-      "paths": ["home/.config/zed", "home/.zed"],
-      "user": "home/.config/zed/settings.json",
+      "paths": ["zed", "home/.zed"],
+      "user": "zed/settings.json",
+      "windowsLegacy": ["home/.config/zed/settings.json"],
       "project": ".zed/settings.json",
       "key": "context_servers",
       "local": "zed",
@@ -175,6 +238,7 @@
     "kiro": {
       "name": "Kiro",
       "binary": "kiro",
+      "alternative": "kiro-cli",
       "paths": ["home/.kiro"],
       "user": "home/.kiro/settings/mcp.json",
       "project": ".kiro/settings/mcp.json",
@@ -184,9 +248,11 @@
     "kilo-code": {
       "name": "Kilo Code",
       "binary": "kilo",
-      "paths": ["home/.config/kilo", "data/kilo"],
-      "user": "home/.config/kilo/kilo.jsonc",
+      "paths": ["kilo", "data/kilo"],
+      "user": "kilo/kilo.jsonc",
       "project": ".kilo/kilo.jsonc",
+      "userAlternatives": ["kilo/kilo.json", "kilo/config.json"],
+      "projectAlternatives": ["kilo.json", "kilo.jsonc", ".kilo/kilo.json"],
       "key": "mcp",
       "local": "array",
       "remote": "remote"

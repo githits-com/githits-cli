@@ -1,0 +1,13 @@
+# JUnit paths are relative to target/nextest/<profile>, so put each report at
+# the workspace root for collection without walking the Cargo build tree.
+[profile.ci.junit]
+path = "../../../junit-nextest.xml"
+report-skipped = "ignored"
+store-success-output = false
+store-failure-output = false
+
+# The separately selected ignored setup comparisons must not overwrite unit tests.
+[profile.ci-hosts.junit]
+path = "../../../junit-hosts.xml"
+store-success-output = false
+store-failure-output = false

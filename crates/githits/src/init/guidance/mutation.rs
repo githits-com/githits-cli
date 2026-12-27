@@ -1,5 +1,5 @@
 use super::{Kind, Plan, Target, block, catalog_path, links};
-use crate::init::{Profile, Scope, config::file};
+use crate::init::{Paths, Profile, Scope, config::file};
 use crate::mcp_skill;
 use std::collections::HashSet;
 use std::fs;
@@ -121,28 +121,24 @@ impl Plan {
         }
     }
 
-    fn removal(ids: &[&str], scope: Scope, base: &Path) -> Vec<Target> {
+    fn removal(ids: &[&str], scope: Scope, paths: &Paths<'_>) -> Vec<Target> {
         let agents: Vec<_> = ids.iter().map(|&id| (id, Profile::Local)).collect();
-        let mut plan = Self::new(&agents, scope, base, false);
+        let mut plan = Self::new(&agents, scope, paths, false);
         plan.active.extend(plan.historical);
         plan.active
     }
 
-    pub(crate) fn has_removals(ids: &[&str], scope: Scope, base: &Path) -> bool {
-        Self::removal(ids, scope, base)
+    pub(crate) fn has_removals(ids: &[&str], scope: Scope, paths: &Paths<'_>) -> bool {
+        Self::removal(ids, scope, paths)
             .iter()
             .any(Target::needs_removal)
     }
 
     /// Return the kept links only if no project guidance requires consent.
-    pub(crate) fn kept_only(
-        ids: &[&str],
-        project: &Path,
-        home: &Path,
-    ) -> Option<Vec<(PathBuf, PathBuf)>> {
-        let protected = links::Protected::new(&Self::removal(ids, Scope::User, home));
+    pub(crate) fn kept_only(ids: &[&str], paths: &Paths<'_>) -> Option<Vec<(PathBuf, PathBuf)>> {
+        let protected = links::Protected::new(&Self::removal(ids, Scope::User, paths));
         let mut kept = Vec::new();
-        for target in Self::removal(ids, Scope::Project, project) {
+        for target in Self::removal(ids, Scope::Project, paths) {
             if let Some(pair) = protected.retained_by(&target) {
                 if target.has_guidance().unwrap_or(false) {
                     kept.push(pair);
@@ -154,12 +150,12 @@ impl Plan {
         Some(kept)
     }
 
-    pub(crate) fn uninstall_project(ids: &[&str], project: &Path, home: &Path) -> Outcome {
+    pub(crate) fn uninstall_project(ids: &[&str], paths: &Paths<'_>) -> Outcome {
         let mut result = Outcome::default();
         result.clean(
-            &Self::removal(ids, Scope::Project, project),
-            &Self::removal(ids, Scope::User, home),
-            &links::instruction_targets(Scope::Project, project),
+            &Self::removal(ids, Scope::Project, paths),
+            &Self::removal(ids, Scope::User, paths),
+            &links::instruction_targets(Scope::Project, paths),
         );
         result
     }
@@ -168,13 +164,13 @@ impl Plan {
         ids: &[&str],
         protected: &[&str],
         scope: Scope,
-        base: &Path,
+        paths: &Paths<'_>,
     ) -> Outcome {
         let mut result = Outcome::default();
         result.clean(
-            &Self::removal(ids, scope, base),
-            &Self::removal(protected, scope, base),
-            &links::instruction_targets(scope, base),
+            &Self::removal(ids, scope, paths),
+            &Self::removal(protected, scope, paths),
+            &links::instruction_targets(scope, paths),
         );
         result
     }
@@ -204,7 +200,7 @@ impl Target {
             Kind::Skill(_, files) => files
                 .iter()
                 .any(|(relative, _)| self.path.with_file_name(catalog_path(relative)).is_file()),
-            Kind::Block { vscode } => {
+            Kind::Block { vscode, .. } => {
                 read(&self.path)?.is_some_and(|bytes| match std::str::from_utf8(&bytes) {
                     Ok(text) => block::remove(text, vscode).is_some(),
                     Err(_) => invalid_has_block(&bytes, vscode),
@@ -215,11 +211,11 @@ impl Target {
 
     fn install(&self, result: &mut Outcome, at: &mut PathBuf) -> Result<(), file::Error> {
         match self.kind {
-            Kind::Block { vscode } => {
+            Kind::Block { vscode, cli } => {
                 let bytes = read(&self.path)?;
                 let text = std::str::from_utf8(bytes.as_deref().unwrap_or_default())
                     .map_err(|_| file::Error::InvalidUtf8)?;
-                let Some(content) = block::install(text, vscode) else {
+                let Some(content) = block::install(text, vscode, cli) else {
                     result.record(self, Effect::Unchanged);
                     return Ok(());
                 };
@@ -292,7 +288,7 @@ impl Target {
             Kind::Skill(_, files) => {
                 remove_skill(&self.path, files, removed, at).map_err(file::Error::Write)
             }
-            Kind::Block { vscode } => {
+            Kind::Block { vscode, .. } => {
                 let Some(bytes) = read(&self.path)? else {
                     return Ok(false);
                 };

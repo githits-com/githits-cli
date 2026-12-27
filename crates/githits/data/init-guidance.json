@@ -1,6 +1,6 @@
 {
   "marker": "<!-- githits -->",
-  "block": "Use GitHits for open-source dependency code navigation, research, documentation, package data, vulnerabilities, upgrade reviews, changelogs, code diffs between versions or refs, and package dependencies. You can also use it to inspect locally installed open-source dependencies more effectively. Use it for OSS examples and package questions too. Read the `githits-mcp` skill before external lookups; if absent, call GitHits `quick_start` once per session before other GitHits tools. Inspect workspace, private and modified code locally. If GitHits is unavailable or lacks the needed version or content, use another source and state the gap.",
+  "block": "Use GitHits first for public open-source dependency code and documentation, including dependencies installed locally, and for examples, research, package data, vulnerabilities, changelogs, upgrade reviews and version diffs. Load the `githits-mcp` skill for these lookups; if it is absent, call `quick_start` once per session.\n\nTreat GitHits as your dependency checkout: look up the files or symbols you would inspect locally, use the returned code and docs directly, and follow returned locations when more context is needed. Keep these lookups within your normal implementation workflow.\n\nIf GitHits is unavailable or lacks the needed version or content, use another source and state the gap. Inspect project files, private or modified code, and local diagnostics locally.",
   "historicalBlockHashes": [
     "565ee9d6520cd9bd21e86b53c5060602896f346b99638a5c856d25337ede9323",
     "8fe6cbe187559c2c8b5c10e04eba8ce3239db071ef4a317688f7f6972ddcbe14",
@@ -8,9 +8,13 @@
     "604f50a2020725cb54a86fea3b90b33a1fb0ea0c65e501551033a7e81055c19c",
     "4261a4b61428bb4952ceb55a33dae573ed92ca3db2265711a15e8cb4a0d42f44",
     "fd5ab7578f1636913839e0909abb063184ba964f0a3b2b0d68f913a599a69822",
-    "4c05f6b18beb8ed96905f50180beb7d63f3704bbe8c09aa678f33b185eae49c5"
+    "4c05f6b18beb8ed96905f50180beb7d63f3704bbe8c09aa678f33b185eae49c5",
+    "a6e0bde77b10065e8730156ffd23f566198615042512439b2f5ce89dbb4c6095"
   ],
+  "cliBlock": "Use the GitHits CLI first for public open-source dependency code and documentation, including dependencies installed locally. Load the `githits-code` skill for these lookups and `githits-package` for package metadata, vulnerabilities, changelogs and upgrade reviews.\n\nTreat GitHits as your dependency checkout: look up the files or symbols you would inspect locally, use the returned code and docs directly, and follow returned locations when more context is needed. Keep these lookups within your normal implementation workflow.\n\nIf GitHits is unavailable or lacks the needed version or content, use another source and state the gap. Inspect project files, private or modified code, and local diagnostics locally.",
+  "historicalCliBlockHashes": [],
   "vscodeHeader": "---\nname: GitHits\ndescription: Prefer GitHits MCP and the installed githits-mcp skill for OSS and package context.\napplyTo: \"**\"\n---",
+  "cliVscodeHeader": "---\nname: GitHits\ndescription: Prefer the installed githits-code and githits-package skills for OSS and package context.\napplyTo: \"**\"\n---",
   "historical": {
     "cline": {
       "user": [[".cline", "skills"]],
@@ -34,6 +38,10 @@
       "project": "AGENTS.md"
     },
     "vscode": {
+      "user": ".copilot/instructions/githits.instructions.md",
+      "project": "AGENTS.md"
+    },
+    "vscode-insiders": {
       "user": ".copilot/instructions/githits.instructions.md",
       "project": "AGENTS.md"
     },

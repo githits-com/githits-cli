@@ -4,8 +4,27 @@
 validation, normalization, and public target formatting. Its frozen provider table
 owns host aliases, HTTP/shorthand compatibility, and provider path validators.
 Callers supply contextual help and explicit response identity; they do not
-select providers or infer them from bare paths. Public Googlesource hosts use
-the same parser with a DNS host validator and no compact prefix.
+select providers or infer them from bare paths. The backend admits repository
+hosts. The TypeScript parser and native `crates/githits-tools/src/repository_target.rs`
+apply generic HTTPS URL validation to unfamiliar hosts and preserve their host
+in replay locators. The parser normalizes `git@HOST:PATH` and
+`ssh://git@HOST/PATH` Git addresses to HTTPS where it builds structured repository
+requests. Unified locator inputs can also pass these forms to the backend.
+Generic HTTPS origins omit explicit ports. Existing provider grammar covers
+compatibility exceptions and specific path diagnostics.
+
+When the backend rejects a repository URL, TypeScript clients keep its message
+and choose the next step from structured `VALIDATION_ERROR` facts, never from
+the message text. With `reason: invalid_format`, `detail: host_not_allowed`
+marks an unsupported host: the URL may be correct, so the action suggests a
+public mirror or a support request. Otherwise `expected: public_repository_url`
+or `expected: repository_root` marks a malformed URL, and the action asks the
+caller to check the repository's HTTPS clone URL.
+`parseRepositoryUrlRejection()` in core-internal owns the classification;
+`repositoryUrlValidationAction()` in the MCP package owns the wording. The
+native client receives only the public API problem, which carries the code and
+the API's own appended guidance but no reason, so it keeps that detail as is
+and adds no repository action.
 
 | Provider | Compact form | Full URL | Compatibility |
 | --- | --- | --- | --- |
@@ -19,15 +38,17 @@ the same parser with a DNS host validator and no compact prefix.
 Each form accepts an optional `@ref`. The first `@` in the repository path
 separates the repository identity from the ref; `/` and later `@` characters
 remain part of the ref. `#` is reserved for semantic fragments and is not a
-repository revision delimiter. Legacy `#ref` input is rejected with the exact
-`@ref` replacement. Fragments, query strings, mixed suffixes, and empty refs
+repository revision delimiter. Known repository addresses with legacy `#ref` input are rejected with the
+exact `@ref` replacement. Unfamiliar HTTPS URLs can also be documentation
+locators, so ambiguous URLs keep their fragments when passed to classification
+or shown without repository evidence. Fragments, query strings, mixed suffixes, and empty refs
 are rejected. Omitted refs retain default-branch intent. Output uses
-`provider:path@ref` for compact providers and full HTTPS `@ref` for kernel.org and Googlesource,
-preserving repository path/ref case.
+`provider:path@ref` for compact providers and full HTTPS URLs with `@ref` for
+other hosts, preserving repository path/ref case.
 
 For GitHub, GitLab and Codeberg the parser validates raw paths before URL
 normalization: dot traversal, percent-encoded components, backslashes, empty
-components, credentials, query strings, unsupported hosts/nondefault ports,
+components, credentials, query strings, explicit nondefault ports,
 and provider web subpaths are rejected.
 GitLab's `/-/` separator and published reserved top-level/project routes
 (such as `tree`, `blob`, and `raw`) are rejected by its path validator.
@@ -82,17 +103,19 @@ trailing slash are removed; a remaining terminal `.git` is rejected to keep
 normalization stable. Nested project paths are accepted. Public `-review`
 endpoints follow the same grammar and keep their own host identity.
 
-HTTP and other transports, every explicit port (including `:443` and an empty
-port), credentials, queries, fragments, percent-encoded identity, traversal,
-backslashes, Unicode identity, Gitiles `+` web routes and suffix lookalikes are
-rejected. Authority checks retain raw spelling so URL normalization cannot
+Googlesource validation rejects HTTP and other transports, explicit ports,
+credentials, queries, fragments, percent-encoded identity, traversal,
+backslashes, Unicode identity and Gitiles `+` web routes. Other DNS origins
+receive generic URL validation. Authority checks retain raw spelling so URL normalization cannot
 silently admit an encoded host or erase a port. These rules match backend
 provider canonicalization from PR 3815 at `ab4e8e9`.
 
 TypeScript search, navigation, resolve canonical-input recognition and code-diff
-target identity all share this grammar. Native code diff follows the public API's
-[supported repository providers](rust-workspace.md#embedding).
-Canonical full URLs do not need fuzzy resolve. Resolver output uses the
+target identity all share this grammar. Native code diff passes validated URLs
+to the public API, which owns operation-specific support.
+Resolve recognizes canonical URLs for known providers locally. It forwards unfamiliar
+URLs for classification because they may identify a repository or a documentation page.
+Resolver output uses the
 backend searchTarget HTTPS address while preserving its distinct canonicalKey
 as identity; see [target resolution](resolve-target.md#identity-and-replay-addresses).
 The backend owns native source access and raw-diff availability; the client adds

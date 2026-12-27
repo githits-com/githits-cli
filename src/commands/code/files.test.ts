@@ -471,31 +471,41 @@ describe("pkgFilesAction", () => {
     writeSpy.mockRestore();
   });
 
-  it("sends repo-url addressing when --repo-url + --git-ref are set", async () => {
-    const listFiles = mock(() => Promise.resolve(defaultListFilesResult));
-    const service = createMockCodeNavigationService({ listFiles });
-    const writeSpy = spyOn(process.stdout, "write").mockImplementation(
-      (() => true) as typeof process.stdout.write,
-    );
-    await pkgFilesAction(
-      undefined,
-      undefined,
-      {
-        repoUrl: "https://github.com/expressjs/express",
-        gitRef: "main",
-      },
-      createDeps({ codeNavigationService: service }),
-    );
-    const calls = listFiles.mock.calls as unknown as Array<
-      [{ target: { registry?: string; repoUrl?: string; gitRef?: string } }]
-    >;
-    expect(calls[0]?.[0]?.target.registry).toBeUndefined();
-    expect(calls[0]?.[0]?.target.repoUrl).toBe(
+  it.each([
+    [
       "https://github.com/expressjs/express",
-    );
-    expect(calls[0]?.[0]?.target.gitRef).toBe("main");
-    writeSpy.mockRestore();
-  });
+      "https://github.com/expressjs/express",
+    ],
+    [
+      "git@gitlab.gnome.org:GNOME/pygobject",
+      "https://gitlab.gnome.org/GNOME/pygobject",
+    ],
+  ])(
+    "sends a structured HTTPS URL for --repo-url %s",
+    async (input, expected) => {
+      const listFiles = mock(() => Promise.resolve(defaultListFilesResult));
+      const service = createMockCodeNavigationService({ listFiles });
+      const writeSpy = spyOn(process.stdout, "write").mockImplementation(
+        (() => true) as typeof process.stdout.write,
+      );
+      await pkgFilesAction(
+        undefined,
+        undefined,
+        {
+          repoUrl: input,
+          gitRef: "main",
+        },
+        createDeps({ codeNavigationService: service }),
+      );
+      const calls = listFiles.mock.calls as unknown as Array<
+        [{ target: { registry?: string; repoUrl?: string; gitRef?: string } }]
+      >;
+      expect(calls[0]?.[0]?.target.registry).toBeUndefined();
+      expect(calls[0]?.[0]?.target.repoUrl).toBe(expected);
+      expect(calls[0]?.[0]?.target.gitRef).toBe("main");
+      writeSpy.mockRestore();
+    },
+  );
 
   it("rejects spec + --repo-url together", async () => {
     const errorSpy = spyOn(console, "error").mockImplementation(() => {});

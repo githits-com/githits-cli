@@ -11,6 +11,8 @@ import {
   httpRateLimitError,
   type PkgseerErrorDetails,
   parsePkgseerErrorDetails,
+  parseRepositoryUrlRejection,
+  type RepositoryUrlRejection,
 } from "../shared/pkgseer-error-details.js";
 import {
   type PkgseerGraphqlResponse,
@@ -848,6 +850,7 @@ export interface CodeDiffErrorDetails extends PkgseerErrorDetails {
   availableRefs?: CodeDiffErrorRef[];
   suggestedRefs?: CodeDiffErrorRef[];
   refKinds?: string[];
+  repositoryUrlRejection?: RepositoryUrlRejection;
 }
 
 export interface CodeDiffPartialResult {
@@ -1131,7 +1134,12 @@ export class CodeNavigationRefNotFoundError extends Error {
  * envelope).
  */
 export class CodeNavigationValidationError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    public readonly repositoryUrlRejection:
+      | RepositoryUrlRejection
+      | undefined = undefined,
+  ) {
     super(message);
     this.name = "CodeNavigationValidationError";
   }
@@ -3995,6 +4003,9 @@ function parseCodeDiffErrorDetails(
   if (suggestedRefs) details.suggestedRefs = suggestedRefs;
   const refKinds = parseCodeDiffStringArray(extensions.ref_kinds);
   if (refKinds) details.refKinds = refKinds;
+  const repositoryUrlRejection = parseRepositoryUrlRejection(extensions);
+  if (repositoryUrlRejection)
+    details.repositoryUrlRejection = repositoryUrlRejection;
   return Object.keys(details).length > 0 ? details : undefined;
 }
 
@@ -4227,7 +4238,10 @@ export function createCodeNavigationGraphQLError(
 
     case "UNSUPPORTED_REGISTRY":
     case "VALIDATION_ERROR":
-      return new CodeNavigationValidationError(message);
+      return new CodeNavigationValidationError(
+        message,
+        parseRepositoryUrlRejection(extensions),
+      );
 
     case "FEATURE_FLAG_REQUIRED":
       return new CodeNavigationFeatureFlagRequiredError(message);

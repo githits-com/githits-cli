@@ -97,7 +97,7 @@ impl ChangelogOutcome {
                 .iter()
                 .filter(|notice| Some(notice.version) == version)
             {
-                render_notice(&mut lines, notice, options);
+                render_notice(&mut lines, notice, options, upstream_missing);
             }
             let items = self.statements.as_ref().map(|block| {
                 block
@@ -117,16 +117,9 @@ impl ChangelogOutcome {
             {
                 original_notes(&mut lines, body, self.query.body_preview_lines(), options);
             } else if let Some(coverage) = coverage {
-                let message = if coverage.statements_total > 0 {
-                    "No statements match this filter."
-                } else if upstream_missing {
-                    UPSTREAM_NOTES_UNAVAILABLE
-                } else if coverage.status == "unparseable" {
-                    "Upstream notes contain no parsed statements."
-                } else {
-                    "No statements match this filter."
-                };
-                prose(&mut lines, message, "  ", options.width);
+                if let Some(message) = empty_release_message(coverage, upstream_missing) {
+                    prose(&mut lines, message, "  ", options.width);
+                }
             } else if upstream_missing {
                 prose(&mut lines, UPSTREAM_NOTES_UNAVAILABLE, "  ", options.width);
             }
@@ -226,19 +219,46 @@ fn statement_summary(
     }
 }
 
+/// Explain an empty selection after any generation notice has been rendered.
+pub(crate) fn empty_release_message(
+    release: &super::ChangelogVersionCoverage,
+    upstream_missing: bool,
+) -> Option<&'static str> {
+    if release.statements_total > 0 {
+        return Some("No statements match this filter.");
+    }
+    match release.generation.as_ref().map(|g| g.status.as_str()) {
+        Some("generated") => Some("No actionable statements (generated from commits)."),
+        Some("pending") if upstream_missing => None,
+        _ if upstream_missing => Some(UPSTREAM_NOTES_UNAVAILABLE),
+        _ if release.status == "unparseable" => {
+            Some("Upstream notes contain no parsed statements.")
+        }
+        _ => Some("No statements match this filter."),
+    }
+}
+
 pub(crate) fn render_notice(
     lines: &mut Vec<String>,
     notice: &super::project::Notice<'_>,
     options: ChangelogTextOptions,
+    missing: bool,
 ) {
-    prose(lines, notice.message, "  ", options.width);
-    if let Some(command) = notice.retry_command(options.syntax) {
+    if missing && notice.kind == "commit_analysis_incomplete" {
         prose(
             lines,
-            &format!("Please retry later with {command}"),
+            &format!(
+                "Upstream release notes aren't available to this request and {}",
+                notice.message
+            ),
             "  ",
             options.width,
         );
+    } else {
+        prose(lines, &notice.message, "  ", options.width);
+    }
+    if let Some(command) = notice.retry_command(options.syntax) {
+        lines.push(format!("  Please retry later with {command}"));
     }
 }
 

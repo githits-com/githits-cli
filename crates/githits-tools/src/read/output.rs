@@ -72,6 +72,7 @@ pub(super) fn code(mut result: ReadCode, options: CodeOptions<'_>) -> String {
             "content": if result.is_binary { None } else { result.content.body.as_deref() },
             "isBinary": result.is_binary.then_some(true),
             "targetResolution": resolution(&result),
+            "indexingEstimates": result.indexing_estimates.as_deref().map(crate::indexing::estimates),
             "hint": hint
         }))
         .to_string();
@@ -101,7 +102,7 @@ pub(super) fn symbol_resolution(
         ),
     };
     let action = match result.status.as_str() {
-        "NOT_FOUND" => Some(format!(
+        "NOT_FOUND" if result.suggestions.as_ref().is_none_or(Vec::is_empty) => Some(format!(
             "Search related names with {} or inspect the indexed files.",
             search(),
         )),
@@ -136,6 +137,11 @@ pub(super) fn symbol_resolution(
         return without_nulls(json!({
             "status": result.status,
             "candidates": candidates,
+            "message":result.message.as_deref().filter(|s|!s.is_empty()),
+            "suggestions":result.suggestions.as_ref().map(|rows|rows.iter().map(|s|json!({
+                "name":s.name,"qualifiedPath":s.qualified_path,"arity":s.arity,
+                "filePath":s.file_path,"reason":s.reason,
+            })).collect::<Vec<_>>()),
             "hasMore": result.has_more,
             "repoUrl": result.repo_url,
             "gitRef": result.git_ref,
@@ -148,13 +154,16 @@ pub(super) fn symbol_resolution(
     }
 
     let mut lines = vec![format!("{}: {selector}", result.status)];
-    if !result.candidates.is_empty() {
+    if !result.candidates.is_empty() || result.suggestions.as_ref().is_some_and(|s| !s.is_empty()) {
         lines.push(format!("Paths are relative to {base}."));
     }
     lines.push(format!(
         "Repository: {}@{}",
         result.repo_url, result.git_ref
     ));
+    if let Some(message) = result.message.filter(|s| !s.is_empty()) {
+        lines.push(sanitize(&message));
+    }
     let bound = |line: Option<u32>| line.map_or_else(|| "?".into(), |n| n.to_string());
     for candidate in &result.candidates {
         lines.push(format!(
@@ -168,6 +177,20 @@ pub(super) fn symbol_resolution(
             bound(candidate.start_line),
             bound(candidate.end_line),
         ));
+    }
+    for suggestion in result.suggestions.iter().flatten() {
+        let name = suggestion
+            .qualified_path
+            .as_ref()
+            .unwrap_or(&suggestion.name);
+        let path = suggestion.file_path.as_deref().unwrap_or("?");
+        let reason = suggestion
+            .reason
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(|r| format!(" | {r}"))
+            .unwrap_or_default();
+        lines.push(sanitize(&format!("Suggestion: {name} | {path}{reason}")));
     }
     if result.has_more {
         lines.push(if target.contains('#') {
@@ -199,7 +222,7 @@ fn without_nulls(mut value: Value) -> Value {
 
 fn resolution(result: &ReadCode) -> Value {
     fn identity(value: &ReadCodeIdentity) -> Value {
-        without_nulls(json!({
+        let mut identity = without_nulls(json!({
             "kind": value.kind,
             "registry": value.registry,
             "packageName": value.name,
@@ -208,7 +231,11 @@ fn resolution(result: &ReadCode) -> Value {
             "gitRef": value.git_ref,
             "commitSha": value.commit_sha,
             "committedAt": value.committed_at,
-        }))
+        }));
+        if let Some(assessment) = &value.release_correspondence {
+            identity["releaseCorrespondence"] = json!(assessment);
+        }
+        identity
     }
     let source = &result.target_resolution;
     without_nulls(json!({
@@ -218,6 +245,9 @@ fn resolution(result: &ReadCode) -> Value {
         "freshness": source.freshness,
         "freshnessReason": source.freshness_reason,
         "indexingRef": result.indexing_ref,
+        "availableVersions":source.available_versions.as_deref().map(crate::format::source::alternatives),
+        "availableRefs":source.available_refs.as_deref().map(crate::format::source::alternatives),
+        "suggestedRefs":source.suggested_refs.as_deref().map(crate::format::source::alternatives),
     }))
 }
 
@@ -363,16 +393,76 @@ fn code_text(result: &ReadCode, hint: Option<&str>, options: ReadTextOptions) ->
             format!("hint: {hint}")
         });
     }
-    let freshness = resolution.freshness_details();
-    if !freshness.is_empty() {
+    let source = &result.target_resolution;
+    let work = result.indexing_estimates.as_deref().unwrap_or_default();
+    if !work.is_empty() {
+        lines.extend([String::new(), "Preparing:".into()]);
+        let requested = source.requested.source_identity();
+        let resolved = source.resolved_requested.source_identity();
+        for row in work {
+            crate::indexing::preparation(
+                &mut lines,
+                row,
+                effective_width(options.width),
+                false,
+                std::iter::once((Some(&requested), Some(&resolved))),
+            );
+        }
+    }
+    let mut details = resolution.freshness_details(work);
+    if resolution.freshness != Some("current") {
+        details.extend(crate::format::source::recovery_details(
+            source.available_versions.as_deref().unwrap_or_default(),
+            source.available_refs.as_deref().unwrap_or_default(),
+            source.suggested_refs.as_deref().unwrap_or_default(),
+        ));
+    }
+    let served = &source.served;
+    let name = [served, &source.resolved_requested, &source.requested]
+        .into_iter()
+        .find_map(|v| {
+            let registry = v.registry.as_deref()?;
+            let name = v.name.as_deref()?;
+            if registry.eq_ignore_ascii_case("maven") {
+                name.rsplit(':').next()
+            } else {
+                Some(name)
+            }
+        });
+    details.extend(crate::format::source::correspondence(
+        "Source",
+        name,
+        served.version.as_deref(),
+        served
+            .release_correspondence
+            .as_ref()
+            .and_then(|v| v.as_deref()),
+        served.repo_url.as_deref(),
+        served.git_ref.as_deref(),
+        served.commit_sha.as_deref(),
+    ));
+    if !details.is_empty() {
         lines.push(String::new());
-        lines.extend(freshness.iter().map(|line| {
+        lines.extend(details.iter().map(|line| {
             styled(
-                &wrap(&sanitize(line), effective_width(options.width), false),
+                &wrap(&sanitize(line), effective_width(options.width) - 2, false)
+                    .replace('\n', "\n  "),
                 "2",
                 options.color,
             )
         }));
+    }
+    if !work.is_empty() {
+        let ms = crate::indexing::wait(work, None).min(60_000);
+        let wait = if cli {
+            format!("--wait {ms}")
+        } else {
+            format!("wait_timeout_ms={ms}")
+        };
+        lines.push(String::new());
+        lines.push(format!(
+            "To check for a newer file, retry read with {wait}."
+        ));
     }
     if cli {
         lines.push(String::new());

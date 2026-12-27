@@ -4,7 +4,8 @@ import {
 } from "@githits/core-internal/browser";
 import type { MappedError, MappedErrorDetails } from "./mapped-error.js";
 import { parseRepositoryTargetSpec } from "./repository-target.js";
-import { shellQuoteExact } from "./shell-quote.js";
+import { quoteCliArg } from "./shell-quote.js";
+import { parseUpgradeReviewTarget } from "./upgrade-review-target.js";
 
 export type VersionRefActionContext =
   | { syntax: "cli"; argv: readonly string[] }
@@ -100,8 +101,8 @@ function matchesVersion(
 ): boolean {
   return (
     requested !== undefined &&
-    (value === requested ||
-      (pkg?.startsWith("go:") === true && `v${value}` === requested))
+    (value.trim() === requested ||
+      (pkg?.startsWith("go:") === true && `v${value.trim()}` === requested))
   );
 }
 
@@ -319,11 +320,7 @@ function cliAction(
     }
   }
   if (!changed) return undefined;
-  const quote = (value: string): string =>
-    /^[A-Za-z0-9_:@%+=,./-]+$/.test(value) && value.length > 0
-      ? value
-      : shellQuoteExact(value);
-  return `Try: githits ${[...rootOptions, ...next].map(quote).join(" ")}`;
+  return `Try: githits ${[...rootOptions, ...next].map(quoteCliArg).join(" ")}`;
 }
 
 function mcpAction(
@@ -335,7 +332,8 @@ function mcpAction(
   const d = mapped.details ?? {};
   const changes: string[] = [];
   const visit = (row: Record<string, unknown>, prefix: string): void => {
-    if (typeof row.target === "string") {
+    // pkg_upgrade_review parses its own target spellings below.
+    if (typeof row.target === "string" && tool !== "pkg_upgrade_review") {
       const next = replaceTarget(row.target, mapped, suggestion);
       if (next !== row.target)
         changes.push(`${prefix}target=${JSON.stringify(next)}`);
@@ -351,7 +349,7 @@ function mcpAction(
       });
     if (
       canonicalPackageOperand(
-        `${row.registry}:${row.package_name}`,
+        `${String(row.registry).trim()}:${String(row.package_name).trim()}`,
       ).toLowerCase() === d.package?.toLowerCase()
     ) {
       for (const key of ["current_version", "target_version"]) {
@@ -360,6 +358,35 @@ function mcpAction(
           matchesVersion(row[key], d.requestedVersion, d.package)
         )
           changes.push(`${prefix}${key}=${JSON.stringify(suggestion)}`);
+      }
+    }
+    // The single upgrade target: name with from/to, or a name@from..to range.
+    const upgrade =
+      tool === "pkg_upgrade_review" && typeof row.target === "string"
+        ? parseUpgradeReviewTarget(row.target)
+        : null;
+    if (
+      upgrade &&
+      canonicalPackageOperand(
+        `${upgrade.registry}:${upgrade.name}`,
+      ).toLowerCase() === d.package?.toLowerCase()
+    ) {
+      const swap = (value: string): string =>
+        matchesVersion(value, d.requestedVersion, d.package)
+          ? suggestion
+          : value;
+      if (upgrade.range) {
+        const from = swap(upgrade.range.from);
+        const to = swap(upgrade.range.to);
+        if (from !== upgrade.range.from || to !== upgrade.range.to)
+          changes.push(
+            `${prefix}target=${JSON.stringify(`${d.package}@${from}..${to}`)}`,
+          );
+      } else {
+        for (const key of ["from", "to"]) {
+          if (typeof row[key] === "string" && swap(row[key]) !== row[key])
+            changes.push(`${prefix}${key}=${JSON.stringify(suggestion)}`);
+        }
       }
     }
     if (Array.isArray(row.packages))

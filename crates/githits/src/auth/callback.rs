@@ -22,11 +22,52 @@ type Outcome = Result<String, Failure>;
 pub(super) struct Callback(JoinHandle<Result<Outcome, Failure>>);
 
 impl Callback {
-    pub(super) async fn start(port: u16, state: String) -> Result<Self, Failure> {
-        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))
-            .await
-            .map_err(|error| protocol_error(format!("Failed to start callback server: {error}")))?;
-        Ok(Self(tokio::spawn(serve(listener, state))))
+    // Hold the socket through registration. Dropping it on any early return
+    // releases the port without starting a background task.
+    pub(super) async fn bind(
+        requested: Option<u16>,
+        saved: Option<u16>,
+    ) -> Result<(TcpListener, u16), Failure> {
+        Self::bind_with(requested, saved, |port| {
+            TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))
+        })
+        .await
+    }
+
+    async fn bind_with(
+        requested: Option<u16>,
+        saved: Option<u16>,
+        bind: impl AsyncFn(u16) -> std::io::Result<TcpListener>,
+    ) -> Result<(TcpListener, u16), Failure> {
+        let failure = |error| protocol_error(format!("Failed to start callback server: {error}"));
+        let listener = match (requested, saved) {
+            (Some(port), _) => bind(port).await.map_err(|error| {
+                let message = if error.kind() == ErrorKind::AddrInUse {
+                    format!("Port {port} is already in use.")
+                } else {
+                    format!("Could not use port {port} for sign-in: {error}")
+                };
+                Failure {
+                    details: Some(serde_json::json!({
+                        "action": "Choose a different --port or omit it to let GitHits choose a free port."
+                    })),
+                    ..protocol_error(message)
+                }
+            })?,
+            // A saved port is only a preference. Windows may have reserved it
+            // since the last sign-in, which can surface as permission denied.
+            (None, Some(port)) => match bind(port).await {
+                Ok(listener) => listener,
+                Err(_) => bind(0).await.map_err(failure)?,
+            },
+            (None, None) => bind(0).await.map_err(failure)?,
+        };
+        let port = listener.local_addr().map_err(failure)?.port();
+        Ok((listener, port))
+    }
+
+    pub(super) fn start(listener: TcpListener, state: String) -> Self {
+        Self(tokio::spawn(serve(listener, state)))
     }
 
     pub(super) async fn finish(mut self) -> Result<Outcome, Failure> {
@@ -260,6 +301,47 @@ mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
+
+    #[tokio::test]
+    async fn permission_denied_replaces_only_a_saved_port() {
+        let bind = async |port| {
+            if port == 0 {
+                TcpListener::bind("127.0.0.1:0").await
+            } else {
+                Err(std::io::Error::from(ErrorKind::PermissionDenied))
+            }
+        };
+        let (listener, port) = Callback::bind_with(None, Some(8765), bind).await.unwrap();
+        assert_ne!(port, 0);
+        assert_eq!(port, listener.local_addr().unwrap().port());
+        let error = Callback::bind_with(Some(8765), None, bind)
+            .await
+            .unwrap_err();
+        assert!(error.message.contains("8765"));
+        assert!(
+            error.details.unwrap()["action"]
+                .as_str()
+                .unwrap()
+                .contains("--port")
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_replacement_reports_the_system_port_error() {
+        let error = Callback::bind_with(None, Some(8765), async |port| {
+            Err(std::io::Error::other(if port == 0 {
+                "system port unavailable"
+            } else {
+                "saved port unavailable"
+            }))
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(
+            error.message,
+            "Failed to start callback server: system port unavailable"
+        );
+    }
 
     #[tokio::test(start_paused = true)]
     async fn cancellation_and_five_minute_timeout_close_the_listener() {

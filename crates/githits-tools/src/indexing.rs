@@ -1,4 +1,4 @@
-//! Shared list and search presentation of total indexing durations.
+//! Shared list, grep and search presentation of total indexing durations.
 use crate::format::sanitize;
 use githits_api::{IndexingDuration, IndexingWorkEstimate};
 use serde_json::{Value, json};
@@ -11,17 +11,22 @@ pub(crate) fn duration(value: &IndexingDuration) -> Value {
     })
 }
 
+fn compact(mut value: Value) -> Value {
+    value.as_object_mut().unwrap().retain(|_, v| !v.is_null());
+    value
+}
+
+pub(crate) fn compact_duration(value: &IndexingDuration) -> Value {
+    compact(duration(value))
+}
+
 pub(crate) fn estimates(entries: &[IndexingWorkEstimate]) -> Vec<Value> {
     entries.iter().map(|row| {
-        let compact = |mut value: Value| {
-            value.as_object_mut().unwrap().retain(|_, v| !v.is_null());
-            value
-        };
         compact(json!({
             "kind": row.kind.to_ascii_uppercase(), "targets": row.targets,
             "repositoryUrl": row.repo_url, "commitSha": row.commit_sha,
             "unavailableReason": row.unavailable_reason.as_ref().map(|s| s.to_ascii_uppercase()),
-            "estimate": row.estimate.as_ref().map(duration).map(compact),
+            "estimate": row.estimate.as_ref().map(compact_duration),
         }))
     }).collect()
 }
@@ -47,18 +52,29 @@ pub(crate) fn wait(entries: &[IndexingWorkEstimate], single: Option<&IndexingDur
     })
 }
 
-pub(crate) fn timing(value: Option<&IndexingDuration>, reason: Option<&str>) -> String {
+pub(crate) fn duration_parts(
+    lower: Option<u64>,
+    upper: Option<u64>,
+    elapsed: Option<u64>,
+) -> Vec<String> {
     let mut parts = Vec::new();
-    if let Some(value) = value {
-        if let (Some(low), Some(high)) = (value.lower_seconds, value.upper_seconds) {
-            parts.push(format!("estimated total: {low}-{high}s"));
-        } else if let Some(high) = value.upper_seconds {
-            parts.push(format!("estimated total up to {high}s"));
-        }
-        if let Some(elapsed) = value.elapsed_seconds {
-            parts.push(format!("elapsed: {elapsed}s"));
-        }
+    if let (Some(low), Some(high)) = (lower, upper) {
+        parts.push(format!("estimated total: {low}-{high}s"));
+    } else if let Some(high) = upper {
+        parts.push(format!("estimated total up to {high}s"));
     }
+    if let Some(elapsed) = elapsed {
+        parts.push(format!("elapsed: {elapsed}s"));
+    }
+    parts
+}
+
+pub(crate) fn timing(value: Option<&IndexingDuration>, reason: Option<&str>) -> String {
+    let mut parts = duration_parts(
+        value.and_then(|v| v.lower_seconds),
+        value.and_then(|v| v.upper_seconds),
+        value.and_then(|v| v.elapsed_seconds),
+    );
     match reason {
         Some("no_history") => parts.push("no estimate yet".into()),
         Some("unsupported_work") => parts.push("no estimate available".into()),
@@ -145,6 +161,95 @@ pub(crate) fn preparation<'a>(
         let text = wrap(&format!("Requested: {requested}"), width - 4, false);
         lines.push(format!("    {}", text.replace('\n', "\n    ")));
     }
+}
+
+pub(crate) fn append_preparing(
+    lines: &mut Vec<String>,
+    target: &str,
+    state: &str,
+    timing: &[String],
+    width: usize,
+) {
+    use crate::format::{escape_line_value, source::source_bullet};
+    let timing = if timing.is_empty() {
+        "no estimate available".to_owned()
+    } else {
+        timing.join(", ")
+    };
+    lines.push(String::new());
+    lines.push("Preparing:".into());
+    lines.push(source_bullet(
+        &format!("{} ({state}, {timing})", escape_line_value(target)),
+        width,
+    ));
+}
+
+pub(crate) fn pending_error(
+    error: &crate::ToolError,
+    target: &str,
+    width: usize,
+    headline: &str,
+) -> String {
+    use crate::format::{source::effective_width, wrap_terminal_prose};
+    let site = target.starts_with("site:");
+    let mut lines = vec![headline.to_owned()];
+    let details = error.details.as_ref().unwrap_or(&serde_json::Value::Null);
+    let estimate = &details["indexingEstimate"];
+    let timing = duration_parts(
+        estimate["lowerSeconds"].as_u64(),
+        estimate["upperSeconds"].as_u64(),
+        estimate["elapsedSeconds"].as_u64(),
+    );
+    let state = if site {
+        "preparing documentation"
+    } else {
+        "indexing"
+    };
+    append_preparing(&mut lines, target, state, &timing, width);
+    let refs = details["availableRefs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row["ref"].as_str())
+        .collect::<Vec<_>>();
+    let versions = details["availableVersions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            row["version"]
+                .as_str()
+                .or_else(|| row["ref"].as_str().filter(|r| !refs.contains(r)))
+        })
+        .collect::<Vec<_>>();
+    let mut groups = Vec::new();
+    for (label, values) in [("versions/refs", versions), ("refs", refs)] {
+        if values.is_empty() {
+            continue;
+        }
+        let mut summary = format!("{label} {}", values[..values.len().min(5)].join(", "));
+        if values.len() > 5 {
+            summary.push_str(&format!(" (+{} more)", values.len() - 5));
+        }
+        groups.push(summary);
+    }
+    if !groups.is_empty() {
+        lines.push(wrap_terminal_prose(
+            &format!("    Indexed alternatives: {}", groups.join(", ")),
+            effective_width(width),
+        ));
+    }
+    if let Some(hint) = details["hint"].as_str().filter(|h| {
+        !h.is_empty() && !lines.join("\n").contains(h) && Some(*h) != details["action"].as_str()
+    }) {
+        lines.push(String::new());
+        lines.push(wrap_terminal_prose(hint, effective_width(width)));
+    }
+    if let Some(action) = details["action"].as_str() {
+        lines.push(String::new());
+        lines.push(action.to_owned());
+    }
+    lines.join("\n")
 }
 
 #[cfg(test)]

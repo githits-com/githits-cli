@@ -40,11 +40,21 @@ impl VulnerabilityOutcome {
         if !compact || !reasons.is_empty() {
             summary["assessmentReasons"] = json!(reasons);
         }
-        if counts.affected_vulnerability_count == 0 {
+        if let Some(checks) = super::source_checks::evidence(&counts.source_checks, compact) {
+            summary["corpusChecks"] = checks;
+        } else if counts.affected_vulnerability_count == 0 {
             summary["sourceCoverage"] = json!("unknown");
             summary["feedFreshness"] = json!("unknown");
         }
-        if let Some(affected) = counts.current_version_affected {
+        // A filtered zero in older responses cannot establish that the version is unaffected.
+        if self.query.min_severity.is_some() && counts.affected_vulnerability_count == 0 {
+            if status == "NON_AFFECTING" {
+                summary.as_object_mut().unwrap().remove("assessmentStatus");
+            }
+            if status == "AFFECTED" || counts.current_version_affected == Some(true) {
+                summary["affected"] = json!(true);
+            }
+        } else if let Some(affected) = counts.current_version_affected {
             summary["affected"] = json!(affected);
         }
         if let Some(complete) = counts.assessment_complete {
@@ -280,7 +290,7 @@ impl VulnerabilityOutcome {
             let mut packages = BTreeMap::new();
             for row in &page.entries {
                 let occurrence = omit_nulls(json!({
-                    "id":row.osv_id, "aliases":row.aliases, "summary":row.summary,
+                    "id":row.osv_id, "aliases":row.aliases, "summary":visible_summary(row.summary.as_deref()),
                     "resolvedVersion":row.version,
                     "severityLabel":severity_band(row.severity_score),
                     "severity":row.severity_score.filter(|score| *score > 0.0).map(json_score),
@@ -295,7 +305,9 @@ impl VulnerabilityOutcome {
                     "assessmentReasons":some_items(&row.assessment_reasons),
                     "affectsResolvedVersion":row.assessment_status == "affected",
                     "matchedAffectedVersionRanges":row.matched_affected_version_ranges,
-                    "fixedIn":row.fixed_in_versions, "nearestFixedVersion":row.nearest_fixed_version,
+                    "fixedIn":row.fixed_in_versions.as_ref().filter(|versions| !versions.is_empty()),
+                    "nearestFixedVersion":row.nearest_fixed_version,
+                    "fixVersionsAboveResolved":row.higher_fixed_versions,
                     "advisoryPublications":row.advisory_publications.as_ref().map(|ps|ps.iter().map(|p|publication_json(Some(&row.osv_id),p)).collect::<Vec<_>>()),
                 }));
                 packages
@@ -522,15 +534,18 @@ pub(crate) fn severity_band(score: Option<f64>) -> Option<&'static str> {
 }
 
 pub(super) fn sort_advisories(rows: &mut [VulnerabilityAdvisory]) {
-    rows.sort_by_cached_key(|row| {
-        (
-            date(row.withdrawn_at.as_deref()).is_some(),
-            Reverse(row.is_malicious == Some(true)),
-            Reverse(severity_rank(row.severity_score)),
-            Reverse(date(row.published_at.as_deref())),
-            row.osv_id.clone(),
-        )
-    });
+    rows.sort_by_cached_key(advisory_order);
+}
+
+/// Report order: active first, malware first, then severity, recency and ID.
+pub(super) fn advisory_order(row: &VulnerabilityAdvisory) -> impl Ord + use<> {
+    (
+        date(row.withdrawn_at.as_deref()).is_some(),
+        Reverse(row.is_malicious == Some(true)),
+        Reverse(severity_rank(row.severity_score)),
+        Reverse(date(row.published_at.as_deref())),
+        row.osv_id.clone(),
+    )
 }
 
 pub(super) fn version_key(version: &str) -> (Vec<u64>, bool, Option<String>) {

@@ -86,7 +86,6 @@ describe("mapListError", () => {
       details: {
         currentVersion: "1.2.3",
         reason: "Backend protocol changed",
-        updateCommand: "npm i -g githits@latest",
       },
     });
     expect(
@@ -199,6 +198,49 @@ describe("mapListError", () => {
       "Cursor text does not mean after was supplied Correct the request and try again.",
     );
     expect(noCursorContext.message).not.toContain("without `after`");
+  });
+
+  it("chooses repository URL next steps from structured facts, not message text", () => {
+    const cases = [
+      [
+        "git.example.org is not a supported repository host.",
+        "unsupported_host",
+        "If the repository has a public mirror on a supported host, use the mirror's URL.\nTo request support for this host, contact support@githits.com.",
+      ],
+      [
+        "Repository target must be a supported public URL.",
+        "invalid_url",
+        "Check the repository's public HTTPS clone URL.\nIf it is correct, contact support@githits.com.",
+      ],
+      [
+        "Repository target must include a public repository root.",
+        "invalid_url",
+        "Check the repository's public HTTPS clone URL.\nIf it is correct, contact support@githits.com.",
+      ],
+    ] as const;
+    for (const [message, rejection, action] of cases) {
+      const mapped = mapListError(
+        new ListGraphQLError(
+          message,
+          "VALIDATION_ERROR",
+          false,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          rejection,
+        ),
+      );
+      expect(mapped).toEqual({
+        code: "INVALID_ARGUMENT",
+        message,
+        retryable: false,
+        details: { graphqlCode: "VALIDATION_ERROR", action },
+      });
+    }
   });
 
   it("offers the exact pinned repository target only when both scope fields exist", () => {

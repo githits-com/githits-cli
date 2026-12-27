@@ -5142,3 +5142,66 @@ it.each(["inventory", "stats", "patches"] as const)(
     expect(fetcher).toHaveBeenCalledTimes(1);
   },
 );
+
+describe("repository URL validation facts", () => {
+  const hostRejected = {
+    code: "VALIDATION_ERROR",
+    reason: "invalid_format",
+    detail: "host_not_allowed",
+    expected: "public_repository_url",
+    received: "git.example.org",
+    retryable: false,
+  };
+
+  it("keeps the structured rejection on navigation validation errors", async () => {
+    const { createCodeNavigationGraphQLError } = await import(
+      "./code-navigation-service.js"
+    );
+    const host = createCodeNavigationGraphQLError([
+      {
+        message: "git.example.org is not a supported repository host.",
+        extensions: hostRejected,
+      },
+    ]);
+    expect(host).toBeInstanceOf(CodeNavigationValidationError);
+    expect(host).toHaveProperty("repositoryUrlRejection", "unsupported_host");
+    const other = createCodeNavigationGraphQLError([
+      { message: "Query too long.", extensions: { code: "VALIDATION_ERROR" } },
+    ]);
+    expect(other).toHaveProperty("repositoryUrlRejection", undefined);
+  });
+
+  it("keeps the structured rejection on CodeDiff errors", async () => {
+    const { detail: _detail, received: _received, ...malformed } = hostRejected;
+    for (const [extensions, expected] of [
+      [hostRejected, "unsupported_host"],
+      [malformed, "invalid_url"],
+    ] as const) {
+      const fetchFn = mock(() =>
+        Promise.resolve(
+          new Response(JSON.stringify(codeDiffRootErrorPayload(extensions)), {
+            status: 200,
+          }),
+        ),
+      );
+      const service = new CodeNavigationServiceImpl(
+        "https://nav.example.com",
+        createMockTokenProvider(),
+        fetchFn as unknown as typeof fetch,
+      );
+      const caught = await service
+        .codeDiff({
+          target: { repoUrl: "https://git.example.org/a/b" },
+          from: "v1",
+          to: "v2",
+          mode: "inventory",
+        })
+        .catch((error: unknown) => error);
+      expect(caught).toBeInstanceOf(CodeDiffError);
+      expect((caught as CodeDiffError).details).toMatchObject({
+        code: "VALIDATION_ERROR",
+        repositoryUrlRejection: expected,
+      });
+    }
+  });
+});

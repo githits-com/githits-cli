@@ -15,8 +15,9 @@ one login flow:
 - manual-browser output identifies the listener and prints an SSH
   local-forward command using the effective port.
 
-When no port is supplied, the login flow continues to reuse a stored client's
-redirect URI or select a port in its existing random range.
+Without an explicit port, sign-in reuses the saved port if available
+or asks the operating system for a free port. Use the port printed by the CLI
+when starting a tunnel. An explicit port never changes automatically.
 
 After the callback response finishes or its connection closes, the CLI
 immediately stops the temporary listener and destroys any remaining callback

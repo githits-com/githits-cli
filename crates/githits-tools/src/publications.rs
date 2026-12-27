@@ -8,7 +8,19 @@ pub(crate) struct Links(pub Vec<AdvisoryLink>);
 
 pub(crate) struct AdvisoryLink {
     pub url: String,
-    pub originals: Vec<String>,
+    /// Each original advisory ID once, with the publishers that carry it.
+    pub originals: Vec<(String, Vec<String>)>,
+}
+
+impl AdvisoryLink {
+    /// The sources line label, e.g. `GHSA-x (GITHUB_PROJECT, OSV)`.
+    pub fn label(&self) -> String {
+        self.originals
+            .iter()
+            .map(|(id, publishers)| format!("{id} ({})", publishers.join(", ")))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
 }
 
 impl Links {
@@ -46,11 +58,13 @@ impl Links {
                 });
                 self.0.len() - 1
             });
-        let source = publisher(&publication.source);
-        let original = sanitize(&format!("{} ({source})", publication.advisory_id));
+        let source = sanitize(publisher(&publication.source));
+        let id = sanitize(&publication.advisory_id);
         let originals = &mut self.0[index].originals;
-        if !originals.contains(&original) {
-            originals.push(original);
+        match originals.iter_mut().find(|(known, _)| *known == id) {
+            Some((_, publishers)) if !publishers.contains(&source) => publishers.push(source),
+            Some(_) => {}
+            None => originals.push((id, vec![source])),
         }
         index + 1
     }

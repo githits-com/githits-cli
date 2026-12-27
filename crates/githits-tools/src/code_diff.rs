@@ -67,6 +67,16 @@ pub struct CodeDiffOutcome {
 
 impl CodeDiffQuery {
     pub async fn run(self, api: &impl CodeDiffApi) -> Result<CodeDiffOutcome, ToolError> {
+        self.run_for(api, crate::Format::Json).await
+    }
+
+    /// JSON carries assessments even when null. Text only reports uncertain
+    /// package matches, so a repository diff needs no extra source selection.
+    pub async fn run_for(
+        self,
+        api: &impl CodeDiffApi,
+        format: crate::Format,
+    ) -> Result<CodeDiffOutcome, ToolError> {
         let target = match &self.target {
             Target::Package { registry, name } => CodeDiffTarget::Package {
                 registry,
@@ -84,6 +94,8 @@ impl CodeDiffQuery {
             .code_diff(&CodeDiffRequest {
                 target,
                 fields: self.view.fields(),
+                resolution_details: format == crate::Format::Json
+                    || matches!(target, CodeDiffTarget::Package { .. }),
                 max_files: self.max_files,
                 max_patch_bytes: self.max_patch_bytes,
                 path_prefix: None,

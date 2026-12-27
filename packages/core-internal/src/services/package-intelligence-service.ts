@@ -54,7 +54,13 @@ import {
   isGraphQLSchemaMismatchError,
 } from "./client-update-required-error.js";
 import type { CodeIndexState } from "./code-navigation-service.js";
+import type { DistributionOrigin } from "./distribution-origin.js";
 import { executeWithTokenRefresh } from "./execute-with-token-refresh.js";
+import {
+  analysisFieldError,
+  type FindingAnalysisError,
+  type VulnerabilityFindingAnalysis,
+} from "./finding-analysis.js";
 import {
   AuthenticationError,
   isTokenRefreshableError,
@@ -101,15 +107,24 @@ import {
 import {
   VULNERABILITY_COVERAGE_GAP_GUIDANCE,
   VULNERABILITY_COVERAGE_GAPS_FIELDS,
+  VULNERABILITY_OVERVIEW_TEXT,
+  type VulnerabilityComponentCoverage,
   type VulnerabilityCoverageGap,
   type VulnerabilityCoverageGapCount,
+  type VulnerabilityRecoveryStep,
+  vulnerabilityComponentCoverageSchema,
   vulnerabilityCoverageGapSchema,
 } from "./vulnerability-coverage-gap.js";
 
+export type { DistributionOrigin } from "./distribution-origin.js";
 export {
   countVulnerabilityCoverageGaps,
+  type VulnerabilityComponentCoverage,
+  type VulnerabilityComponentOrigins,
+  type VulnerabilityComponentReason,
   type VulnerabilityCoverageGap,
   type VulnerabilityCoverageGapCount,
+  type VulnerabilityRecoveryStep,
 } from "./vulnerability-coverage-gap.js";
 
 export interface PackageSummaryTarget {
@@ -123,6 +138,8 @@ export interface PackageSummaryParams extends PackageSummaryTarget {
   /** Include verbose/json-only fields such as recent advisories and changes. */
   includeVerboseFields?: boolean;
   compactJson?: boolean;
+  /** `text` selects only the coverage gap fields overview text renders. */
+  view?: "text" | "json";
 }
 
 export const PACKAGE_SUMMARY_MAX_TARGETS = 30;
@@ -131,6 +148,8 @@ export interface PackageSummaryBatchParams {
   targets: readonly PackageSummaryTarget[];
   includeVerboseFields?: boolean;
   compactJson?: boolean;
+  /** `text` selects only the coverage gap fields overview text renders. */
+  view?: "text" | "json";
 }
 
 export interface PackageSummaryBatchFieldError extends PkgseerErrorDetails {
@@ -253,6 +272,14 @@ export interface GithubRepository {
   language?: string;
   topics?: string[];
   pushedAt?: string;
+  /** When the repository facts above were last read. */
+  observedAt?: string;
+  /**
+   * Last confirmed result: AVAILABLE, NOT_FOUND or REPLACED. Absent means
+   * unconfirmed, not gone. Kept open so a new value cannot fail the response.
+   */
+  availability?: string;
+  availabilityCheckedAt?: string;
 }
 
 export interface VulnerabilityOverview {
@@ -274,6 +301,16 @@ export interface PackageSecurityOverview {
   assessmentReasons?: string[];
   corpusChecks?: CorpusCheck[];
   coverageGaps?: VulnerabilityCoverageGap[];
+  /**
+   * Undecided bundled advisories per component, version and platform. Text
+   * views only; absent when not selected or not served.
+   */
+  componentCoverage?: VulnerabilityComponentCoverage[];
+  /**
+   * Distinct undecided advisories in gaps about no bundled component, minus
+   * confirmed findings. Can share advisories with component rows.
+   */
+  undecidedOutsideComponentsCount?: number;
   unknownVulnerabilityCount?: number;
   recentVulnerabilities?: VulnerabilityOverview[];
 }
@@ -331,6 +368,11 @@ export interface PackageVulnerabilitiesParams {
   includeTransitiveAdvisoryDetails?: boolean;
   /** Advisory rows to return. Summary counts always include all scopes. */
   advisoryScope?: VulnerabilityScope;
+  /**
+   * With `advisoryScope: "NON_AFFECTING"`, list only exclusions an active
+   * package source disputes by saying the version is affected.
+   */
+  disputedOnly?: boolean;
 }
 
 export type VulnerabilityScope =
@@ -350,6 +392,10 @@ export interface PackageVersionIdentity {
 }
 
 export interface VulnerabilityDetail {
+  /** Backend conclusion for an inspected package version; null otherwise. */
+  analysis?: VulnerabilityFindingAnalysis | null;
+  /** Set when the backend failed to read `analysis` for this finding. */
+  analysisError?: FindingAnalysisError;
   advisoryPublications?: AdvisoryPublication[];
   relationship?: "PACKAGE" | "RELATED";
   assessmentComplete?: boolean;
@@ -410,6 +456,8 @@ export interface BundledAdvisoryGroup {
   artifactDigest?: string;
   componentAdvisories: BundledComponentAdvisory[];
   componentSeveritySummary?: BundledComponentSeveritySummary;
+  /** Origins of the group's matched members; absent when none. */
+  distributionOrigins?: DistributionOrigin[];
 }
 
 export interface VulnerabilitySecurityDetails {
@@ -424,7 +472,9 @@ export interface VulnerabilitySecurityDetails {
   assessmentReasons?: string[];
   corpusChecks?: CorpusCheck[];
   coverageGaps?: VulnerabilityCoverageGap[];
-  coverageNextSteps?: Pick<VulnerabilityCoverageGap, "nextStep" | "retryAt">[];
+  /** Unresolved bundled advisories per shipped component; never summed with gap counts. */
+  componentCoverage?: VulnerabilityComponentCoverage[];
+  coverageNextSteps?: VulnerabilityRecoveryStep[];
   coverageGapCounts?: VulnerabilityCoverageGapCount[];
   unknownVulnerabilityCount?: number;
   assessmentStatus?: string;
@@ -432,6 +482,11 @@ export interface VulnerabilitySecurityDetails {
   /** Count from the affected page excluding findings supported only by bundled evidence. */
   regularAffectedVulnerabilityCount?: number;
   nonAffectingVulnerabilityCount: number;
+  /**
+   * Non-affecting findings that an active package source says are affected;
+   * selected only where a report renders it.
+   */
+  nonAffectingDisagreementCount?: number;
   allVulnerabilityCount: number;
   currentVersionAffected?: boolean;
   vulnerabilities?: VulnerabilityDetail[];
@@ -603,7 +658,18 @@ export interface PackageUpgradeTransitiveSecurity {
   stillAffectedPackageDetails: PackageUpgradeTransitivePackagePage;
 }
 
+export interface PackageUpgradeBundledComponent {
+  component: string;
+  currentVersions: string[] | null;
+  targetVersions: string[] | null;
+  fixedCount: number;
+  notAddressedCount: number;
+  introducedCount: number;
+  targetAffectedCount: number | null;
+}
+
 export interface PackageUpgradeSecurity {
+  bundledComponents?: PackageUpgradeBundledComponent[];
   current?: PackageUpgradeVersionVulnerabilitySummary;
   target?: PackageUpgradeVersionVulnerabilitySummary;
   added: PackageUpgradeAdvisorySummary[];
@@ -744,6 +810,7 @@ export interface PackageUpgradeSummaryResponse {
         added: { id?: string }[];
         removed: { id?: string }[];
         notAddressed: { id?: string }[];
+        bundledComponents?: PackageUpgradeBundledComponent[];
         transitive?: Pick<
           PackageUpgradeTransitiveSecurity,
           "currentAffected" | "targetAffected"
@@ -1286,7 +1353,7 @@ export interface PackageIntelligenceService {
     options?: ServiceRequestOptions,
   ): Promise<DependencyReport>;
   packageUpgradeSummary?(
-    params: PackageUpgradeReviewParams,
+    params: PackageUpgradeReviewParams & { includeTargetReasons?: boolean },
     options?: ServiceRequestOptions,
   ): Promise<PackageUpgradeSummaryResponse>;
   packageUpgradeReview(
@@ -1438,6 +1505,9 @@ const githubRepositorySchema = z
     language: z.string().nullable().optional(),
     topics: z.array(z.string()).nullable().optional(),
     pushedAt: z.string().nullable().optional(),
+    observedAt: z.string().nullable().optional(),
+    availability: z.string().nullable().optional(),
+    availabilityCheckedAt: z.string().nullable().optional(),
   })
   .nullable()
   .optional();
@@ -1485,6 +1555,9 @@ const packageInfoSecuritySchema = z.object({
   assessmentReasons: z.array(z.string()),
   corpusChecks: corpusChecksSchema,
   coverageGaps: z.array(vulnerabilityCoverageGapSchema).optional(),
+  // A backend without the counts omits them; text then keeps every gap.
+  componentCoverage: z.array(vulnerabilityComponentCoverageSchema).optional(),
+  undecidedOutsideComponentsCount: z.number().int().nonnegative().optional(),
   affectedVulnerabilityCount: z.number().int().nonnegative(),
   unknownVulnerabilityCount: z.number().int().nonnegative(),
 });
@@ -1693,6 +1766,7 @@ query PackageInfoOverview(
         language @include(if: $includeVerboseFields)
         topics @include(if: $includeVerboseFields)
         pushedAt @include(if: $includeVerboseFields)
+        observedAt availability availabilityCheckedAt
       }
     }
     selectedVersion {
@@ -1731,7 +1805,7 @@ query PackageInfoOverview(
     }
     security {
       selectedVersionAffected assessmentStatus assessmentComplete assessmentReasons
-      ${overviewCorpusFields(params)} ${VULNERABILITY_COVERAGE_GAP_GUIDANCE}
+      ${overviewCorpusFields(params)} ${params.view === "text" ? VULNERABILITY_OVERVIEW_TEXT : VULNERABILITY_COVERAGE_GAP_GUIDANCE}
       affectedVulnerabilityCount unknownVulnerabilityCount
     }
     advisoryHistory: nativeAdvisoryHistory {
@@ -1790,6 +1864,9 @@ query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFiel
           language @include(if: $includeVerboseFields)
           topics @include(if: $includeVerboseFields)
           pushedAt @include(if: $includeVerboseFields)
+          observedAt
+          availability
+          availabilityCheckedAt
         }
       }
       selectedVersion {
@@ -1840,7 +1917,7 @@ query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFiel
         assessmentComplete
         assessmentReasons
         ${overviewCorpusFields(params)}
-        ${params.includeVerboseFields === false ? VULNERABILITY_COVERAGE_GAP_GUIDANCE : VULNERABILITY_COVERAGE_GAPS_FIELDS}
+        ${params.view === "text" ? VULNERABILITY_OVERVIEW_TEXT : params.includeVerboseFields === false ? VULNERABILITY_COVERAGE_GAP_GUIDANCE : VULNERABILITY_COVERAGE_GAPS_FIELDS}
         affectedVulnerabilityCount
         unknownVulnerabilityCount
       }
@@ -2027,7 +2104,7 @@ query PackageTransitiveVulnerabilityAudit(
               version
               affectsResolvedVersion
               ${scope === "ALL" || scope === "UNKNOWN" ? "assessmentStatus" : ""}
-              assessmentReasons ${scope === "ALL" || scope === "UNKNOWN" ? "" : "@include(if: $includeTransitiveAdvisoryDetails)"}
+              assessmentReasons ${scope === "NON_AFFECTING" ? "@include(if: $includeTransitiveAdvisoryDetails)" : ""}
               matchedAffectedVersionRanges
               fixVersionsAboveResolved
               nearestFixedVersion
@@ -2707,15 +2784,27 @@ const packageUpgradeTransitiveSecuritySchema = z
   .nullable()
   .optional();
 
+const bundledComponentSchema: z.ZodType<PackageUpgradeBundledComponent> =
+  z.object({
+    component: z.string(),
+    currentVersions: z.array(z.string()).nullable(),
+    targetVersions: z.array(z.string()).nullable(),
+    fixedCount: z.number().int().nonnegative(),
+    notAddressedCount: z.number().int().nonnegative(),
+    introducedCount: z.number().int().nonnegative(),
+    targetAffectedCount: z.number().int().nonnegative().nullable(),
+  });
+const bundledComponents = z.array(bundledComponentSchema).nullish();
+const bundledComponentFields =
+  "bundledComponents { component currentVersions targetVersions fixedCount notAddressedCount introducedCount targetAffectedCount }";
+
 const packageUpgradeSecuritySchema = z.object({
   current: packageUpgradeVersionVulnerabilitySummarySchema,
   target: packageUpgradeVersionVulnerabilitySummarySchema,
   added: z.array(packageUpgradeAdvisorySchema),
   removed: z.array(packageUpgradeAdvisorySchema),
   notAddressed: z.array(packageUpgradeAdvisorySchema),
-  fixed: z.array(packageUpgradeAdvisorySchema),
-  introduced: z.array(packageUpgradeAdvisorySchema),
-  unchanged: z.array(packageUpgradeAdvisorySchema),
+  bundledComponents,
   transitive: packageUpgradeTransitiveSecuritySchema,
 });
 
@@ -2962,6 +3051,7 @@ const summaryReview = packageUpgradeReviewSchema.extend({
     added: deltaRows,
     removed: deltaRows,
     notAddressed: deltaRows,
+    bundledComponents,
     transitive: z
       .object({
         currentAffected: z.number().int().nonnegative(),
@@ -3001,7 +3091,10 @@ const summaryGraphQL = z.object({
     .nullish(),
 });
 
-export function packageUpgradeSummaryQuery(single: boolean): string {
+export function packageUpgradeSummaryQuery(
+  single: boolean,
+  includeTargetReasons = false,
+): string {
   const lifecycle = lifecycleFields("json");
   const version =
     "version deprecated deprecationReason affectedCount unknownVulnerabilityCount assessmentStatus allCount";
@@ -3015,8 +3108,9 @@ export function packageUpgradeSummaryQuery(single: boolean): string {
  migrationGuides { url label }
  security {
  current { ${version} }
- target { ${version} advisories { id summary severity severityLabel fixedIn isMalicious ${ADVISORY_PUBLICATIONS_FIELDS} } }
+ target { ${version} advisories { id summary severity severityLabel fixedIn isMalicious ${includeTargetReasons ? "assessmentReasons" : ""} ${ADVISORY_PUBLICATIONS_FIELDS} } }
  added { id } removed { id } notAddressed { id }
+ ${bundledComponentFields}
  transitive @include(if:$includeTransitiveSecurity) {
  currentAffected targetAffected
  introducedPackageDetails(first:50) { totalCount truncated }
@@ -3120,6 +3214,9 @@ function parseUpgradeSummary(
         ...(stripNullProperties(rest) as object),
         ...(lifecycle ? { lifecycle } : {}),
       } as PackageUpgradeSummaryResponse["reviews"][number];
+      // Null versions and counts mean unknown. Preserve them in both projections.
+      if (row.security.bundledComponents)
+        review.security.bundledComponents = row.security.bundledComponents;
       if (params.packages.length === 1) {
         const items = e.items ?? invalid();
         const statements = collectChangelogStatements(
@@ -3225,15 +3322,7 @@ query PackageUpgradeReview(
           ...PackageUpgradeAdvisoryFields
           ${view === "text" ? ADVISORY_PUBLICATIONS_FIELDS : ""}
         }
-        fixed {
-          ...PackageUpgradeAdvisoryFields
-        }
-        introduced {
-          ...PackageUpgradeAdvisoryFields
-        }
-        unchanged {
-          ...PackageUpgradeAdvisoryFields
-        }
+        ${bundledComponentFields}
         transitive @include(if: $includeTransitiveSecurity) {
           currentAffected
           targetAffected
@@ -4021,8 +4110,31 @@ export class PackageIntelligenceServiceImpl
           throw malformedPackageBatch();
         const failures = new Map<number, Error>();
         for (const error of errors) {
-          const mapped = this.createGraphQLError([error]);
           const [root, index, field] = error.path ?? [];
+          // A failed analysis read leaves its finding intact and marked.
+          const findingIndex = error.path?.[4];
+          const finding =
+            typeof index === "number" && typeof findingIndex === "number"
+              ? rows[index]?.assessment?.findings[findingIndex]
+              : undefined;
+          const analysisError = finding
+            ? analysisFieldError(
+                error,
+                [
+                  "packageVulnerabilitiesBatch",
+                  index as number,
+                  "assessment",
+                  "findings",
+                  findingIndex as number,
+                ],
+                finding,
+              )
+            : undefined;
+          if (finding && analysisError) {
+            finding.analysisError = analysisError;
+            continue;
+          }
+          const mapped = this.createGraphQLError([error]);
           if (
             isPackageAdmissionError(mapped) ||
             !error.path ||
@@ -4300,6 +4412,14 @@ export class PackageIntelligenceServiceImpl
                     assessmentReasons: assessment.assessmentReasons,
                     corpusChecks: assessment.corpusChecks,
                     coverageGaps: assessment.coverageGaps,
+                    ...(assessment.componentCoverage && {
+                      componentCoverage: assessment.componentCoverage,
+                    }),
+                    ...(assessment.undecidedOutsideComponentsCount !==
+                      undefined && {
+                      undecidedOutsideComponentsCount:
+                        assessment.undecidedOutsideComponentsCount,
+                    }),
                     unknownVulnerabilityCount:
                       assessment.unknownVulnerabilityCount,
                   }
@@ -4664,7 +4784,7 @@ export class PackageIntelligenceServiceImpl
   }
 
   async packageUpgradeSummary(
-    params: PackageUpgradeReviewParams,
+    params: PackageUpgradeReviewParams & { includeTargetReasons?: boolean },
     options?: ServiceRequestOptions,
   ): Promise<PackageUpgradeSummaryResponse> {
     const response = await this.fetchUpgradeReview(
@@ -4673,7 +4793,10 @@ export class PackageIntelligenceServiceImpl
         changelogView: "text",
         changesSelection: params.changesSelection ?? "focused",
       },
-      packageUpgradeSummaryQuery(params.packages.length === 1),
+      packageUpgradeSummaryQuery(
+        params.packages.length === 1,
+        params.includeTargetReasons,
+      ),
       options,
     );
     const parsed = summaryGraphQL.safeParse(response.parsedBody);
@@ -4783,14 +4906,24 @@ export class PackageIntelligenceServiceImpl
     const normalize = ({
       lifecycle,
       ...review
-    }: (typeof reviews)[number]): PackageUpgradeReview => ({
-      ...(stripNullProperties(review) as Omit<
+    }: (typeof reviews)[number]): PackageUpgradeReview => {
+      const normalized = stripNullProperties(review) as Omit<
         PackageUpgradeReview,
         "unknowns"
-      >),
-      unknowns: (review.unknownDetails ?? []).map((detail) => detail.message),
-      ...(lifecycle ? { lifecycle } : {}),
-    });
+      >;
+      const security = normalized.security;
+      // The three pairs are schema aliases. Fetch each list once for large batches.
+      security.fixed = security.removed;
+      security.introduced = security.added;
+      security.unchanged = security.notAddressed;
+      if (review.security.bundledComponents)
+        security.bundledComponents = review.security.bundledComponents;
+      return {
+        ...normalized,
+        unknowns: (review.unknownDetails ?? []).map((detail) => detail.message),
+        ...(lifecycle ? { lifecycle } : {}),
+      };
+    };
     const detailed = (params.changelogView ?? "text") !== "triage";
     if (!detailed)
       return { summary: data.summary, reviews: reviews.map(normalize) };

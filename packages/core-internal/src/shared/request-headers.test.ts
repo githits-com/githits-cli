@@ -119,29 +119,38 @@ describe("getEnvSessionId", () => {
     },
   );
 
-  it.each([
-    "",
-    " ",
-    "\t",
-    " leading",
-    "trailing ",
-    "two words",
-    "user/project",
-    "run:42",
-    "a.b",
-    "工場",
-    "🐦",
-    "x".repeat(65),
-    "line\n",
-    `${"x".repeat(63)}\n`,
-    "line\r\n",
-    "a\0b",
-    "a\u007fb",
-  ])("rejects invalid identifiers without echoing them (%j)", (value) => {
-    expect(() => getEnvSessionId({ GITHITS_SESSION_ID: value })).toThrow(
-      new SessionIdConfigError(),
-    );
-  });
+  // Escape DEL in the report label while preserving the original fixture input.
+  it.each(
+    [
+      "",
+      " ",
+      "\t",
+      " leading",
+      "trailing ",
+      "two words",
+      "user/project",
+      "run:42",
+      "a.b",
+      "工場",
+      "🐦",
+      "x".repeat(65),
+      "line\n",
+      `${"x".repeat(63)}\n`,
+      "line\r\n",
+      "a\0b",
+      "a\u007fb",
+    ].map(
+      (value) =>
+        [JSON.stringify(value).replaceAll("\u007f", "\\u007f"), value] as const,
+    ),
+  )(
+    "rejects invalid identifiers without echoing them (%s)",
+    (_label, value) => {
+      expect(() => getEnvSessionId({ GITHITS_SESSION_ID: value })).toThrow(
+        new SessionIdConfigError(),
+      );
+    },
+  );
 });
 
 // ---------------------------------------------------------------------------

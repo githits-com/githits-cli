@@ -62,10 +62,15 @@ githits pkg upgrade-review npm:express@5.0.0..5.2.1 --changes all --json
 ```
 
 Batch CLI uses repeatable `--package <registry>:<name>@<current>..<target>`.
-MCP accepts either `registry`, `package_name`, `current_version`, `target_version`
-or `packages[]` containing those fields. Single and batch addressing are mutually
-exclusive. The shared builder removes blank batch rows and rejects more than
-30 upgrades before any service call. Go versions accept either spelling and
+MCP accepts one of three forms: a single-package `target`, either unversioned
+with `from` and `to` (the `code_diff` vocabulary) or a range such as
+`npm:zod@4.3.6..4.4.3` (the `pkg_changelog` vocabulary); `registry`, `package_name`,
+`current_version`, `target_version`; or `packages[]` containing those fields.
+The forms are mutually exclusive, and blank batch rows do not count as a batch.
+The shared builder removes blank batch rows and rejects more than 30 upgrades
+before any service call. A version-not-found retry action rewrites the failing
+`from` or `to` for the unversioned target form, and the range for the range
+form. Go versions accept either spelling and
 normalize to canonical lowercase `v`; other registries reject tag-style `v`
 except Swift.
 
@@ -84,6 +89,14 @@ Transitive security defaults on; `--no-transitive-security` or
 off; `--dependency-issues` / `include_dependency_issues: true` selects it.
 `--min-severity` / `min_severity` accepts low, medium, high or critical; low is
 unfiltered, while the other values map to CVSS 4, 7 and 9.
+For active filters, label direct and transitive counts as matches. Identify
+the current or target release when only one side has no matches, and preserve
+an explicit affected status even at zero matches. Incomplete dependency
+checks qualify zeroes as no confirmed matches. Explain how to include
+lower ratings and unrated findings. Compact JSON reports the threshold under
+`checks.minSeverity` and verbose JSON echoes active thresholds under
+`filter.minSeverity`. A target advisory with only a severity label ranks at
+the lower bound of its band without adding a numeric score to text or JSON.
 
 ### Statement filters
 
@@ -143,6 +156,8 @@ warnings retain their `unknowns` strings. Missing values differ from measured ze
   Unicode code points end in `...` within that limit. Verbose preserves
   the original summary. Compact GraphQL requests summaries only on target
   advisories because the client ranks those rows before choosing two.
+  Compact text also selects target advisory reasons to explain reported fix
+  disagreements. Compact JSON omits them.
   Transitive totals count packages. The three groups can overlap.
   An incomplete advisory check or unresolved dependency graph adds `coverageIncomplete: true` to
   `security.current`, `security.target` or `security.transitive`, including
@@ -152,7 +167,8 @@ warnings retain their `unknowns` strings. Missing values differ from measured ze
 - `changelog.statements` holds `selection`, `matchingCount` and `totalCount`.
   Single pairs add `changeExamples` and `omittedCount`. Whole-range
   `riskCoverage` and analysis notices remain separate. Summary notices group
-  equal kinds and messages. `count`, `version` and `lastVersion` describe the
+  equal kinds and messages. Compact JSON also groups by generation reason.
+  `count`, `version` and `lastVersion` describe the
   affected releases in source order. A retry addresses the target when affected
   or the first affected release otherwise. Verbose preserves each notice.
 - `dependencyChanges.direct` counts added, changed and removed dependencies.
@@ -269,9 +285,12 @@ MUST_ACT counts. Uncertain counts are separate and never a secondary ranking key
 ties retain backend order. JSON order remains backend order. Rows retain target
 deprecation, security, compatibility, dependency and unknown facts.
 Summary and verbose views retain available release-specific classification
-gaps and retry targets. GraphQL also supplies generation notices and latest
-version. Native REST lacks those two fields. No claim about commit analysis
-can be inferred from missing evidence.
+gaps, generation notices and retry targets. Both GraphQL and native REST
+supply generation evidence through statement coverage. Compact JSON carries
+the original generation reason in `changelog.analysis[].reason` and keeps
+distinct reason codes in separate groups. Both JSON views include
+`reviews[].latestVersion` when the registry reports it. Missing evidence cannot
+establish whether commit analysis ran.
 
 ## Verbose JSON migration
 
@@ -371,6 +390,18 @@ on 2026-10-27 (PR #519). Release verification on 2026-10-29 also passed against
 production: a 30-entry Express 4.18.2-to-5.1.0 JSON batch with transitive security
 and dependency-issue evidence returned all 30 reviews with guide metadata.
 
+Both JSON views include `reviews[].security.bundledComponents` when the service
+reports bundled software with known advisories. A null result is normal and adds
+no output. An empty list means both checks finished without matching advisories.
+A null version list means unknown, while an empty list means no copy was found.
+Both text views show the target count first, followed by nonzero counts for
+fixed, added and unverified findings. These groups can overlap. Use
+`targetAffectedCount` directly for known target findings. It may be null or
+include findings that could not be classified as new or retained. Counts can
+overlap across components and must not be added to the package totals.
+
+The detailed query fetches each direct advisory list once and restores the
+equivalent JSON names locally to stay within the 30-package query budget.
 Direct advisory deltas use backend logical advisory identities (`id` and
 aliases). Verbose JSON retains the `introduced`, `fixed`, and `unchanged` aliases.
 Retained current advisories have no confirmed fix in this comparison.
@@ -416,7 +447,8 @@ reverts and private-code applicability remain limitations recorded in
 ## Unknown vulnerability evidence
 
 Direct current/target JSON summaries retain `unknownVulnerabilityCount` and
-`assessmentStatus`. Detailed text adds a Current/Target assessment line only for
+`assessmentStatus`, except for filtered zeroes where `NON_AFFECTING` cannot
+establish a release-wide verdict and is omitted. Detailed text adds a Current/Target assessment line for
 unknown advisories or a non-implied status. Unknown totals include the all-count
 and a complete package/version target in CLI or MCP follow-up syntax. Implied
 AFFECTED/NON_AFFECTING statuses add no text. Status-only uncertainty is explained
@@ -425,18 +457,21 @@ in human words; future backend status values remain verbatim.
 Compact batch triage shows unknown advisory counts and non-implied uncertainty,
 omitting redundant statuses. Generic unknown-detail messages appear below compact
 rows. Verbose batches reserve those messages for each package's detailed report,
-so they appear once. Upgrade transitive security shows affected package summaries,
-not the occurrence rows used by `pkg vulns --transitive --scope all`.
+so they appear once. Each transitive package row gives the total affected count
+and labels the maximum severity separately, as in `2 affected, highest 8.7 high`.
+The maximum describes the most severe affected advisory. For individual
+occurrences, use `pkg vulns --transitive --scope all`.
 
 The query selects `unknownDetails` as the single source of unknown prose. The
 core service derives its compatibility `unknowns` array from detail messages;
 the response normalizer passes it through without deriving or deduplicating it
 again. Detailed text renders `unknownDetails` alone. Details retain the
 backend section, arbitrary code, message and optional retryability. Compact text
-shows readable section labels under Coverage gaps.
-Verbose text preserves section, code and message, including future codes and version suggestions.
-Retryability is selected for summaries and verbose JSON; advisory assessment detail is omitted
-from compact batch queries.
+shows readable section labels under Coverage gaps. Verbose TypeScript text
+shows the same readable labels and preserves the message and version
+suggestions. The structured details in JSON retain the original codes.
+Retryability is selected for summaries and verbose JSON. Compact batch queries
+omit assessment details except for target reasons used in text.
 
 Advisory lists contain affected advisories from a comparison side, so JSON omits
 implied AFFECTED status and empty assessment-reason arrays on current/target and

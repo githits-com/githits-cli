@@ -1,3 +1,4 @@
+import { getGeminiHome } from "../commands/init/config-homes.js";
 import {
   GITHITS_MCP_SKILL_NAME,
   GITHITS_SKILL_SOURCE_PATHS,
@@ -24,6 +25,7 @@ export interface McpSkillUpdateDependencies {
 export function getMcpSkillRoots(
   fs: FileSystemService,
   warn: (message: string) => void,
+  env: Record<string, string | undefined>,
 ): string[] {
   const roots = new Set<string>();
   for (const scope of ["user", "project"] as const) {
@@ -38,6 +40,16 @@ export function getMcpSkillRoots(
       warn(
         `GitHits MCP skill maintenance skipped an unreadable ${scope} skill scope.`,
       );
+    }
+  }
+  if (env.GEMINI_CLI_HOME) {
+    try {
+      const home = getGeminiHome(fs, env);
+      for (const segments of GUIDANCE_SKILL_TARGETS["gemini-cli"]?.user ?? []) {
+        roots.add(fs.joinPath(home, ...segments));
+      }
+    } catch {
+      warn("GitHits MCP skill maintenance skipped an unreadable Gemini home.");
     }
   }
   return [...roots];
@@ -87,7 +99,7 @@ export async function updateInstalledMcpSkill(
   }
 
   const destinations = new Set<string>();
-  for (const root of getMcpSkillRoots(fs, warn)) {
+  for (const root of getMcpSkillRoots(fs, warn, env)) {
     try {
       destinations.add(
         fs.joinPath(

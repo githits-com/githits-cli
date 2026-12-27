@@ -333,7 +333,7 @@ function handleSearchError(
   json: boolean,
   context: "search" | "status" = "search",
 ): never {
-  const basePayload = applyCliTermsRemediation(
+  const basePayload = applyCliRemediation(
     buildUnifiedSearchErrorPayload(error),
   );
   const mapped = withVersionRefRecovery(
@@ -358,10 +358,15 @@ function handleSearchError(
   process.exit(1);
 }
 
-function applyCliTermsRemediation(
+/** CLI-only remediation: the terms command and the CLI update command. */
+function applyCliRemediation(
   payload: UnifiedSearchErrorPayload,
 ): UnifiedSearchErrorPayload {
-  if (payload.code !== "TERMS_ACCEPTANCE_REQUIRED") return payload;
+  if (
+    payload.code !== "TERMS_ACCEPTANCE_REQUIRED" &&
+    payload.code !== "UPDATE_REQUIRED"
+  )
+    return payload;
   const formatted = buildCliMappedErrorPayload(toMappedError(payload));
   return {
     error: formatted.error,

@@ -1,0 +1,24 @@
+{
+  "type": "about:blank",
+  "status": 409,
+  "code": "PACKAGE_INDEXING",
+  "title": "Target preparation in progress",
+  "instance": "fixture-request",
+  "detail": "The target is being prepared. Repeat the request with wait_timeout_ms to wait for it.",
+  "package": "npm:express",
+  "repo_url": "https://github.com/expressjs/express",
+  "hint": "Choose an indexed package version for immediate results.",
+  "available_versions": [
+    {
+      "version": "5.2.1",
+      "ref": "v5.2.1"
+    }
+  ],
+  "indexing_estimate": {
+    "lower_seconds": 7,
+    "upper_seconds": 42,
+    "elapsed_seconds": 4,
+    "sample_count": 6,
+    "source": "same_repository_refs"
+  }
+}

@@ -27,15 +27,17 @@ pub enum DataGroup {
     Security,
     SecurityAssessment,
     SecurityCoverageGaps,
+    SecuritySourceChecks,
     RegistryRepository,
     RegistryLatestDifference,
     AdvisoryHistory,
     RecentAdvisories,
     LicenseInfo,
+    LicenseEvidence,
+    LicenseArtifacts,
     RecentChangelogBodies,
     ChangelogMetadata,
     ChangelogBody,
-    RecentChangelogs,
     VersionRecovery,
     Lifecycle,
 }
@@ -49,16 +51,18 @@ impl DataGroup {
             Self::GithubRepository => "package.github_repository",
             Self::Security => "security",
             Self::SecurityAssessment => "security.assessment",
+            Self::SecuritySourceChecks => "security.source_checks",
             Self::SecurityCoverageGaps => "security.coverage_gaps",
             Self::RegistryRepository => "selected_version.registry_repository",
             Self::RegistryLatestDifference => "selected_version.registry_latest_difference",
             Self::LicenseInfo => "selected_version.license_info",
+            Self::LicenseEvidence => "selected_version.license_info.evidence",
+            Self::LicenseArtifacts => "selected_version.license_info.artifacts",
             Self::RecentAdvisories => "advisory_history.recent",
             Self::RecentChangelogBodies => "selected_version.recent_changelogs.body",
             Self::AdvisoryHistory => "advisory_history",
             Self::ChangelogMetadata => "selected_version.changelog",
             Self::ChangelogBody => "selected_version.changelog.body",
-            Self::RecentChangelogs => "selected_version.recent_changelogs",
             Self::VersionRecovery => "version_recovery",
             Self::Lifecycle => "selected_version.lifecycle",
         }
@@ -229,6 +233,8 @@ pub struct ContentSafety {
 
 #[derive(Debug, Deserialize)]
 pub struct Security {
+    #[serde(default)]
+    pub source_checks: Vec<crate::SourceCheck>,
     pub affected_vulnerability_count: u64,
     pub selected_version_affected: bool,
     pub assessment_status: String,
@@ -249,6 +255,10 @@ pub struct PackageAdvisory {
 
 #[derive(Debug, Deserialize)]
 pub struct LicenseInfo {
+    pub publisher: Option<Vec<LicenseObservation>>,
+    pub inspection: Option<LicenseInspection>,
+    pub repository: Option<LicenseRepository>,
+    pub artifacts: Option<Vec<LicenseArtifact>>,
     pub identified_expression: Option<String>,
     pub release_value: Option<String>,
     pub display_value: Option<String>,
@@ -258,6 +268,47 @@ pub struct LicenseInfo {
     pub limitations: Vec<LicenseLimitation>,
     pub explanation: String,
     pub policy_evidence: Option<LicensePolicyEvidence>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LicenseObservation {
+    pub field: String,
+    pub scope: String,
+    pub statements: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LicenseInspection {
+    pub status: String,
+    pub causes: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LicenseRepository {
+    pub repository_url: String,
+    pub commit_sha: String,
+    pub status: String,
+    pub blockers: Option<Vec<String>>,
+    pub files: Vec<LicenseRead>,
+}
+
+#[derive(Debug, Deserialize, serde::Serialize)]
+pub struct LicenseRead {
+    pub target: String,
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LicenseArtifact {
+    pub archive_url: String,
+    pub archive_sha256: Option<String>,
+    pub files: Vec<LicenseArtifactFile>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LicenseArtifactFile {
+    pub path: Option<String>,
+    pub available: bool,
 }
 
 #[derive(Debug, Deserialize)]

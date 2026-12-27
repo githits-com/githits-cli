@@ -17,7 +17,10 @@
 // are coordinated.
 
 import { describe, expect, it, mock, spyOn } from "bun:test";
-import type { PackageIntelligenceService } from "@githits/core-internal";
+import type {
+  PackageIntelligenceService,
+  PackageSummary,
+} from "@githits/core-internal";
 import {
   PackageIntelligenceBackendError,
   PackageIntelligenceServiceImpl,
@@ -102,6 +105,28 @@ async function mcpJson(
 }
 
 describe("package_summary parity", () => {
+  it.each(["NOT_FOUND", "REPLACED", "A_FUTURE_STATUS"])(
+    "keeps repository availability %s identical in CLI/MCP JSON",
+    async (availability) => {
+      const facts = {
+        observedAt: "2026-10-07T10:50:23.206841Z",
+        availability,
+        availabilityCheckedAt: "2026-12-26T02:03:57.975680Z",
+      };
+      const summary = structuredClone(defaultPackageSummary);
+      Object.assign(summary.package.githubRepository ?? {}, facts);
+      const packageSummary = mock(() => Promise.resolve(summary));
+      const service = createMockPackageIntelligenceService({ packageSummary });
+      const cli = await cliJson(
+        "npm:express",
+        cliDeps({ packageIntelligenceService: service }),
+      );
+      const { json } = await mcpJson({ target: "npm:express" }, packageSummary);
+      expect(cli).toEqual(json);
+      expect(json).toMatchObject({ github: facts });
+    },
+  );
+
   it.each([
     ["positive", 12_345],
     ["zero", 0],
@@ -141,6 +166,7 @@ describe("package_summary parity", () => {
             packageName,
             includeVerboseFields: true,
             compactJson: true,
+            view: "json",
           },
         ],
         [
@@ -149,6 +175,7 @@ describe("package_summary parity", () => {
             packageName,
             includeVerboseFields: true,
             compactJson: true,
+            view: "json",
           },
         ],
       ]);
@@ -281,6 +308,7 @@ describe("package_summary parity", () => {
           packageName: "express",
           includeVerboseFields: true,
           compactJson: true,
+          view: "json",
         },
       ],
       [
@@ -289,6 +317,7 @@ describe("package_summary parity", () => {
           packageName: "express",
           includeVerboseFields: true,
           compactJson: true,
+          view: "json",
         },
       ],
     ]);
@@ -435,7 +464,7 @@ describe("package_summary parity", () => {
         expect(result.content[0]?.text).toBe(cliText);
         expect(cliText).toContain(`${name} @ ${version}`);
         expect(cliText).toMatch(/Registry latest\s+99\.0\.0/);
-        expect(cliText).toContain("Selected: 5 affected");
+        expect(cliText).toContain("5 affect this version");
         if (requestedVersion !== version)
           expect(cliText).toMatch(/Requested\s+4/);
         expect(cliText.includes("Selected-release changelog")).toBe(verbose);
@@ -468,6 +497,7 @@ describe("package_summary parity", () => {
               version: requestedVersion,
               includeVerboseFields,
               ...(index >= 4 ? { compactJson: true } : {}),
+              view: index >= 4 ? "json" : "text",
             },
           ],
         ),
@@ -654,6 +684,7 @@ describe("cargo CLI/MCP parity", () => {
           packageName: "serde",
           includeVerboseFields: true,
           compactJson: true,
+          view: "json",
         },
       ]);
     for (const output of outputs) expect(output).toEqual(outputs[0]);
@@ -721,7 +752,7 @@ describe("registry repository CLI/MCP parity", () => {
         } else {
           expect(text).not.toContain("Package registry");
         }
-        expect(text).toContain("Native history:");
+        expect(text).toContain("All versions:");
         expect(text).toContain("Repository");
       }
     });
@@ -786,7 +817,7 @@ describe("selected-release CLI/MCP parity", () => {
         const text = result.content[0]?.text ?? "";
         if (reason) {
           expect(text).toContain(`latest ${latestVersion}`);
-          expect(text).toContain("Selected:");
+          expect(text).toContain("this version");
         }
         if (version) expect(text.split("\n")[0]).toContain(`@ ${version}`);
         else expect(text.split("\n")[0]).toContain("no selected version");
@@ -922,8 +953,8 @@ describe("effective overview text parity", () => {
       expect(cli).toBe(mcp);
       expect(cli).toContain(
         complete
-          ? "Latest: none affected"
-          : "Latest: 0 known to affect this release",
+          ? "None known to affect this version"
+          : "None confirmed to affect this version",
       );
       expect(cli.includes("Related findings are not established")).toBe(
         !complete,
@@ -934,4 +965,141 @@ describe("effective overview text parity", () => {
       expect(packageSummary).toHaveBeenCalledTimes(2);
     },
   );
+});
+
+describe("undecided overview counts on both surfaces", () => {
+  const counts = {
+    coverageGaps: [
+      {
+        check: "advisory_sources",
+        reason: "provider_unavailable",
+        message: "An advisory source was unavailable.",
+        nextStep: "Retry later.",
+      },
+      {
+        advisoryCount: 3,
+        check: "shipped_components",
+        reason: "diverged_git_fix_boundary",
+        message: "Three advisories need release evidence.",
+        nextStep: "Check the publisher's releases.",
+      },
+    ],
+    componentCoverage: [
+      {
+        component: "libfoo",
+        componentVersion: "2.1.0",
+        platform: "linux_x86_64",
+        unresolvedAdvisoryCount: 3,
+        continuingAdvisoryCount: 1,
+        reasons: [],
+        advisoryIds: ["CVE-2030-1", "CVE-2030-2", "CVE-2030-3"],
+      },
+    ],
+    undecidedOutsideComponentsCount: 1,
+  };
+  function summaryWithCounts(): PackageSummary {
+    const summary = structuredClone(defaultPackageSummary);
+    summary.security = {
+      ...summary.security!,
+      vulnerabilityCount: 1,
+      assessmentStatus: "AFFECTED",
+      assessmentComplete: false,
+      unknownVulnerabilityCount: 0,
+      ...counts,
+    };
+    return summary;
+  }
+  async function cliText(
+    spec: string | undefined,
+    options: { package?: string[]; verbose?: boolean },
+    service: PackageIntelligenceService,
+  ): Promise<string> {
+    const output: string[] = [];
+    const write = spyOn(process.stdout, "write").mockImplementation(((
+      chunk: string | Uint8Array,
+    ) => {
+      output.push(String(chunk));
+      return true;
+    }) as typeof process.stdout.write);
+    try {
+      await pkgInfoAction(
+        spec,
+        options,
+        cliDeps({ packageIntelligenceService: service }),
+      );
+    } finally {
+      write.mockRestore();
+    }
+    return output.join("").trimEnd();
+  }
+  // Each surface names its own command for the vulnerability report.
+  const sameReport = (text: string) =>
+    text
+      .replace(
+        /githits pkg vulns 'npm:express@4\.18\.2' --verbose/g,
+        "REPORT npm:express@4.18.2",
+      )
+      .replace(
+        /pkg_vulns target="npm:express@4\.18\.2" verbose=true/g,
+        "REPORT npm:express@4.18.2",
+      );
+
+  it.each([false, true])(
+    "renders the same statement and report pointer in CLI and MCP text (verbose=%s)",
+    async (verbose) => {
+      const packageSummary = mock(async () => summaryWithCounts());
+      const service = createMockPackageIntelligenceService({ packageSummary });
+      const cli = await cliText("npm:express", { verbose }, service);
+      const tool = createParityMcpTool("pkg_info", {
+        packageIntelligenceService: service,
+      });
+      const result = await tool.handler({ target: "npm:express", verbose }, {});
+      const mcp = result.content[0]?.text ?? "";
+      expect(sameReport(cli)).toBe(sameReport(mcp));
+      expect(cli).toMatch(
+        /GitHits could not determine whether 3 bundled advisories\s+apply\s+\(1 still being checked; read again later\)\.[\s\S]*whether 1 advisory\s+applies to the\s+package itself\.\n\s+Reasons and IDs: githits pkg vulns 'npm:express@4\.18\.2' --verbose\n/,
+      );
+      expect(mcp).toContain(
+        'Reasons and IDs: pkg_vulns target="npm:express@4.18.2" verbose=true',
+      );
+      expect(cli).toContain("An advisory source was unavailable. Retry later.");
+      expect(cli).not.toContain("Three advisories");
+      for (const [params] of packageSummary.mock.calls as unknown as [
+        { view?: string },
+      ][])
+        expect(params.view).toBe("text");
+    },
+  );
+
+  it("renders the counts for every batch item on both surfaces", async () => {
+    const packageSummaryBatch = mock(async (_params: { view?: string }) => [
+      { info: summaryWithCounts() },
+      { info: summaryWithCounts() },
+    ]);
+    const service = createMockPackageIntelligenceService({
+      packageSummaryBatch,
+    });
+    const cli = await cliText(
+      undefined,
+      { package: ["npm:express@4.18.2", "npm:express"] },
+      service,
+    );
+    const tool = createParityMcpTool("pkg_info", {
+      packageIntelligenceService: service,
+    });
+    const result = await tool.handler(
+      { targets: ["npm:express@4.18.2", "npm:express"] },
+      {},
+    );
+    const mcp = result.content[0]?.text ?? "";
+    expect(sameReport(cli)).toBe(sameReport(mcp));
+    expect(
+      cli.match(/could not determine whether 3 bundled advisories\s+apply/g),
+    ).toHaveLength(2);
+    expect(cli.match(/Reasons and IDs: /g)).toHaveLength(2);
+    expect(packageSummaryBatch.mock.calls.map(([params]) => params)).toEqual([
+      expect.objectContaining({ view: "text" }),
+      expect.objectContaining({ view: "text" }),
+    ]);
+  });
 });

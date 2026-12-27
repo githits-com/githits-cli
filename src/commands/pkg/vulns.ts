@@ -180,9 +180,10 @@ function handlePkgVulnsCommandError(error: unknown, json: boolean): never {
 }
 
 const PKG_VULNS_DESCRIPTION = `Show known vulnerabilities for a package, with severity, affected ranges and fix evidence.
-Pass 2 to 30 exact versions for direct checks in one request. Only --verbose
-and --json apply to batches. Each position costs one lookup, including duplicates.
-Each finding includes its title and source-reported fixes when known. Fixes can span branches. Verified upgrades apply to the package.
+Pass 2 to 30 exact versions for direct findings and bundled component summaries
+in one request. Only --verbose and --json apply to batches. Each position costs
+one lookup, including duplicates.
+Each finding includes its title and source-reported fixes when known. Fixes can span branches. The opening names versions verified to fix all of them.
 Failed lookups set exit status 1 and keep other results in order.
 Example: githits pkg vulns npm:express@4.18.2 npm:lodash@4.17.21
 
@@ -214,8 +215,9 @@ vcpkg port revision: githits pkg vulns 'vcpkg:openssl@3.6.1#2'
 
 --severity and --include-withdrawn are passed through to the backend; active
 filters are echoed in text and JSON. Use --scope non_affecting for advisories
-that do not affect this version, --scope unknown for unevaluated advisories with
-reasons, or --scope all for all package advisory assessments.
+that do not affect this version, --scope disputed for those a package source
+says do affect it, --scope unknown for unevaluated advisories with reasons, or
+--scope all for all package advisory assessments.
 
 Use --transitive for vulnerabilities in versions resolved by the dependency graph.
 Transitive vulnerability analysis is unavailable for vcpkg.
@@ -238,7 +240,7 @@ export function registerPkgVulnsCommand(pkgCommand: Command): Command {
     )
     .option(
       "--scope <scope>",
-      "Advisory rows to return: affected, non_affecting, unknown, all (default: affected)",
+      "Advisory rows to return: affected, non_affecting, disputed, unknown, all (default: affected)",
     )
     .option(
       "--include-withdrawn",

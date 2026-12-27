@@ -1,4 +1,4 @@
-import { literalMarkdownLines } from "@githits/mcp/internal";
+import { literalMarkdownLines, publisherName } from "@githits/mcp/internal";
 import type {
   VulnsPublicationAffected,
   VulnsReport,
@@ -18,21 +18,6 @@ export function renderSourceText(
   lines.push(...literalMarkdownLines(shown));
   if (shown.length < normalized.length)
     add("  Text preview; use --verbose --json for the complete returned text.");
-}
-/** Use one publisher label vocabulary for original and package claim attribution. */
-export function publisherName(sourcePublisher: string): string {
-  switch (sourcePublisher) {
-    case "CVE_LIST":
-      return "CVE List";
-    case "GITHUB_PROJECT":
-      return "GitHub";
-    case "OSV":
-      return "OSV";
-    case "VCPKG":
-      return "vcpkg";
-    default:
-      return sourcePublisher;
-  }
 }
 function name(a: VulnsPublicationAffected): string {
   const pkg = a.package;

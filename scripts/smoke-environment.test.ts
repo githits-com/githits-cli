@@ -30,6 +30,7 @@ describe("createIsolatedSmokeEnvironment", () => {
       githits_env: "invalid",
       githits_auth_storage: "keychain",
       xdg_config_home: "/real/config",
+      GEMINI_CLI_HOME: "/real/gemini",
       GITHITS_DISABLE_SKILL_UPDATE: "1",
       githits_disable_skill_update: "true",
     };
@@ -55,6 +56,7 @@ describe("createIsolatedSmokeEnvironment", () => {
       expect(isolated.env.githits_env).toBeUndefined();
       expect(isolated.env.githits_auth_storage).toBeUndefined();
       expect(isolated.env.xdg_config_home).toBeUndefined();
+      expect(isolated.env.GEMINI_CLI_HOME).toBeUndefined();
       expect(isolated.env.GITHITS_DISABLE_SKILL_UPDATE).toBeUndefined();
       expect(isolated.env.githits_disable_skill_update).toBeUndefined();
       expect(isolated.env.GITHITS_API_URL).toBe(
@@ -128,6 +130,7 @@ describe("createScopedSmokeEnvironment", () => {
       userprofile: "C:\\lowercase-home",
       xdg_config_home: "/lowercase-config",
       appdata: "C:\\lowercase-config",
+      gemini_cli_home: "/real/gemini",
       GITHITS_DISABLE_SKILL_UPDATE: "1",
       githits_disable_skill_update: "true",
       GITHITS_ENV: "dev",
@@ -145,6 +148,7 @@ describe("createScopedSmokeEnvironment", () => {
       expect(scoped.env.GITHITS_ENV).toBe("dev");
       expect(scoped.env.GITHITS_API_URL).toBe("https://dev-api.example.com");
       expect(scoped.env.GITHITS_MCP_URL).toBe("https://dev-mcp.example.com");
+      expect(scoped.env.gemini_cli_home).toBeUndefined();
       expect(scoped.env.GITHITS_DISABLE_SKILL_UPDATE).toBeUndefined();
       expect(scoped.env.githits_disable_skill_update).toBeUndefined();
       expect(scoped.env.HOME).toBe(scoped.root);
