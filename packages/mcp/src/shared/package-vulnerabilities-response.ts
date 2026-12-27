@@ -2656,7 +2656,8 @@ function formatBundledArtifacts(
     // that none matches take that place when there are any. A file names the
     // publishers whose records match it. When these differ only by advisory,
     // the file has the most common ones and the other advisories name theirs.
-    // When they differ by file too, each advisory lists its own files.
+    // When they differ by file too, or one advisory has none, each advisory
+    // lists its own files.
     const [first, ...others] = advisories;
     const common =
       first && !unmatched.length
@@ -2675,7 +2676,8 @@ function formatBundledArtifacts(
       ...new Set([...matched.values()].map(({ publishers }) => publishers)),
     ]);
     const byAdvisory =
-      uniform.length < common.length && own.every(({ length }) => length === 1);
+      uniform.length < common.length &&
+      own.every(([publishers, ...more]) => publishers && !more.length);
     const usual = byAdvisory
       ? [
           ...groupBy(own.flat(), (publishers) => publishers ?? "").values(),

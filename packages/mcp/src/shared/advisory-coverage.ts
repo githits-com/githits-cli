@@ -659,7 +659,7 @@ export function formatReportChecks(
     section(
       COMPONENT_CHECKS_HEADING,
       about.map((gap) => {
-        const line = `${checkedComponent(gap, about)}: ${standaloneCheck(gap, verbose)}`;
+        const line = `${checkedComponent(gap)}: ${standaloneCheck(gap, verbose)}`;
         return verbose ? withOrigins(line, gap) : line;
       }),
     ),
@@ -667,20 +667,14 @@ export function formatReportChecks(
   );
 }
 
-/** Names a check's component, with the platform only to tell two apart. */
-function checkedComponent(
-  gap: GapGuidance,
-  all: readonly GapGuidance[],
-): string {
-  const { component, componentVersion, platform } = gap;
-  const shared = all.some(
-    (other) =>
-      other.component === component &&
-      other.componentVersion === componentVersion &&
-      other.platform !== platform,
-  );
+/** Names a check's component, with the version and platform it gives. */
+function checkedComponent({
+  component,
+  componentVersion,
+  platform,
+}: GapGuidance): string {
   return sanitizeTerminalText(
-    `${component}${componentVersion ? ` ${componentVersion}` : ""}${shared && platform ? ` (${platform})` : ""}`,
+    `${component}${componentVersion ? ` ${componentVersion}` : ""}${platform ? ` (${bundledPlatform(platform)})` : ""}`,
   );
 }
 
@@ -1228,15 +1222,27 @@ export function formatComponentCoverage(
   /** The affected groups, which name their own unchecked vendor patches. */
   groups: readonly (ComponentIdentity & {
     uncertaintyFlags: readonly string[];
+    memberPaths?: readonly string[];
   })[] = [],
 ): string[] {
-  const patchesStated = (row: VulnerabilityComponentCoverage): boolean =>
-    row.uncheckedVendorPatchMemberCount === row.memberCount &&
-    groups.some(
-      (group) =>
-        gapIsAbout(row, group) &&
-        group.uncertaintyFlags.includes("DOWNSTREAM_PATCH_STATE"),
+  // A row counts every file of its coordinate and groups list only matching
+  // ones, so the flagged groups say it for all only with as many paths.
+  const patchesStated = (row: VulnerabilityComponentCoverage): boolean => {
+    const flagged = new Set(
+      groups
+        .filter(
+          (group) =>
+            gapIsAbout(row, group) &&
+            group.uncertaintyFlags.includes("DOWNSTREAM_PATCH_STATE"),
+        )
+        .flatMap((group) => group.memberPaths ?? []),
     );
+    return (
+      row.memberCount !== undefined &&
+      row.uncheckedVendorPatchMemberCount === row.memberCount &&
+      flagged.size >= row.memberCount
+    );
+  };
   const patchLines = (
     merged: readonly VulnerabilityComponentCoverage[],
   ): string[] =>

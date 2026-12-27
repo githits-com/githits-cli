@@ -786,6 +786,29 @@ describe("ordinary package and Related output", () => {
       ]);
     });
 
+    it("gives no publisher to an advisory that has none", () => {
+      expect(
+        rows(
+          reportOf({
+            "CVE-2030-1": { OSV: paths },
+            "CVE-2030-2": { OSV: paths },
+            "CVE-2030-3": { "": paths },
+          }),
+          "cli",
+        ),
+      ).toEqual([
+        "    CVE-2030-1 | unrated",
+        "      File: lib/libcrypto.so.3 (matched from OSV)",
+        "      File: lib/libssl.so.3 (matched from OSV)",
+        "    CVE-2030-2 | unrated",
+        "      File: lib/libcrypto.so.3 (matched from OSV)",
+        "      File: lib/libssl.so.3 (matched from OSV)",
+        "    CVE-2030-3 | unrated",
+        "      File: lib/libcrypto.so.3",
+        "      File: lib/libssl.so.3",
+      ]);
+    });
+
     it("does not contradict the file rows with an advisory's publishers", () => {
       // Both publishers match libcrypto for each advisory, but not libssl.
       expect(

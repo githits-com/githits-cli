@@ -1202,12 +1202,12 @@ describe("checks that name no advisory", () => {
     for (const verbose of [false, true])
       expect(formatReportChecks([releaseGap, check], verbose)).toEqual([
         "Incomplete checks for bundled components",
-        `  libfoo 2.1.0: ${text}`,
+        `  libfoo 2.1.0 (manylinux_2_28_x86_64): ${text}`,
         "",
         "Incomplete checks for this release",
         `  ${releaseGap.message} ${releaseGap.nextStep}`,
       ]);
-    // The platform tells two apart.
+    // Each keeps the platform it gives.
     expect(
       formatReportChecks([check, { ...check, platform: "win_amd64" }], false),
     ).toEqual([
@@ -1529,7 +1529,7 @@ describe("a check without its component's version", () => {
       expect(placed).toEqual({ undecided: [], affected: [], rest: [check] });
       expect(formatReportChecks(placed.rest, verbose)).toEqual([
         "Incomplete checks for bundled components",
-        `  OpenSSL: ${check.message} ${check.nextStep}`,
+        `  OpenSSL (linux_aarch64): ${check.message} ${check.nextStep}`,
       ]);
     },
   );
@@ -1546,7 +1546,7 @@ describe("a check without its component's version", () => {
         expect(placed).toEqual({ undecided: [], affected: [], rest: [check] });
         expect(formatReportChecks(placed.rest, verbose)).toEqual([
           "Incomplete checks for bundled components",
-          `  OpenSSL: ${check.message} ${check.nextStep}`,
+          `  OpenSSL (linux_aarch64): ${check.message} ${check.nextStep}`,
         ]);
       }
     },
@@ -1560,6 +1560,7 @@ describe("vendor patch caveat of an undecided row", () => {
     componentVersion: "2.1.0",
     platform: row.platform,
     uncertaintyFlags: ["DOWNSTREAM_PATCH_STATE"],
+    memberPaths: ["a.so", "b.so", "c.so", "d.so"] as string[] | undefined,
   };
   const caveats = (rows: (typeof row)[], groups: (typeof group)[]): string[] =>
     formatComponentCoverage(rows, [], [], undefined, undefined, groups).filter(
@@ -1569,6 +1570,25 @@ describe("vendor patch caveat of an undecided row", () => {
 
   it("is left out when the affected group says it for every file", () => {
     expect(caveats([row], [group])).toEqual([]);
+  });
+
+  it("counts the files of all affected groups, each once", () => {
+    const [a, b, c, d] = group.memberPaths!;
+    const parts = (...lists: (string | undefined)[][]) =>
+      lists.map((paths) => ({ ...group, memberPaths: paths as string[] }));
+    expect(caveats([row], parts([a, b, c], [c, d]))).toEqual([]);
+    expect(caveats([row], parts([a, b], [a, b]))).toEqual([whole]);
+  });
+
+  it("stays when the affected group does not cover every counted file", () => {
+    const two = { ...row, memberCount: 2, uncheckedVendorPatchMemberCount: 2 };
+    expect(caveats([two], [{ ...group, memberPaths: ["a.so"] }])).toEqual([
+      whole,
+    ]);
+    // Batch groups have no paths, so nothing shows what they cover.
+    expect(caveats([two], [{ ...group, memberPaths: undefined }])).toEqual([
+      whole,
+    ]);
   });
 
   it("stays when only some files are unchecked", () => {

@@ -1135,7 +1135,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       "names its component when the scope hides the affected ones (%s, verbose=%s)",
       (surface, verbose) => {
         expect(render(affected, surface, verbose, "non_affecting")).toContain(
-          `Incomplete checks for bundled components\n  libfoo 2.1.0: ${check.message} ${check.nextStep}\n\n${releaseSection}`,
+          `Incomplete checks for bundled components\n  libfoo 2.1.0 (Linux x64): ${check.message} ${check.nextStep}\n\n${releaseSection}`,
         );
       },
     );
