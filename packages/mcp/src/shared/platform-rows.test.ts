@@ -423,13 +423,13 @@ describe("platform rows (real dev records)", () => {
     it("lists folded rows by severity and what each lacks as the larger row does", async () => {
       const [f, g] = [advisory("CVE-2030-6", 9.8), advisory("CVE-2030-7", 7)];
       const text = await rows({
-        [ARM]: [a, b, c, d, f, g],
+        [ARM]: [a, b, c, d, e, f, g],
         // More advisories, but less severe.
-        [MUSL]: [b, c, d, g],
+        [MUSL]: [b, c, d, e, g],
         [X86]: [b, c, d, f],
       });
       expect(text).toContain(
-        `${X86}: 4 of these advisories (highest 9.8), all but CVE-2030-1, CVE-2030-7 ${MUSL}: 4 of these advisories (highest 7), all but CVE-2030-6, CVE-2030-1`,
+        `${X86}: 4 of these advisories (highest 9.8), all but CVE-2030-1, CVE-2030-7, CVE-2030-5 ${MUSL}: 5 of these advisories (highest 7), all but CVE-2030-6, CVE-2030-1`,
       );
     });
 
