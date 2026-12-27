@@ -124,6 +124,13 @@ describe("packageUpgradeSentence", () => {
     ).toBe(
       "Newer version 5.x fixes all of these advisories; GitHits could not tell whether 5.x is a prerelease.",
     );
+    // A stable version it named still counts as verified.
+    expect(
+      sentence(["4.1.0", prerelease("5.0.0-rc.1")], {
+        ...bundled,
+        stated: ["4.1.0", "5.0.0-rc.1"],
+      }),
+    ).toBe("Prerelease 5.0.0-rc.1 fixes all of these advisories.");
     expect(sentence(["4.1.0"], bundled)).toBe(
       "Upgrade to 4.1.0 fixes all of these advisories.",
     );

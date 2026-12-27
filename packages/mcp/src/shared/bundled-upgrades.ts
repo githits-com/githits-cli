@@ -827,8 +827,9 @@ export function packageUpgradeSentence(options: {
     else groups.push({ kind, group: [path] });
   }
   if (!groups.length) return undefined;
+  // Versions the bundled sentence names are left out above but still verified.
   const has = (...kinds: ReturnType<typeof pathKind>[]) =>
-    groups.some(({ kind }) => kinds.includes(kind));
+    paths.some((path) => kinds.includes(pathKind(path)));
   const all = bundled
     ? "all of these advisories"
     : direct === 1
