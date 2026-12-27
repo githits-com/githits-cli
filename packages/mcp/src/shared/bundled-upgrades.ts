@@ -844,26 +844,13 @@ export function packageUpgradeSentence(options: {
   const releases = [
     ...new Set(builds.flatMap((path) => path.sourceNamedVersion ?? [])),
   ];
-  // The backend does not say which advisory names a release.
-  const attribution =
-    direct === 1 && !bundled
-      ? "which the advisory names"
-      : releases.length > 1
-        ? "each named by an advisory"
-        : "which an advisory names";
   const [first = "", ...others] = groups.map(({ kind, group }) => {
-    const versions = group.map((path) => {
-      const notes = [
-        // The phrase for newer prereleases already says it.
-        kind === "older" && path.prerelease ? "prerelease" : "",
-        path.sourceNamedVersion && builds.length === 1
-          ? `a build of ${path.sourceNamedVersion}, ${attribution}`
-          : "",
-      ].filter(Boolean);
-      return notes.length
-        ? `${path.version} (${notes.join("; ")})`
-        : path.version;
-    });
+    const versions = group.map((path) =>
+      // The phrase for newer prereleases already says it.
+      kind === "older" && path.prerelease
+        ? `${path.version} (prerelease)`
+        : path.version,
+    );
     if (kind === "newer") return `Upgrade to ${list(versions, "or")} fixes`;
     if (kind === "older") return `Downgrade to ${list(versions, "or")} fixes`;
     return named(
@@ -875,20 +862,28 @@ export function packageUpgradeSentence(options: {
       versions,
     );
   });
-  // Several other builds share one clause instead of a note each.
-  const buildClause =
-    builds.length > 1
-      ? [
-          `${
-            builds.length === shown.length
-              ? "they"
-              : list(
-                  builds.map((path) => path.version),
-                  "and",
-                )
-          } are builds of ${list(releases, "and")}, ${attribution}`,
-        ]
-      : [];
+  const siblings = `${
+    releases.length > 1
+      ? "other builds of the same releases"
+      : "another build of the same release"
+  }${
+    // Beside versions the advisories do name, say which ones are meant.
+    builds.length < shown.length
+      ? ` as ${list(
+          builds.map((path) => path.version),
+          "and",
+        )}`
+      : ""
+  }`;
+  const names = list(releases, "and");
+  // The backend does not say which of several advisories names a release.
+  const buildClause = !releases.length
+    ? []
+    : direct === 1 && !bundled
+      ? [`the advisory names ${names}, ${siblings}`]
+      : releases.length > 1
+        ? [`${names}, ${siblings}, are each named by an advisory`]
+        : [`an advisory names ${names}, ${siblings}`];
   const unclassified = shown
     .filter((path) => path.prerelease === null)
     .map((path) => path.version);

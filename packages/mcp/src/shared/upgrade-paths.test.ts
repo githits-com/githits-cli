@@ -92,24 +92,25 @@ describe("packageUpgradeSentence", () => {
       sourceNamedVersion: "12.10.2.jre11",
     };
     expect(sentence([jre8], { direct: 1 })).toBe(
-      "Upgrade to 12.10.2.jre8 (a build of 12.10.2.jre11, which the advisory names) fixes it.",
+      "Upgrade to 12.10.2.jre8 fixes it; the advisory names 12.10.2.jre11, another build of the same release.",
     );
-    // With several, it does not claim that each of them names it.
+    // With several, it does not claim that each of them names it. Beside other
+    // versions it says which one is meant.
     expect(sentence([jre8, "13.2.1.jre8"])).toBe(
-      "Upgrade to 12.10.2.jre8 (a build of 12.10.2.jre11, which an advisory names) or 13.2.1.jre8 fixes all 4 advisories.",
+      "Upgrade to 12.10.2.jre8 or 13.2.1.jre8 fixes all 4 advisories; an advisory names 12.10.2.jre11, another build of the same release as 12.10.2.jre8.",
     );
     expect(sentence([jre8], { direct: 1, bundled: true })).toContain(
-      "which an advisory names) fixes all of these advisories.",
+      "fixes all of these advisories; an advisory names 12.10.2.jre11, another build of the same release.",
     );
     expect(sentence([{ ...jre8, prerelease: true }], { direct: 1 })).toBe(
-      "Prerelease 12.10.2.jre8 (a build of 12.10.2.jre11, which the advisory names) fixes it; no stable release is verified.",
+      "Prerelease 12.10.2.jre8 fixes it; the advisory names 12.10.2.jre11, another build of the same release; no stable release is verified.",
     );
     expect(
       sentence([{ ...jre8, direction: "DOWNGRADE", prerelease: true }], {
         direct: 1,
       }),
     ).toBe(
-      "Downgrade to 12.10.2.jre8 (prerelease; a build of 12.10.2.jre11, which the advisory names) fixes it; no newer stable release is verified.",
+      "Downgrade to 12.10.2.jre8 (prerelease) fixes it; the advisory names 12.10.2.jre11, another build of the same release; no newer stable release is verified.",
     );
   });
 
@@ -123,16 +124,25 @@ describe("packageUpgradeSentence", () => {
       build("13.2.1.jre8", "13.2.1.jre11"),
     ];
     expect(sentence(two, { direct: 1 })).toBe(
-      "Upgrade to 12.10.2.jre8 or 13.2.1.jre8 fixes it; they are builds of 12.10.2.jre11 and 13.2.1.jre11, which the advisory names.",
+      "Upgrade to 12.10.2.jre8 or 13.2.1.jre8 fixes it; the advisory names 12.10.2.jre11 and 13.2.1.jre11, other builds of the same releases.",
     );
     expect(sentence(two)).toBe(
-      "Upgrade to 12.10.2.jre8 or 13.2.1.jre8 fixes all 4 advisories; they are builds of 12.10.2.jre11 and 13.2.1.jre11, each named by an advisory.",
+      "Upgrade to 12.10.2.jre8 or 13.2.1.jre8 fixes all 4 advisories; 12.10.2.jre11 and 13.2.1.jre11, other builds of the same releases, are each named by an advisory.",
     );
     // Only these are other builds, and both of one release.
     expect(
       sentence(["4.1.0", build("5.0.0.a", "5.0.0"), build("5.0.0.b", "5.0.0")]),
     ).toBe(
-      "Upgrade to 4.1.0, 5.0.0.a or 5.0.0.b fixes all 4 advisories; 5.0.0.a and 5.0.0.b are builds of 5.0.0, which an advisory names.",
+      "Upgrade to 4.1.0, 5.0.0.a or 5.0.0.b fixes all 4 advisories; an advisory names 5.0.0, another build of the same release as 5.0.0.a and 5.0.0.b.",
+    );
+    expect(
+      sentence([
+        "4.1.0",
+        build("5.0.0.a", "5.0.0.b"),
+        build("6.0.0.a", "6.0.0.b"),
+      ]),
+    ).toBe(
+      "Upgrade to 4.1.0, 5.0.0.a or 6.0.0.a fixes all 4 advisories; 5.0.0.b and 6.0.0.b, other builds of the same releases as 5.0.0.a and 6.0.0.a, are each named by an advisory.",
     );
     // Across phrases, before what is not verified.
     expect(
@@ -148,7 +158,7 @@ describe("packageUpgradeSentence", () => {
         { direct: 1 },
       ),
     ).toBe(
-      "Prerelease 5.0.0-rc.a fixes it; downgrade to 3.0.0-rc.a (prerelease) fixes it too; they are builds of 5.0.0-rc.b and 3.0.0-rc.b, which the advisory names; no newer stable release is verified.",
+      "Prerelease 5.0.0-rc.a fixes it; downgrade to 3.0.0-rc.a (prerelease) fixes it too; the advisory names 5.0.0-rc.b and 3.0.0-rc.b, other builds of the same releases; no newer stable release is verified.",
     );
     // One release named again after another, in a phrase of its own.
     const alternating = [
@@ -157,7 +167,7 @@ describe("packageUpgradeSentence", () => {
       { ...build("5.0.0-rc.b", "5.0.0-rc.c"), prerelease: true },
     ];
     expect(sentence(alternating)).toBe(
-      "Prerelease 5.0.0-rc.a fixes all 4 advisories; newer version 5.0.x.a fixes them too; prerelease 5.0.0-rc.b fixes them too; they are builds of 5.0.0-rc.c and 5.0.x.c, each named by an advisory; GitHits could not tell whether 5.0.x.a is a prerelease.",
+      "Prerelease 5.0.0-rc.a fixes all 4 advisories; newer version 5.0.x.a fixes them too; prerelease 5.0.0-rc.b fixes them too; 5.0.0-rc.c and 5.0.x.c, other builds of the same releases, are each named by an advisory; GitHits could not tell whether 5.0.x.a is a prerelease.",
     );
   });
 
@@ -206,7 +216,7 @@ describe("packageUpgradeSentence", () => {
         { ...bundled, stated: ["4.1.0", "5.0.0.a"] },
       ),
     ).toBe(
-      "Upgrade to 5.0.0.a (a build of 5.0.0.b, which an advisory names) fixes all of these advisories.",
+      "Upgrade to 5.0.0.a fixes all of these advisories; an advisory names 5.0.0.b, another build of the same release.",
     );
     // A stable version it named still counts as verified.
     expect(

@@ -869,7 +869,7 @@ describe("package_vulnerabilities parity", () => {
       }).handler({ target, verbose }, {});
       for (const output of [writes.join(""), mcp.content[0]?.text ?? ""])
         expect(stripVTControlCharacters(output).replace(/\s+/g, " ")).toMatch(
-          /Upgrade to 4\.18\.2\.a or 5\.0\.0\.a fixes [^;]*; they are builds of 4\.18\.2\.b and 5\.0\.0\.b, each named by an advisory\./,
+          /Upgrade to 4\.18\.2\.a or 5\.0\.0\.a fixes [^;]*; 4\.18\.2\.b and 5\.0\.0\.b, other builds of the same releases, are each named by an advisory\./,
         );
     }
   });

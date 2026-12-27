@@ -420,7 +420,7 @@ describe("ordinary package and Related output", () => {
         for (const [evidence, qualified] of [
           [
             { sourceNamedVersion: "2.b" },
-            "Upgrade to 2 (a build of 2.b, which an advisory names) fixes all of these advisories.",
+            "Upgrade to 2 fixes all of these advisories; an advisory names 2.b, another build of the same release.",
           ],
           [
             { prerelease: null },

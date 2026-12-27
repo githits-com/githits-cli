@@ -1967,7 +1967,7 @@ it("qualifies a version that the bundled sentence calls an upgrade", async () =>
   for (const [evidence, expected] of [
     [
       { sourceNamedVersion: "3.b" },
-      "Upgrade to 3 (a build of 3.b, which an advisory names) fixes all of these advisories.",
+      "Upgrade to 3 fixes all of these advisories; an advisory names 3.b, another build of the same release.",
     ],
     [
       { prerelease: null },
