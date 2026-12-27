@@ -301,6 +301,13 @@ export interface VulnerabilityOverview {
   publishedAt?: string;
 }
 
+/** Severity bands of an overview count. Text selects no score. */
+export type OverviewSeveritySummary = Omit<
+  BundledComponentSeveritySummary,
+  "highestScore"
+> &
+  Partial<Pick<BundledComponentSeveritySummary, "highestScore">>;
+
 export interface PackageSecurityOverview {
   /** Combined confirmed findings for the matched selected release. */
   vulnerabilityCount?: number;
@@ -329,13 +336,15 @@ export interface PackageSecurityOverview {
    * `undecidedOutsideComponentsCount`.
    */
   undecidedBundledAdvisoryCount?: number;
-  /** Bands of the affected advisories other than malware. Text selects no score. */
-  affectedSeveritySummary?: Omit<
-    BundledComponentSeveritySummary,
-    "highestScore"
-  > &
-    Partial<Pick<BundledComponentSeveritySummary, "highestScore">>;
+  /** Bands of the affected advisories other than malware. */
+  affectedSeveritySummary?: OverviewSeveritySummary;
   affectedMalwareCount?: number;
+  /**
+   * The part of `undecidedBundledAdvisoryCount` whose published ranges include
+   * a bundled component's version, without malware.
+   */
+  versionMatchedBundledAdvisoryCount?: number;
+  versionMatchedBundledSeveritySummary?: OverviewSeveritySummary;
   unknownVulnerabilityCount?: number;
   recentVulnerabilities?: VulnerabilityOverview[];
 }
@@ -1580,6 +1589,15 @@ const vulnerabilityOverviewSchema = z.object({
   publishedAt: z.string().nullable().optional(),
 });
 
+const overviewSeveritySummarySchema = z.object({
+  highestScore: z.number().nullable().optional(),
+  critical: z.number().int().nonnegative(),
+  high: z.number().int().nonnegative(),
+  medium: z.number().int().nonnegative(),
+  low: z.number().int().nonnegative(),
+  unscored: z.number().int().nonnegative(),
+});
+
 const packageInfoSecuritySchema = z.object({
   selectedVersionAffected: z.boolean(),
   assessmentStatus: z.string(),
@@ -1591,14 +1609,9 @@ const packageInfoSecuritySchema = z.object({
   componentCoverage: z.array(vulnerabilityComponentCountsSchema).optional(),
   undecidedOutsideComponentsCount: z.number().int().nonnegative().optional(),
   undecidedBundledAdvisoryCount: z.number().int().nonnegative(),
-  affectedSeveritySummary: z.object({
-    highestScore: z.number().nullable().optional(),
-    critical: z.number().int().nonnegative(),
-    high: z.number().int().nonnegative(),
-    medium: z.number().int().nonnegative(),
-    low: z.number().int().nonnegative(),
-    unscored: z.number().int().nonnegative(),
-  }),
+  versionMatchedBundledAdvisoryCount: z.number().int().nonnegative(),
+  versionMatchedBundledSeveritySummary: overviewSeveritySummarySchema,
+  affectedSeveritySummary: overviewSeveritySummarySchema,
   affectedMalwareCount: z.number().int().nonnegative(),
   affectedVulnerabilityCount: z.number().int().nonnegative(),
   unknownVulnerabilityCount: z.number().int().nonnegative(),
@@ -4499,6 +4512,10 @@ export class PackageIntelligenceServiceImpl
                       assessment.undecidedBundledAdvisoryCount,
                     affectedSeveritySummary: assessment.affectedSeveritySummary,
                     affectedMalwareCount: assessment.affectedMalwareCount,
+                    versionMatchedBundledAdvisoryCount:
+                      assessment.versionMatchedBundledAdvisoryCount,
+                    versionMatchedBundledSeveritySummary:
+                      assessment.versionMatchedBundledSeveritySummary,
                     unknownVulnerabilityCount:
                       assessment.unknownVulnerabilityCount,
                   }

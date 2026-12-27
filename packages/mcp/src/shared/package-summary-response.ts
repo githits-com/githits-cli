@@ -138,6 +138,9 @@ export interface LeanVulnerabilities {
   affectedMalwareCount?: number;
   /** Undecided for a bundled component and not confirmed for the release. */
   undecidedBundledAdvisoryCount?: number;
+  /** The part of those whose published ranges include the bundled version. */
+  versionMatchedBundledAdvisoryCount?: number;
+  versionMatchedBundledSeveritySummary?: PackageSecurityOverview["versionMatchedBundledSeveritySummary"];
   /** @deprecated Native history alias; use advisoryHistory.recent. */
   recent?: LeanVulnerability[];
 }
@@ -403,6 +406,18 @@ function buildVulnerabilities(
     ...(security.undecidedBundledAdvisoryCount !== undefined
       ? {
           undecidedBundledAdvisoryCount: security.undecidedBundledAdvisoryCount,
+        }
+      : {}),
+    ...(security.versionMatchedBundledAdvisoryCount !== undefined
+      ? {
+          versionMatchedBundledAdvisoryCount:
+            security.versionMatchedBundledAdvisoryCount,
+        }
+      : {}),
+    ...(security.versionMatchedBundledSeveritySummary !== undefined
+      ? {
+          versionMatchedBundledSeveritySummary:
+            security.versionMatchedBundledSeveritySummary,
         }
       : {}),
     ...(recent ? { recent } : {}),
@@ -1036,11 +1051,18 @@ function undecidedLines(
   if (!counts) return [];
   const outside = counts.undecidedOutsideComponentsCount;
   const bundled = security?.undecidedBundledAdvisoryCount ?? 0;
+  const possible = security?.versionMatchedBundledAdvisoryCount ?? 0;
+  const affected = !!lean.vulnerabilities?.total;
+  // Counted even when nothing is affected, so that open checks stay visible.
+  const rest = bundled - possible;
   const lines = [
+    possible
+      ? `${possible}${affected ? " more" : ""} possibly ${possible === 1 ? "affects" : "affect"} bundled components${severitySplit(security?.versionMatchedBundledSeveritySummary)}.`
+      : undefined,
     undecidedCountStatement(
-      bundled,
+      rest,
       counts.componentCoverage,
-      !!lean.vulnerabilities?.total,
+      possible ? " other" : affected ? " more" : "",
     ),
     outside
       ? `GitHits could not determine whether ${outside} ${outside === 1 ? "advisory applies" : "advisories apply"} to the package itself.`
@@ -1051,17 +1073,19 @@ function undecidedLines(
   // The default report gives the reasons of the package's own advisories, and
   // its call is already there when advisories affect the release.
   if (bundled) lines.push(reasonsRow(verboseReportCall(target, surface)));
-  else if (!lean.vulnerabilities?.total)
+  else if (!affected)
     lines.push(reasonsRow(vulnerabilityReportCall(target, surface)));
   return lines;
 }
 
 /** ` (1 malware, 2 high)`, as the report counts them. */
-function affectedSplit(vulns: LeanVulnerabilities): string {
-  const bands = vulns.affectedSeveritySummary;
+function severitySplit(
+  bands: PackageSecurityOverview["affectedSeveritySummary"],
+  malware = 0,
+): string {
   if (!bands) return "";
   const split = severityCounts([
-    ["malware", vulns.affectedMalwareCount ?? 0],
+    ["malware", malware],
     ["critical", bands.critical],
     ["high", bands.high],
     ["medium", bands.medium],
@@ -1084,7 +1108,7 @@ function formatVulnerabilityStatus(
   const status = vulns?.assessmentStatus;
   if (!vulns) selected = "Not available";
   else if (vulns.total > 0)
-    selected = `${vulns.total} ${vulns.total === 1 ? "affects" : "affect"} this version${affectedSplit(vulns)}`;
+    selected = `${vulns.total} ${vulns.total === 1 ? "affects" : "affect"} this version${severitySplit(vulns.affectedSeveritySummary, vulns.affectedMalwareCount)}`;
   else if (status === "UNSUPPORTED")
     selected = "Advisory checks are not supported for this registry";
   else if (status === "NOT_ASSESSED") selected = "This version was not checked";

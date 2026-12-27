@@ -142,6 +142,14 @@ const HAPPY_BODY = {
         },
         affectedMalwareCount: 0,
         undecidedBundledAdvisoryCount: 0,
+        versionMatchedBundledAdvisoryCount: 0,
+        versionMatchedBundledSeveritySummary: {
+          critical: 0,
+          high: 0,
+          medium: 0,
+          low: 0,
+          unscored: 0,
+        },
         unknownVulnerabilityCount: 0,
         assessmentStatus: "AFFECTED",
         assessmentComplete: true,
@@ -4632,9 +4640,9 @@ describe("packageSummaryBatch", () => {
   }
 
   it.each([
-    [false, false, 116],
-    [true, false, 161],
-    [true, true, 149],
+    [false, false, 124],
+    [true, false, 169],
+    [true, true, 157],
   ] as const)(
     "uses one qualified operation for ordered targets (detailed=%s, compact JSON=%s)",
     async (includeVerboseFields, compactJson, fieldBudget) => {
@@ -5133,7 +5141,7 @@ describe("package overview undecided counts", () => {
 
   const bands = "critical high medium low unscored";
   const releaseCounts = (view: string | undefined): string =>
-    `affectedSeveritySummary { ${view === "text" ? "" : "highestScore "}${bands} } affectedMalwareCount undecidedBundledAdvisoryCount`;
+    `affectedSeveritySummary { ${view === "text" ? "" : "highestScore "}${bands} } affectedMalwareCount undecidedBundledAdvisoryCount versionMatchedBundledAdvisoryCount versionMatchedBundledSeveritySummary { ${view === "text" ? "" : "highestScore "}${bands} }`;
 
   it.each([false, true])(
     "selects the release counts once, with the highest score for JSON only (verbose=%s)",
@@ -5173,7 +5181,7 @@ describe("package overview undecided counts", () => {
       packageName: "express",
     });
     expect(query()).not.toMatch(
-      /affectedSeveritySummary|affectedMalwareCount|undecidedBundledAdvisoryCount/,
+      /affectedSeveritySummary|affectedMalwareCount|undecidedBundledAdvisoryCount|versionMatchedBundled/,
     );
   });
 
@@ -5188,7 +5196,16 @@ describe("package overview undecided counts", () => {
         unscored: 1,
       },
       affectedMalwareCount: 1,
-      undecidedBundledAdvisoryCount: 0,
+      undecidedBundledAdvisoryCount: 36,
+      versionMatchedBundledAdvisoryCount: 30,
+      versionMatchedBundledSeveritySummary: {
+        highestScore: 8.8,
+        critical: 0,
+        high: 16,
+        medium: 11,
+        low: 1,
+        unscored: 2,
+      },
     };
     const { service } = capture(body(served));
     const result = await service.packageSummary({
@@ -5203,6 +5220,8 @@ describe("package overview undecided counts", () => {
     "affectedSeveritySummary",
     "affectedMalwareCount",
     "undecidedBundledAdvisoryCount",
+    "versionMatchedBundledAdvisoryCount",
+    "versionMatchedBundledSeveritySummary",
   ];
 
   it.each(required)("rejects a response without %s", async (field) => {
@@ -5262,6 +5281,14 @@ describe("package overview undecided counts", () => {
         unscored: 0,
       },
       ...rest,
+      versionMatchedBundledAdvisoryCount: high,
+      versionMatchedBundledSeveritySummary: {
+        critical: 0,
+        high,
+        medium: 0,
+        low: 0,
+        unscored: 0,
+      },
     }));
     const { service } = capture({
       data: {

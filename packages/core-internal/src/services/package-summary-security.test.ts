@@ -17,6 +17,8 @@ interface SelectedSecurity {
   >;
   affectedMalwareCount: number;
   undecidedBundledAdvisoryCount: number;
+  versionMatchedBundledAdvisoryCount: number;
+  versionMatchedBundledSeveritySummary: SelectedSecurity["affectedSeveritySummary"];
   unknownVulnerabilityCount: number;
 }
 interface Wire {
@@ -70,6 +72,14 @@ function fixture(): Wire {
           },
           affectedMalwareCount: 0,
           undecidedBundledAdvisoryCount: 0,
+          versionMatchedBundledAdvisoryCount: 0,
+          versionMatchedBundledSeveritySummary: {
+            critical: 0,
+            high: 0,
+            medium: 0,
+            low: 0,
+            unscored: 0,
+          },
           unknownVulnerabilityCount: 0,
         },
         selectedVersion: {

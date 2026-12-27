@@ -1826,6 +1826,8 @@ describe("undecided advisory counts in overviews", () => {
       | "componentCoverage"
       | "undecidedOutsideComponentsCount"
       | "undecidedBundledAdvisoryCount"
+      | "versionMatchedBundledAdvisoryCount"
+      | "versionMatchedBundledSeveritySummary"
       | "affectedSeveritySummary"
       | "affectedMalwareCount"
     >,
@@ -2139,6 +2141,83 @@ describe("undecided advisory counts in overviews", () => {
       ).not.toContain("still running");
     });
 
+    describe("advisories that possibly affect bundled components", () => {
+      const possible = (
+        total: number,
+        undecidedBundledAdvisoryCount: number,
+        split: Partial<typeof bands>,
+        continuing = 0,
+      ): PackageSummary => {
+        const summary = fixture({
+          componentCoverage: [
+            row("libfoo", "any", undecidedBundledAdvisoryCount, continuing),
+          ],
+          undecidedOutsideComponentsCount: 0,
+          undecidedBundledAdvisoryCount,
+          versionMatchedBundledAdvisoryCount: Object.values(split).reduce(
+            (sum, n) => sum + n,
+            0,
+          ),
+          versionMatchedBundledSeveritySummary: { ...bands, ...split },
+        });
+        summary.security!.vulnerabilityCount = total;
+        return summary;
+      };
+
+      it.each([
+        [
+          36,
+          { high: 16, medium: 11, low: 1, unscored: 2 },
+          "30 more possibly affect bundled components (16 high, 11 medium, 1 low, 2 unrated). GitHits could not determine whether 6 other bundled advisories apply.",
+        ],
+        [
+          2,
+          { critical: 1 },
+          "1 more possibly affects bundled components (1 critical). GitHits could not determine whether 1 other bundled advisory applies.",
+        ],
+        // Each undecided advisory is one of them.
+        [
+          2,
+          { medium: 2 },
+          "2 more possibly affect bundled components (2 medium).",
+        ],
+        [
+          3,
+          {},
+          "GitHits could not determine whether 3 more bundled advisories apply.",
+        ],
+      ])("splits %i undecided advisories with %j", (count, split, expected) => {
+        for (const verbose of [false, true])
+          expect(field(possible(15, count, split), verbose)).toContain(
+            `${findings.cli} ${expected} ${pointer.cli}`,
+          );
+      });
+
+      it("starts the count and the undecided statement on their own lines", () => {
+        const lines = render(possible(15, 36, { high: 30 }), { width: 80 })
+          .split("\n")
+          .map((line) => line.trim());
+        expect(lines).toContain(
+          "30 more possibly affect bundled components (30 high).",
+        );
+        expect(lines).toContain(
+          "GitHits could not determine whether 6 other bundled advisories",
+        );
+      });
+
+      it("keeps both counts when no advisory is confirmed", () => {
+        expect(field(possible(0, 36, { high: 30 }))).toStartWith(
+          `None confirmed to affect this version 30 possibly affect bundled components (30 high). GitHits could not determine whether 6 other bundled advisories apply. ${pointer.cli}`,
+        );
+      });
+
+      it("still says that checks are running when none is left to count", () => {
+        expect(field(possible(15, 2, { low: 2 }, 1))).toContain(
+          `(2 low). Some bundled checks are still running; read again later. ${pointer.cli}`,
+        );
+      });
+    });
+
     it("counts advisories that only checks name", () => {
       const text = field(
         fixture({
@@ -2181,6 +2260,8 @@ describe("undecided advisory counts in overviews", () => {
         affectedSeveritySummary: { highestScore: 7.5, ...bands, high: 2 },
         affectedMalwareCount: 0,
         undecidedBundledAdvisoryCount: 0,
+        versionMatchedBundledAdvisoryCount: 0,
+        versionMatchedBundledSeveritySummary: { highestScore: null, ...bands },
       };
       expect(
         buildPackageSummarySuccessPayload(fixture(counts)).vulnerabilities,

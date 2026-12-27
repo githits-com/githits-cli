@@ -1091,6 +1091,14 @@ describe("undecided overview counts on both surfaces", () => {
         unscored: 1,
       },
       undecidedBundledAdvisoryCount: 7,
+      versionMatchedBundledAdvisoryCount: 3,
+      versionMatchedBundledSeveritySummary: {
+        critical: 0,
+        high: 2,
+        medium: 0,
+        low: 0,
+        unscored: 1,
+      },
     });
     const packageSummaryBatch = mock(async (_params: { view?: string }) => [
       { info: summaryWithCounts() },
@@ -1114,7 +1122,7 @@ describe("undecided overview counts on both surfaces", () => {
     const mcp = result.content[0]?.text ?? "";
     expect(sameReport(cli)).toBe(sameReport(mcp));
     expect(cli.replace(/\s+/g, " ")).toMatch(
-      /1 affects this version \(1 malware\).*whether 2 more bundled.*5 affect this version \(1 critical, 3 high, 1 unrated\).*whether 7 more bundled/,
+      /1 affects this version \(1 malware\).*whether 2 more bundled.*5 affect this version \(1 critical, 3 high, 1 unrated\).*3 more possibly affect bundled components \(2 high, 1 unrated\)\..*whether 4 other bundled/,
     );
     expect(cli.match(/Reasons and IDs: /g)).toHaveLength(2);
     expect(packageSummaryBatch.mock.calls.map(([params]) => params)).toEqual([

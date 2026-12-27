@@ -1023,12 +1023,12 @@ function undecidedSentence(
 export function undecidedCountStatement(
   count: number,
   rows: readonly VulnerabilityComponentCounts[],
-  /** Some advisory is confirmed to affect the release. */
-  affected: boolean,
+  /** What the count adds to: affected advisories, or possibly affecting ones. */
+  kind: "" | " more" | " other",
 ): string | undefined {
   return (
     [
-      ...(count ? [undecidedSentence(count, affected ? " more" : "", 0)] : []),
+      ...(count ? [undecidedSentence(count, kind, 0)] : []),
       ...(rows.some((row) => row.continuingAdvisoryCount)
         ? ["Some bundled checks are still running; read again later."]
         : []),
