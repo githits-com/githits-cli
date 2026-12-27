@@ -11,6 +11,7 @@ export function verifiedPaths(
     direction: "UPGRADE",
     prerelease: false,
     publication: "PUBLISHED",
+    sourceNamedVersion: null,
     ...(typeof path === "string" ? { version: path } : path),
   }));
   return {

@@ -837,15 +837,24 @@ export function packageUpgradeSentence(options: {
       : direct === 2
         ? "both advisories"
         : `all ${direct} advisories`;
+  const shown = groups.flatMap(({ group }) => group);
+  const builds = shown.filter((path) => path.sourceNamedVersion);
+  const oneAdvisory = direct === 1 && !bundled;
   const [first = "", ...others] = groups.map(({ kind, group }) => {
-    const versions = group.map((path) => path.version);
+    const versions = group.map((path) => {
+      const notes = [
+        // The phrase for newer prereleases already says it.
+        kind === "older" && path.prerelease ? "prerelease" : "",
+        path.sourceNamedVersion && builds.length === 1
+          ? `a build of ${path.sourceNamedVersion}, which ${oneAdvisory ? "the" : "an"} advisory names`
+          : "",
+      ].filter(Boolean);
+      return notes.length
+        ? `${path.version} (${notes.join("; ")})`
+        : path.version;
+    });
     if (kind === "newer") return `Upgrade to ${list(versions, "or")} fixes`;
-    if (kind === "older") {
-      const labels = group.map((path) =>
-        path.prerelease ? `${path.version} (prerelease)` : path.version,
-      );
-      return `Downgrade to ${list(labels, "or")} fixes`;
-    }
+    if (kind === "older") return `Downgrade to ${list(versions, "or")} fixes`;
     return named(
       kind === "prerelease"
         ? "Prerelease"
@@ -855,8 +864,21 @@ export function packageUpgradeSentence(options: {
       versions,
     );
   });
-  const unclassified = groups
-    .flatMap(({ group }) => group)
+  // Several other builds share one clause instead of a note each.
+  const buildClause =
+    builds.length > 1
+      ? [
+          `${
+            builds.length === shown.length
+              ? "they"
+              : list(
+                  builds.map((path) => path.version),
+                  "and",
+                )
+          } are builds of ${list([...new Set(builds.flatMap((path) => path.sourceNamedVersion ?? []))], "and")}, which ${oneAdvisory ? "the advisory names" : "the advisories name"}`,
+        ]
+      : [];
+  const unclassified = shown
     .filter((path) => path.prerelease === null)
     .map((path) => path.version);
   const caveats = unclassified.length
@@ -876,6 +898,7 @@ export function packageUpgradeSentence(options: {
       (other) =>
         `${other.charAt(0).toLowerCase()}${other.slice(1)} ${!bundled && direct === 1 ? "it" : "them"} too`,
     ),
+    ...buildClause,
     ...caveats,
   ].join("; ")}.`;
 }
