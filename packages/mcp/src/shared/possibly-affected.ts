@@ -31,8 +31,19 @@ export type IdListing =
   | "severe"
   | "none";
 
-/** The one place that sets what reports and batches list in this section. */
-export const POSSIBLY_AFFECTED_IDS: IdListing = "all";
+/**
+ * The one place that sets which IDs default text lists in this section, for
+ * reports and batches. They stay out until the version matches are validated.
+ */
+export const POSSIBLY_AFFECTED_IDS: IdListing = "none";
+
+/** The IDs a view lists: verbose text has all of them. */
+export function possiblyAffectedListing(
+  verbose: boolean,
+  compact: IdListing = POSSIBLY_AFFECTED_IDS,
+): IdListing {
+  return verbose ? "all" : compact;
+}
 
 type PossibleRow = VulnerabilityComponentCoverage &
   Required<
@@ -88,7 +99,7 @@ function idLines(row: PossibleRow, listing: IdListing): string[] {
 /** How much of the section's IDs the text lists; undefined without a section. */
 export function possiblyAffectedListed(
   possible: number,
-  listing: IdListing = POSSIBLY_AFFECTED_IDS,
+  listing: IdListing,
 ): "all" | "some" | undefined {
   if (!possible) return undefined;
   return listing === "all" ? "all" : "some";
@@ -110,10 +121,10 @@ export function possiblyAffectedLines(
      * its totals are per row, so each row says that it has every severity.
      */
     severityFiltered?: boolean;
-    listing?: IdListing;
+    listing: IdListing;
   },
 ): string[] {
-  const { groups, severityFiltered, listing = POSSIBLY_AFFECTED_IDS } = options;
+  const { groups, severityFiltered, listing } = options;
   const possible = possibleRows(rows);
   if (!possible.length) return [];
   const checked = checkedPlatforms(groups, rows);

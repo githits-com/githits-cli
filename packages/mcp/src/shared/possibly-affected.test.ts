@@ -52,7 +52,12 @@ function row(
 const lines = (
   rows: VulnerabilityComponentCoverage[],
   options: { listing?: IdListing; severityFiltered?: boolean } = {},
-) => possiblyAffectedLines(rows, { groups: [], ...options }).slice(2);
+) =>
+  possiblyAffectedLines(rows, {
+    groups: [],
+    listing: "all",
+    ...options,
+  }).slice(2);
 
 const FOUR = ["CVE-1", "CVE-2", "CVE-3", "CVE-4"];
 const SPREAD = { highestScore: 9.1, critical: 1, high: 1, low: 1, unscored: 1 };
@@ -65,14 +70,19 @@ describe("possiblyAffectedLines", () => {
       ...old
     } = row("a", ["CVE-1"], { highestScore: null, unscored: 1 });
     for (const rows of [[], [old], [row("a", [], { highestScore: null })]]) {
-      expect(possiblyAffectedLines(rows, { groups: [] })).toEqual([]);
+      expect(
+        possiblyAffectedLines(rows, { groups: [], listing: "all" }),
+      ).toEqual([]);
       expect(possiblyAffectedIds(rows)).toEqual([]);
     }
   });
 
   it("says what is not confirmed, then a row per component version", () => {
     expect(
-      possiblyAffectedLines([row("a", FOUR, SPREAD)], { groups: [] }),
+      possiblyAffectedLines([row("a", FOUR, SPREAD)], {
+        groups: [],
+        listing: "all",
+      }),
     ).toEqual([
       "Possibly affected bundled components (a)",
       "  Not confirmed: published version ranges include these versions, but GitHits could not confirm that the shipped code is affected.",
@@ -81,7 +91,7 @@ describe("possiblyAffectedLines", () => {
     ]);
   });
 
-  // `POSSIBLY_AFFECTED_IDS` picks one of these for every report and batch.
+  // `POSSIBLY_AFFECTED_IDS` picks one of these for default text; verbose text lists all.
   it.each([
     ["all", ["    IDs: CVE-1, CVE-2, CVE-3, CVE-4"], ", all but CVE-1"],
     ["severe", ["    Critical and high IDs: CVE-1, CVE-2"], ""],
@@ -151,7 +161,7 @@ describe("possiblyAffectedLines", () => {
     const note = (other: string[], confirmed: string[] = []) =>
       possiblyAffectedLines(
         [row("a", ["CVE-1"], one, { other, continuingAdvisoryCount: 1 })],
-        { groups: [], confirmed },
+        { groups: [], confirmed, listing: "none" },
       )[1]?.endsWith("Some are still being checked; read again later.");
     expect(note([])).toBe(true);
     expect(note(["CVE-2"])).toBe(false);
@@ -257,7 +267,7 @@ const AFFECTED = [
   { advisoryId: "CVE-9", severityScore: 7.5 },
 ];
 const SECTION =
-  "Possibly affected bundled components (a) Not confirmed: published version ranges include these versions, but GitHits could not confirm that the shipped code is affected. liba 1.0: 2 advisories, 1 critical, 1 high (highest 9.1) IDs: CVE-1, CVE-2";
+  "Possibly affected bundled components (a) Not confirmed: published version ranges include these versions, but GitHits could not confirm that the shipped code is affected. liba 1.0: 2 advisories, 1 critical, 1 high (highest 9.1)";
 
 describe("the possibly affected section of reports and batches", () => {
   it.each(["cli", "mcp"] as const)(
@@ -277,13 +287,13 @@ describe("the possibly affected section of reports and batches", () => {
 
   it("keeps the call for the reasons when nothing else is undecided", async () => {
     for (const text of await views(report([MATCHED], AFFECTED))) {
-      expect(text).toContain(`${SECTION} Reasons: githits pkg vulns `);
+      expect(text).toContain(`${SECTION} Reasons and IDs: githits pkg vulns `);
       expect(text).not.toContain("could not determine");
       expect(text).not.toContain(incompleteAssessment);
     }
   });
 
-  // Each setting of `POSSIBLY_AFFECTED_IDS` in a whole report: with some IDs
+  // Each setting of `POSSIBLY_AFFECTED_IDS` in a whole default report: with some IDs
   // left out, the call has more than the reasons, whether or not others are open.
   it.each([
     ["all", " IDs: CVE-1, CVE-2", "Reasons: "],
@@ -318,11 +328,13 @@ describe("the possibly affected section of reports and batches", () => {
       expect(text.indexOf("Reasons and IDs: ")).toBeLessThan(
         text.indexOf(SECTION),
       );
+      // Default text gives these no IDs.
+      expect(text).not.toMatch(/CVE-[12]/);
       expect(text).toContain(SECTION);
     }
     for (const text of await views(report([MATCHED]))) {
       expect(text).toContain(
-        "2 possibly affect bundled components. Reasons: githits",
+        "2 possibly affect bundled components. Reasons and IDs: githits",
       );
       expect(text).not.toContain("could not determine");
     }
@@ -340,12 +352,25 @@ describe("the possibly affected section of reports and batches", () => {
     for (const text of await views(report([WITH_REST], AFFECTED), {
       verbose: true,
     })) {
-      expect(text).toContain(SECTION);
+      expect(text).toContain(`${SECTION} IDs: CVE-1, CVE-2`);
       expect(text).toContain(
         "GitHits could not determine whether 1 other bundled advisory applies. The reasons below include those of the possibly affected advisories. liba 1.0: 3 advisories",
       );
       expect(text).toContain("IDs: CVE-1, CVE-2, CVE-3");
     }
+  });
+
+  it("lists every ID in verbose text, whatever default text lists", () => {
+    for (const possiblyAffectedIds of ["severe", "none"] as const)
+      expect(
+        flat(
+          formatPackageVulnerabilitiesTerminal(report([MATCHED], AFFECTED), {
+            terminalWidth: 200,
+            verbose: true,
+            possiblyAffectedIds,
+          }),
+        ),
+      ).toContain(`${SECTION} IDs: CVE-1, CVE-2`);
   });
 
   it("a severity filter says that these rows have every severity", async () => {

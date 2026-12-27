@@ -61,6 +61,7 @@ import {
   possiblyAffectedIds,
   possiblyAffectedLines,
   possiblyAffectedListed,
+  possiblyAffectedListing,
   possiblyAffectedReasons,
 } from "./possibly-affected.js";
 import { serviceRequestArgs } from "./service-request-args.js";
@@ -258,6 +259,7 @@ function assessmentLines(
   const advisoryGaps = listedChecks?.rest ?? open;
   const possibleIds = possiblyAffectedIds(rows);
   const possible = possibleIds.length;
+  const listing = possiblyAffectedListing(verbose);
   const confirmedIds = [
     ...bundledIds,
     ...affected.flatMap((f) =>
@@ -280,7 +282,7 @@ function assessmentLines(
     verboseReportCall({ ...target, version: a.version ?? requested }, surface),
     gaps.filter((gap) => replacedByComponentRow(gap, rows)),
     surface,
-    possiblyAffectedListed(possible),
+    possiblyAffectedListed(possible, listing),
   );
   const outcome = affectedOutcome({
     direct: a.affectedVulnerabilityCount,
@@ -511,6 +513,7 @@ function assessmentLines(
       possiblyAffectedLines(rows, {
         groups: a.bundledAdvisoryGroups ?? [],
         confirmed: confirmedIds,
+        listing,
       }),
       undecided,
       verboseGaps,

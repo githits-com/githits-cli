@@ -278,8 +278,8 @@ const flat = (text: string): string => text.replace(/\s+/g, " ");
 
 const ROWS = [
   `Possibly affected bundled components Not confirmed: published version ranges include these versions, but GitHits could not confirm that the shipped code is affected.`,
-  `OpenSSL 1.1.1k (${GLIBC.join(", ")}): 32 advisories, 17 high, 12 medium, 1 low, 2 unrated (highest 8.8) IDs: ${OPENSSL.join(", ")}`,
-  `MIT Kerberos 1.18.2 (${GLIBC.join(", ")}): 7 advisories, 2 high, 5 medium (highest 8.6) IDs: ${KERBEROS.join(", ")}`,
+  `OpenSSL 1.1.1k (${GLIBC.join(", ")}): 32 advisories, 17 high, 12 medium, 1 low, 2 unrated (highest 8.8)`,
+  `MIT Kerberos 1.18.2 (${GLIBC.join(", ")}): 7 advisories, 2 high, 5 medium (highest 8.6)`,
 ];
 
 it("lists 39 version matches, 9 of them confirmed on other platforms, and counts each advisory once", async () => {
@@ -295,13 +295,16 @@ it("lists 39 version matches, 9 of them confirmed on other platforms, and counts
       `GitHits could not determine whether 5 other bundled advisories apply on ${MUSL.join(", ")}.`,
     );
     expect(text).toContain("Reasons and IDs: ");
+    const [, section] = text.split("Possibly affected bundled components");
+    expect(section).not.toMatch(/CVE-/);
   }
   for (const output of [
     await h.cli({ verbose: true }),
     await h.mcp({ verbose: true }),
   ]) {
     const text = flat(output);
-    for (const row of ROWS.slice(1)) expect(text).toContain(row);
+    expect(text).toContain(`${ROWS[1]} IDs: ${OPENSSL.join(", ")}`);
+    expect(text).toContain(`${ROWS[2]} IDs: ${KERBEROS.join(", ")}`);
     expect(text).toContain("The build could not be matched.");
   }
 });

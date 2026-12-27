@@ -4380,8 +4380,9 @@ async function runVulnerabilityCliSubset(
       assert(
         // The native client's API does not serve these yet.
         options.target.kind === "native" ||
-          possible.every((id) => section.includes(id)),
-        `${context}: missing possibly affected advisory`,
+          !possible.length ||
+          section.length > 0,
+        `${context}: missing possibly affected components`,
       );
       // Text drops confirmed checks and lets a component row replace its own.
       if (

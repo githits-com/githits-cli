@@ -168,6 +168,7 @@ import {
   possiblyAffectedIds,
   possiblyAffectedLines,
   possiblyAffectedListed,
+  possiblyAffectedListing,
   possiblyAffectedReasons,
 } from "./possibly-affected.js";
 import { shellQuoteExact } from "./shell-quote.js";
@@ -1297,7 +1298,7 @@ export interface FormatVulnerabilitiesTerminalOptions {
    * doesn't know (tests, piped output).
    */
   terminalWidth?: number;
-  /** IDs in the possibly affected section; `POSSIBLY_AFFECTED_IDS` if unset. */
+  /** IDs in the possibly affected section of default text; `POSSIBLY_AFFECTED_IDS` if unset. */
   possiblyAffectedIds?: IdListing;
 }
 
@@ -1415,12 +1416,13 @@ export function formatPackageVulnerabilitiesTerminal(
   const possibleIds = possiblyAffectedIds(componentRows);
   const possible = possibleIds.length;
   const severityFiltered = !!payload.filter?.minSeverity;
+  const listing = possiblyAffectedListing(verbose, options.possiblyAffectedIds);
   const confirmedIds = [...bundledIds, ...affectedRows.flatMap(advisoryNames)];
   const possibleLines = possiblyAffectedLines(componentRows, {
     groups: affectedGroups,
     confirmed: confirmedIds,
     severityFiltered,
-    listing: options.possiblyAffectedIds,
+    listing,
   });
   const statement = undecidedStatement(componentRows, {
     confirmed: confirmedIds,
@@ -1440,7 +1442,7 @@ export function formatPackageVulnerabilitiesTerminal(
     evidence,
     advisoryGaps.filter((gap) => replacedByComponentRow(gap, componentRows)),
     surface,
-    possiblyAffectedListed(possible, options.possiblyAffectedIds),
+    possiblyAffectedListed(possible, listing),
   );
   const upgrade = packageUpgrades(
     payload,
