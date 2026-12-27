@@ -1642,8 +1642,8 @@ function openResultLines(results: UpgradeCoverage["results"]): string[] {
 
 /**
  * Whether the platform's reason, which stands above the rows, says everything
- * a gap would. Only equal text counts: a gap that says anything else prints
- * whole, also what it repeats.
+ * a gap would. Only equal text counts: any other gap goes with its row as in a
+ * report on the release itself, also what it repeats of the reason.
  */
 function saidByReason(
   { message, nextStep, retryAt, distributionOrigins }: GapGuidance,

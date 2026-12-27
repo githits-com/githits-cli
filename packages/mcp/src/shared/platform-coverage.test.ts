@@ -1,5 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { formatUpgradeCoverage } from "./advisory-coverage.js";
+import {
+  formatComponentCoverage,
+  formatUpgradeCoverage,
+} from "./advisory-coverage.js";
 
 type Result = Parameters<
   typeof formatUpgradeCoverage
@@ -343,6 +346,7 @@ describe("coverage of an upgrade on several platforms", () => {
 
   it.each([
     ["The tags are missing.", "The names are missing."],
+    ["Tags are missing", "Tags are missing."],
     ["Tags are missing. One is signed.", "Tags are missing."],
     [
       "Contact Prof. Adams about the fix.",
@@ -379,4 +383,87 @@ describe("coverage of an upgrade on several platforms", () => {
       `Also: ${summary} Ask the publisher.`,
     );
   });
+
+  it("adds the same to a row as a check of the release itself", () => {
+    const base = row("x64", ["CVE-1"]);
+    const own = {
+      ...base,
+      reasons: [
+        {
+          ...base.reasons[0]!,
+          summary: "Fixed in 1.3. Contact Prof. Brown about the build.",
+        },
+      ],
+    };
+    const gap = {
+      ...check("Fixed in 1.3. Contact Prof. Adams about the fix.", {
+        advisoryId: "CVE-1",
+        component: "liba",
+        componentVersion: "2",
+      }),
+      nextStep: "Check the releases.",
+    };
+    const release = formatComponentCoverage([own], [], [gap]);
+    expect(release.join("\n")).toContain("Also: ");
+    expect(
+      text(
+        result("x64", {
+          coverageGaps: [gap],
+          componentCoverage: [own],
+          components: [component(["CVE-1"])],
+          reason: {
+            code: "a",
+            summary: "Tags are missing.",
+            nextStep: "",
+            retryAt: null,
+          },
+        }),
+      )?.split("\n"),
+    ).toEqual(["Undecided: Tags are missing.", ...release]);
+  });
+
+  it.each([
+    ["retry time", { retryAt: "2026-12-28T10:00:00Z" }, "2026-12-28T10:00:00Z"],
+    [
+      "origin",
+      {
+        distributionOrigins: [
+          {
+            evidenceKind: "DECLARED_SBOM",
+            distribution: "centos",
+            packageName: "liba",
+            release: "2-1.el7",
+            declarationPath: "demo.dist-info/sboms/a.json",
+          },
+        ],
+      },
+      "Declared in: demo.dist-info/sboms/a.json",
+    ],
+  ])(
+    "keeps a check equal to the reason that has its own %s",
+    (_, own, shown) => {
+      const lines = text(
+        result("x64", {
+          coverageGaps: [
+            check("Tags are missing.", {
+              advisoryId: "CVE-1",
+              component: "liba",
+              componentVersion: "2",
+              ...own,
+            }),
+          ],
+          componentCoverage: [row("x64", ["CVE-1"])],
+          components: [component(["CVE-1"])],
+          reason: {
+            code: "a",
+            summary: "Tags are missing.",
+            nextStep: "",
+            retryAt: "2026-12-27T10:00:00Z",
+          },
+        }),
+      );
+      expect(lines).toContain("Also: Tags are missing.");
+      expect(lines).toContain(shown);
+    },
+  );
 });
