@@ -2401,7 +2401,7 @@ it("replaces component gaps with the same counts on both surfaces, with source d
       "coverageGaps { check reason message nextStep retryAt progress advisoryId advisoryCount undecidedAdvisoryIds component componentVersion platform }",
     );
     expect(query).toContain(
-      "componentCoverage { component componentVersion platform unresolvedAdvisoryCount continuingAdvisoryCount advisoryIds distributionOrigins { evidenceKind distribution packageName release stream architecture } memberCount uncheckedVendorPatchMemberCount }",
+      "componentCoverage { component componentVersion platform unresolvedAdvisoryCount continuingAdvisoryCount advisoryIds versionMatchedAdvisoryIds versionMatchedSeveritySummary { highestScore critical high medium low unscored } distributionOrigins { evidenceKind distribution packageName release stream architecture } memberCount uncheckedVendorPatchMemberCount }",
     );
   }
   // Both surfaces share the layout.

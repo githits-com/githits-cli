@@ -57,6 +57,12 @@ import {
   portAssessmentWarning,
   upgradeReviewAction,
 } from "./package-vulnerabilities-response.js";
+import {
+  possiblyAffectedIds,
+  possiblyAffectedLines,
+  possiblyAffectedListed,
+  possiblyAffectedReasons,
+} from "./possibly-affected.js";
 import { serviceRequestArgs } from "./service-request-args.js";
 import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
 import { upstreamAdvisoryLines } from "./upstream-advisories.js";
@@ -250,24 +256,31 @@ function assessmentLines(
   // Batch findings have no heading for a reason that several share.
   const listedChecks = placed.shared.length ? undefined : placed;
   const advisoryGaps = listedChecks?.rest ?? open;
+  const possibleIds = possiblyAffectedIds(rows);
+  const possible = possibleIds.length;
+  const confirmedIds = [
+    ...bundledIds,
+    ...affected.flatMap((f) =>
+      advisoryNames({ id: f.osvId, aliases: f.aliases }),
+    ),
+  ];
   const statement = undecidedStatement(rows, {
-    confirmed: [
-      ...bundledIds,
-      ...affected.flatMap((f) =>
-        advisoryNames({ id: f.osvId, aliases: f.aliases }),
-      ),
-    ],
+    confirmed: confirmedIds,
     unknownConfirmed: affected.length !== a.affectedVulnerabilityCount,
     // With nothing confirmed the statement is in the opening, above the list.
-    listed: verbose || !confirmed ? [] : compactCoverageIds(advisoryGaps, rows),
+    listed: [
+      ...possibleIds,
+      ...(verbose || !confirmed ? [] : compactCoverageIds(advisoryGaps, rows)),
+    ],
     groups: a.bundledAdvisoryGroups ?? [],
     verbose,
   });
-  const undecidedLines = undecidedStatementLines(
+  const undecidedText = undecidedStatementLines(
     statement,
     verboseReportCall({ ...target, version: a.version ?? requested }, surface),
     gaps.filter((gap) => replacedByComponentRow(gap, rows)),
     surface,
+    possiblyAffectedListed(possible),
   );
   const outcome = affectedOutcome({
     direct: a.affectedVulnerabilityCount,
@@ -278,7 +291,8 @@ function assessmentLines(
         : undefined,
     bundledIds,
     bundledSpread: batchSpread(a.bundledAdvisoryGroups ?? []),
-    undecided: verbose || confirmed ? statement : undecidedLines[0],
+    undecided: verbose || confirmed ? statement : undecidedText.sentence,
+    possible,
   });
   const checks = placeComponentChecks(
     reportChecks,
@@ -314,7 +328,8 @@ function assessmentLines(
   });
   if (packageUpgrade) lines.push(packageUpgrade);
   // With nothing confirmed the outcome holds the statement.
-  if (!confirmed && !verbose) lines.push(...undecidedLines.slice(1));
+  if (!confirmed && !verbose && undecidedText.command)
+    lines.push(undecidedText.command);
   if (bundledOnly) {
     const optional = a.bundledAdvisoryGroups?.every((group) =>
       group.uncertaintyFlags.includes(OPTIONAL_BUNDLED_FEATURE),
@@ -325,9 +340,9 @@ function assessmentLines(
       );
   }
   if (a.assessmentStatus === "unsupported")
-    lines.push(uncheckedPackage(true, bundled || !!statement));
+    lines.push(uncheckedPackage(true, bundled || !!statement || possible > 0));
   else if (a.assessmentStatus === "not_assessed")
-    lines.push(uncheckedPackage(false, bundled || !!statement));
+    lines.push(uncheckedPackage(false, bundled || !!statement || possible > 0));
   else if (outcome || incomplete) {
     // The outcome above already counts the affected.
     const unknown = a.unknownVulnerabilityCount;
@@ -369,7 +384,7 @@ function assessmentLines(
           rows,
           [],
           [...checks.undecided, ...advisoryGaps],
-          statement,
+          possiblyAffectedReasons(statement, possible),
           detailedOrigins(gaps),
           a.bundledAdvisoryGroups,
         ),
@@ -397,6 +412,7 @@ function assessmentLines(
     !disagreement &&
     !reasons.length &&
     !statement &&
+    !possible &&
     !undecided.length &&
     !verboseGaps.length &&
     !releaseChecks.length &&
@@ -491,9 +507,18 @@ function assessmentLines(
     ...tail.flatMap(indent),
     // Undecided advisories follow every finding and upgrade verdict.
     ...[
+      // Batches take no severity filter.
+      possiblyAffectedLines(rows, {
+        groups: a.bundledAdvisoryGroups ?? [],
+        confirmed: confirmedIds,
+      }),
       undecided,
       verboseGaps,
-      confirmed && !verbose ? undecidedLines : [],
+      confirmed && !verbose
+        ? [undecidedText.sentence, undecidedText.command].flatMap(
+            (line) => line ?? [],
+          )
+        : [],
       releaseChecks,
       ...bundledText.upgradeChecks,
     ].flatMap((section) =>

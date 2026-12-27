@@ -4369,9 +4369,20 @@ async function runVulnerabilityCliSubset(
       component?: string;
       componentVersion?: string;
       platform?: string;
+      versionMatchedAdvisoryIds?: string[];
     }
     for (const { assessment } of report.results.slice(0, 2)) {
       const rows: SmokeGap[] = assessment.componentCoverage ?? [];
+      const possible = rows.flatMap(
+        (row) => row.versionMatchedAdvisoryIds ?? [],
+      );
+      const [, section = ""] = text.split("Possibly affected bundled");
+      assert(
+        // The native client's API does not serve these yet.
+        options.target.kind === "native" ||
+          possible.every((id) => section.includes(id)),
+        `${context}: missing possibly affected advisory`,
+      );
       // Text drops confirmed checks and lets a component row replace its own.
       if (
         assessment.coverageGaps.some(

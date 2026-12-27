@@ -1,5 +1,5 @@
 import type { OriginCoordinate } from "./distribution-origin.js";
-import { sanitizeTerminalText } from "./terminal-text.js";
+import { sanitizeProse, sanitizeTerminalText } from "./terminal-text.js";
 
 /**
  * How text combines the per-platform results of one bundled component. A
@@ -42,6 +42,52 @@ export function platformNames(
   return [...checked].every((platform) => own.has(platform))
     ? ""
     : [...own].map(bundledPlatform).join(", ");
+}
+
+/** A section's heading, with the platform when all of its rows have one. */
+export function bundledHeading(
+  label: string,
+  platforms: ReadonlySet<string>,
+): string {
+  const [platform] = platforms;
+  return platforms.size === 1 && platform !== "any platform"
+    ? `${label} (${platform})`
+    : label;
+}
+
+/**
+ * The first line of a component's row. Affected and possibly affected rows
+ * share it, so that a reader can compare them.
+ */
+export function componentRowLine(row: {
+  component: string;
+  componentVersion: string;
+  /** The row's platforms, when it does not cover every checked one. */
+  platforms: string;
+  count: number;
+  /** What the count includes, such as `of any severity`. */
+  qualifier?: string;
+  /** Severity counts, such as `1 critical, 2 high`; empty when not known. */
+  spread: string;
+  highest?: number | null;
+}): string {
+  const { platforms, count, qualifier, spread, highest } = row;
+  return `  ${sanitizeProse(row.component)} ${sanitizeTerminalText(row.componentVersion)}${platforms ? ` (${platforms})` : ""}: ${count} ${count === 1 ? "advisory" : "advisories"}${qualifier ? ` ${qualifier}` : ""}${spread ? `, ${spread}` : ""}${highest == null ? "" : ` (highest ${highest})`}`;
+}
+
+/** The line of platforms under a larger row that has all of their advisories. */
+export function foldedRowLine(row: {
+  platforms: readonly { platform: string }[];
+  count: number;
+  highest?: number | null;
+  /** The advisories only the larger row has; empty leaves them unnamed. */
+  missing: readonly string[];
+}): string {
+  const names = [
+    ...new Set(row.platforms.map(({ platform }) => bundledPlatform(platform))),
+  ].join(", ");
+  const { count, highest, missing } = row;
+  return `    ${names}: ${count} of these advisories${highest == null ? "" : ` (highest ${highest})`}${missing.length ? `, all but ${missing.map(sanitizeTerminalText).join(", ")}` : ""}`;
 }
 
 /** Items with the same key together, in order of first appearance. */

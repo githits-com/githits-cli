@@ -153,13 +153,22 @@ import type {
   PackageVulnerabilitiesFilterEcho,
 } from "./package-vulnerabilities-request.js";
 import {
+  bundledHeading,
   bundledPlatform,
   checkedPlatforms,
+  componentRowLine,
+  foldedRowLine,
   foldRows,
   groupBy,
   mergePlatforms,
   platformNames,
 } from "./platform-rows.js";
+import {
+  possiblyAffectedIds,
+  possiblyAffectedLines,
+  possiblyAffectedListed,
+  possiblyAffectedReasons,
+} from "./possibly-affected.js";
 import { shellQuoteExact } from "./shell-quote.js";
 import {
   escapeLineValue,
@@ -1400,22 +1409,34 @@ export function formatPackageVulnerabilitiesTerminal(
     affectedRows.length === affectedPackageCount(payload) &&
     !payload.filter?.minSeverity &&
     payload.paginationComplete !== false;
+  const possibleIds = possiblyAffectedIds(componentRows);
+  const possible = possibleIds.length;
+  const severityFiltered = !!payload.filter?.minSeverity;
+  const confirmedIds = [...bundledIds, ...affectedRows.flatMap(advisoryNames)];
+  const possibleLines = possiblyAffectedLines(componentRows, {
+    groups: affectedGroups,
+    confirmed: confirmedIds,
+    severityFiltered,
+  });
   const statement = undecidedStatement(componentRows, {
-    confirmed: [...bundledIds, ...affectedRows.flatMap(advisoryNames)],
+    confirmed: confirmedIds,
     unknownConfirmed: !allAffectedKnown,
     // With nothing confirmed the statement is in the opening, above the list.
-    listed:
-      verbose || !confirmed
+    listed: [
+      ...possibleIds,
+      ...(verbose || !confirmed
         ? []
-        : compactCoverageIds(advisoryGaps, componentRows),
+        : compactCoverageIds(advisoryGaps, componentRows)),
+    ],
     groups: affectedGroups,
     verbose,
   });
-  const undecidedLines = undecidedStatementLines(
+  const undecidedText = undecidedStatementLines(
     statement,
     evidence,
     advisoryGaps.filter((gap) => replacedByComponentRow(gap, componentRows)),
     surface,
+    possiblyAffectedListed(possible),
   );
   const upgrade = packageUpgrades(
     payload,
@@ -1423,6 +1444,14 @@ export function formatPackageVulnerabilitiesTerminal(
     // The package's own count can be zero while a component is affected.
     affectedPackageCount(payload) > 0,
   );
+  const wrapCoverage = (lines: string[]): string =>
+    lines
+      .flatMap((line) =>
+        wrapCoverageLines(line, (part, hang) =>
+          wrapTerminalProse(part, width, hang),
+        ),
+      )
+      .join("\n");
   const bundledBlock = formatBundledGroups(
     payload,
     shownGroups,
@@ -1433,6 +1462,7 @@ export function formatPackageVulnerabilitiesTerminal(
     publicationLinks,
     surface,
   );
+  const possibleBlock = wrapCoverage(possibleLines);
   const hasRelatedRows = Boolean(payload.related?.advisories.length);
   const dependencyId = payload.transitive
     ? flattenTransitiveRows(payload.transitive).find((row) => row.occurrence.id)
@@ -1528,14 +1558,6 @@ export function formatPackageVulnerabilitiesTerminal(
   );
   // Findings lead. What GitHits could not decide follows them, then checks
   // about the release itself.
-  const wrapCoverage = (lines: string[]): string =>
-    lines
-      .flatMap((line) =>
-        wrapCoverageLines(line, (part, hang) =>
-          wrapTerminalProse(part, width, hang),
-        ),
-      )
-      .join("\n");
   const undecidedBlock = [
     wrapCoverage(
       verbose
@@ -1544,7 +1566,7 @@ export function formatPackageVulnerabilitiesTerminal(
               componentRows,
               [],
               [...checks.undecided, ...advisoryGaps],
-              statement,
+              possiblyAffectedReasons(statement, possible),
               detailedOrigins([...shownGroups, ...gaps]),
               shownGroups,
             ),
@@ -1557,7 +1579,13 @@ export function formatPackageVulnerabilitiesTerminal(
         )
       : "",
     // With nothing confirmed the opening holds the statement.
-    verbose || !confirmed ? "" : wrapCoverage(undecidedLines),
+    verbose || !confirmed
+      ? ""
+      : wrapCoverage(
+          [undecidedText.sentence, undecidedText.command].flatMap(
+            (line) => line ?? [],
+          ),
+        ),
     wrapCoverage(formatReportChecks(checks.rest, verbose)),
   ]
     .filter(Boolean)
@@ -1579,6 +1607,7 @@ export function formatPackageVulnerabilitiesTerminal(
       !payload.summary.unknownVulnerabilityCount &&
       !directRows.some((row) => row.assessmentComplete === false) &&
       !statement &&
+      !possible &&
       !undecidedBlock &&
       !listedChecks &&
       !checks.affected.length
@@ -1590,13 +1619,16 @@ export function formatPackageVulnerabilitiesTerminal(
     .join("\n");
   const explained = !!(
     statement ||
+    possible ||
     assessmentNotice ||
     undecidedBlock ||
     listedChecks ||
     checks.affected.length
   );
   const verboseHint =
-    !verbose && !statement && (undecidedBlock || bundledBlock || listedChecks)
+    !verbose &&
+    !undecidedText.command &&
+    (undecidedBlock || bundledBlock || listedChecks)
       ? `Use ${surface === "mcp" ? "verbose=true" : "--verbose"} for ${bundledBlock ? "files and evidence" : "complete evidence"}.`
       : undefined;
   const hints = [verboseHint, detailsHint]
@@ -1661,7 +1693,7 @@ export function formatPackageVulnerabilitiesTerminal(
     .flatMap((line) => wrapTerminalProse(line, width))
     .join("\n");
   if (payload.summary.total === 0) {
-    const undecided = verbose ? statement : undecidedLines[0];
+    const undecided = verbose ? statement : undecidedText.sentence;
     const lines = [headerLine];
     if (requestedLine) lines.push(requestedLine);
     lines.push(...filterLines);
@@ -1679,20 +1711,27 @@ export function formatPackageVulnerabilitiesTerminal(
       if (upstreamMatches && incompleteDirectCheck(payload.summary, affected))
         lines.push(...wrapTerminalProse(portAssessmentWarning, width));
       lines.push(
-        ...wrapTerminalProse(withUndecided(headline, undecided), width),
+        ...wrapTerminalProse(
+          withUndecided(headline, undecided, { possible, severityFiltered }),
+          width,
+        ),
         ...wrapTerminalProse(widen, width),
       );
     } else
       lines.push(
         ...wrapTerminalProse(
           withUndecided(
-            formatNoAffectedVulnerabilitiesLine(payload, !!statement),
+            formatNoAffectedVulnerabilitiesLine(
+              payload,
+              !!statement || possible > 0,
+            ),
             undecided,
+            { possible, severityFiltered },
           ),
           width,
         ),
       );
-    if (!verbose) lines.push(...undecidedLines.slice(1));
+    if (!verbose && undecidedText.command) lines.push(undecidedText.command);
     if (lifecycleNotice)
       lines.push("", lifecycleNotice, ...(corpus.length ? [""] : []));
     lines.push(...corpus);
@@ -1758,9 +1797,14 @@ export function formatPackageVulnerabilitiesTerminal(
           width,
         ),
       );
-    const findings = [directBlock, relatedBlock, transitiveBlock];
+    const findings = [
+      directBlock,
+      possibleBlock,
+      relatedBlock,
+      transitiveBlock,
+    ];
     // Undecided advisories matter more than evidence about excluded ones.
-    if (undecidedBlock) {
+    if (undecidedBlock || possibleBlock) {
       for (const block of [...findings, undecidedBlock])
         if (block) lines.push("", block);
       if (evidence.length) lines.push("", ...evidence);
@@ -1788,7 +1832,13 @@ export function formatPackageVulnerabilitiesTerminal(
   if (requestedLine) headerBlock.push(requestedLine);
   headerBlock.push(...filterLines);
   headerBlock.push(
-    formatOpening(payload, affectedGroups, statement, useColors, width),
+    formatOpening(
+      payload,
+      affectedGroups,
+      { undecided: statement, possible },
+      useColors,
+      width,
+    ),
   );
   if (upgrade)
     headerBlock.push(
@@ -1845,6 +1895,7 @@ export function formatPackageVulnerabilitiesTerminal(
   if (actionBlock) blocks.push(actionBlock);
   if (directBlock) blocks.push(directBlock);
   if (bundledBlock) blocks.push(bundledBlock);
+  if (possibleBlock) blocks.push(possibleBlock);
   if (relatedBlock) blocks.push(relatedBlock);
   if (transitiveBlock) blocks.push(transitiveBlock);
   if (undecidedBlock) blocks.push(undecidedBlock);
@@ -1955,7 +2006,7 @@ export function batchBundledLines(
   const upgradeChecks: string[][] = [];
   if (grouped.size)
     lines.push(
-      bundledComponentsHeading(platforms),
+      bundledHeading("Affected bundled components", platforms),
       ...vendorPatchCaveat(byComponent, assessment.componentCoverage),
     );
   for (const groups of byComponent.values())
@@ -2434,13 +2485,6 @@ function formatUpstreamReleases(
   ];
 }
 
-function bundledComponentsHeading(platforms: ReadonlySet<string>): string {
-  const [platform] = platforms;
-  const scope =
-    platforms.size === 1 && platform !== "any platform" ? ` (${platform})` : "";
-  return `Affected bundled components${scope}`;
-}
-
 function bundledComponentCaveats(flags: ReadonlySet<string>): string[] {
   const caveats: string[] = [];
   for (const flag of flags) {
@@ -2596,14 +2640,16 @@ function foldedLines<
     const ranked = rankAdvisories(row.flatMap(severities));
     const ids = ranked.map(({ id }) => id);
     const scores = ranked.flatMap((advisory) => advisory.severityScore ?? []);
-    const names = [
-      ...new Set(row.map(({ platform }) => bundledPlatform(platform))),
-    ].join(", ");
     const missing = all.filter((id) => !ids.includes(id));
     const upstream = upstreamOf?.(ids);
     const caveats = rowCaveats(row, severities);
     return [
-      `    ${names}: ${ids.length} of these advisories${scores.length ? ` (highest ${Math.max(...scores)})` : ""}, all but ${missing.map(sanitizeIdentity).join(", ")}`,
+      foldedRowLine({
+        platforms: row,
+        count: ids.length,
+        highest: scores.length ? Math.max(...scores) : undefined,
+        missing,
+      }),
       ...(upstream ? [`      Upstream: ${upstream}`] : []),
       ...(caveats ? [`      ${caveats}`] : []),
     ];
@@ -2706,13 +2752,15 @@ function compactComponent(
   const ids = ranked.map((row) => row.id);
   const scores = ranked.flatMap((row) => row.severityScore ?? []);
   const highest = scores.length ? Math.max(...scores) : undefined;
-  const distribution = rows.some((row) => row.highestOnly)
-    ? ""
-    : `, ${severitySpread(ranked)}`;
-
-  const identity = `${sanitizeProse(first.component)} ${sanitizeIdentity(first.componentVersion)}${platforms ? ` (${platforms})` : ""}`;
   const lines = [
-    `  ${identity}: ${ids.length} ${ids.length === 1 ? "advisory" : "advisories"}${distribution}${highest == null ? "" : ` (highest ${highest})`}`,
+    componentRowLine({
+      component: first.component,
+      componentVersion: first.componentVersion,
+      platforms,
+      count: ids.length,
+      spread: rows.some((row) => row.highestOnly) ? "" : severitySpread(ranked),
+      highest,
+    }),
     ...origins.map((label) => `    ${label}`),
   ];
   const upstream = upstreamOf?.(ids);
@@ -3188,7 +3236,7 @@ function formatBundledGroups(
   const noFix = new Set<string>();
   const verdicts: string[] = [];
   if (!verbose) {
-    lines[0] = bundledComponentsHeading(platforms);
+    lines[0] = bundledHeading("Affected bundled components", platforms);
     lines.push(
       ...vendorPatchCaveat(byComponent, payload.summary.componentCoverage),
     );
@@ -3553,7 +3601,7 @@ export function advisoryNames(row: {
 function formatOpening(
   payload: LeanVulnerabilityReport,
   groups: readonly LeanBundledAdvisoryGroup[],
-  undecided: string | undefined,
+  open: { undecided: string | undefined; possible: number },
   useColors: boolean,
   width: number,
 ): string {
@@ -3578,7 +3626,7 @@ function formatOpening(
       ),
       bundledIds: advisories.map(({ id }) => id),
       bundledSpread: severitySpread(advisories),
-      undecided,
+      ...open,
     }) ?? affectedVersion;
   const text = wrapTerminalProse(outcome, width).join("\n");
   // Colour reflects caller risk: yellow/warn when the inspected version
