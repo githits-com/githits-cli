@@ -13,7 +13,7 @@ import {
   renderVulnerabilityBatch,
 } from "./package-vulnerabilities-batch.js";
 import { formatPackageVulnerabilitiesTerminal } from "./package-vulnerabilities-response.js";
-import { mergePlatforms, platformNames } from "./platform-rows.js";
+import { foldRows, mergePlatforms, platformNames } from "./platform-rows.js";
 
 /** Real records of releases that ship a wheel per platform, text selection. */
 type Name = keyof typeof captures.compact;
@@ -72,6 +72,7 @@ async function batch(
   surface: "cli" | "mcp" = "cli",
   gaps?: VulnerabilityCoverageGap[],
   change?: Change,
+  verbose = false,
 ) {
   const { package: pkg, security } = await report(name, gaps, change);
   const service = {
@@ -106,7 +107,7 @@ async function batch(
   } as unknown as PackageIntelligenceService;
   const { output } = await renderVulnerabilityBatch(
     service,
-    prepareVulnerabilityBatch([`pypi:${name}`], {}),
+    prepareVulnerabilityBatch([`pypi:${name}`], { verbose }),
     { surface, width: 100 },
   );
   return flat(output);
@@ -316,6 +317,7 @@ describe("platform rows (real dev records)", () => {
       platforms: Record<string, unknown[]>,
       gaps: object[] = [],
       flagged?: string,
+      change?: Change,
     ) =>
       render("lxml@6.2.1", "cli", gaps as VulnerabilityCoverageGap[], (s) => {
         const group = s.bundledAdvisoryGroups?.find(
@@ -333,6 +335,7 @@ describe("platform rows (real dev records)", () => {
                 platform === flagged ? ["OPTIONAL_FEATURE_APPLICABILITY"] : [],
             }) as Group,
         );
+        change?.(s);
       });
 
     it("folds a row into the one that has most of the same advisories", async () => {
@@ -358,6 +361,78 @@ describe("platform rows (real dev records)", () => {
       ).toContain(`libxslt 1.1.43 (${X86}): 2 advisories`);
     });
 
+    it("gives a folded row its own optional-feature caveat", async () => {
+      const text = await rows({ [ARM]: [a], [X86]: [b, c] }, [], X86, (s) => {
+        // The larger row also has b and c, but not every advisory needs it.
+        const [arm, x86] = s.bundledAdvisoryGroups ?? [];
+        if (arm && x86)
+          s.bundledAdvisoryGroups = [arm, { ...x86, platform: ARM }, x86];
+      });
+      expect(text).toContain(
+        `IDs: CVE-2030-1, CVE-2030-2, CVE-2030-3 ${X86}: 2 of these advisories (highest 6), all but CVE-2030-1 Requires an optional feature that may be disabled.`,
+      );
+    });
+
+    it("names the origins of folded and larger rows where they differ", async () => {
+      const row = (platform: string, version: string) => ({
+        component: "libxslt",
+        componentVersion: "1.1.43",
+        platform,
+        unresolvedAdvisoryCount: 0,
+        continuingAdvisoryCount: 0,
+        reasons: [],
+        distributionOrigins: [
+          {
+            evidenceKind: "VERIFIED_BUILD",
+            distribution: "alpine",
+            stream: "alpine:3.22",
+            packageName: "libxslt",
+            release: version,
+            architecture: "x86_64",
+          },
+        ],
+      });
+      const origins = async (arm: string, x86: string) =>
+        rows({ [ARM]: [a, b, c], [X86]: [b, c] }, [], undefined, (s) => {
+          s.componentCoverage = [row(ARM, arm), row(X86, x86)] as never;
+        });
+      const build = (version: string) =>
+        `Verified distribution build: alpine:3.22 libxslt ${version} (x86_64)`;
+      expect(await origins("1-r0", "1-r1")).toContain(
+        `(highest 9.5) ${ARM}: ${build("1-r0")} ${X86}: ${build("1-r1")} IDs:`,
+      );
+      expect(await origins("1-r0", "1-r0")).toContain(
+        `(highest 9.5) ${build("1-r0")} IDs:`,
+      );
+    });
+
+    it("keeps versions apart", async () => {
+      const text = await rows(
+        { [ARM]: [a, b, c], [X86]: [b, c] },
+        [],
+        undefined,
+        (s) => {
+          const x86 = s.bundledAdvisoryGroups?.[1];
+          if (x86) x86.componentVersion = "1.1.44";
+        },
+      );
+      expect(text).toContain(`libxslt 1.1.44 (${X86}): 2 advisories`);
+      expect(text).not.toContain("of these advisories");
+    });
+
+    it("lists folded rows by severity and what each lacks as the larger row does", async () => {
+      const [f, g] = [advisory("CVE-2030-6", 9.8), advisory("CVE-2030-7", 7)];
+      const text = await rows({
+        [ARM]: [a, b, c, d, f, g],
+        // More advisories, but less severe.
+        [MUSL]: [b, c, d, g],
+        [X86]: [b, c, d, f],
+      });
+      expect(text).toContain(
+        `${X86}: 4 of these advisories (highest 9.8), all but CVE-2030-1, CVE-2030-7 ${MUSL}: 4 of these advisories (highest 7), all but CVE-2030-6, CVE-2030-1`,
+      );
+    });
+
     it("keeps each check with the row of its platform", async () => {
       const check = (platform: string) => ({
         check: "shipped_components",
@@ -376,7 +451,82 @@ describe("platform rows (real dev records)", () => {
       expect(await rows(platforms, [check(X86)])).toContain(
         `libxslt 1.1.43 (${X86}): 2 advisories, 2 medium (highest 6) IDs: CVE-2030-2, CVE-2030-3 Check incomplete:`,
       );
+      // The same text on both: each platform keeps its own.
+      const both = await rows(platforms, [check(ARM), check(X86)]);
+      expect(both).not.toContain("of these advisories");
+      expect(both.match(/Check incomplete: Fixture check/g)).toHaveLength(2);
     });
+  });
+
+  it("folds in a verbose batch too", async () => {
+    expect(await batch("lxml@6.2.1", "cli", [], undefined, true)).toContain(
+      `${X86}: 19 of these advisories (highest 9.1), all but CVE-2026-86143`,
+    );
+  });
+
+  it("gives a folded row its own upstream fixes", async () => {
+    const text = await single("lxml@6.2.1", "cli", [], (s) => {
+      const group = s.bundledAdvisoryGroups?.find(
+        (g) => g.component === "libxslt",
+      );
+      const guidance = s.bundledUpgradeGuidance;
+      if (!group || !guidance) throw new Error("Not in the fixture");
+      const list = (ids: number[]) =>
+        ids.map((id) => ({
+          advisoryId: `CVE-2030-${id}`,
+          severityScore: 6,
+          severityBand: "MEDIUM",
+        }));
+      s.componentCoverage = [];
+      s.bundledAdvisoryGroups = [
+        { ...group, platform: ARM, componentAdvisories: list([1, 2, 3]) },
+        { ...group, platform: X86, componentAdvisories: list([2, 3]) },
+      ] as never;
+      const release = { component: "libxslt", newestRelease: "1.3" };
+      guidance.upstreamReleases = [
+        {
+          ...release,
+          fixedRelease: "1.2",
+          advisoryIds: ["CVE-2030-2", "CVE-2030-3"],
+        },
+        { ...release, fixedRelease: null, advisoryIds: ["CVE-2030-1"] },
+      ];
+    });
+    expect(text).toContain(
+      "Upstream: 2 fixed in 1.2, 1 not fixed through 1.3 IDs:",
+    );
+    expect(text).toContain(
+      `${X86}: 2 of these advisories (highest 6), all but CVE-2030-1 Upstream: 2 fixed in 1.2`,
+    );
+  });
+
+  it("folds under the larger row with the fewest others to name", () => {
+    const row = (name: string, ids: string, version = "1", checks = [""]) => ({
+      name,
+      version,
+      advisories: new Map([...ids].map((id) => [id, ""])),
+      checks: checks.filter(Boolean),
+    });
+    const fold = (rows: ReturnType<typeof row>[]) =>
+      foldRows(rows, (r) => r).map(({ row: r, folded }) => [
+        r.name,
+        ...folded.map((f) => f.name),
+      ]);
+    // Neither x nor y holds the other; z is in both.
+    expect(
+      fold([row("x", "abcdef"), row("y", "abcdg"), row("z", "abcd")]),
+    ).toEqual([["x"], ["y", "z"]]);
+    // A row that is itself folded holds none.
+    expect(
+      fold([row("z", "abcd"), row("y", "abcde"), row("x", "abcdef")]),
+    ).toEqual([["x", "z", "y"]]);
+    expect(fold([row("x", "abc"), row("z", "ab", "2")])).toEqual([
+      ["x"],
+      ["z"],
+    ]);
+    expect(
+      fold([row("x", "abc", "1", ["same"]), row("z", "ab", "1", ["same"])]),
+    ).toEqual([["x"], ["z"]]);
   });
 
   it("pyodbc, complete on every wheel, names none", async () => {

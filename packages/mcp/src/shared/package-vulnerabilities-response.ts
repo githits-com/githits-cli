@@ -1950,7 +1950,7 @@ export function batchBundledLines(
       (scope) =>
         platformCheckLines(checks, bundledAdvisoryGroups, scope, verbose),
     )) {
-      const all = [...rows, ...folded.flatMap(({ row }) => row)];
+      const all = [...rows, ...folded.flat()];
       lines.push(
         ...compactComponent(
           rows.map((group) => ({
@@ -1966,7 +1966,7 @@ export function batchBundledLines(
           checksOf(checks, bundledAdvisoryGroups, all),
           verbose,
         ),
-        ...foldedLines(folded, groupSeverities),
+        ...foldedLines(rows, folded, groupSeverities),
       );
     }
   const idsOf = (group: (typeof bundledAdvisoryGroups)[number]) =>
@@ -2354,21 +2354,51 @@ function platformRows<
 }
 
 /**
- * One line per platform row under a larger one. It says only which of the
- * larger row's advisories this row does not list: those can be undecided here.
+ * An entry per platform row under a larger one, with its own upstream fixes
+ * and caveats. It says only which of the larger row's advisories this row does
+ * not list: those can be undecided here.
  */
-function foldedLines<T extends OriginCoordinate>(
-  folded: readonly { row: readonly T[]; missing: readonly string[] }[],
+function foldedLines<
+  T extends OriginCoordinate & { uncertaintyFlags: string[] },
+>(
+  larger: readonly T[],
+  folded: readonly (readonly T[])[],
   severities: (group: T) => readonly BundledSeverity[],
+  upstreamOf?: (ids: string[]) => string,
 ): string[] {
-  return folded.map(({ row, missing }) => {
+  const all = rankAdvisories(larger.flatMap(severities)).map(({ id }) => id);
+  return folded.flatMap((row) => {
     const ranked = rankAdvisories(row.flatMap(severities));
+    const ids = ranked.map(({ id }) => id);
     const scores = ranked.flatMap((advisory) => advisory.severityScore ?? []);
     const names = [
       ...new Set(row.map(({ platform }) => bundledPlatform(platform))),
     ].join(", ");
-    return `    ${names}: ${ranked.length} of these advisories${scores.length ? ` (highest ${Math.max(...scores)})` : ""}, all but ${missing.map(sanitizeIdentity).join(", ")}`;
+    const missing = all.filter((id) => !ids.includes(id));
+    const upstream = upstreamOf?.(ids);
+    const caveats = rowCaveats(row, severities);
+    return [
+      `    ${names}: ${ids.length} of these advisories${scores.length ? ` (highest ${Math.max(...scores)})` : ""}, all but ${missing.map(sanitizeIdentity).join(", ")}`,
+      ...(upstream ? [`      Upstream: ${upstream}`] : []),
+      ...(caveats ? [`      ${caveats}`] : []),
+    ];
   });
+}
+
+/** The caveats of a row's flags; an optional feature only if all need one. */
+function rowCaveats<T extends { uncertaintyFlags: string[] }>(
+  row: readonly T[],
+  severities: (group: T) => readonly BundledSeverity[],
+): string | undefined {
+  const listed = row.filter((group) => severities(group).length);
+  const caveats = bundledComponentCaveats(
+    new Set(row.flatMap((group) => group.uncertaintyFlags)),
+    listed.length > 0 &&
+      listed.every((group) =>
+        group.uncertaintyFlags.includes(OPTIONAL_BUNDLED_FEATURE),
+      ),
+  );
+  return caveats.length ? `${caveats.join("; ")}.` : undefined;
 }
 
 /**
@@ -2394,15 +2424,6 @@ function compactComponent(
 ): string[] {
   const first = rows[0];
   if (!first) return [];
-  const unconditional = new Set<string>();
-  const flags = new Set<string>();
-  for (const row of rows) {
-    for (const flag of row.uncertaintyFlags) flags.add(flag);
-    const optional = row.uncertaintyFlags.includes(OPTIONAL_BUNDLED_FEATURE);
-    for (const advisory of row.advisories ?? []) {
-      if (!optional) unconditional.add(advisory.id);
-    }
-  }
   const ranked = rankAdvisories(rows.flatMap((row) => row.advisories ?? []));
   const ids = ranked.map((row) => row.id);
   const scores = ranked.flatMap((row) => row.severityScore ?? []);
@@ -2419,11 +2440,8 @@ function compactComponent(
   const upstream = upstreamOf?.(ids);
   if (upstream) lines.push(`    Upstream: ${upstream}`);
   lines.push(...advisoryIdLines(ids, "    "));
-  const caveats = bundledComponentCaveats(
-    flags,
-    ids.length > 0 && !unconditional.size,
-  );
-  if (caveats.length) lines.push(`    ${caveats.join("; ")}.`);
+  const caveats = rowCaveats(rows, (row) => row.advisories ?? []);
+  if (caveats) lines.push(`    ${caveats}`);
   return lines;
 }
 
@@ -2792,7 +2810,7 @@ function formatBundledGroups(
         severities,
         (scope) => platformCheckLines(checks, groups, scope, false),
       )) {
-        const all = [...version, ...folded.flatMap(({ row }) => row)];
+        const all = [...version, ...folded.flat()];
         lines.push(
           ...compactComponent(
             version,
@@ -2801,7 +2819,7 @@ function formatBundledGroups(
             upstream,
           ),
           ...componentCheckLines(checksOf(checks, groups, all), false),
-          ...foldedLines(folded, severities),
+          ...foldedLines(version, folded, severities, upstream),
         );
       }
       continue;

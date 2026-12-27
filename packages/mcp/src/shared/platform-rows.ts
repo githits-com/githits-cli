@@ -92,45 +92,48 @@ interface RowResult {
 
 /**
  * Put a row under a larger one of the same version that lists all of its
- * advisories with the same flags, when naming the `missing` ones is shorter
+ * advisories with the same flags, when naming the ones it lacks is shorter
  * than repeating the rest. A row with a check of its own stays apart; the
- * larger row can have one, which prints before the rows under it.
+ * larger row can have one, which prints before the rows under it. Of several
+ * larger rows, the one with the fewest others to name is used. Rows keep their
+ * order, also under a larger one.
  */
 export function foldRows<T>(
   rows: readonly T[],
   resultOf: (row: T) => RowResult,
-): { row: T; folded: { row: T; missing: string[] }[] }[] {
-  const kept: {
-    row: T;
-    result: RowResult;
-    folded: { row: T; missing: string[] }[];
-  }[] = [];
-  const sized = rows
-    .map((row) => ({ row, result: resultOf(row) }))
-    .sort((a, b) => b.result.advisories.size - a.result.advisories.size);
-  for (const { row, result } of sized) {
-    const own = result.advisories;
-    const whole = kept.find(
-      ({ result: { version, advisories, checks } }) =>
-        version === result.version &&
-        advisories.size > own.size &&
-        advisories.size - own.size < own.size &&
-        [...own].every(([id, flags]) => advisories.get(id) === flags) &&
-        result.checks.every((check) => checks.includes(check)),
-    );
-    if (whole)
-      whole.folded.push({
-        row,
-        missing: [...whole.result.advisories.keys()].filter(
-          (id) => !own.has(id),
-        ),
-      });
-    else kept.push({ row, result, folded: [] });
+): { row: T; folded: T[] }[] {
+  const results = rows.map((row, index) => ({ index, ...resultOf(row) }));
+  /** The row each one prints under; itself when it stands alone. */
+  const under = new Map<number, number>();
+  for (const { index, version, advisories: own, checks } of [...results].sort(
+    (a, b) => b.advisories.size - a.advisories.size,
+  )) {
+    const [whole] = checks.length
+      ? []
+      : results
+          .filter(
+            ({ index: other, version: same, advisories }) =>
+              under.get(other) === other &&
+              same === version &&
+              advisories.size > own.size &&
+              advisories.size - own.size < own.size &&
+              [...own].every(([id, flags]) => advisories.get(id) === flags),
+          )
+          .sort((a, b) => a.advisories.size - b.advisories.size);
+    under.set(index, whole?.index ?? index);
   }
-  return rows.flatMap((row) => {
-    const entry = kept.find((candidate) => candidate.row === row);
-    return entry ? [{ row, folded: entry.folded }] : [];
-  });
+  return rows.flatMap((row, index) =>
+    under.get(index) === index
+      ? [
+          {
+            row,
+            folded: rows.filter(
+              (_, other) => other !== index && under.get(other) === index,
+            ),
+          },
+        ]
+      : [],
+  );
 }
 
 /**
