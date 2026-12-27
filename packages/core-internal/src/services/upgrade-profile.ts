@@ -123,7 +123,10 @@ export function upgradeProfilesSchema(
 const GAP = "reason message nextStep retryAt progress advisoryId component";
 const LOCATED_GAP = `${GAP} advisoryCount componentVersion platform`;
 /** What each view selects beside the verdict, the libc floors and the counts. */
-const VIEWS = {
+const VIEWS: Record<
+  "compact" | "verbose" | "verbose-batch" | "json",
+  { fields: string; component: string }
+> = {
   compact: { fields: "", component: "" },
   verbose: { fields: `coverageGaps { ${GAP} }`, component: "" },
   "verbose-batch": {
@@ -134,14 +137,16 @@ const VIEWS = {
     fields: `platform artifactPath artifactDigest coverageGaps { check ${LOCATED_GAP} sampleAdvisoryIds divergedFixBoundary { subject fixes } } ${VULNERABILITY_COMPONENT_COVERAGE_JSON}`,
     component: " fixesComponent installedVersions",
   },
-} as const;
+};
 
 /**
  * Compact text gives the results and leaves the checks behind them to verbose
  * text. Verbose batches list each upgrade's own checks. JSON selects
  * everything.
  */
-export function upgradeProfilesSelection(view: keyof typeof VIEWS): string {
+export function upgradeProfilesSelection(
+  view: "compact" | "verbose" | "verbose-batch" | "json",
+): string {
   const { fields, component } = VIEWS[view];
   return `profiles { profile status requiredGlibcVersion requiredMuslVersion${fields && ` ${fields}`} components { component${component} candidateVersions clearedAdvisoryCount remainingAdvisoryIds unresolvedAdvisoryIds introducedAdvisoryIds unresolvedCandidateAdvisoryIds } }`;
 }
