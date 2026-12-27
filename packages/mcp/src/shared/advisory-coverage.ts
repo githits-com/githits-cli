@@ -1604,10 +1604,19 @@ function upgradeCheckText(
     ...gaps
       .filter((gap) => isReportWideGap(gap) && !gap.component)
       .flatMap((gap) => formatVerboseCoverage([gap], [], surface)),
-    ...formatVerboseCoverage(
-      gaps.filter((gap) => !isReportWideGap(gap)),
-      [],
-      surface,
+    // Guidance groups by its text, which need not name the component.
+    ...[
+      ...groupBy(
+        gaps.filter((gap) => !isReportWideGap(gap)),
+        (gap) => [gap.component ?? null, gap.componentVersion ?? null],
+      ).values(),
+    ].flatMap((own) =>
+      labelled(
+        own[0]?.component
+          ? checkedComponent({ ...own[0], platform: null })
+          : "",
+        formatVerboseCoverage(own, [], surface),
+      ),
     ),
     ...formatReportChecks(
       gaps.filter((gap) => isReportWideGap(gap) && gap.component),

@@ -214,6 +214,21 @@ describe("coverage of an upgrade on several platforms", () => {
     });
   });
 
+  it("keeps two versions of a library apart in a check of several upgrades", () => {
+    const on = () => [
+      result("x64", {
+        coverageGaps: ["1", "2"].map((componentVersion) =>
+          about("CVE-1", { component: "liba", componentVersion }),
+        ),
+      }),
+    ];
+    const entry = `  1 undecided advisory\n${line("CVE-1").replace(/^/gm, "  ")}`;
+    expect(both(on(), on())).toEqual({
+      own: ["", ""],
+      shared: [[["3", "2"], `liba 1:\n${entry}\nliba 2:\n${entry}`]],
+    });
+  });
+
   it("names the platforms of a shared check, per upgrade where they differ", () => {
     const incomplete = result("x64", {
       coverageGaps: [check("The inventory is incomplete.")],

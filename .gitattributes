@@ -2,3 +2,4 @@
 /skills/**/*.md text eol=lf
 /plugins/claude/skills/**/*.md text eol=lf
 /plugins/antigravity/skills/**/*.md text eol=lf
+/packages/mcp/src/shared/fixtures/*.txt text eol=lf

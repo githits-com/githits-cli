@@ -924,7 +924,7 @@ describe("platform rows (real dev records)", () => {
     });
   });
 
-  it("wraps a report without a comparison per platform as before it", () => {
+  it("prints a report without a comparison per platform exactly as before it", async () => {
     const value = structuredClone(
       captures["lxml libxslt evidence"],
     ) as unknown as VulnerabilityReport;
@@ -941,8 +941,11 @@ describe("platform rows (real dev records)", () => {
         verbose: true,
         terminalWidth: 40,
       }),
-    ).toContain(
-      "\n      Also: a crafted stylesheet makes\n      the parser read past its buffer\n",
+    ).toBe(
+      // What this case printed before upgrades were compared per platform.
+      await Bun.file(
+        `${import.meta.dir}/fixtures/no-profiles-verbose-40.txt`,
+      ).text(),
     );
   });
 

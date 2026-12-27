@@ -1,0 +1,104 @@
+lxml @ 6.2.1 | pypi
+3 advisories affect bundled components
+(1 high, 1 medium, 1 low); none are
+known to affect the package itself.
+No upgrade is available: there is no
+newer stable lxml release.
+OSV: records found; last updated
+  2026-12-26 19:07Z, last full import
+  2026-12-16 18:33Z
+CVE List: no records; last updated
+  2026-12-26 19:32Z
+GitHub project advisories: records
+  found; last updated 2026-12-23 21:49Z
+OSV repository data: records found
+
+Affected bundled components
+  libxslt 1.1.43
+  (manylinux_2_28_aarch64) | 3
+  advisories: 1 high, 1 medium, 1 low
+  (highest 7.5), 1 matching file |
+  identified from the binary, upstream
+  commit 71be7a326377, vendor patches
+  not checked | artifact
+  /packages/bb/97/4b36ddc15686356497726a817f1113dd525690bc1ad247aaa3abd841936e/lxml-6.2.1-cp311-cp311-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl
+    File: lxml/etree.cpython-311-aarch64-linux-gnu.so
+    CVE-2025-7424 [1] | high 7.5
+      Libxslt: type confusion in
+      xmlnode.psvi between stylesheet
+      and source nodes
+    CVE-2025-10911 [2] | medium 5.5
+      Also: a crafted stylesheet makes
+      the parser read past its buffer
+    CVE-2025-11731 [3] | low 3.1
+      Libxslt: type confusion in
+      exsltfuncresultcompfunction of
+      libxslt
+  libxslt 1.1.43 (manylinux_2_28_x86_64)
+  | 1 advisory: 1 medium (highest 5.5),
+  1 matching file | identified from the
+  binary, upstream commit 71be7a326377,
+  vendor patches not checked | artifact
+  /packages/94/6b/20d8187a249cbda48d7b63b74496fd7322f004476b03b30874753bad3131/lxml-6.2.1-cp311-cp311-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl
+    File: lxml/etree.cpython-311-x86_64-linux-gnu.so
+    CVE-2025-10911 [2] | medium 5.5
+      Libxslt: use-after-free with key
+      data stored cross-rvt
+  libxslt 1.1.43 (musllinux_1_2_x86_64)
+  | 3 advisories: 1 high, 1 medium, 1
+  low (highest 7.5), 1 matching file |
+  identified from the binary, upstream
+  commit 71be7a326377, vendor patches
+  not checked | artifact
+  /packages/0c/97/ac05988a28d8e4e14a75a62e05004ec123d041edfecf70aad30331fd46b7/lxml-6.2.1-cp311-cp311-musllinux_1_2_x86_64.whl
+    File: lxml/etree.cpython-311-x86_64-linux-musl.so
+    CVE-2025-7424 [1] | high 7.5
+      Libxslt: type confusion in
+      xmlnode.psvi between stylesheet
+      and source nodes
+    CVE-2025-10911 [2] | medium 5.5
+      Libxslt: use-after-free with key
+      data stored cross-rvt
+    CVE-2025-11731 [3] | low 3.1
+      Libxslt: type confusion in
+      exsltfuncresultcompfunction of
+      libxslt
+    Upgrade: no newer stable lxml
+    release
+
+GitHits could not determine whether 3
+more bundled advisories apply. 1 of the
+affected advisories is also undecided
+for another component, version or
+platform.
+  libxml2 2.14.6
+  (manylinux_2_28_aarch64,
+  manylinux_2_28_x86_64,
+  musllinux_1_2_x86_64): 4 advisories
+    Vendor patches not checked for
+    libxml2 2.14.6.
+    Check which releases the publisher
+    lists as affected.
+      2: GitHits could not determine the
+        advisory's affected releases,
+        and Git history alone cannot
+        show this release is unaffected.
+        IDs: CVE-2025-7424,
+        CVE-2025-6170
+      1: The advisory's affected release
+        list does not settle whether its
+        commit rules cover this release.
+        IDs: CVE-2024-40896
+      1: Git history cannot tell whether
+        this release is affected because
+        the last affected commits are on
+        another branch.
+        IDs: CVE-2026-11979
+
+Advisory sources
+  [1] CVE List:
+      https://www.cve.org/CVERecord?id=CVE-2025-7424
+  [2] CVE List:
+      https://www.cve.org/CVERecord?id=CVE-2025-10911
+  [3] CVE List:
+      https://www.cve.org/CVERecord?id=CVE-2025-11731
