@@ -273,10 +273,9 @@ function assessmentLines(
   );
   const advisoryGaps = related.rest;
   const matched = new Map(
-    a.affectedAdvisories?.entries.map((row) => [
-      row.osvId,
-      row.matchedAffectedVersionRanges,
-    ]),
+    a.affectedAdvisories?.entries.flatMap((row) =>
+      row.osvId ? [[row.osvId, row.matchedAffectedVersionRanges] as const] : [],
+    ),
   );
   // A failed page leaves out details, never an affected advisory.
   const unread = [

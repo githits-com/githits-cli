@@ -2029,10 +2029,18 @@ export function batchBundledLines(
     : undefined;
   const titles = verbose
     ? new Map(
-        assessment.affectedAdvisories?.entries.map(({ osvId, summary }) => [
-          osvId,
-          summary && !isPlaceholderSummary(summary) ? summary : undefined,
-        ]),
+        assessment.affectedAdvisories?.entries.flatMap(({ osvId, summary }) =>
+          osvId
+            ? [
+                [
+                  osvId,
+                  summary && !isPlaceholderSummary(summary)
+                    ? summary
+                    : undefined,
+                ] as const,
+              ]
+            : [],
+        ),
       )
     : undefined;
   const lines: string[] = [];
@@ -3352,8 +3360,9 @@ function formatBundledGroups(
     guidance && !verbose
       ? upstreamFixes(
           guidance,
+          // Most severe component first, which orders the verdicts.
           advisoriesByComponent(
-            groups,
+            [...byComponent.values()].flat(),
             (group) => group.advisories?.map(({ id }) => id) ?? [],
           ),
           verifiedUpgrade,

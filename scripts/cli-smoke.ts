@@ -6794,6 +6794,10 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
       /^ +matched +\S/m.test(text) && text.includes("Related vulnerabilities"),
       `${context}: missing matched ranges or related advisories`,
     );
+    assert(
+      text.includes("Upstream fix verified in vcpkg source:"),
+      `${context}: missing the verified source fix of a vcpkg port`,
+    );
     // Verbose text titles each bundled advisory below its ID and severity.
     assert(
       /^ +CVE-\S+ \| [a-z]+ .*\n +\S/m.test(text) === verbose,
