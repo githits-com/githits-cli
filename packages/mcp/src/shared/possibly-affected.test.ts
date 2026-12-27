@@ -303,6 +303,7 @@ describe("the possibly affected section of reports and batches", () => {
       const counts = `liba 1.0: 2 advisories, 1 critical, 1 low (highest 9.1)${ids}`;
       expect(text([])).toContain(`${counts} ${label}githits pkg vulns `);
       expect(text([])).not.toContain("could not determine");
+      expect(text([])).not.toContain(incompleteAssessment);
       expect(text(["CVE-3"])).toContain(
         `${counts} GitHits could not determine whether 1 other bundled advisory applies. Reasons and IDs: githits pkg vulns `,
       );
