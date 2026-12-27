@@ -1,5 +1,5 @@
 import type { BundledUpgradeProfile } from "@githits/core-internal";
-import { bundledPlatform } from "./platform-rows.js";
+import { bundledPlatform, groupBy } from "./platform-rows.js";
 
 /**
  * Which platform of a release each per-platform upgrade comparison is about.
@@ -14,12 +14,25 @@ interface ProfileCandidate {
   profiles?: readonly BundledUpgradeProfile[];
 }
 
+type ProfileComponent = BundledUpgradeProfile["components"][number];
+
+/** One library's result on one platform. */
+export interface ViewComponent extends ProfileComponent {
+  /**
+   * The backend sent several rows that text cannot join, so what they do not
+   * confirm is unknown. Their cleared counts can overlap.
+   */
+  ambiguous?: boolean;
+}
+
 /** One suggested upgrade as compared on one platform. */
 export type ProfileView<C> = Omit<
   C,
   "status" | "requiredGlibcVersion" | "coverageGaps" | "components"
 > &
-  Omit<BundledUpgradeProfile, "profile">;
+  Omit<BundledUpgradeProfile, "profile" | "components"> & {
+    components: ViewComponent[];
+  };
 
 /** One affected platform with every suggested upgrade's result on it. */
 export interface UpgradePlatform<G, C> {
@@ -27,6 +40,85 @@ export interface UpgradePlatform<G, C> {
   /** The affected groups of the wheel installed on this platform. */
   groups: G[];
   candidates: ProfileView<C>[];
+}
+
+/**
+ * A platform an upgrade has no profile for. It replaces every field of the
+ * candidate that describes the comparison on another platform.
+ */
+const NOT_COMPARED: Omit<BundledUpgradeProfile, "profile"> = {
+  status: "UNVERIFIED",
+  requiredGlibcVersion: null,
+  requiredMuslVersion: null,
+  platform: null,
+  artifactPath: null,
+  artifactDigest: null,
+  coverageGaps: [],
+  componentCoverage: [],
+  components: [],
+};
+
+/**
+ * One row per library. The backend can send one row for the installed version
+ * and others for copies only the upgrade ships; what those copies have is then
+ * added to the installed version's result. Rows of several installed versions
+ * give no result for the library as a whole: each counts the advisories its
+ * own version cleared, and one advisory can be in both.
+ */
+function joinComponentRows(rows: readonly ProfileComponent[]): ViewComponent[] {
+  return [...groupBy(rows, (row) => row.component).values()].flatMap((own) => {
+    const [first] = own;
+    if (!first || own.length === 1) return own;
+    const union = (list: (row: ProfileComponent) => readonly string[]) => [
+      ...new Set(own.flatMap(list)),
+    ];
+    const installed = own.filter((row) => row.installedVersions.length);
+    const [base] = installed;
+    const joined = {
+      ...first,
+      installedVersions: union((row) => row.installedVersions),
+      candidateVersions: union((row) => row.candidateVersions),
+    };
+    if (!base || installed.length > 1)
+      return {
+        ...joined,
+        ambiguous: true,
+        clearedAdvisoryCount: 0,
+        remainingAdvisoryIds: union((row) => row.remainingAdvisoryIds),
+        unresolvedAdvisoryIds: union((row) => row.unresolvedAdvisoryIds),
+        introducedAdvisoryIds: union((row) => row.introducedAdvisoryIds),
+        unresolvedCandidateAdvisoryIds: union(
+          (row) => row.unresolvedCandidateAdvisoryIds,
+        ),
+      };
+    const copies = own.filter((row) => row !== base);
+    return {
+      ...joined,
+      clearedAdvisoryCount: base.clearedAdvisoryCount,
+      remainingAdvisoryIds: base.remainingAdvisoryIds,
+      unresolvedAdvisoryIds: base.unresolvedAdvisoryIds,
+      // A copy has no installed advisories; one it shares with the installed
+      // version keeps that from being cleared, as any introduced one does.
+      introducedAdvisoryIds: [
+        ...new Set([
+          ...base.introducedAdvisoryIds,
+          ...copies.flatMap((row) => [
+            ...row.introducedAdvisoryIds,
+            ...row.remainingAdvisoryIds,
+          ]),
+        ]),
+      ],
+      unresolvedCandidateAdvisoryIds: [
+        ...new Set([
+          ...base.unresolvedCandidateAdvisoryIds,
+          ...copies.flatMap((row) => [
+            ...row.unresolvedCandidateAdvisoryIds,
+            ...row.unresolvedAdvisoryIds,
+          ]),
+        ]),
+      ],
+    };
+  });
 }
 
 /**
@@ -58,16 +150,14 @@ export function upgradePlatforms<
     return {
       profile,
       groups: own,
-      candidates: candidates.map((candidate) => ({
-        ...candidate,
-        ...(candidate.profiles?.find((p) => p.profile === profile) ?? {
-          status: "UNVERIFIED",
-          requiredGlibcVersion: null,
-          requiredMuslVersion: null,
-          coverageGaps: [],
-          components: [],
-        }),
-      })),
+      candidates: candidates.map((candidate) => {
+        const view = {
+          ...candidate,
+          ...NOT_COMPARED,
+          ...candidate.profiles?.find((p) => p.profile === profile),
+        };
+        return { ...view, components: joinComponentRows(view.components) };
+      }),
     };
   });
 }
@@ -99,10 +189,9 @@ const PLATFORM_FLOOR = "upgrade_platform_floor_required";
 
 /**
  * The checks that kept a platform from a result, leaving out those of single
- * advisories. Checks of the comparison as a whole come first. None in compact
- * text, which does not select them.
+ * advisories. Checks of the comparison as a whole come first.
  */
-export function platformBlockers(
+function platformBlockers(
   view: Pick<BundledUpgradeProfile, "coverageGaps">,
 ): BundledUpgradeProfile["coverageGaps"] {
   const gaps = view.coverageGaps.filter(

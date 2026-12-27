@@ -2,7 +2,6 @@ import { describe, expect, it } from "bun:test";
 import type { BundledUpgradeProfile } from "@githits/core-internal";
 import {
   bundledUpgradePlatform,
-  componentResult,
   scopedUpgradeOutcome,
 } from "./bundled-upgrades.js";
 import { upgradePlatforms } from "./upgrade-profiles.js";
@@ -40,6 +39,7 @@ const row = (
   component = "OpenSSL",
 ): BundledUpgradeProfile["components"][number] => ({
   component,
+  installedVersions: ["1"],
   candidateVersions: [],
   clearedAdvisoryCount: cleared,
   remainingAdvisoryIds: [...remaining],
@@ -380,6 +380,30 @@ describe("upgrade platforms", () => {
     ]);
   });
 
+  it("gives such a platform none of the evidence of another one", () => {
+    const [, arm] = upgradePlatforms(
+      [group("linux-x64", "a"), group("linux-arm64", "a")],
+      [
+        upgrade("3", [on("linux-x64", []), on("linux-arm64", [])]),
+        {
+          ...upgrade("2", [on("linux-x64", [row(1)])]),
+          artifactPath: "/x64.whl",
+          artifactDigest: "sha256:00",
+          componentCoverage: [{ component: "OpenSSL" }],
+          coverageGaps: [gap("About x64.")],
+        } as ReturnType<typeof upgrade>,
+      ],
+    );
+    expect(arm?.candidates[1]).toMatchObject({
+      version: "2",
+      artifactPath: null,
+      artifactDigest: null,
+      componentCoverage: [],
+      coverageGaps: [],
+      components: [],
+    });
+  });
+
   it("leaves out platforms without an affected wheel", () => {
     expect(
       upgradePlatforms(
@@ -390,32 +414,87 @@ describe("upgrade platforms", () => {
   });
 });
 
-describe("component result", () => {
-  const ids = new Set("abcd");
+describe("several rows for one library", () => {
+  const X = "linux-x64";
+  const versions = (
+    installedVersions: string[],
+    result: ReturnType<typeof row>,
+  ) => ({ ...result, installedVersions });
+  const compared = (rows: ReturnType<typeof row>[], ids = "abcd") =>
+    outcome([group(X, ids)], [upgrade("2", [on(X, rows)])])?.sentence;
 
-  it("joins the row of a replaced version with one only the upgrade ships", () => {
+  it("claims no fix from the overlapping counts of two installed versions", () => {
+    // Each version cleared two of the four, and they can be the same two.
+    expect(compared([versions(["1"], row(2)), versions(["1.1"], row(2))])).toBe(
+      "No upgrade is confirmed to fix them: 2 has no confirmed fixes (outcome unknown for all 4).",
+    );
+    // What a row confirms still counts.
     expect(
-      componentResult(
-        [row(0), row(0, "ab", "x", "cd"), row(9, "", "", "", "other")],
-        "OpenSSL",
-        ids,
-      ),
-    ).toMatchObject({
-      clearedAdvisoryCount: 0,
-      remainingAdvisoryIds: ["a", "b"],
-      unresolvedAdvisoryIds: ["c", "d"],
-      introducedAdvisoryIds: ["x"],
-    });
+      compared([versions(["1"], row(1, "a", "x")), versions(["1.1"], row(2))]),
+    ).toBe(
+      "No upgrade fixes them: 2 leaves 1 and adds 1 (outcome unknown for 3 of the 4).",
+    );
+    // Without an installed row nothing says what was cleared.
+    expect(compared([versions([], row(4)), versions([], row(0))])).toContain(
+      "outcome unknown for all 4",
+    );
   });
 
-  it("clears only what no copy leaves open, without adding overlapping counts", () => {
-    // One copy had a, b and c; the other b, c and d.
+  it("keeps the result of the other libraries", () => {
+    const other = { ...group(X, "yz"), component: "zlib" };
     expect(
-      componentResult([row(2, "c"), row(2, "", "", "d")], "OpenSSL", ids),
-    ).toMatchObject({ clearedAdvisoryCount: 2 });
-    // Two advisories are in neither row.
+      outcome(
+        [group(X, "ab"), other],
+        [
+          upgrade("2", [
+            on(X, [
+              versions(["1"], row(1)),
+              versions(["1.1"], row(1)),
+              row(2, "", "", "", "zlib"),
+            ]),
+          ]),
+        ],
+      )?.sentence,
+    ).toBe(
+      "Upgrade to 2 fixes 2 of 4 bundled advisories (outcome unknown for 2 of the 4).",
+    );
+  });
+
+  it("adds a copy only the upgrade ships to the installed version's result", () => {
     expect(
-      componentResult([row(1), row(1)], "OpenSSL", ids)?.clearedAdvisoryCount,
-    ).toBe(1);
+      compared([
+        versions([], row(0, "", "x")),
+        versions(["1"], row(2, "a", "", "b")),
+      ]),
+    ).toBe(
+      "Upgrade to 2 fixes 2 of 4 bundled advisories and adds 1 (outcome unknown for 1 of the 4).",
+    );
+  });
+
+  it("does not count an installed advisory as fixed while a new copy has it", () => {
+    const copy = {
+      ...versions([], row(0, "", "a")),
+      unresolvedCandidateAdvisoryIds: ["b"],
+    };
+    expect(compared([versions(["1"], row(4)), copy])).toBe(
+      "Upgrade to 2 fixes 2 of 4 bundled advisories (outcome unknown for 1 of the 4).",
+    );
+  });
+
+  it("reads the first row of a report without profiles, as before them", () => {
+    expect(
+      outcome(
+        [group(X, "abcd")],
+        [
+          {
+            ...upgrade("2", []),
+            components: [
+              versions(["1"], row(3, "a")),
+              versions(["1.1"], row(1)),
+            ],
+          },
+        ],
+      )?.sentence,
+    ).toBe("Upgrade to 2 fixes 3 of 4 bundled advisories.");
   });
 });

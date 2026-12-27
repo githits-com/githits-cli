@@ -6,6 +6,7 @@ import {
   type UpgradePlatform,
   upgradePlatformNames,
   upgradePlatforms,
+  type ViewComponent,
 } from "./upgrade-profiles.js";
 import {
   compareVersionsAscending,
@@ -19,8 +20,11 @@ type UpgradeCandidate = NonNullable<
 /** The parts of a suggested upgrade, or of one platform's view, to compare. */
 type ComparableUpgrade = Pick<
   UpgradeCandidate,
-  "version" | "status" | "requiredGlibcVersion" | "packageCheck" | "components"
-> & { requiredMuslVersion?: string | null };
+  "version" | "status" | "requiredGlibcVersion" | "packageCheck"
+> & {
+  requiredMuslVersion?: string | null;
+  components: readonly (ComponentResult & Pick<ViewComponent, "ambiguous">)[];
+};
 type ComponentResult = UpgradeCandidate["components"][number];
 
 export const bundledUpgradeVerdicts = new Map([
@@ -47,52 +51,6 @@ export function bundledUpgradePlatform(candidate: {
     version ? `${libc} ${sanitizeTerminalText(version)}+` : [],
   );
   return floors.length ? `requires ${floors.join(" and ")}` : "";
-}
-
-/**
- * One result per component. The backend can send several rows for one, such
- * as the version an upgrade replaces and a copy only the upgrade ships. An
- * installed advisory is cleared only if no row leaves it open, so the rows'
- * cleared counts are not added when they can overlap.
- */
-export function componentResult(
-  rows: readonly ComponentResult[],
-  component: string,
-  installed: ReadonlySet<string>,
-): ComponentResult | undefined {
-  const own = rows.filter((row) => row.component === component);
-  const [first] = own;
-  if (!first || own.length === 1) return first;
-  const union = (list: (row: ComponentResult) => readonly string[]) => [
-    ...new Set(own.flatMap(list)),
-  ];
-  const remaining = union((row) => row.remainingAdvisoryIds);
-  const unresolved = union((row) => row.unresolvedAdvisoryIds).filter(
-    (id) => !remaining.includes(id),
-  );
-  const cleared = own.filter((row) => row.clearedAdvisoryCount);
-  const covered = own.reduce(
-    (total, row) =>
-      total +
-      row.clearedAdvisoryCount +
-      new Set([...row.remainingAdvisoryIds, ...row.unresolvedAdvisoryIds]).size,
-    0,
-  );
-  return {
-    ...first,
-    candidateVersions: union((row) => row.candidateVersions),
-    remainingAdvisoryIds: remaining,
-    unresolvedAdvisoryIds: unresolved,
-    introducedAdvisoryIds: union((row) => row.introducedAdvisoryIds),
-    unresolvedCandidateAdvisoryIds: union(
-      (row) => row.unresolvedCandidateAdvisoryIds ?? [],
-    ),
-    // Rows that together cover fewer advisories stay an incomplete comparison.
-    clearedAdvisoryCount:
-      cleared.length && covered >= installed.size
-        ? installed.size - remaining.length - unresolved.length
-        : (cleared[0]?.clearedAdvisoryCount ?? 0),
-  };
 }
 
 export function bundledUpgradeBlocker(status: string): string | undefined {
@@ -204,8 +162,13 @@ export interface UpgradeComparison {
   fixed: number;
   /** Nothing of the comparison is confirmed either way. */
   undecided: boolean;
-  /** Some installed advisory has no result. */
-  incomplete: boolean;
+  /** Why there is no comparison, if there is none. */
+  blocker?: string;
+  /**
+   * One installed library's share of this comparison, so that a row about it
+   * agrees with the totals. Undefined without a comparison.
+   */
+  componentResult: (component: string) => ComponentResult | undefined;
   verified: boolean;
   added: string[];
   /** The verdict as a row of the evidence, naming the platforms it is for. */
@@ -250,7 +213,8 @@ export function compareUpgrade(
   const blocked = (reason: string) => ({
     fixed: 0,
     undecided: true,
-    incomplete: true,
+    blocker: reason,
+    componentResult: () => undefined,
     verified: false,
     added: [...added],
     line: (platforms?: string) => line(platforms, ` ${reason}${platform}`),
@@ -264,7 +228,14 @@ export function compareUpgrade(
   const remaining = new Set<string>();
   const unresolved = new Set<string>();
   for (const [component, current] of installed) {
-    const row = componentResult(candidate.components, component, current);
+    const row = candidate.components.find((r) => r.component === component);
+    if (row?.ambiguous) {
+      for (const id of current)
+        (row.remainingAdvisoryIds.includes(id) ? remaining : unresolved).add(
+          id,
+        );
+      continue;
+    }
     if (
       !row ||
       row.clearedAdvisoryCount +
@@ -363,7 +334,22 @@ export function compareUpgrade(
   return {
     fixed,
     undecided: !fixed && !remaining.size && !added.size,
-    incomplete: unresolved.size > 0,
+    componentResult: (component) => {
+      const row = candidate.components.find((r) => r.component === component);
+      const current = [...(installed.get(component) ?? [])];
+      if (!row) return undefined;
+      const still = current.filter((id) => remaining.has(id));
+      const unknown = current.filter((id) => unresolved.has(id));
+      return {
+        ...row,
+        clearedAdvisoryCount: current.length - still.length - unknown.length,
+        remainingAdvisoryIds: still,
+        unresolvedAdvisoryIds: unknown,
+        introducedAdvisoryIds: row.introducedAdvisoryIds.filter(
+          (id) => !ids.has(id),
+        ),
+      };
+    },
     verified,
     added: [...added],
     line: (platforms) =>

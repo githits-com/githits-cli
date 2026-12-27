@@ -605,6 +605,7 @@ describe("platform rows (real dev records)", () => {
       });
       const result = {
         component: "liba",
+        installedVersions: ["1"],
         candidateVersions: ["9"],
         clearedAdvisoryCount: 2,
         remainingAdvisoryIds: [],
@@ -672,7 +673,13 @@ describe("platform rows (real dev records)", () => {
       },
     );
 
-    it("gives a verbose report a line per platform and the checks behind it", () => {
+    /** A target of a verbose batch, under the name `verboseSingle` has. */
+    const verboseBatch = async (change: Change): Promise<string> =>
+      (
+        await batch("psycopg2-binary@2.9.10", "cli", [], change, true)
+      ).replaceAll("psycopg2-binary", "lxml");
+    /** The report as the single verbose renderer has it, ready to change. */
+    const verboseSingle = (change: Change): string => {
       const value = structuredClone(
         captures["lxml libxslt evidence"],
       ) as unknown as VulnerabilityReport;
@@ -691,20 +698,142 @@ describe("platform rows (real dev records)", () => {
         upstreamReleases: [],
         coverageGaps: [],
       };
-      perPlatform(value.security);
-      const text = flat(
+      change(value.security);
+      return flat(
         formatPackageVulnerabilitiesTerminal(value, {
           verbose: true,
           terminalWidth: 200,
         }),
       );
+    };
+
+    it("gives a verbose report a line per platform and the checks behind it", () => {
+      const text = verboseSingle(perPlatform);
       for (const part of [
         opening,
         `Upgrade (${X86}): lxml 2 bundles liba 9, fixes 2 of 2 (1 new advisory)`,
         `Upgrade (${MUSL}): lxml 2 unverified, requires musl 1.3+`,
-        `Incomplete checks of lxml 2 (${MUSL}) The musl build is unknown. Check the build.`,
+        `Upgrade to lxml 2 1 new advisory (${X86}) IDs: CVE-2030-3 ${MUSL}: The musl build is unknown. Check the build.`,
       ])
         expect(text).toContain(part);
+    });
+
+    /**
+     * Two libraries, liba with CVE-1 and CVE-2 and libb with CVE-4. The
+     * upgrade clears each one's own, but its libb has CVE-1 and may have
+     * CVE-2, so only libb is fixed. One undecided advisory has its own check.
+     */
+    const crossing: Change = (s) => {
+      perPlatform(s);
+      const [x86] = s.bundledAdvisoryGroups ?? [];
+      const [candidate] = s.bundledUpgradeGuidance?.candidates ?? [];
+      const [profile] = candidate?.profiles ?? [];
+      const [liba] = profile?.components ?? [];
+      if (!x86 || !candidate || !profile || !liba)
+        throw new Error("Not a fixture");
+      const [advisory] = x86.componentAdvisories;
+      s.bundledAdvisoryGroups = [
+        x86,
+        {
+          ...x86,
+          component: "libb",
+          advisoryCount: 1,
+          componentAdvisories: [{ ...advisory!, advisoryId: "CVE-2030-4" }],
+        },
+      ];
+      candidate.profiles = [
+        {
+          ...profile,
+          components: [
+            { ...liba, fixesComponent: true, introducedAdvisoryIds: [] },
+            {
+              ...liba,
+              component: "libb",
+              clearedAdvisoryCount: 1,
+              introducedAdvisoryIds: ["CVE-2030-1"],
+              unresolvedCandidateAdvisoryIds: ["CVE-2030-2"],
+            },
+          ],
+          componentCoverage: [
+            {
+              component: "libb",
+              componentVersion: "9",
+              platform: X86,
+              unresolvedAdvisoryCount: 1,
+              continuingAdvisoryCount: 0,
+              reasons: [
+                {
+                  summary: "The range is unclear.",
+                  nextStep: "Check the releases.",
+                  progress: "STOPPED",
+                  advisoryCount: 1,
+                  advisoryIds: ["CVE-2030-2"],
+                },
+              ],
+            },
+          ],
+          coverageGaps: [
+            {
+              reason: "fixture",
+              message: "The range of CVE-2030-2 has no end.",
+              nextStep: "Ask the publisher.",
+              advisoryId: "CVE-2030-2",
+              component: "libb",
+            },
+          ],
+        },
+      ];
+    };
+
+    it("counts in verbose rows what the opening counts", async () => {
+      const both = [verboseSingle(crossing), await verboseBatch(crossing)];
+      for (const text of both)
+        expect(text).toContain(
+          "Upgrade to 2 fixes 1 of 3 bundled advisories (outcome unknown for 1 of the 3).",
+        );
+      const [report, target] = both;
+      expect(report).toContain(
+        "Upgrade: lxml 2 bundles liba 9, fixes 0 of 2 (outcome unknown for 1 of the 2)",
+      );
+      expect(report).toContain("Upgrade: lxml 2 bundles libb 9, fixes 1 of 1");
+      expect(target).toContain("| fixes 1 of 2 components: libb");
+    });
+
+    it("lists the same checks in a verbose report and a batch", async () => {
+      const block = (text: string) =>
+        /Upgrade to lxml 2 .*Ask the publisher\./.exec(
+          text.slice(text.indexOf("Affected bundled components")),
+        )?.[0];
+      const report = block(verboseSingle(crossing));
+      expect(report).toContain(
+        "libb 9: 1 advisory Check the releases. 1: The range is unclear. IDs: CVE-2030-2 Also: The range of CVE-2030-2 has no end. Ask the publisher.",
+      );
+      expect(block(await verboseBatch(crossing))).toBe(report!);
+    });
+
+    it("counts a library's fix from its joined rows in verbose text too", async () => {
+      const twoVersions: Change = (s) => {
+        perPlatform(s);
+        const [profile] =
+          s.bundledUpgradeGuidance?.candidates[0]?.profiles ?? [];
+        const [row] = profile?.components ?? [];
+        if (!profile || !row) throw new Error("Not a fixture");
+        profile.components = ["1", "1.1"].map((version) => ({
+          ...row,
+          fixesComponent: true,
+          installedVersions: [version],
+          clearedAdvisoryCount: 1,
+        }));
+      };
+      for (const text of [
+        verboseSingle(twoVersions),
+        await verboseBatch(twoVersions),
+      ]) {
+        expect(text).toContain(
+          `${X86}: No upgrade fixes the bundled advisories: 2 adds 1 (outcome unknown for all 2).`,
+        );
+        expect(text).not.toMatch(/fixes [12] of/);
+      }
     });
 
     it("gives verbose batches a row and checks per platform", async () => {

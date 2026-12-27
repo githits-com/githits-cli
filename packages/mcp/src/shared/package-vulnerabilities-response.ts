@@ -109,11 +109,11 @@ import {
   bundledUpgradePlatform,
   bundledUpgradeVerdicts,
   compareUpgrade,
-  componentResult,
   firstVerifiedVersion,
   isComparedUpgrade,
   packageUpgradeSentence,
   scopedUpgradeOutcome,
+  type UpgradeComparison,
   type UpgradeOutcome,
   unknownOutcome,
   upgradeLabel,
@@ -168,7 +168,6 @@ import {
 } from "./terminal-text.js";
 import { terminalWidth as measureTerminalWidth } from "./terminal-width.js";
 import {
-  platformBlockers,
   type UpgradePlatform,
   upgradePlatformNames,
   upgradePlatforms,
@@ -1431,6 +1430,7 @@ export function formatPackageVulnerabilitiesTerminal(
     verbose,
     width,
     publicationLinks,
+    surface,
   );
   const hasRelatedRows = Boolean(payload.related?.advisories.length);
   const dependencyId = payload.transitive
@@ -2054,6 +2054,7 @@ export function batchBundledLines(
             name,
             advisoriesByComponent(wheel.groups, idsOf),
             wheel.candidates[index] ?? candidate,
+            true,
           ),
         }))
       : [batchUpgradeResult(name, installedIds, candidate)];
@@ -2073,20 +2074,16 @@ export function batchBundledLines(
         lines.push(first.line(names(own)));
     }
     if (!verbose) continue;
-    const compared = results.map(({ wheel, view, added }) => ({
-      ...view,
-      platform: wheel ? upgradePlatformNames([wheel], wheels) : "",
-      added,
-    }));
-    const checks = [
-      ...newAdvisoryLines(compared),
-      ...formatPlatformCoverage(compared, surface),
-    ];
-    if (checks.length)
-      upgradeChecks.push([
-        `Upgrade to ${target}${!wheels.length && scope.platforms ? ` (${scope.platforms})` : ""}`,
-        ...checks.map((line) => line && `  ${line}`),
-      ]);
+    const checks = upgradeCheckLines(
+      `Upgrade to ${target}${!wheels.length && scope.platforms ? ` (${scope.platforms})` : ""}`,
+      results.map(({ wheel, view, added }) => ({
+        ...view,
+        platform: wheel ? upgradePlatformNames([wheel], wheels) : "",
+        added,
+      })),
+      surface,
+    );
+    if (checks.length) upgradeChecks.push(checks);
   }
   return { findings: lines, upgradeChecks, upgrade };
 }
@@ -2123,11 +2120,37 @@ function newAdvisoryLines(
   );
 }
 
+/**
+ * What a suggested upgrade adds and the checks behind its result, for verbose
+ * reports and batches. Empty when there is nothing to say.
+ */
+function upgradeCheckLines(
+  heading: string,
+  results: readonly (CandidateCoverage & {
+    platform: string;
+    added: readonly string[];
+  })[],
+  surface: VulnerabilitiesTextSurface,
+): string[] {
+  const checks = [
+    ...newAdvisoryLines(results),
+    ...formatPlatformCoverage(results, surface),
+  ];
+  return checks.length
+    ? [heading, ...checks.map((line) => line && `  ${line}`)]
+    : [];
+}
+
 /** One suggested upgrade's row, for the installed components it was compared with. */
 function batchUpgradeResult(
   name: string,
   installedIds: ReadonlyMap<string, ReadonlySet<string>>,
   candidate: BatchUpgrade,
+  /**
+   * The result of one platform. Its fixed components follow from the counts;
+   * other reports give only the backend's flags.
+   */
+  perPlatform = false,
 ): {
   view: BatchUpgrade;
   line: (platforms?: string) => string;
@@ -2138,6 +2161,9 @@ function batchUpgradeResult(
   added: string[];
 } {
   const installed = [...installedIds.keys()];
+  const comparison = isComparedUpgrade(candidate)
+    ? compareUpgrade(name, installedIds, candidate)
+    : undefined;
   const candidateStatus = candidate.status.toLowerCase();
   const verdict =
     bundledUpgradeVerdicts.get(candidateStatus) ??
@@ -2149,8 +2175,13 @@ function batchUpgradeResult(
           .map((component) => component.component)
       : [],
   );
-  const fixed = installed.filter((component) => fixedNames.has(component));
-  const remaining = installed.filter((component) => !fixedNames.has(component));
+  const isFixed = (component: string): boolean =>
+    perPlatform && comparison
+      ? comparison.componentResult(component)?.clearedAdvisoryCount ===
+        installedIds.get(component)?.size
+      : fixedNames.has(component);
+  const fixed = installed.filter(isFixed);
+  const remaining = installed.filter((component) => !isFixed(component));
   const partial = candidateStatus === "partial";
   let fixes = "";
   if (fixed.length || (partial && installed.length)) {
@@ -2160,12 +2191,8 @@ function batchUpgradeResult(
     else if (fixed.length && remaining.length)
       fixes += `: ${fixed.map(sanitizeProse).join(", ")}`;
   }
-  if (isComparedUpgrade(candidate)) {
-    const { line, verified, added } = compareUpgrade(
-      name,
-      installedIds,
-      candidate,
-    );
+  if (comparison) {
+    const { line, verified, added } = comparison;
     // The comparison counts advisories; the batch also names fixed components.
     const facts = [fixed.length && fixes, verified && "verified"];
     return {
@@ -2229,21 +2256,12 @@ function upgradeLines(
   );
   return guidance.candidates.flatMap((candidate, index) => {
     if (!own.length)
-      return `    ${upgradeLabel(platforms)}: ${pkg} ${upgradeVerdict(component, candidate, new Set())}`;
-    const results = own.map((wheel) => ({
-      wheel,
-      verdict: upgradeVerdict(
-        component,
-        wheel.candidates[index] ?? candidate,
-        new Set(
-          wheel.groups.flatMap((group) =>
-            group.component === component
-              ? (group.advisories ?? []).map(({ id }) => id)
-              : [],
-          ),
-        ),
-      ),
-    }));
+      return `    ${upgradeLabel(platforms)}: ${pkg} ${upgradeVerdict(component, candidate)}`;
+    const results = own.map((wheel) => {
+      const view = wheel.candidates[index] ?? candidate;
+      const comparison = compareUpgrade(name, installedOn(wheel), view);
+      return { wheel, verdict: upgradeVerdict(component, view, comparison) };
+    });
     return [...groupBy(results, ({ verdict }) => verdict).values()].map(
       (same) => {
         const names =
@@ -2259,78 +2277,47 @@ function upgradeLines(
   });
 }
 
-/** The checks behind the unknown outcomes of a suggested upgrade, per platform. */
-function upgradeBlockerLines(
-  name: string,
-  wheels: readonly UpgradePlatform<
-    LeanBundledAdvisoryGroup,
-    SuggestedUpgrade
-  >[],
-): string[] {
-  const blocked = wheels.flatMap((wheel) =>
-    wheel.candidates.flatMap((view) => {
-      const { incomplete } = compareUpgrade(
-        name,
-        advisoriesByComponent(wheel.groups, (group) =>
-          (group.advisories ?? []).map(({ id }) => id),
-        ),
-        view,
-      );
-      return incomplete
-        ? platformBlockers(view).map((gap) => {
-            const note = verboseRetryNote(gap);
-            return {
-              wheel,
-              version: view.version,
-              text: `${sanitizeProse(gap.message)} ${sanitizeProse(gap.nextStep ?? "")}${note ? ` ${sanitizeIdentity(note)}` : ""}`,
-            };
-          })
-        : [];
-    }),
+/** The affected advisories of each library on one platform. */
+function installedOn({
+  groups,
+}: {
+  groups: readonly LeanBundledAdvisoryGroup[];
+}): Map<string, Set<string>> {
+  return advisoriesByComponent(groups, (group) =>
+    (group.advisories ?? []).map(({ id }) => id),
   );
-  const checks = [
-    ...groupBy(blocked, ({ version, text }) => [version, text]).values(),
-  ].map((own) => ({
-    version: own[0]?.version ?? "",
-    text: own[0]?.text ?? "",
-    platforms: upgradePlatformNames(
-      own.map(({ wheel }) => wheel),
-      wheels,
-    ),
-  }));
-  return [
-    ...groupBy(checks, ({ version, platforms }) => [
-      version,
-      platforms,
-    ]).values(),
-  ].flatMap((own) => [
-    `  Incomplete checks of ${sanitizeIdentity(name)} ${sanitizeIdentity(own[0]?.version ?? "")} (${own[0]?.platforms})`,
-    ...own.map(({ text }) => `    ${text}`),
-  ]);
 }
 
-/** One suggested upgrade's version and what it does for one component. */
+/**
+ * One suggested upgrade's version and what it does for one component. With
+ * the comparison of one platform, the row is a share of it and so agrees with
+ * the opening; other reports have only the backend's row.
+ */
 function upgradeVerdict(
   component: string,
   candidate: Pick<
     SuggestedUpgrade,
     "version" | "status" | "requiredGlibcVersion" | "components"
   > & { requiredMuslVersion?: string | null },
-  installed: ReadonlySet<string>,
+  comparison?: UpgradeComparison,
 ): string {
   const prefix = sanitizeIdentity(candidate.version);
-  const result = componentResult(candidate.components, component, installed);
+  const result = comparison
+    ? comparison.componentResult(component)
+    : candidate.components.find((row) => row.component === component);
   const floor = bundledUpgradePlatform(candidate);
   const platform = floor && `, ${floor}`;
   const blocker = bundledUpgradeBlocker(candidate.status);
   if (blocker)
     return `${prefix} ${blocker}${candidate.status === "INCOMPATIBLE_PLATFORM" ? "" : platform}`;
+  if (comparison?.blocker) return `${prefix} ${comparison.blocker}${platform}`;
   const fixed = result?.clearedAdvisoryCount ?? 0;
   const unknown = result?.unresolvedAdvisoryIds.length ?? 0;
   const remaining = result?.remainingAdvisoryIds.length ?? 0;
   const total = fixed + remaining + unknown;
   const added = result?.introducedAdvisoryIds.length ?? 0;
-  if (candidate.status === "STILL_AFFECTED") {
+  // The opening counts what an upgrade fixes even if others remain.
+  if (candidate.status === "STILL_AFFECTED" && !(comparison && fixed)) {
     const blockers = [
       ...(remaining
         ? [`${remaining} still ${remaining === 1 ? "applies" : "apply"}`]
@@ -3092,6 +3079,7 @@ function formatBundledGroups(
   verbose: boolean,
   width: number,
   publications: AdvisoryPublicationLinks,
+  surface: VulnerabilitiesTextSurface,
 ): string | undefined {
   if (!groups.length) return undefined;
   const lines = ["Affected bundled components"];
@@ -3294,10 +3282,29 @@ function formatBundledGroups(
 
   lines.push(...verdicts);
   for (const gap of gapLines.get(undefined) ?? []) lines.push(`  ${gap}`);
-  if (verbose) lines.push(...upgradeBlockerLines(payload.name, wheels));
+  if (verbose)
+    for (const [index, { version }] of scope.candidates.entries()) {
+      const checks = upgradeCheckLines(
+        `Upgrade to ${sanitizeIdentity(payload.name)} ${sanitizeIdentity(version)}`,
+        wheels.flatMap((wheel) => {
+          const view = wheel.candidates[index];
+          if (!view) return [];
+          return {
+            ...view,
+            platform: upgradePlatformNames([wheel], wheels),
+            added: compareUpgrade(payload.name, installedOn(wheel), view).added,
+          };
+        }),
+        surface,
+      );
+      if (checks.length)
+        lines.push("", ...checks.map((line) => line && `  ${line}`));
+    }
   const text = lines
     .flatMap((line) =>
-      wrapCoverageLines(line, (part) => wrapTerminalProse(part, width)),
+      wrapCoverageLines(line, (part, hang) =>
+        wrapTerminalProse(part, width, hang),
+      ),
     )
     .join("\n");
   const sources = payload.bundledSourceDetails?.length

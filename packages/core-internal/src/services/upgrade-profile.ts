@@ -33,7 +33,7 @@ export interface BundledUpgradeProfile {
     component: string | null;
     retryAt?: string | null;
     progress?: string | null;
-    /** Verbose batches and JSON only. */
+    /** Verbose text and JSON only. */
     advisoryCount?: number | null;
     componentVersion?: string | null;
     platform?: string | null;
@@ -42,7 +42,7 @@ export interface BundledUpgradeProfile {
     sampleAdvisoryIds?: string[] | null;
     divergedFixBoundary?: { subject: string; fixes: string[] } | null;
   }[];
-  /** Verbose batches and JSON only, as `fixesComponent`. */
+  /** Verbose text and JSON only. */
   componentCoverage?: VulnerabilityComponentCoverage[];
   /**
    * A component can have several rows, for example one for the version it
@@ -50,9 +50,10 @@ export interface BundledUpgradeProfile {
    */
   components: {
     component: string;
+    /** JSON only; text derives it from the counts, as it does its totals. */
     fixesComponent?: boolean;
-    /** JSON only. */
-    installedVersions?: string[];
+    /** Empty for a copy only the upgrade ships. */
+    installedVersions: string[];
     candidateVersions: string[];
     clearedAdvisoryCount: number;
     remainingAdvisoryIds: string[];
@@ -105,7 +106,7 @@ export function upgradeProfilesSchema(
           z.object({
             component: z.string(),
             fixesComponent: z.boolean().optional(),
-            installedVersions: z.array(z.string()).optional(),
+            installedVersions: z.array(z.string()),
             candidateVersions: z.array(z.string()),
             clearedAdvisoryCount: count,
             remainingAdvisoryIds: z.array(z.string()),
@@ -120,33 +121,31 @@ export function upgradeProfilesSchema(
     .transform((value) => value ?? undefined);
 }
 
-const GAP = "reason message nextStep retryAt progress advisoryId component";
-const LOCATED_GAP = `${GAP} advisoryCount componentVersion platform`;
+const GAP =
+  "reason message nextStep retryAt progress advisoryId advisoryCount component componentVersion platform";
 /** What each view selects beside the verdict, the libc floors and the counts. */
 const VIEWS: Record<
-  "compact" | "verbose" | "verbose-batch" | "json",
+  "compact" | "verbose" | "json",
   { fields: string; component: string }
 > = {
   compact: { fields: "", component: "" },
-  verbose: { fields: `coverageGaps { ${GAP} }`, component: "" },
-  "verbose-batch": {
-    fields: `coverageGaps { ${LOCATED_GAP} } ${VULNERABILITY_COMPONENT_COVERAGE_VERBOSE}`,
-    component: " fixesComponent",
+  verbose: {
+    fields: `coverageGaps { ${GAP} } ${VULNERABILITY_COMPONENT_COVERAGE_VERBOSE}`,
+    component: "",
   },
   json: {
-    fields: `platform artifactPath artifactDigest coverageGaps { check ${LOCATED_GAP} sampleAdvisoryIds divergedFixBoundary { subject fixes } } ${VULNERABILITY_COMPONENT_COVERAGE_JSON}`,
-    component: " fixesComponent installedVersions",
+    fields: `platform artifactPath artifactDigest coverageGaps { check ${GAP} sampleAdvisoryIds divergedFixBoundary { subject fixes } } ${VULNERABILITY_COMPONENT_COVERAGE_JSON}`,
+    component: " fixesComponent",
   },
 };
 
 /**
  * Compact text gives the results and leaves the checks behind them to verbose
- * text. Verbose batches list each upgrade's own checks. JSON selects
- * everything.
+ * text. JSON selects everything.
  */
 export function upgradeProfilesSelection(
-  view: "compact" | "verbose" | "verbose-batch" | "json",
+  view: "compact" | "verbose" | "json",
 ): string {
   const { fields, component } = VIEWS[view];
-  return `profiles { profile status requiredGlibcVersion requiredMuslVersion${fields && ` ${fields}`} components { component${component} candidateVersions clearedAdvisoryCount remainingAdvisoryIds unresolvedAdvisoryIds introducedAdvisoryIds unresolvedCandidateAdvisoryIds } }`;
+  return `profiles { profile status requiredGlibcVersion requiredMuslVersion${fields && ` ${fields}`} components { component${component} installedVersions candidateVersions clearedAdvisoryCount remainingAdvisoryIds unresolvedAdvisoryIds introducedAdvisoryIds unresolvedCandidateAdvisoryIds } }`;
 }
