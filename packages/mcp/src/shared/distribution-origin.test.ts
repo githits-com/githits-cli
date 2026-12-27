@@ -885,6 +885,8 @@ describe("vendor patch counts", () => {
       [[g], [counted(r, 0, 2)]] as [BundledAdvisoryGroup[], Row[]],
     unchecked: (g: BundledAdvisoryGroup, r: Row) =>
       [[g], [counted(r, 2, 2)]] as [BundledAdvisoryGroup[], Row[]],
+    covered: (g: BundledAdvisoryGroup, r: Row) =>
+      [[g], [counted(r, 1, 1)]] as [BundledAdvisoryGroup[], Row[]],
     // The x86 members are checked; the arm wheel's member is not and has
     // no origin.
     platforms: (g: BundledAdvisoryGroup, r: Row) =>
@@ -974,12 +976,18 @@ describe("vendor patch counts", () => {
       /Vendor patches not checked for MIT Kerberos.*?\.(?= |$)/g,
     ) ?? [];
 
+  const batchRowCaveat = (text: string): string[] =>
+    text.match(
+      /(?<!components \([^)]*\) )Vendor patches not checked for MIT Kerberos.*?\.(?= |$)/g,
+    ) ?? [];
+
   for (const surface of ["cli", "mcp"] as const) {
     it.each([
       [
         "partial",
         ["Vendor patches not checked for MIT Kerberos 1.15.1 (1 of 2 files)."],
       ],
+      // The group lists one of the two files, so it cannot speak for both.
       ["unchecked", ["Vendor patches not checked for MIT Kerberos 1.15.1."]],
       ["checked", []],
       ["noRow", []],
@@ -989,12 +997,23 @@ describe("vendor patch counts", () => {
         const value = kerberos(cases[name]);
         expect(rowCaveat(value, surface)).toEqual([...expected]);
         // The section's opening caveat names every component.
-        const lines = (await batch(value, surface, true)).match(
-          /(?<!components \([^)]*\) )Vendor patches not checked for MIT Kerberos.*?\.(?= |$)/g,
-        );
-        expect(lines ?? []).toEqual([...expected]);
+        expect(batchRowCaveat(await batch(value, surface, true))).toEqual([
+          ...expected,
+        ]);
       },
     );
+
+    it(`${surface}: leaves a row's caveat to the group that covers its files`, async () => {
+      const value = kerberos(cases.covered);
+      expect(rowCaveat(value, surface)).toEqual([]);
+      expect(flat(render(value, { surface, verbose: true }))).toMatch(
+        /MIT Kerberos 1\.15\.1 \([^|]*\| 12 advisories[^|]*\|[^|]*vendor patches not checked/,
+      );
+      // Batch groups list no files.
+      expect(batchRowCaveat(await batch(value, surface, true))).toEqual([
+        "Vendor patches not checked for MIT Kerberos 1.15.1.",
+      ]);
+    });
 
     it(`${surface}: names a row's origins once per batch mode`, async () => {
       const value = kerberos(cases.partial);

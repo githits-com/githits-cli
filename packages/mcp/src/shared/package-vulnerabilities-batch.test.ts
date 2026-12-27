@@ -161,7 +161,9 @@ it("keeps support with its own position even for zero findings and incomplete co
   expect(output).toContain("Source: endoflife.date\n\n[2]");
   expect(output).toMatch(/Source: endoflife\.date\n\n[^[]/);
   const text = output.replace(/\s+/g, " ");
-  expect(text).toContain("2/3 complete, 1 incomplete");
+  expect(text).toContain(
+    "Vulnerabilities: 0 of 3 targets affected, 2 with no known advisories, 1 with none confirmed; 1 assessment incomplete.",
+  );
   expect(text.match(/WARNING:/g)).toHaveLength(2);
   expect(text).toContain(
     "No known advisories affect this version. WARNING: Django 4.2 security support ended 2026-04-07.",
@@ -295,7 +297,9 @@ it("retains version-specific upstream status and both branches without deciding 
       prepareVulnerabilityBatch(targets, { verbose }),
       { surface: "mcp" },
     );
-    expect(output).toContain("0/2 complete");
+    expect(output.replace(/\s+/g, " ")).toStartWith(
+      "Vulnerabilities: 0 of 2 targets affected, 2 with none confirmed; 2 assessments incomplete.",
+    );
     expect(output).toContain("Git commit: affected");
     expect(output).toContain("Git commit: non-affecting");
     expect(output).toContain("decoder | affected: <1.5 | source patches: 1.5");
@@ -351,7 +355,9 @@ it("keeps a confirmed disagreement complete and hides unknown reason codes", asy
       );
       const text = output.replace(/\s+/g, " ");
       expect(failed).toBe(0);
-      expect(text).toContain("1/2 complete, 1 incomplete");
+      expect(text).toContain(
+        "Vulnerabilities: 2 of 2 targets affected; 1 assessment incomplete.",
+      );
       expect(
         text.split(
           "GitHub and the project disagree about fixes in this version.",
@@ -705,8 +711,8 @@ it("indents each target and renders direct findings as advisory blocks", async (
   const cli = await render("cli");
   expect(cli).toBe(
     [
-      "Vulnerability assessments: 1/2 complete, 1 incomplete, 0",
-      "failed",
+      "Vulnerabilities: 2 of 2 targets affected; 1 assessment",
+      "incomplete.",
       "",
       "[1] npm:tool@3.0.0",
       "  1 advisory affects bundled components; none are known to",
@@ -745,11 +751,10 @@ it("indents each target and renders direct findings as advisory blocks", async (
     '  Upgrade to 2.0.1 fixes both advisories.\n\n  pkg_upgrade_review registry="npm" package_name="lib" current_version="1.0.0" target_version="2.0.1"',
   );
   const verbose = (await render("cli", true)).split("\n");
-  expect(verbose).toContain("  Details: githits vulns CVE-gap");
-  const high = verbose.indexOf(
-    "  high    GHSA-high [1]  CVE-high, CVE-high-2, +1 alias",
-  );
-  // Verbose blocks cite the single report's sources section instead of URLs.
+  expect(verbose).toContain("    Details: githits vulns CVE-gap");
+  const high = verbose.indexOf("  high    GHSA-high [1]");
+  // The aliases have a row of their own. Verbose
+  // blocks cite the single report's sources section instead of URLs.
   expect(verbose.slice(high + 1, high + 7)).toEqual([
     "    Code injection through templates in a deliberately long",
     "    advisory title",
@@ -775,9 +780,7 @@ it("indents each target and renders direct findings as advisory blocks", async (
     "",
   ]);
   const narrowVerbose = (await render("cli", true, 40)).split("\n");
-  const narrowVerboseHigh = narrowVerbose.indexOf(
-    "  high    GHSA-high [1]  CVE-high, CVE-high-2, +1 alias",
-  );
+  const narrowVerboseHigh = narrowVerbose.indexOf("  high    GHSA-high [1]");
   expect(
     narrowVerbose.slice(narrowVerboseHigh + 3, narrowVerboseHigh + 8),
   ).toEqual([
@@ -790,7 +793,7 @@ it("indents each target and renders direct findings as advisory blocks", async (
   expect(verbose.slice(-3)).toEqual([
     "",
     "Advisory sources",
-    "  [1] GHSA-high (GitHub) - https://project.example/GHSA-high",
+    "  [1] GitHub: https://project.example/GHSA-high",
   ]);
 });
 
@@ -1072,9 +1075,9 @@ it.each([1, 3, 4, 10])(
     expect(mcp.join("\n")).not.toContain("Details:");
     expect(mcp.join("\n")).not.toContain("not shown");
     const verbose = await render("cli", true);
-    expect(verbose.filter((line) => line.includes("Details: "))).toEqual(
-      ids.map((id) => `  Details: githits vulns ${id}`),
-    );
+    // Verbose text groups them the same way.
+    expect(verbose.filter((line) => line.includes(guidance))).toHaveLength(1);
+    expect(verbose).toContain(`    ${named}`);
   },
 );
 
@@ -1155,11 +1158,9 @@ it("names each advisory in verbose batch gaps whose message does not name it", a
   expect(compact).toContain(
     "    The recorded Git boundaries are not settled. Check the publisher's affected releases.\n    IDs: CVE-1, CVE-2",
   );
-  const verbose = await render(true);
-  for (const id of ["CVE-1", "CVE-2"])
-    expect(verbose).toContain(
-      `${id}. The recorded Git boundaries are not settled.`,
-    );
+  expect(await render(true)).toContain(
+    "    The recorded Git boundaries are not settled. Check the publisher's affected releases.\n    IDs: CVE-1, CVE-2",
+  );
 });
 
 it("replaces component-scoped batch gaps with component rows and keeps the rest", async () => {
@@ -1287,15 +1288,15 @@ it("replaces component-scoped batch gaps with component rows and keeps the rest"
       "          IDs: CVE-2030-0002, CVE-2030-0001",
       "        2: The range is unusable.",
       "          IDs: CVE-2030-0001, CVE-2030-0003",
+      "          Also: A Git scope for CVE-2030-0003 remains unresolved. Check the publisher's affected releases.",
     ].join("\n"),
   );
-  expect(verbose).toContain(
-    "A Git scope for CVE-2030-0003 remains unresolved.",
-  );
+  // A count without IDs belongs to no reason; it prints once, on its own.
+  expect(verbose.split("10 more advisories")).toHaveLength(2);
   expect(verbose).not.toContain("CVE-2018-5729");
   expect(await render("mcp", true)).not.toContain("CVE-2018-5729");
   expect(verbose).toContain(
-    "10 more advisories have incomplete checks. Check the publisher's affected releases.\n  Request again after 2026-12-24T08:00:00Z.",
+    "10 more advisories have incomplete checks. Check the publisher's affected releases. Request again after 2026-12-24T08:00:00Z.",
   );
 });
 
@@ -1966,6 +1967,9 @@ it("leaves what an upgrade adds or leaves undecided to verbose text", async () =
       "        Check which releases the publisher lists as affected.",
       "          3: GitHits cannot check the repository named in the advisory.",
       "            IDs: CVE-2019-12730, CVE-2022-2566, CVE-2022-3109",
+      "            Also: GitHits could not tell whether the bundled code is affected.",
+      "              Check the publisher's affected releases for this component",
+      "              version.",
       "        Check whether this release contains the fix, for example in its source",
       "        or release notes.",
       "          2: The advisory's fix commits are on another branch, and the release",
@@ -1973,6 +1977,10 @@ it("leaves what an upgrade adds or leaves undecided to verbose text", async () =
       "            this check cannot compare. GitHits cannot tell whether this release",
       "            has an equivalent fix.",
       "            IDs: CVE-2020-14212, CVE-2023-49502",
+      "            Also: A Git scope for CVE-2020-14212 remains unresolved. A Git scope",
+      "              for CVE-2023-49502 remains unresolved. Check the publisher's",
+      "              affected releases or confirm whether an equivalent fix reached",
+      "              this Git path.",
     ].join("\n"),
   );
 });
@@ -2441,15 +2449,23 @@ it("leaves an upgrade's component check and every ID to verbose text", async () 
   expect(verbose.replace(/\s+/g, " ")).toContain(`IDs: ${ids.join(", ")}`);
 });
 
-it("lists a candidate's rows and every gap verbatim in verbose batch text", async () => {
+it("lists a candidate's rows in verbose batch text, with only the gaps they do not state", async () => {
   const { candidates } = opencvCandidates();
   const output = await renderCandidates(candidates, "cli", true);
   const text = output.replace(/\s+/g, " ");
   expect(text).toContain(
     "GitHits could not determine whether 5 bundled advisories apply. FFmpeg 9.0.2",
   );
-  for (const gap of candidates.flatMap(({ coverageGaps }) => coverageGaps))
-    expect(text).toContain(`${gap.message} ${gap.nextStep}`);
+  for (const { coverageGaps, componentCoverage } of candidates)
+    for (const gap of coverageGaps) {
+      const stated = componentCoverage.some(({ reasons }) =>
+        reasons.some(({ advisoryIds }) =>
+          (advisoryIds as string[]).includes(gap.advisoryId ?? ""),
+        ),
+      );
+      expect(text.includes(`${gap.message} ${gap.nextStep}`)).toBe(!stated);
+      if (gap.advisoryId) expect(text).toContain(gap.advisoryId);
+    }
 });
 
 it.each([
@@ -2555,7 +2571,11 @@ it.each(
     const [first] = candidates;
     const [ffmpeg] = first?.componentCoverage ?? [];
     if (!first || !ffmpeg) throw new Error("missing candidate");
-    const about = (component: string | null, message: string) => ({
+    const about = (
+      component: string | null,
+      message: string,
+      componentVersion: string | null = null,
+    ) => ({
       check: "shipped_components",
       reason: "distribution_fix_unresolved",
       message,
@@ -2565,7 +2585,7 @@ it.each(
       advisoryId: null,
       advisoryCount: null,
       component,
-      componentVersion: null,
+      componentVersion,
       platform: null,
     });
     const ids = ["CVE-2030-0001", "CVE-2030-0002"];
@@ -2578,8 +2598,9 @@ it.each(
             assessmentComplete: false,
             assessmentReasons: [],
             coverageGaps: [
-              about("libbar", "Undecided row check."),
-              about("libaff", "Affected component check."),
+              about("libbar", "Undecided row check.", "3.0"),
+              about("libaff", "Affected component check.", "5.1.4"),
+              about("libaff", "Unversioned component check."),
               about("libnone", "Unlisted component check."),
               about(null, "Release check."),
               {
@@ -2629,7 +2650,12 @@ it.each(
                 {
                   ...first,
                   coverageGaps: [
-                    about(ffmpeg.component, "Upgrade row check."),
+                    about(
+                      ffmpeg.component,
+                      "Upgrade row check.",
+                      ffmpeg.componentVersion,
+                    ),
+                    about(ffmpeg.component, "Unversioned upgrade check."),
                     about("libnew", "Upgrade component check."),
                   ],
                 },
@@ -2663,8 +2689,12 @@ it.each(
     expect(before("      IDs: CVE-2023-6605")).toStartWith(
       "    libaff 5.1.4: 1 advisory",
     );
-    expect(before("    libnone: Unlisted component check.")).toBe(
+    // Without a version it is under no component, even the only one.
+    expect(before("    libaff: Unversioned component check.")).toBe(
       "  Incomplete checks for bundled components",
+    );
+    expect(before("    libnone: Unlisted component check.")).toStartWith(
+      "    libaff: Unversioned",
     );
     expect(before("    Release check. Fixture action.")).toBe(
       "  Incomplete checks for this release",
@@ -2675,15 +2705,22 @@ it.each(
       );
     else expect(output).not.toContain("Upgrade row check.");
     if (verbose)
-      expect(before("      libnew: Upgrade component check.")).toBe(
+      expect(before("      FFmpeg: Unversioned upgrade check.")).toBe(
         "    Incomplete checks for bundled components",
       );
-    else expect(output).not.toContain("libnew");
-    // A check that counts its advisories is in the row and in verbose text.
+    else expect(output).not.toContain("Unversioned upgrade check.");
+    expect(output.includes("      libnew: Upgrade component check.")).toBe(
+      verbose,
+    );
+    // What a check that counts its advisories adds follows its reason.
     expect(output).toContain(
       "  GitHits could not determine whether 2 more bundled advisories apply.\n",
     );
-    expect(output.includes("No record for 2 libbar advisories.")).toBe(verbose);
+    expect(
+      output.includes(
+        "Also: No record for 2 libbar advisories. Fixture action.",
+      ),
+    ).toBe(verbose);
   },
 );
 

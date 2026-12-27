@@ -950,7 +950,9 @@ describe("direct vulnerability batches", () => {
       );
       const text = result.content[0]?.text ?? "";
       expect(result.isError).toBeFalsy();
-      expect(text).toContain("1/4 complete, 3 incomplete, 0 failed");
+      expect(text.replace(/\s+/g, " ")).toContain(
+        "Vulnerabilities: 0 of 4 targets affected, 1 with no known advisories, 2 with none confirmed, 1 not checked; 3 assessments incomplete.",
+      );
       expect(text.match(/No known advisories/g)).toHaveLength(1);
       expect(text).toContain("Inspected version unconfirmed");
       expect(text).toContain("Inspected version: 1.0");

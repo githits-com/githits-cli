@@ -20,15 +20,13 @@ export interface BundledSeverity {
   severityScore?: number | null;
 }
 
-const BANDS = ["critical", "high", "medium", "low", "unscored"];
+const BANDS = ["critical", "high", "medium", "low", "unrated"];
 
-/** The publisher's band, else the band of the score. */
-function severityBand(row: BundledSeverity): string {
-  return (
-    row.severityBand?.toLowerCase() ??
-    vulnSeverityLabel(row.severityScore) ??
-    "unscored"
-  );
+/** The publisher's band, else the band of the score; `unrated` without either. */
+export function severityBand(row: Omit<BundledSeverity, "id">): string {
+  const band =
+    row.severityBand?.toLowerCase() ?? vulnSeverityLabel(row.severityScore);
+  return !band || band === "unscored" ? "unrated" : band;
 }
 
 function bandRank(row: BundledSeverity): number {

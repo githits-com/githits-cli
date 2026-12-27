@@ -161,7 +161,7 @@ describe("createPackageSummaryTool — happy path", () => {
     expect(text).toContain("63k stars, 14k forks, 123 issues");
     expect(text).toContain("Vulnerabilities");
     expect(text.replace(/\s+/g, " ")).toContain(
-      "5 affect this version All versions: 5 known advisories for the package itself",
+      '5 affect this version Advisories and fixes: pkg_vulns target="npm:express@4.18.2" All versions: 5 known advisories for the package itself',
     );
     expect(text).not.toContain("githits pkg vulns");
     expect(text).not.toContain("Install");
@@ -178,7 +178,9 @@ describe("createPackageSummaryTool — happy path", () => {
     );
     const text = result.content[0]?.text ?? "";
     expect(text).toContain("GitHub");
-    expect(text).toContain("Native advisory history (all versions)");
+    expect(text).toContain(
+      "Recent advisories for the package itself (2 of 5, all versions)",
+    );
     expect(text).toContain("Recent changes");
     expect(text).toContain("Versions");
     expect(text).toContain("214 published");

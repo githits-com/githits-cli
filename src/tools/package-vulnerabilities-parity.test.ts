@@ -1931,22 +1931,20 @@ describe("unified findings parity and exit status", () => {
             expect(text.includes(`File: ${member.path}`)).toBe(verbose);
           }
           expect(text).not.toContain("package/.libs/other.so");
-          expect(text.includes("Advisory coverage gaps")).toBe(
-            verbose && coverageGaps.length > 0,
+          expect(/\d+ undecided advisor/.test(text)).toBe(
+            coverageGaps.length > 0,
           );
-          // Both modes state each gap's reason; only verbose names the ID in it.
+          // Both modes state each gap's reason, with the ID beside it.
           for (const gap of coverageGaps)
             expect(text).toContain(
-              verbose
-                ? gap.message
-                : gap.message.replace(`${gap.advisoryId} — `, ""),
+              gap.message.replace(`${gap.advisoryId} — `, ""),
             );
           if (coverageGaps.length) {
             if (verbose) {
               // Twice for listed advisories, once for the release-wide check.
               expect(text.split(nextStep)).toHaveLength(4);
               expect(text).toContain(
-                `${nextStep} Scheduled retry: ${advisoryRetryAt}.`,
+                `${nextStep.slice(0, -1)} (retry after ${advisoryRetryAt}).`,
               );
             } else {
               // One advisory has two checks and counts once.
@@ -2563,9 +2561,7 @@ it("names the backend's undecided gap IDs on both surfaces", async () => {
       const text = stripVTControlCharacters(output);
       const label = `${surface} verbose=${verbose}`;
       expect(text, label).toContain("2 advisories dispute this release.");
-      expect(text, label).toContain(
-        verbose && surface === "mcp" ? "\nIDs: CVE-2030-0501" : ids,
-      );
+      expect(text, label).toContain(ids);
       // The affected finding stays a finding, never an undecided gap ID.
       expect(text, label).toContain("CVE-2030-0500");
       expect(text, label).not.toMatch(

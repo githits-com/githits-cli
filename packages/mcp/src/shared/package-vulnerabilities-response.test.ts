@@ -920,13 +920,14 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       expect(mcp).not.toContain("Details:");
       expect(mcp).not.toContain("not shown");
 
-      // Verbose output gives every advisory its own usable lookup.
+      // Verbose output groups them the same way.
       const verbose = formatPackageVulnerabilitiesTerminal(report, {
         terminalWidth: 140,
         verbose: true,
       }).split("\n");
-      const lookups = verbose.filter((line) => line.startsWith("Details: "));
-      expect(lookups).toEqual(ids.map((id) => `Details: githits vulns ${id}`));
+      const at = verbose.findIndex((line) => line.trim() === guidance);
+      const list = verbose.slice(at + 1, verbose.indexOf("", at));
+      expect(list.map((line) => line.trim()).join(" ")).toBe(named);
     },
   );
 
@@ -956,7 +957,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       terminalWidth: 200,
     });
     const lines = text.split("\n");
-    const gapsAt = lines.indexOf("Advisory coverage gaps");
+    const gapsAt = lines.indexOf("10 undecided advisories");
     expect(lines.slice(gapsAt - 2, gapsAt)).toEqual([
       "Advisory range could not be evaluated.",
       "",
@@ -1007,10 +1008,9 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
         verbose: true,
         terminalWidth: 200,
       });
-      for (const id of ["CVE-2024-25062", "CVE-2024-34459"])
-        expect(verbose).toContain(
-          `${id} — The recorded Git boundaries are not settled.`,
-        );
+      expect(verbose).toContain(
+        `  ${guidance}\n  IDs: CVE-2024-25062, CVE-2024-34459\n`,
+      );
     }
   });
 
@@ -1135,7 +1135,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       "names its component when the scope hides the affected ones (%s, verbose=%s)",
       (surface, verbose) => {
         expect(render(affected, surface, verbose, "non_affecting")).toContain(
-          `Incomplete checks for bundled components\n  libfoo 2.1.0: ${check.message} ${check.nextStep}\n\n${releaseSection}`,
+          `Incomplete checks for bundled components\n  libfoo 2.1.0 (Linux x64): ${check.message} ${check.nextStep}\n\n${releaseSection}`,
         );
       },
     );
@@ -1170,7 +1170,8 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
           verbose,
         );
         expect(text).not.toMatch(/\b28\b|14 undecided advisories/);
-        expect(text.split(message)).toHaveLength(verbose ? 2 : 1);
+        // Verbose text keeps the wording that the row lacks.
+        expect(text.split(`Also: ${message}`)).toHaveLength(verbose ? 2 : 1);
         expect(text).not.toMatch(/Check incomplete|for bundled components/);
         if (!verbose) expect(text).not.toContain("CVE-2030-1");
         expect(text).toContain(releaseSection);
@@ -1272,11 +1273,11 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
           `        IDs: ${ids.join(", ")}`,
         ].join("\n"),
       );
-      expect(verbose).toContain("10 libfoo advisories. The branches diverge.");
-      expect(verbose).toContain("90 more advisories have incomplete checks");
+      // What these gaps add follows the reason that lists their IDs.
+      expect(verbose).toMatch(/\n {8}Also: 10 libfoo advisories/);
       expect(verbose).not.toContain("Reasons and IDs");
-      // The rows list the IDs, so the grouped gaps do not repeat them.
-      expect(verbose.match(/CVE-2030-1050\b/g)).toHaveLength(1);
+      // Once for the reason and once for the gap about 90 of its IDs.
+      expect(verbose.match(/CVE-2030-1050\b/g)).toHaveLength(2);
     }
     for (const compactJson of [false, true]) {
       const payload = buildPackageVulnerabilitiesSuccessPayload(report, {
@@ -1586,9 +1587,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     expect(text).toContain("fixed in 5.3.0");
     expect(text).toContain("zeta@2.0.0  GHSA-zeta-medium [1]  fix 2.1.0");
     expect(text).toContain(`[1] GHSA-original (OSV) - ${sharedUrl}`);
-    expect(text).toMatch(
-      /\[2\] RUSTSEC-example \(OSV\) -\s+https:\/\/rustsec\.org/,
-    );
+    expect(text).toMatch(/\[2\] OSV:\s+https:\/\/rustsec\.org/);
     expect(text.split(sharedUrl)).toHaveLength(2);
     expect(text.split(alternateUrl)).toHaveLength(2);
     expect(text).not.toContain(unrelated.url);
@@ -4543,7 +4542,10 @@ it("groups only matching bundled source checks and preserves complete evidence",
       ...options,
       verbose: true,
     }).replace(/\s+/g, " ");
-    for (const item of gaps) expect(verbose).toContain(item.message);
+    for (const item of gaps)
+      expect(verbose).toContain(
+        item.message.replace(`${item.advisoryId} — `, ""),
+      );
   }
   expect(
     buildPackageVulnerabilitiesSuccessPayload(report).summary.coverageGaps,
@@ -4639,13 +4641,15 @@ describe("release corpus evidence", () => {
           verbose: true,
         });
         expect(verbose).toContain(
-          "OSV registry: records read, success 2026-12-01 04:05Z, full 2026-11-18 02:05Z",
+          "OSV: records found; last updated 2026-12-01 04:05Z, last full import 2026-11-18\n  02:05Z",
         );
         expect(verbose).toContain(
-          "CVE compatible import: no records, refresh failed, success",
+          "CVE List: no records (last update failed); last updated 2026-12-01 04:05Z",
         );
-        expect(verbose).toContain("OSV repository: records read\n");
-        expect(verbose).toContain("GitHub project poll: no records, untracked");
+        expect(verbose).toContain("OSV repository data: records found\n");
+        expect(verbose).toContain(
+          "GitHub project advisories: no records (project not tracked)",
+        );
         expect(text).not.toMatch(
           /feed freshness unavailable|safe to|Non-affecting example/,
         );

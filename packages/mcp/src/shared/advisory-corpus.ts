@@ -22,28 +22,12 @@ export function corpusEvidence(
   );
 }
 
-const scopes: Record<string, string> = {
-  OSV_PACKAGES: "OSV registry",
-  CVE_LIST_PACKAGES: "CVE compatible import",
-  GITHUB_PROJECT_PACKAGES: "GitHub project poll",
-  OSV_REPOSITORY: "OSV repository",
-  VCPKG: "vcpkg ports",
-};
 const states: Record<string, string> = {
-  READ: "records read",
+  READ: "records found",
   EMPTY: "no records",
-  PARTIAL: "partial",
+  PARTIAL: "only partly read",
   UNAVAILABLE: "unavailable",
   NOT_CHECKED: "not checked",
-};
-const refresh: Record<string, string> = {
-  FAILED: "refresh failed",
-  PARTIAL: "refresh partial",
-  NOT_TRACKED: "untracked",
-  NOT_STARTED: "no poll yet",
-  RUNNING: "refresh running",
-  UNAVAILABLE: "refresh history unavailable",
-  SUCCEEDED: "refresh succeeded",
 };
 function label(labels: Record<string, string>, key: string): string {
   return sanitizeTerminalText(
@@ -59,27 +43,28 @@ export function formatClock(value: string): string {
   );
 }
 
-const plainSources: Record<string, string> = {
+const sources: Record<string, string> = {
   OSV_PACKAGES: "OSV",
   CVE_LIST_PACKAGES: "CVE List",
   GITHUB_PROJECT_PACKAGES: "GitHub project advisories",
   OSV_REPOSITORY: "OSV repository data",
   VCPKG: "vcpkg ports",
 };
-const plainStates: Record<string, string> = {
+const sentenceStates: Record<string, string> = {
   READ: "records found in",
   EMPTY: "no records in",
   PARTIAL: "only partly read:",
   UNAVAILABLE: "unavailable:",
   NOT_CHECKED: "not checked:",
 };
-const plainReasons: Record<string, string> = {
+const updateStates: Record<string, string> = {
   FAILED: "last update failed",
   PARTIAL: "last update incomplete",
   NOT_TRACKED: "project not tracked",
   NOT_STARTED: "not fetched yet",
   RUNNING: "update in progress",
   UNAVAILABLE: "update status unknown",
+  SUCCEEDED: "last update succeeded",
 };
 
 /** One sentence: which sources have records, which have none, which are missing. */
@@ -87,16 +72,16 @@ function compactChecks(checks: Checks): string {
   const groups = new Map<string, string[]>();
   for (const { corpus, state, acquisitionStatus } of checks) {
     const names = groups.get(state) ?? [];
-    const name = label(plainSources, corpus);
+    const name = label(sources, corpus);
     names.push(
       acquisitionStatus && acquisitionStatus !== "SUCCEEDED"
-        ? `${name} (${label(plainReasons, acquisitionStatus)})`
+        ? `${name} (${label(updateStates, acquisitionStatus)})`
         : name,
     );
     groups.set(state, names);
   }
   // Found, none, then what was not read, whatever order the sources have.
-  const order = Object.keys(plainStates);
+  const order = Object.keys(sentenceStates);
   const rank = (state: string): number =>
     order.includes(state) ? order.indexOf(state) : order.length;
   const parts = [...groups]
@@ -106,8 +91,8 @@ function compactChecks(checks: Checks): string {
       const joined = names.length
         ? `${names.join(", ")} ${state === "EMPTY" ? "or" : "and"} ${last}`
         : last;
-      return Object.hasOwn(plainStates, state)
-        ? `${plainStates[state]} ${joined}`
+      return Object.hasOwn(sentenceStates, state)
+        ? `${sentenceStates[state]} ${joined}`
         : `${sanitizeTerminalText(state)}: ${joined}`;
     });
   return `Advisory sources: ${parts.join("; ")}.`;
@@ -130,19 +115,23 @@ export function formatCorpusChecks(
           lastSuccessAt,
           lastFullSuccessAt,
         }) => {
-          const parts = [label(states, state)];
-          if (
+          const status =
             acquisitionStatus &&
             !(acquisitionStatus === "SUCCEEDED" && lastSuccessAt)
-          )
-            parts.push(label(refresh, acquisitionStatus));
-          if (corpus !== "OSV_REPOSITORY") {
-            if (lastSuccessAt)
-              parts.push(`success ${formatClock(lastSuccessAt)}`);
-            if (corpus === "OSV_PACKAGES" && lastFullSuccessAt)
-              parts.push(`full ${formatClock(lastFullSuccessAt)}`);
-          }
-          return `${label(scopes, corpus)}: ${parts.join(", ")}`;
+              ? ` (${label(updateStates, acquisitionStatus)})`
+              : "";
+          const times =
+            corpus === "OSV_REPOSITORY"
+              ? []
+              : [
+                  ...(lastSuccessAt
+                    ? [`last updated ${formatClock(lastSuccessAt)}`]
+                    : []),
+                  ...(corpus === "OSV_PACKAGES" && lastFullSuccessAt
+                    ? [`last full import ${formatClock(lastFullSuccessAt)}`]
+                    : []),
+                ];
+          return `${label(sources, corpus)}: ${label(states, state)}${status}${times.length ? `; ${times.join(", ")}` : ""}`;
         },
       )
     : [compactChecks(checks)];

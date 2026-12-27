@@ -1,4 +1,5 @@
 import type { AdvisoryPublication } from "@githits/core-internal";
+import { mentionsAdvisoryId } from "./advisory-coverage.js";
 import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
 
 const publisherNames: ReadonlyMap<string, string> = new Map([
@@ -54,13 +55,24 @@ export class AdvisoryPublicationLinks {
       "Advisory sources",
       ...[...this.links].flatMap(([url, { number, originals }]) =>
         wrapTerminalProse(
-          `  [${number}] ${[...originals].map(([id, publishers]) => `${id} (${[...publishers].join(", ")})`).join(", ")} - ${url}`,
+          `  [${number}] ${sourceLabel(originals, url)}${url}`,
           width,
           "      ",
         ),
       ),
     ];
   }
+}
+
+/** The publishers of a source, with its IDs unless the URL already names them. */
+function sourceLabel(
+  originals: ReadonlyMap<string, ReadonlySet<string>>,
+  url: string,
+): string {
+  const [only, ...others] = [...originals];
+  if (only && !others.length && mentionsAdvisoryId(url, only[0]))
+    return `${[...only[1]].join(", ")}: `;
+  return `${[...originals].map(([id, publishers]) => `${id} (${[...publishers].join(", ")})`).join(", ")} - `;
 }
 
 /** Prefer a citable original for the representative over an alias or mirror. */

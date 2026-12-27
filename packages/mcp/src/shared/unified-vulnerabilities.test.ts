@@ -138,10 +138,12 @@ describe("ordinary package and Related output", () => {
       expect(compact).not.toMatch(
         /2 undecided|Assessment incomplete|not established as affecting/,
       );
-      // Verbose text keeps every check in one section.
-      expect(text(true)).toMatch(
-        /Advisory coverage gaps\n[^\n]*Fixture check\.\n[\s\S]*Other check\./,
+      // Verbose text places them the same way.
+      const verbose = text(true);
+      expect(verbose).toMatch(
+        /CVE-related[\s\S]*reason +Fixture check\. Check the fixing commit\.[\s\S]*1 undecided advisory[\s\S]*Other check\./,
       );
+      expect(verbose.split("Fixture check.")).toHaveLength(2);
     }
   });
 
@@ -615,7 +617,7 @@ describe("ordinary package and Related output", () => {
       expect(text).not.toContain("File:");
       expect(text).not.toContain("lib/one.so");
       expect(text).not.toContain("optional feature");
-      expect(text).toContain("1 advisory, 1 unscored");
+      expect(text).toContain("1 advisory, 1 unrated");
     }
     report.security!.bundledUpgradeGuidance = {
       candidates: [],
@@ -642,13 +644,271 @@ describe("ordinary package and Related output", () => {
     ];
     const merged = formatPackageVulnerabilitiesTerminal(report);
     // Identical on every platform, so none is named.
-    expect(merged).toContain("  SQLite 3.46.1: 1 advisory, 1 unscored\n");
+    expect(merged).toContain("  SQLite 3.46.1: 1 advisory, 1 unrated\n");
     expect(merged).not.toContain("File:");
     expect(merged.match(/No fix yet:/g)).toHaveLength(1);
     report.security!.bundledAdvisoryGroups = [other];
     expect(formatPackageVulnerabilitiesTerminal(report)).toContain(
       "Requires an optional feature",
     );
+  });
+
+  describe("publishers of bundled matches", () => {
+    const paths = ["lib/libcrypto.so.3", "lib/libssl.so.3"];
+    /** Each advisory lists, per publisher, the files its record matches. */
+    const reportOf = (
+      advisories: Record<string, Record<string, string[]>>,
+    ): VulnerabilityReport => {
+      const report = fixture();
+      const regular = report.security!.vulnerabilities![0]!;
+      const ids = Object.keys(advisories);
+      const proof = {
+        matchBasis: "LINKED_CODE" as const,
+        uncertaintyFlags: [],
+      };
+      const group = {
+        component: "OpenSSL",
+        componentVersion: "3.1.1",
+        platform: "linux-x64",
+        artifactPath: "/example.whl",
+        artifactDigest: "sha256:example",
+        ...proof,
+        upstreamCommit: null,
+        memberPaths: paths,
+        advisoryCount: ids.length,
+        componentAdvisories: ids.map((advisoryId) => ({
+          advisoryId,
+          severityScore: null,
+          severityType: null,
+          severityBand: "UNSCORED",
+        })),
+        componentSeveritySummary: {
+          highestScore: null,
+          critical: 0,
+          high: 0,
+          medium: 0,
+          low: 0,
+          unscored: ids.length,
+        },
+      };
+      report.security!.bundledAdvisoryGroups = [group];
+      report.related = undefined;
+      report.bundled = {
+        vulnerabilities: ids.map((osvId) => ({
+          ...regular,
+          osvId,
+          evidence: Object.entries(advisories[osvId]!).map(
+            ([sourcePublisher, files]) => ({
+              ...regular.evidence![0]!,
+              kind: "BUNDLED_COMPONENT",
+              relationship: "PACKAGE",
+              sourceId: osvId,
+              ...(sourcePublisher && { sourcePublisher }),
+              bundledArtifact: {
+                path: group.artifactPath,
+                sha512: "example",
+                artifactDigest: group.artifactDigest,
+                ...proof,
+                component: group.component,
+                platform: group.platform,
+                members: files.map((path) => ({
+                  path,
+                  version: group.componentVersion,
+                  symbols: [],
+                  upstreamCommit: null,
+                })),
+                replacement: null,
+              },
+            }),
+          ),
+        })),
+      };
+      return report;
+    };
+    const rows = (report: VulnerabilityReport, surface: "cli" | "mcp") =>
+      formatPackageVulnerabilitiesTerminal(report, {
+        verbose: true,
+        surface,
+        terminalWidth: 200,
+      })
+        .split("\n")
+        .filter((line) => /File:|^ {4}CVE-/.test(line));
+
+    for (const surface of ["cli", "mcp"] as const)
+      it(`prints a file once with every publisher in ${surface} text`, () => {
+        const both = { OSV: paths, CVE_LIST: paths };
+        expect(
+          rows(reportOf({ "CVE-2030-1": both, "CVE-2030-2": both }), surface),
+        ).toEqual([
+          "    File: lib/libcrypto.so.3 (matched from CVE List, OSV)",
+          "    File: lib/libssl.so.3 (matched from CVE List, OSV)",
+          "    CVE-2030-1 | unrated",
+          "    CVE-2030-2 | unrated",
+        ]);
+      });
+
+    it("names on an advisory the publishers that differ from the file row", () => {
+      const both = { CVE_LIST: paths, OSV: paths };
+      expect(
+        rows(
+          reportOf({
+            "CVE-2030-1": both,
+            "CVE-2030-2": { OSV: paths },
+            "CVE-2030-3": both,
+          }),
+          "cli",
+        ),
+      ).toEqual([
+        "    File: lib/libcrypto.so.3 (matched from CVE List, OSV)",
+        "    File: lib/libssl.so.3 (matched from CVE List, OSV)",
+        "    CVE-2030-1 | unrated",
+        "    CVE-2030-2 | unrated | matched from OSV",
+        "    CVE-2030-3 | unrated",
+      ]);
+    });
+
+    it("lists files under each advisory when publishers differ by file too", () => {
+      expect(
+        rows(
+          reportOf({
+            "CVE-2030-1": { CVE_LIST: paths, OSV: [paths[0]!] },
+            "CVE-2030-2": { OSV: paths },
+          }),
+          "cli",
+        ),
+      ).toEqual([
+        "    CVE-2030-1 | unrated",
+        "      File: lib/libcrypto.so.3 (matched from CVE List, OSV)",
+        "      File: lib/libssl.so.3 (matched from CVE List)",
+        "    CVE-2030-2 | unrated",
+        "      File: lib/libcrypto.so.3 (matched from OSV)",
+        "      File: lib/libssl.so.3 (matched from OSV)",
+      ]);
+    });
+
+    it("gives no publisher to an advisory that has none", () => {
+      expect(
+        rows(
+          reportOf({
+            "CVE-2030-1": { OSV: paths },
+            "CVE-2030-2": { OSV: paths },
+            "CVE-2030-3": { "": paths },
+          }),
+          "cli",
+        ),
+      ).toEqual([
+        "    CVE-2030-1 | unrated",
+        "      File: lib/libcrypto.so.3 (matched from OSV)",
+        "      File: lib/libssl.so.3 (matched from OSV)",
+        "    CVE-2030-2 | unrated",
+        "      File: lib/libcrypto.so.3 (matched from OSV)",
+        "      File: lib/libssl.so.3 (matched from OSV)",
+        "    CVE-2030-3 | unrated",
+        "      File: lib/libcrypto.so.3",
+        "      File: lib/libssl.so.3",
+      ]);
+    });
+
+    it("does not contradict the file rows with an advisory's publishers", () => {
+      // Both publishers match libcrypto for each advisory, but not libssl.
+      expect(
+        rows(
+          reportOf({
+            "CVE-2030-1": { CVE_LIST: paths, OSV: paths },
+            "CVE-2030-2": { CVE_LIST: [paths[0]!], OSV: paths },
+          }),
+          "cli",
+        ),
+      ).toEqual([
+        "    File: lib/libcrypto.so.3 (matched from CVE List, OSV)",
+        "    CVE-2030-1 | unrated",
+        "      File: lib/libssl.so.3 (matched from CVE List, OSV)",
+        "    CVE-2030-2 | unrated",
+        "      File: lib/libssl.so.3 (matched from OSV)",
+      ]);
+    });
+
+    it("prints a path once when publishers report different symbol counts", () => {
+      const report = reportOf({
+        "CVE-2030-1": { CVE_LIST: paths, OSV: paths },
+        "CVE-2030-2": { CVE_LIST: paths, OSV: paths },
+      });
+      for (const { evidence } of report.bundled!.vulnerabilities)
+        for (const { sourcePublisher, bundledArtifact } of evidence!)
+          for (const member of bundledArtifact!.members)
+            member.symbols =
+              member.path !== paths[0]
+                ? ["a"]
+                : sourcePublisher === "OSV"
+                  ? ["a", "b", "c"]
+                  : ["a"];
+      expect(rows(report, "cli")).toEqual([
+        "    File: lib/libcrypto.so.3 (3 matching symbols from OSV; 1 matching symbol from CVE List)",
+        "    File: lib/libssl.so.3 (1 matching symbol; matched from CVE List, OSV)",
+        "    CVE-2030-1 | unrated",
+        "    CVE-2030-2 | unrated",
+      ]);
+    });
+
+    it("puts the platforms and publishers of a file in one parenthetical", () => {
+      const report = reportOf({
+        "CVE-2030-1": { CVE_LIST: paths, OSV: paths },
+      });
+      const [group] = report.security!.bundledAdvisoryGroups!;
+      const [row] = report.bundled!.vulnerabilities;
+      const arm = {
+        platform: "linux-arm64",
+        artifactDigest: "sha256:arm",
+        artifactPath: "/arm.whl",
+      };
+      const file = "lib/libcrypto-arm.so.3";
+      report.security!.bundledAdvisoryGroups!.push({
+        ...group!,
+        ...arm,
+        memberPaths: [file, paths[1]!],
+      });
+      row!.evidence!.push(
+        ...row!.evidence!.map((entry) => ({
+          ...entry,
+          bundledArtifact: {
+            ...entry.bundledArtifact!,
+            platform: arm.platform,
+            artifactDigest: arm.artifactDigest,
+            path: arm.artifactPath,
+            members: entry.bundledArtifact!.members.map((member) =>
+              member.path === paths[0] ? { ...member, path: file } : member,
+            ),
+          },
+        })),
+      );
+      expect(rows(report, "cli")).toEqual([
+        "    File: lib/libcrypto.so.3 (Linux x64; matched from CVE List, OSV)",
+        "    File: lib/libssl.so.3 (matched from CVE List, OSV)",
+        "    File: lib/libcrypto-arm.so.3 (linux-arm64; matched from CVE List, OSV)",
+        "    CVE-2030-1 | unrated",
+      ]);
+    });
+
+    it("names no publisher when the response has none", () => {
+      expect(rows(reportOf({ "CVE-2030-1": { "": paths } }), "cli")).toEqual([
+        "    File: lib/libcrypto.so.3",
+        "    File: lib/libssl.so.3",
+        "    CVE-2030-1 | unrated",
+      ]);
+    });
+
+    it("keeps one JSON match per publisher, told apart by the field", () => {
+      const payload = buildPackageVulnerabilitiesSuccessPayload(
+        reportOf({ "CVE-2030-1": { CVE_LIST: paths, OSV: paths } }),
+      );
+      const members = paths.map((path) => ({ path, symbols: [] }));
+      expect(JSON.stringify(payload)).toContain(
+        JSON.stringify([
+          { sourcePublisher: "CVE_LIST", members },
+          { sourcePublisher: "OSV", members },
+        ]),
+      );
+    });
   });
 
   it("keeps independent package and overlapping bundled counts separate", () => {
@@ -735,12 +995,12 @@ describe("ordinary package and Related output", () => {
 
     const text = formatPackageVulnerabilitiesTerminal(report);
     expect(text).toContain(
-      "1 advisory affects the package itself (1 high); 1 affects bundled components (1\nunscored).",
+      "1 advisory affects the package itself (1 high); 1 affects bundled components (1\nunrated).",
     );
     expect(text).toContain("GHSA-package");
     expect(text).toContain("Go standard library 1.22.10:");
     expect(text).toContain("Go standard library 1.23.5:");
-    expect(text.match(/1 advisory, 1 unscored/g)).toHaveLength(2);
+    expect(text.match(/1 advisory, 1 unrated/g)).toHaveLength(2);
     expect(text).not.toContain("2 vulnerabilities");
 
     // Zero package findings say so only when the package was assessed.
@@ -761,7 +1021,7 @@ describe("ordinary package and Related output", () => {
         { filter },
       ).replace(/\s+/g, " ");
     expect(bundledOnly({})).toContain(
-      `1 advisory affects bundled components (1 unscored); ${claim}.`,
+      `1 advisory affects bundled components (1 unrated); ${claim}.`,
     );
     for (const [status, limitation] of [
       ["UNSUPPORTED", "Vulnerability data unavailable for this package"],
@@ -769,7 +1029,7 @@ describe("ordinary package and Related output", () => {
     ] as const) {
       const output = bundledOnly({ assessmentStatus: status });
       expect(output).toContain(
-        "1 advisory affects bundled components (1 unscored).",
+        "1 advisory affects bundled components (1 unrated).",
       );
       expect(output).not.toContain(claim);
       expect(output).toContain(limitation);
@@ -787,11 +1047,12 @@ describe("ordinary package and Related output", () => {
       terminalWidth: 40,
     });
     // Bundled advisory titles take their own row, like direct findings.
+    // Its files are those of the group, which lists them once.
     expect(verbose).toContain(
-      "    GHSA-package | unscored\n      Canonical package severity and\n      summary\n      File: package/bin/second",
+      "    File: package/bin/second (1 matching symbol)\n    GHSA-package | unrated\n      Canonical package severity and\n      summary\n",
     );
     expect(verbose).toContain(
-      "      File: package/native libraries/first\\\\build\\\\bin\\\\app\\tfile (1 matching symbol)",
+      "\n    File: package/native libraries/first\\\\build\\\\bin\\\\app\\tfile (1 matching symbol)",
     );
     const payload = buildPackageVulnerabilitiesSuccessPayload(report);
     expect(
@@ -1317,7 +1578,7 @@ describe("ordinary package and Related output", () => {
     security.bundledAdvisoryGroups = [first, scored];
     const distinct = render(80);
     expect(distinct).toContain("SQLite 3.51.0: 6 advisories");
-    expect(distinct).toContain("1 high, 5 unscored");
+    expect(distinct).toContain("1 high, 5 unrated");
     expect(distinct).toContain(
       "IDs: CVE-f, CVE-a, CVE-c, CVE-d, CVE-e, CVE-other",
     );

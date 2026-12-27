@@ -4,10 +4,10 @@ import {
   affectedOutcome,
   componentCheckLines,
   formatCompactCoverage,
-  formatCompactCoverageGaps,
   formatComponentCoverage,
+  formatCoverageGaps,
   formatReportChecks,
-  formatVerboseCoverageGaps,
+  formatVerboseCoverage,
   mentionsAdvisoryId,
   placeComponentChecks,
   placeListedChecks,
@@ -95,7 +95,7 @@ describe("compact coverage gaps", () => {
       "counts each advisory of single and grouped rows once (lookup=%s)",
       (lookup) => {
         // CVE-2030-3 is in both rows; the report check names no advisory.
-        const lines = formatCompactCoverageGaps(
+        const lines = formatCoverageGaps(
           [single("CVE-2030-3"), single("CVE-2030-4"), group, reportWide],
           lookup,
         );
@@ -111,7 +111,7 @@ describe("compact coverage gaps", () => {
     );
 
     it("leaves confirmed advisories of a group out", () => {
-      const lines = formatCompactCoverageGaps([
+      const lines = formatCoverageGaps([
         { ...group, undecidedAdvisoryIds: ["CVE-2030-2"] },
       ]);
       expect(lines[0]).toBe("1 undecided advisory");
@@ -119,10 +119,10 @@ describe("compact coverage gaps", () => {
 
     it("gives no number when a group's IDs were not selected", () => {
       const { advisoryIds: _ids, ...counted } = group;
-      expect(
-        formatCompactCoverageGaps([single("CVE-2030-3"), counted])[0],
-      ).toBe("Undecided advisories");
-      expect(formatCompactCoverageGaps([counted, reportWide])).toEqual([
+      expect(formatCoverageGaps([single("CVE-2030-3"), counted])[0]).toBe(
+        "Undecided advisories",
+      );
+      expect(formatCoverageGaps([counted, reportWide])).toEqual([
         "Fixture group message. Fixture action.",
         "Fixture report message. Fixture action.",
       ]);
@@ -135,7 +135,7 @@ describe("compact coverage gaps", () => {
       [gap.reason, undefined, gap] as const,
     ]),
   )("states the backend reason for %s (advisory %s)", (_reason, id, gap) => {
-    const text = formatCompactCoverageGaps([
+    const text = formatCoverageGaps([
       {
         reason: gap.reason,
         message: gap.message,
@@ -159,7 +159,7 @@ describe("compact coverage gaps", () => {
   });
 
   it("prints a message that names its advisory verbatim, ungrouped", () => {
-    const lines = formatCompactCoverageGaps(
+    const lines = formatCoverageGaps(
       ["CVE-1", "CVE-2"].map((id) =>
         diverged(
           id,
@@ -180,7 +180,7 @@ describe("compact coverage gaps", () => {
   it("labels MCP guidance only with IDs it does not already name", () => {
     const step = "Check the publisher's affected releases.";
     const mcp = (gaps: ReturnType<typeof diverged>[]): string[] =>
-      formatCompactCoverageGaps(gaps, false).slice(1);
+      formatCoverageGaps(gaps, false).slice(1);
     // The message names its advisory, so a label would repeat it.
     expect(
       mcp([
@@ -213,7 +213,7 @@ describe("compact coverage gaps", () => {
     ]);
     // The CLI never labels guidance; one advisory gets a lookup row.
     expect(
-      formatCompactCoverageGaps(
+      formatCoverageGaps(
         [diverged("CVE-1", "The fix is on another path.")],
         true,
       ).slice(1),
@@ -224,7 +224,7 @@ describe("compact coverage gaps", () => {
   });
 
   it("keeps different causes under one reason code separate", () => {
-    const lines = formatCompactCoverageGaps(
+    const lines = formatCoverageGaps(
       [
         diverged("CVE-1", "The fix is on another path."),
         diverged("CVE-2", "The tag is unproved."),
@@ -238,7 +238,7 @@ describe("compact coverage gaps", () => {
   });
 
   it("groups gaps whose message and next step match after whitespace", () => {
-    const lines = formatCompactCoverageGaps(
+    const lines = formatCoverageGaps(
       [
         diverged("CVE-1", "Needs  release\nevidence."),
         diverged("CVE-2", "Needs release evidence."),
@@ -273,15 +273,13 @@ describe("compact coverage gaps", () => {
             ]
           : [`  CVE-3: The range is unusable. ${step}`]),
       ];
-      expect(formatCompactCoverageGaps(gaps, lookup)).toEqual(lines);
-      expect(formatCompactCoverageGaps(gaps.toReversed(), lookup)).toEqual(
-        lines,
-      );
+      expect(formatCoverageGaps(gaps, lookup)).toEqual(lines);
+      expect(formatCoverageGaps(gaps.toReversed(), lookup)).toEqual(lines);
     },
   );
 
   it("states one advisory's reasons with a shared next step once", () => {
-    const [text] = formatCompactCoverageGaps([
+    const [text] = formatCoverageGaps([
       {
         reason: "invalid_range",
         advisoryId: "CVE-1",
@@ -327,8 +325,14 @@ describe("advisory naming", () => {
       expect(advisoryGapMessage(gap)).toBe(
         named ? message : `${id} — ${message}`,
       );
-      expect(formatVerboseCoverageGaps([gap])[0]).toBe(
-        `${named ? "" : `${id}. `}${message} Check it.`,
+      const [heading, line] = formatVerboseCoverage([gap], [], "mcp");
+      expect(heading).toBe("1 undecided advisory");
+      // Grouping leaves out a leading ID, so the label names it again.
+      const reason = message.startsWith(`${id} — `)
+        ? message.slice(id.length + 3)
+        : message;
+      expect(line).toBe(
+        `  ${mentionsAdvisoryId(reason, id) ? "" : `${id}: `}${reason} Check it.`,
       );
     },
   );
@@ -342,7 +346,7 @@ it("treats an empty advisory ID as absent", () => {
     nextStep: "Check it.",
   };
   expect(advisoryGapMessage(gap)).toBe("The range is invalid.");
-  expect(formatVerboseCoverageGaps([gap], true)).toEqual([
+  expect(formatVerboseCoverage([gap], [], "cli")).toEqual([
     "The range is invalid. Check it.",
   ]);
 });
@@ -761,15 +765,15 @@ describe("bundled component rows", () => {
       "120 advisories dispute this release. Check the publisher's release notes.",
     ]);
     // Verbose output names them too, except where a component row does.
-    expect(formatVerboseCoverageGaps([packageGroupGap], true).at(-1)).toBe(
-      `IDs: ${ids(3001, 120).join(", ")}`,
+    expect(formatVerboseCoverage([packageGroupGap], [], "cli").at(-1)).toBe(
+      `  IDs: ${ids(3001, 120).join(", ")}`,
     );
-    expect(
-      formatVerboseCoverageGaps([libfooGroupGap], true, [libfoo]),
-    ).toHaveLength(1);
+    expect(formatVerboseCoverage([libfooGroupGap], [libfoo], "cli")).toEqual(
+      [],
+    );
     // Without a matching row the component gap names its own IDs.
-    expect(formatVerboseCoverageGaps([libfooGroupGap], true).at(-1)).toBe(
-      `IDs: ${ids(1001, 3).join(", ")}`,
+    expect(formatVerboseCoverage([libfooGroupGap], [], "cli").at(-1)).toBe(
+      `  IDs: ${ids(1001, 3).join(", ")}`,
     );
   });
 
@@ -811,7 +815,7 @@ describe("bundled component rows", () => {
   });
 
   it("keeps each replaced gap's own progress and time in verbose text", () => {
-    const lines = formatVerboseCoverageGaps([
+    const gaps = [
       {
         ...libfooGroupGap,
         progress: "CONTINUING",
@@ -822,11 +826,15 @@ describe("bundled component rows", () => {
         progress: "REQUEST_AGAIN",
         retryAt: "2026-12-25T08:00:00Z",
       },
-    ]);
-    expect(lines).toContain(
-      "GitHits is still checking; read again after 2026-12-24T10:00:00Z.",
+    ];
+    const lines = formatComponentCoverage([libfoo, libbar], [], gaps);
+    expect(formatVerboseCoverage(gaps, [libfoo, libbar], "cli")).toEqual([]);
+    expect(lines.join("\n")).toContain(
+      `${libfooGroupGap.nextStep} Read again after 2026-12-24T10:00:00Z.`,
     );
-    expect(lines).toContain("Request again after 2026-12-25T08:00:00Z.");
+    expect(lines.join("\n")).toContain(
+      `${libbarGap.nextStep} Request again after 2026-12-25T08:00:00Z.`,
+    );
   });
 });
 
@@ -855,8 +863,8 @@ describe("undecided gap IDs", () => {
       "CVE-2030-3119",
       "CVE-2030-3120",
     ]);
-    expect(formatVerboseCoverageGaps([verbose], false).at(-1)).toBe(
-      "IDs: CVE-2030-3119, CVE-2030-3120",
+    expect(formatVerboseCoverage([verbose], [], "mcp").at(-1)).toBe(
+      "  IDs: CVE-2030-3119, CVE-2030-3120",
     );
   });
 
@@ -878,8 +886,8 @@ describe("undecided gap IDs", () => {
       packageGroupGap,
       releaseGap,
     ]);
-    expect(formatVerboseCoverageGaps([packageGroupGap], true).at(-1)).toBe(
-      `IDs: ${ids(3001, 120).join(", ")}`,
+    expect(formatVerboseCoverage([packageGroupGap], [], "cli").at(-1)).toBe(
+      `  IDs: ${ids(3001, 120).join(", ")}`,
     );
     // Compact views select no ID list, so the gap keeps its message alone.
     const { advisoryIds: _all, ...compact } = packageGroupGap;
@@ -900,9 +908,7 @@ describe("undecided gap IDs", () => {
       expect(lines[2]).toBe("  IDs: CVE-2030-1001, CVE-2030-1002");
     }
     // The row lists the matching gap's advisories; verbose does not repeat them.
-    expect(formatVerboseCoverageGaps([linux], true, [libfoo])).not.toContain(
-      "IDs: CVE-2030-1001, CVE-2030-1002",
-    );
+    expect(formatVerboseCoverage([linux], [libfoo], "cli")).toEqual([]);
   });
 });
 
@@ -917,8 +923,8 @@ describe("check progress", () => {
   it.each([
     [
       "CONTINUING",
-      "GitHits could not read the source. Check the source. GitHits is still checking; read again after 2026-12-24 10:00 UTC.",
-      "GitHits is still checking; read again after 2026-12-24T10:00:00Z.",
+      "GitHits could not read the source. Check the source. Read again after 2026-12-24 10:00 UTC.",
+      "Read again after 2026-12-24T10:00:00Z.",
     ],
     [
       "REQUEST_AGAIN",
@@ -937,12 +943,11 @@ describe("check progress", () => {
       undefined,
     ],
   ])("reads %s before the retry time", (progress, compact, verbose) => {
-    expect(formatCompactCoverageGaps([{ ...gap, progress }])).toEqual([
-      compact,
-    ]);
-    expect(formatVerboseCoverageGaps([{ ...gap, progress }])).toEqual([
-      "GitHits could not read the source. Check the source.",
-      ...(verbose ? [verbose] : []),
+    expect(formatCoverageGaps([{ ...gap, progress }])).toEqual([compact]);
+    expect(formatVerboseCoverage([{ ...gap, progress }], [], "cli")).toEqual([
+      ["GitHits could not read the source. Check the source.", verbose]
+        .filter(Boolean)
+        .join(" "),
     ]);
     expect(verboseRetryNote({ ...gap, progress })).toBe(verbose ?? "");
   });
@@ -957,6 +962,22 @@ describe("check progress", () => {
     );
   });
 
+  it("does not repeat that a check continues when the next step says so", () => {
+    const running = {
+      ...gap,
+      progress: "CONTINUING",
+      nextStep:
+        "The check continues automatically. Read the report again later.",
+      retryAt: null,
+    };
+    const text = `${running.message} ${running.nextStep}`;
+    expect(formatCoverageGaps([running])).toEqual([text]);
+    expect(verboseRetryNote(running)).toBe("");
+    expect(
+      formatCoverageGaps([{ ...running, retryAt: "2026-12-24T10:00:00Z" }]),
+    ).toEqual([`${text} Read again after 2026-12-24 10:00 UTC.`]);
+  });
+
   it("leaves an untimed new request to the backend's next step", () => {
     // Production lxml 5.3.0.
     const archive = {
@@ -968,23 +989,21 @@ describe("check progress", () => {
       progress: "REQUEST_AGAIN",
     };
     const text = `${archive.message} ${archive.nextStep}`;
-    expect(formatCompactCoverageGaps([archive])).toEqual([text]);
-    expect(formatVerboseCoverageGaps([archive])).toEqual([`${text}`]);
+    expect(formatCoverageGaps([archive])).toEqual([text]);
+    expect(formatVerboseCoverage([archive], [], "cli")).toEqual([text]);
     expect(verboseRetryNote(archive)).toBe("");
     // Without a next step the note is the only recovery advice.
-    expect(formatCompactCoverageGaps([{ ...archive, nextStep: "" }])).toEqual([
+    expect(formatCoverageGaps([{ ...archive, nextStep: "" }])).toEqual([
       `${archive.message} Request again to continue this check.`,
     ]);
     // A known time is new information, so it stays.
     expect(
-      formatCompactCoverageGaps([
-        { ...archive, retryAt: "2026-12-24T10:00:00Z" },
-      ]),
+      formatCoverageGaps([{ ...archive, retryAt: "2026-12-24T10:00:00Z" }]),
     ).toEqual([`${text} Request again after 2026-12-24 10:00 UTC.`]);
   });
 
   it("keeps the scheduled retry when the view selected no progress", () => {
-    expect(formatCompactCoverageGaps([gap])).toEqual([
+    expect(formatCoverageGaps([gap])).toEqual([
       "GitHits could not read the source. Check the source (retry after 2026-12-24 10:00 UTC).",
     ]);
     expect(verboseRetryNote(gap)).toBe(
@@ -1143,8 +1162,8 @@ describe("checks that name no advisory", () => {
     ];
     expect(placed({})).toEqual(both);
     expect(placed({ component: "LibFoo" })).toEqual(both);
-    // A missing version or platform matches any of the component.
-    expect(placed({ componentVersion: null, platform: null })).toEqual(both);
+    // A missing platform matches any of the version.
+    expect(placed({ platform: null })).toEqual(both);
     // Counted, but not listed as affected.
     expect(placed({}, [libfoo], [])).toEqual([
       [1, 0, 0],
@@ -1165,6 +1184,8 @@ describe("checks that name no advisory", () => {
       [0, 0, 1],
     ];
     expect(placed({ componentVersion: "9" })).toEqual(rest);
+    // Only the backend knows which version a check without one is about.
+    expect(placed({ componentVersion: null })).toEqual(rest);
     expect(placed({}, [], [])).toEqual(rest);
     expect(placed({ component: null })).toEqual(rest);
   });
@@ -1181,12 +1202,12 @@ describe("checks that name no advisory", () => {
     for (const verbose of [false, true])
       expect(formatReportChecks([releaseGap, check], verbose)).toEqual([
         "Incomplete checks for bundled components",
-        `  libfoo 2.1.0: ${text}`,
+        `  libfoo 2.1.0 (manylinux_2_28_x86_64): ${text}`,
         "",
         "Incomplete checks for this release",
         `  ${releaseGap.message} ${releaseGap.nextStep}`,
       ]);
-    // The platform tells two apart.
+    // Each keeps the platform it gives.
     expect(
       formatReportChecks([check, { ...check, platform: "win_amd64" }], false),
     ).toEqual([
@@ -1268,5 +1289,337 @@ describe("placeListedChecks", () => {
         listed,
       ).shared,
     ).toEqual([{ guidance: "One. Two. Act.", ids: ["CVE-1", "CVE-2"] }]);
+  });
+});
+
+describe("gaps a component row states", () => {
+  const origin = {
+    evidenceKind: "VERIFIED_BUILD",
+    distribution: "centos",
+    stream: "centos:7",
+    packageName: "krb5-libs",
+    release: "1.15.1-50.el7",
+    architecture: "x86_64",
+  } as never;
+  const row = {
+    component: "krb5",
+    componentVersion: "1.15.1",
+    platform: "linux_x86_64",
+    unresolvedAdvisoryCount: 2,
+    continuingAdvisoryCount: 0,
+    distributionOrigins: [origin],
+    reasons: [
+      {
+        summary:
+          "The distribution publishes a fix at 1.15.1-51.el7_9 (https://example.test/RHSA-1).",
+        nextStep: "Upgrade to a rebuilt wheel.",
+        progress: "STOPPED",
+        advisoryCount: 2,
+        advisoryIds: ["CVE-2030-1", "CVE-2030-2"],
+      },
+    ],
+  };
+  // Each sentence is in the row, word for word.
+  const gap = {
+    reason: "distribution_fix_unresolved",
+    component: "krb5",
+    componentVersion: "1.15.1",
+    platform: "linux_x86_64",
+    message:
+      "The distribution publishes a fix at 1.15.1-51.el7_9 (https://example.test/RHSA-1).",
+    nextStep: "Upgrade to a rebuilt wheel.",
+    progress: "STOPPED",
+    advisoryCount: 2,
+    advisoryIds: ["CVE-2030-1", "CVE-2030-2"],
+    distributionOrigins: [origin],
+  };
+  const lines = (gaps: object[], rows: object[] = [row]): string[] => [
+    ...formatComponentCoverage(rows as never, [], gaps as never),
+    ...formatVerboseCoverage(gaps as never, rows as never, "cli"),
+  ];
+  /** What the gap adds to the text of the row alone. */
+  const added = (change: object = {}): string => {
+    const alone = lines([]);
+    return lines([{ ...gap, ...change }])
+      .filter((line) => !alone.includes(line))
+      .join("\n");
+  };
+
+  it("leaves out a gap whose every sentence is in the row", () => {
+    expect(added()).toBe("");
+  });
+
+  it("keeps a next step that differs only by an added clause", () => {
+    const nextStep =
+      "Upgrade to a rebuilt wheel or confirm whether an equivalent fix reached this Git path.";
+    expect(added({ nextStep })).toBe(`        Also: ${nextStep}`);
+  });
+
+  it("keeps a sentence whose link differs from the row's by a final period", () => {
+    // The period can belong to the link, so only the same text is a match.
+    const notice = "Distribution notice: https://example.test/notice";
+    const [reason] = row.reasons;
+    const also = (summary: string, message: string) =>
+      lines(
+        [{ ...gap, message }],
+        [{ ...row, reasons: [{ ...reason!, summary }] }],
+      ).filter((line) => line.includes("Also: "));
+    expect(also(notice, notice)).toEqual([]);
+    expect(also(notice, `${notice}.`)).toEqual([`        Also: ${notice}.`]);
+    expect(also(`${notice}.`, notice)).toEqual([`        Also: ${notice}`]);
+  });
+
+  it("prints only the sentences the row lacks, under their reason", () => {
+    const message = `${gap.message} GitHits needs that release to verify this fix.`;
+    expect(added({ message })).toBe(
+      "        Also: GitHits needs that release to verify this fix.",
+    );
+    const text = lines([{ ...gap, message }]);
+    const at = text.findIndex((line) => line.includes("Also: "));
+    expect(text[at - 1]).toBe("        IDs: CVE-2030-1, CVE-2030-2");
+  });
+
+  it.each([
+    [
+      "advisory",
+      { advisoryIds: ["CVE-2030-1", "CVE-2030-9"] },
+      `  ${gap.message} ${gap.nextStep}\n  IDs: CVE-2030-1, CVE-2030-9`,
+    ],
+    [
+      "count without IDs",
+      { advisoryIds: undefined },
+      `${gap.message} ${gap.nextStep}`,
+    ],
+    [
+      "retry time",
+      { progress: "REQUEST_AGAIN", retryAt: "2030-01-02T03:04:05Z" },
+      `Also: ${gap.message} ${gap.nextStep} Request again after 2030-01-02T03:04:05Z.`,
+    ],
+    [
+      "progress",
+      { progress: "CONTINUING", nextStep: "The check continues." },
+      `Also: ${gap.message} The check continues.`,
+    ],
+    [
+      "fixed release",
+      { message: "A fix is at 1.15.1-55.el7_9." },
+      "Also: A fix is at 1.15.1-55.el7_9.",
+    ],
+    [
+      "source URL",
+      { nextStep: "See https://example.test/errata." },
+      "Also: See https://example.test/errata.",
+    ],
+    [
+      "origin",
+      {
+        distributionOrigins: [
+          { ...(origin as object), sourcePackage: "krb5-src" },
+        ],
+      },
+      "krb5-src",
+    ],
+    [
+      "platform",
+      { platform: "linux_aarch64" },
+      `  ${gap.message} ${gap.nextStep}`,
+    ],
+  ])("keeps a gap that alone has a fact: %s", (_fact, change, expected) => {
+    expect(added(change)).toContain(expected);
+  });
+
+  it("does not count a sentence that the row gives for another advisory", () => {
+    const other = {
+      ...row,
+      unresolvedAdvisoryCount: 3,
+      reasons: [
+        ...row.reasons,
+        {
+          ...row.reasons[0]!,
+          summary: "No record.",
+          nextStep: "Check the source.",
+          advisoryCount: 1,
+          advisoryIds: ["CVE-2030-3"],
+        },
+      ],
+    };
+    const about = (advisoryIds: string[]) =>
+      lines([{ ...gap, message: "No record.", advisoryIds }], [other]);
+    expect(about(["CVE-2030-1", "CVE-2030-2"])).toContain(
+      "        Also: No record.",
+    );
+    // No reason has both, so the line follows all reasons and lists them.
+    const text = about(["CVE-2030-1", "CVE-2030-3"]);
+    expect(text.slice(-2)).toEqual([
+      "    Also: No record. Upgrade to a rebuilt wheel.",
+      "      IDs: CVE-2030-1, CVE-2030-3",
+    ]);
+  });
+
+  it("groups gaps that differ only in the advisory they name", () => {
+    const scoped = ["CVE-2030-1", "CVE-2030-2"].map((advisoryId) => ({
+      ...gap,
+      advisoryId,
+      advisoryIds: [advisoryId],
+      message: `A Git scope for ${advisoryId} remains unresolved. The branches diverge.`,
+    }));
+    expect(lines(scoped)).toContain(
+      "        Also: A Git scope for CVE-2030-1 remains unresolved. A Git scope for CVE-2030-2 remains unresolved. The branches diverge.",
+    );
+    // A single one whose text does not name it gets its ID.
+    const [first] = scoped;
+    const text = lines([{ ...first, message: "The branches diverge." }]);
+    expect(text.slice(-2)).toEqual([
+      "        Also: The branches diverge.",
+      "          IDs: CVE-2030-1",
+    ]);
+  });
+
+  it("names the platforms of a gap that is not about all of its row's", () => {
+    const rows = [row, { ...row, platform: "linux_aarch64" }];
+    const change = { ...gap, message: "The branches diverge." };
+    expect(lines([change], rows)).toContain(
+      "        Also (linux_x86_64): The branches diverge.",
+    );
+    expect(
+      lines([change, { ...change, platform: "linux_aarch64" }], rows),
+    ).toContain("        Also: The branches diverge.");
+  });
+
+  it("places an upgrade's gap without a version only when one version fits", () => {
+    const loose = {
+      ...gap,
+      componentVersion: undefined,
+      platform: undefined,
+      message: "The branches diverge.",
+    };
+    expect(lines([loose])).toContain("        Also: The branches diverge.");
+    const text = lines([loose], [row, { ...row, componentVersion: "1.21.3" }]);
+    expect(text.join("\n")).not.toContain("Also");
+    expect(text).toContain(
+      "  The branches diverge. Upgrade to a rebuilt wheel.",
+    );
+  });
+
+  it("wraps what a gap adds under a hanging indent", () => {
+    expect(
+      wrapCoverageLines("    Also (linux): one two three", (line, hang) =>
+        wrapTerminalProse(line, 24, hang),
+      ),
+    ).toEqual(["    Also (linux): one", "      two three"]);
+  });
+});
+
+describe("a check without its component's version", () => {
+  const entry = (componentVersion: string, platform = "linux_aarch64") => ({
+    component: "OpenSSL",
+    componentVersion,
+    platform,
+  });
+  const check = {
+    reason: "artifact_native_link_unconfirmed",
+    component: "OpenSSL",
+    platform: "linux_aarch64",
+    message: "The linkage of libcrypto.so.1.1.1k is unverified.",
+    nextStep: "Ask the publisher.",
+  };
+  const undecided = {
+    ...entry("1.1.1k"),
+    unresolvedAdvisoryCount: 1,
+    continuingAdvisoryCount: 0,
+    reasons: [],
+    advisoryIds: ["CVE-2030-1"],
+  };
+
+  it.each([false, true])(
+    "goes under no version when several are possible (verbose=%s)",
+    (verbose) => {
+      const placed = placeComponentChecks(
+        [check],
+        [undecided],
+        [entry("3.5.8")],
+        verbose,
+      );
+      expect(placed).toEqual({ undecided: [], affected: [], rest: [check] });
+      expect(formatReportChecks(placed.rest, verbose)).toEqual([
+        "Incomplete checks for bundled components",
+        `  OpenSSL (linux_aarch64): ${check.message} ${check.nextStep}`,
+      ]);
+    },
+  );
+
+  it.each([false, true])(
+    "goes under no version when the report has only one (verbose=%s)",
+    (verbose) => {
+      // Its message can be about a version that the report does not show.
+      for (const [rows, groups] of [
+        [[], [entry("3.5.8")]],
+        [[{ ...undecided, ...entry("3.5.8") }], []],
+      ] as const) {
+        const placed = placeComponentChecks([check], rows, groups, verbose);
+        expect(placed).toEqual({ undecided: [], affected: [], rest: [check] });
+        expect(formatReportChecks(placed.rest, verbose)).toEqual([
+          "Incomplete checks for bundled components",
+          `  OpenSSL (linux_aarch64): ${check.message} ${check.nextStep}`,
+        ]);
+      }
+    },
+  );
+});
+
+describe("vendor patch caveat of an undecided row", () => {
+  const row = { ...libfoo, memberCount: 4, uncheckedVendorPatchMemberCount: 4 };
+  const group = {
+    component: "libfoo",
+    componentVersion: "2.1.0",
+    platform: row.platform,
+    uncertaintyFlags: ["DOWNSTREAM_PATCH_STATE"],
+    memberPaths: ["a.so", "b.so", "c.so", "d.so"] as string[] | undefined,
+  };
+  const caveats = (rows: (typeof row)[], groups: (typeof group)[]): string[] =>
+    formatComponentCoverage(rows, [], [], undefined, undefined, groups).filter(
+      (line) => line.includes("Vendor patches"),
+    );
+  const whole = "    Vendor patches not checked for libfoo 2.1.0.";
+
+  it("is left out when the affected group says it for every file", () => {
+    expect(caveats([row], [group])).toEqual([]);
+  });
+
+  it("counts the files of all affected groups, each once", () => {
+    const [a, b, c, d] = group.memberPaths!;
+    const parts = (...lists: (string | undefined)[][]) =>
+      lists.map((paths) => ({ ...group, memberPaths: paths as string[] }));
+    expect(caveats([row], parts([a, b, c], [c, d]))).toEqual([]);
+    expect(caveats([row], parts([a, b], [a, b]))).toEqual([whole]);
+  });
+
+  it("stays when the affected group does not cover every counted file", () => {
+    const two = { ...row, memberCount: 2, uncheckedVendorPatchMemberCount: 2 };
+    expect(caveats([two], [{ ...group, memberPaths: ["a.so"] }])).toEqual([
+      whole,
+    ]);
+    // Batch groups have no paths, so nothing shows what they cover.
+    expect(caveats([two], [{ ...group, memberPaths: undefined }])).toEqual([
+      whole,
+    ]);
+  });
+
+  it("stays when only some files are unchecked", () => {
+    expect(
+      caveats([{ ...row, uncheckedVendorPatchMemberCount: 1 }], [group]),
+    ).toEqual([
+      "    Vendor patches not checked for libfoo 2.1.0 (1 of 4 files).",
+    ]);
+  });
+
+  it("stays when no affected group says it for each of its platforms", () => {
+    expect(caveats([row], [])).toEqual([whole]);
+    expect(caveats([row], [{ ...group, uncertaintyFlags: [] }])).toEqual([
+      whole,
+    ]);
+    expect(caveats([row, { ...row, platform: "win_amd64" }], [group])).toEqual([
+      whole,
+    ]);
   });
 });

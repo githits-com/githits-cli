@@ -54,7 +54,6 @@ import {
   formatCorpusChecks,
 } from "./advisory-corpus.js";
 import {
-  advisoryGapMessage,
   advisoryIdLines,
   advisoryLookupCommand,
   affectedOutcome,
@@ -67,7 +66,7 @@ import {
   formatCompactCoverage,
   formatComponentCoverage,
   formatReportChecks,
-  formatVerboseCoverageGaps,
+  formatVerboseCoverage,
   gapIsAbout,
   groupedGapIds,
   isFileRow,
@@ -96,6 +95,7 @@ import {
   type BundledSeverity,
   compareLibraries,
   rankAdvisories,
+  severityBand,
   severitySpread,
   type VulnSeverityLabel,
   vulnSeverityLabel,
@@ -176,6 +176,7 @@ import {
   isAssessmentStatusImplied,
   noDependencyMatch,
   noSeverityMatch,
+  releaseReasons,
   reviewedFixNotice,
   severityFilterHint,
   verboseReportCall,
@@ -321,6 +322,8 @@ export interface LeanVulnerabilitySummary {
 export interface LeanBundledAdvisoryMatch {
   /** Original advisory ID when the backend chose a different representative. */
   sourceId?: string;
+  /** Who published the record: one ID can have a match per publisher. */
+  sourcePublisher?: string;
   members: { path: string; symbols: string[] }[];
   replacement?: { version: string; path: string; sha512: string };
 }
@@ -1140,6 +1143,9 @@ function buildBundledAdvisory(
     if (!members.length) continue;
     matches.push({
       ...(evidence.sourceId !== id && { sourceId: evidence.sourceId }),
+      ...(evidence.sourcePublisher && {
+        sourcePublisher: evidence.sourcePublisher,
+      }),
       members,
       ...(artifact.replacement && { replacement: artifact.replacement }),
     });
@@ -1322,9 +1328,26 @@ export function formatPackageVulnerabilitiesTerminal(
         ...undecidedCoverageGaps(payload.summary.coverageGaps ?? []),
       ])
     : undefined;
+  const componentRows = payload.summary.componentCoverage ?? [];
+  const gaps = undecidedCoverageGaps(payload.summary.coverageGaps ?? []);
+  const split = splitReportChecks(gaps);
+  const { reportChecks } = split;
+  // An undecided advisory in the list takes its reason from its gap.
+  const direct = placeListedChecks(
+    split.advisoryGaps,
+    (payload.advisories ?? []).map((row) =>
+      row.assessmentStatus === "UNKNOWN" ? advisoryNames(row) : [],
+    ),
+    verbose,
+  );
+  // That list has no heading for a reason that several share.
+  const directChecks = direct.shared.length ? undefined : direct;
   const directBlock = payload.advisories?.length
     ? formatAdvisoryList(
-        payload.advisories,
+        payload.advisories.map((row, index) => ({
+          ...row,
+          check: directChecks?.reasons[index],
+        })),
         verbose,
         useColors,
         rangeLimit,
@@ -1335,18 +1358,19 @@ export function formatPackageVulnerabilitiesTerminal(
         originDetails,
       )
     : undefined;
-  const componentRows = payload.summary.componentCoverage ?? [];
-  const gaps = undecidedCoverageGaps(payload.summary.coverageGaps ?? []);
-  const split = splitReportChecks(gaps);
-  const { reportChecks } = split;
   const relatedRows = payload.related?.advisories ?? [];
-  // Verbose text lists every check in one place.
-  const related = verbose
-    ? undefined
-    : placeListedChecks(split.advisoryGaps, relatedRows.map(advisoryNames));
-  const advisoryGaps = related?.rest ?? split.advisoryGaps;
-  const relatedChecked =
-    !!related?.shared.length || !!related?.reasons.some(Boolean);
+  const related = placeListedChecks(
+    directChecks?.rest ?? split.advisoryGaps,
+    relatedRows.map(advisoryNames),
+    verbose,
+  );
+  const advisoryGaps = related.rest;
+  const listedChecks =
+    related.shared.length > 0 ||
+    [...related.reasons, ...(directChecks?.reasons ?? [])].some(Boolean);
+  const listedUndecided = new Set(
+    compactCoverageIds(split.advisoryGaps, componentRows),
+  ).size;
   const checks = placeComponentChecks(
     reportChecks,
     componentRows,
@@ -1428,7 +1452,7 @@ export function formatPackageVulnerabilitiesTerminal(
   const relatedBlock = payload.related?.advisories.length
     ? [
         "Related vulnerabilities (package applicability unproved)",
-        ...(related?.shared ?? []).flatMap(({ guidance, ids }) => [
+        ...related.shared.flatMap(({ guidance, ids }) => [
           ...wrapTerminalProse(`  ${guidance}`, width, "  "),
           ...advisoryIdLines(ids, "    ").flatMap((line) =>
             wrapTerminalProse(line, width, "    "),
@@ -1436,12 +1460,12 @@ export function formatPackageVulnerabilitiesTerminal(
           "",
         ]),
         formatAdvisoryList(
-          related
-            ? relatedRows.map((row, index) => ({
-                ...row,
-                check: related.reasons[index] ?? "",
-              }))
-            : relatedRows,
+          relatedRows.map((row, index) => ({
+            ...row,
+            check:
+              related.reasons[index] ??
+              (related.shared.length ? "" : undefined),
+          })),
           verbose,
           useColors,
           rangeLimit,
@@ -1483,7 +1507,10 @@ export function formatPackageVulnerabilitiesTerminal(
     );
   }
   const reasons = assessmentExplanations(
-    (payload.summary.assessmentReasons ?? []).filter(
+    releaseReasons(
+      payload.summary.assessmentReasons,
+      split.advisoryGaps,
+    ).filter(
       (reason) =>
         payload.summary.assessmentStatus !== "UNSUPPORTED" ||
         reason !== "UNSUPPORTED_NATIVE_CORPUS",
@@ -1507,14 +1534,19 @@ export function formatPackageVulnerabilitiesTerminal(
             ...formatComponentCoverage(
               componentRows,
               [],
-              checks.undecided,
+              [...checks.undecided, ...advisoryGaps],
               statement,
               detailedOrigins([...shownGroups, ...gaps]),
+              shownGroups,
             ),
-            ...formatVerboseAdvisoryGaps(advisoryGaps, componentRows, surface),
           ]
         : formatCompactCoverage(advisoryGaps, componentRows, surface),
     ),
+    verbose
+      ? wrapCoverage(
+          formatVerboseCoverage(advisoryGaps, componentRows, surface),
+        )
+      : "",
     // With nothing confirmed the opening holds the statement.
     verbose || !confirmed ? "" : wrapCoverage(undecidedLines),
     wrapCoverage(formatReportChecks(checks.rest, verbose)),
@@ -1539,7 +1571,7 @@ export function formatPackageVulnerabilitiesTerminal(
       !directRows.some((row) => row.assessmentComplete === false) &&
       !statement &&
       !undecidedBlock &&
-      !relatedChecked &&
+      !listedChecks &&
       !checks.affected.length
     )
       notices.push(`${incompleteAssessment}.`);
@@ -1551,11 +1583,11 @@ export function formatPackageVulnerabilitiesTerminal(
     statement ||
     assessmentNotice ||
     undecidedBlock ||
-    relatedChecked ||
+    listedChecks ||
     checks.affected.length
   );
   const verboseHint =
-    !verbose && !statement && (undecidedBlock || bundledBlock || relatedChecked)
+    !verbose && !statement && (undecidedBlock || bundledBlock || listedChecks)
       ? `Use ${surface === "mcp" ? "verbose=true" : "--verbose"} for ${bundledBlock ? "files and evidence" : "complete evidence"}.`
       : undefined;
   const hints = [verboseHint, detailsHint]
@@ -1660,6 +1692,7 @@ export function formatPackageVulnerabilitiesTerminal(
     const evidence = formatAssessmentLines(
       payload,
       explained,
+      listedUndecided,
       surface,
       options.terminalWidth,
     );
@@ -1776,6 +1809,7 @@ export function formatPackageVulnerabilitiesTerminal(
     ...formatAssessmentLines(
       payload,
       explained,
+      listedUndecided,
       surface,
       options.terminalWidth,
     ),
@@ -1808,44 +1842,11 @@ export function formatPackageVulnerabilitiesTerminal(
   return `${blocks.join("\n\n")}\n`;
 }
 
-/** Every check that leaves an advisory undecided, then each distinct next step. */
-function formatVerboseAdvisoryGaps(
-  gaps: readonly VulnerabilityCoverageGap[],
-  rows: readonly VulnerabilityComponentCoverage[],
-  surface: VulnerabilitiesTextSurface,
-): string[] {
-  if (!gaps.length) return [];
-  return [
-    "Advisory coverage gaps",
-    ...new Set(
-      gaps.map((gap) =>
-        [
-          sanitizeProse(advisoryGapMessage(gap)),
-          ...(surface === "cli" && gap.advisoryId
-            ? [`Details: ${advisoryLookupCommand([gap.advisoryId])}`]
-            : []),
-          ...checkIdLines(groupedGapIds(gap, rows), surface === "cli", ""),
-          ...gapOriginLines(gap.distributionOrigins, "  "),
-        ].join("\n"),
-      ),
-    ),
-    ...new Set(
-      gaps.map((gap) =>
-        sanitizeProse(
-          [gap.nextStep, verboseRetryNote(gap)].filter(Boolean).join(" "),
-        ),
-      ),
-    ),
-  ];
-}
-
 type UpstreamRelease = NonNullable<
   LeanVulnerabilityReport["bundledUpgradeGuidance"]
 >["upstreamReleases"][number];
 
 export const OPTIONAL_BUNDLED_FEATURE = "OPTIONAL_FEATURE_APPLICABILITY";
-const bundledFeatureCaveat =
-  "Requires an optional feature that may be disabled";
 
 /**
  * Names each component and version whose vendor patches were not checked, and
@@ -2022,7 +2023,7 @@ export function batchBundledLines(
     lines.push(`  ${bundledChecksPending}`);
   if (verbose)
     lines.push(
-      ...formatVerboseCoverageGaps(coverageGaps, surface === "cli").map(
+      ...formatVerboseCoverage(coverageGaps, [], surface).map(
         (line) => `  ${line}`,
       ),
     );
@@ -2218,11 +2219,8 @@ function bundledComponentsHeading(platforms: ReadonlySet<string>): string {
   return `Affected bundled components${scope}`;
 }
 
-function bundledComponentCaveats(
-  flags: ReadonlySet<string>,
-  allOptional: boolean,
-): string[] {
-  const caveats = allOptional ? [bundledFeatureCaveat] : [];
+function bundledComponentCaveats(flags: ReadonlySet<string>): string[] {
+  const caveats: string[] = [];
   for (const flag of flags) {
     if (flag === OPTIONAL_BUNDLED_FEATURE || flag === "DOWNSTREAM_PATCH_STATE")
       continue;
@@ -2305,8 +2303,8 @@ function upstreamCounts(
 
 /**
  * Each advisory with its flags, which must agree before platforms share a
- * compact row. The vendor patch flag
- * is not part of it: `vendorPatchCaveat` names the platforms it applies to.
+ * compact row. Two flags are not part of it, because the text names what they
+ * apply to: `vendorPatchCaveat` and `optionalFeatureCaveats`.
  */
 function compactResult<T extends { uncertaintyFlags: string[] }>(
   groups: readonly T[],
@@ -2315,7 +2313,11 @@ function compactResult<T extends { uncertaintyFlags: string[] }>(
   const ids = new Map<string, Set<string>>();
   for (const group of groups) {
     const flags = group.uncertaintyFlags
-      .filter((flag) => flag !== "DOWNSTREAM_PATCH_STATE")
+      .filter(
+        (flag) =>
+          flag !== "DOWNSTREAM_PATCH_STATE" &&
+          flag !== OPTIONAL_BUNDLED_FEATURE,
+      )
       .sort()
       .join();
     for (const { id } of severities(group))
@@ -2385,20 +2387,73 @@ function foldedLines<
   });
 }
 
-/** The caveats of a row's flags; an optional feature only if all need one. */
-function rowCaveats<T extends { uncertaintyFlags: string[] }>(
+/**
+ * Which of a row's advisories need an optional feature, and on which of its
+ * platforms where they differ. An advisory needs one only when every group
+ * that lists it on that platform says so.
+ */
+function optionalFeatureCaveats<
+  T extends { platform: string; uncertaintyFlags: string[] },
+>(
+  row: readonly T[],
+  severities: (group: T) => readonly BundledSeverity[],
+): string[] {
+  const platforms = [
+    ...groupBy(
+      row.filter((group) => severities(group).length),
+      ({ platform }) => platform,
+    ).values(),
+  ].map((groups) => {
+    const always = new Set(
+      groups
+        .filter(
+          (group) => !group.uncertaintyFlags.includes(OPTIONAL_BUNDLED_FEATURE),
+        )
+        .flatMap((group) => severities(group).map(({ id }) => id)),
+    );
+    const ids = rankAdvisories(groups.flatMap(severities)).map(({ id }) => id);
+    return {
+      platform: bundledPlatform(groups[0]?.platform ?? ""),
+      optional: ids.filter((id) => !always.has(id)).map(sanitizeIdentity),
+      always: ids.filter((id) => always.has(id)).map(sanitizeIdentity),
+    };
+  });
+  const results = [
+    ...groupBy(platforms, ({ optional, always }) => [
+      optional,
+      always,
+    ]).values(),
+  ];
+  return results.flatMap((same) => {
+    const [first] = same;
+    if (!first?.optional.length) return [];
+    const { optional, always } = first;
+    // Name whichever IDs are fewer.
+    const subject = !always.length
+      ? "requires"
+      : optional.length > always.length
+        ? `all but ${always.join(", ")} require`
+        : `${optional.join(", ")} ${optional.length === 1 ? "requires" : "require"}`;
+    const caveat = `${subject} an optional feature that may be disabled`;
+    return results.length > 1
+      ? `on ${same.map(({ platform }) => platform).join(", ")}: ${caveat}`
+      : caveat;
+  });
+}
+
+/** The caveats of a row's flags. */
+function rowCaveats<T extends { platform: string; uncertaintyFlags: string[] }>(
   row: readonly T[],
   severities: (group: T) => readonly BundledSeverity[],
 ): string | undefined {
-  const listed = row.filter((group) => severities(group).length);
-  const caveats = bundledComponentCaveats(
-    new Set(row.flatMap((group) => group.uncertaintyFlags)),
-    listed.length > 0 &&
-      listed.every((group) =>
-        group.uncertaintyFlags.includes(OPTIONAL_BUNDLED_FEATURE),
-      ),
-  );
-  return caveats.length ? `${caveats.join("; ")}.` : undefined;
+  const caveats = [
+    ...optionalFeatureCaveats(row, severities),
+    ...bundledComponentCaveats(
+      new Set(row.flatMap((group) => group.uncertaintyFlags)),
+    ),
+  ];
+  const text = caveats.join("; ");
+  return text ? `${text.charAt(0).toUpperCase()}${text.slice(1)}.` : undefined;
 }
 
 /**
@@ -2470,7 +2525,9 @@ function formatBundledArtifacts(
       ["critical", "high", "medium", "low", "unscored"] as const
     )
       .filter((band) => severity[band] > 0)
-      .map((band) => `${severity[band]} ${band}`)
+      .map(
+        (band) => `${severity[band]} ${severityBand({ severityBand: band })}`,
+      )
       .join(", ");
     const highest =
       severity.highestScore === null
@@ -2514,14 +2571,15 @@ function formatBundledArtifacts(
     const advisories = rankAdvisories(group.advisories ?? []).map(
       (advisory) => {
         const lines: string[] = [];
-        const files: string[] = [];
+        const matched = new Map<string, FileMatch[]>();
+        const fixes = new Set<string>();
         const { id } = advisory;
         const reference = publications.references(
           id,
           advisory.advisoryPublications,
         );
         const score = advisory.severityBand
-          ? ` | ${wording(advisory.severityBand)}${advisory.severityScore == null ? "" : ` ${advisory.severityScore}`}${advisory.severityType === "SEVERITY_LABEL" ? " (publisher label)" : ""}`
+          ? ` | ${wording(severityBand(advisory))}${advisory.severityScore == null ? "" : ` ${advisory.severityScore}`}${advisory.severityType === "SEVERITY_LABEL" ? " (publisher label)" : ""}`
           : "";
         lines.push(`    ${sanitizeIdentity(id)}${reference}${score}`);
         // Titles take their own row, like direct advisory blocks.
@@ -2569,19 +2627,81 @@ function formatBundledArtifacts(
         );
         for (const match of advisory.matches ?? []) {
           for (const member of match.members) {
-            const symbols = member.symbols.length;
-            files.push(
-              `      File: ${escapeLineValue(member.path)}${symbols ? ` (${symbols} matching ${symbols === 1 ? "symbol" : "symbols"})` : ""}`,
-            );
+            const path = escapeLineValue(member.path);
+            matched.set(path, [
+              ...(matched.get(path) ?? []),
+              {
+                symbols: member.symbols.length,
+                publisher:
+                  match.sourcePublisher && publisherName(match.sourcePublisher),
+              },
+            ]);
           }
           if (match.replacement)
-            files.push(
+            fixes.add(
               `      Verified fix for this advisory on ${platform}: ${sanitizeIdentity(match.replacement.version)}.`,
             );
         }
-        return { lines, files };
+        return {
+          lines,
+          matched: new Map(
+            [...matched].map(([path, matches]) => [path, fileNotes(matches)]),
+          ),
+          files: [] as FileRow[],
+          fixes: [...fixes],
+        };
       },
     );
+    // Files that every advisory matches are listed once, above them. Files
+    // that none matches take that place when there are any. A file names the
+    // publishers whose records match it. When these differ only by advisory,
+    // the file has the most common ones and the other advisories name theirs.
+    // When they differ by file too, or one advisory has none, each advisory
+    // lists its own files.
+    const [first, ...others] = advisories;
+    const common =
+      first && !unmatched.length
+        ? [...first.matched].filter(([path, { symbols }]) =>
+            others.every(
+              ({ matched }) => matched.get(path)?.symbols === symbols,
+            ),
+          )
+        : [];
+    const uniform = common.filter(([path, { publishers }]) =>
+      others.every(
+        ({ matched }) => matched.get(path)?.publishers === publishers,
+      ),
+    );
+    const own = advisories.map(({ matched }) => [
+      ...new Set([...matched.values()].map(({ publishers }) => publishers)),
+    ]);
+    const byAdvisory =
+      uniform.length < common.length &&
+      own.every(([publishers, ...more]) => publishers && !more.length);
+    const usual = byAdvisory
+      ? [
+          ...groupBy(own.flat(), (publishers) => publishers ?? "").values(),
+        ].sort((a, b) => b.length - a.length)[0]?.[0]
+      : undefined;
+    const shared = byAdvisory
+      ? common.map(([path, notes]) =>
+          fileRow("    ", path, { ...notes, publishers: usual }),
+        )
+      : uniform.map(([path, notes]) => fileRow("    ", path, notes));
+    const above = new Set(
+      (byAdvisory ? common : uniform).map(([path]) => path),
+    );
+    for (const [index, advisory] of advisories.entries()) {
+      const publishers = byAdvisory ? own[index]?.[0] : undefined;
+      if (publishers && publishers !== usual)
+        advisory.lines[0] += ` | ${matchedFrom(publishers)}`;
+      advisory.files = [
+        ...[...advisory.matched]
+          .filter(([path]) => !above.has(path))
+          .map(([path, notes]) => fileRow("      ", path, notes)),
+        ...advisory.fixes.map((line) => ({ line, notes: [] })),
+      ];
+    }
     return {
       group,
       platform,
@@ -2589,6 +2709,7 @@ function formatBundledArtifacts(
       summary,
       origins,
       unmatched,
+      shared,
       advisories,
     };
   });
@@ -2628,6 +2749,7 @@ function formatBundledArtifacts(
               ...origins,
               ...checkLines,
               ...unmatched,
+              ...first.shared.map((row) => fileLine(row)),
             ]
           : [
               header,
@@ -2638,11 +2760,15 @@ function formatBundledArtifacts(
                 ),
               ]),
               ...checkLines,
+              ...wheelFiles(
+                wheels.map((wheel) => wheel.shared),
+                platforms,
+              ),
             ]),
         ...first.advisories.flatMap(({ lines, files }, index) => [
           ...lines,
           ...(wheels.length === 1
-            ? files
+            ? files.map((row) => fileLine(row))
             : wheelFiles(
                 wheels.map((wheel) => wheel.advisories[index]?.files ?? []),
                 platforms,
@@ -2652,16 +2778,96 @@ function formatBundledArtifacts(
     });
 }
 
+/** One publisher's record of an advisory matching a file. */
+interface FileMatch {
+  symbols: number;
+  publisher: string | undefined;
+}
+
+/** What a file row says about its matches. */
+interface FileNotes {
+  /** Matching symbols, with publishers where their counts differ. */
+  symbols: string;
+  /** Unset when `symbols` names them, or the response has none. */
+  publishers: string | undefined;
+}
+
+/** A row of a wheel's file list; only file rows have notes. */
+interface FileRow {
+  line: string;
+  notes: string[];
+}
+
+const matchedFrom = (publishers: string): string =>
+  `matched from ${publishers}`;
+
+function fileNotes(matches: readonly FileMatch[]): FileNotes {
+  const counts = [...groupBy(matches, ({ symbols }) => symbols).values()]
+    .map((same) => ({
+      symbols: same[0]?.symbols ?? 0,
+      publishers: [...new Set(same.flatMap(({ publisher }) => publisher ?? []))]
+        .sort()
+        .join(", "),
+    }))
+    .sort((a, b) => b.symbols - a.symbols);
+  const label = (n: number): string =>
+    `${n} matching ${n === 1 ? "symbol" : "symbols"}`;
+  const [only, ...more] = counts;
+  if (only && !more.length)
+    return {
+      symbols: only.symbols ? label(only.symbols) : "",
+      publishers: only.publishers || undefined,
+    };
+  return {
+    symbols: counts
+      .map(({ symbols, publishers }) =>
+        publishers ? `${label(symbols)} from ${publishers}` : label(symbols),
+      )
+      .join("; "),
+    publishers: undefined,
+  };
+}
+
+function fileRow(indent: string, path: string, notes: FileNotes): FileRow {
+  return {
+    line: `${indent}File: ${path}`,
+    notes: [
+      ...(notes.symbols ? [notes.symbols] : []),
+      ...(notes.publishers ? [matchedFrom(notes.publishers)] : []),
+    ],
+  };
+}
+
+/** A file row has one parenthetical: the wheels it is in, then its matches. */
+function fileLine(
+  { line, notes }: FileRow,
+  platforms: readonly string[] = [],
+): string {
+  const all = [...(platforms.length ? [platforms.join(", ")] : []), ...notes];
+  return all.length ? `${line} (${all.join("; ")})` : line;
+}
+
 /** Each wheel's file rows once, naming the wheels unless all have the row. */
 function wheelFiles(
-  files: readonly (readonly string[])[],
+  files: readonly (readonly FileRow[])[],
   platforms: readonly string[],
 ): string[] {
-  return [...new Set(files.flat())].map((line) => {
-    const owners = platforms.filter((_, at) => files[at]?.includes(line));
-    return owners.length === platforms.length || !isFileRow(line)
-      ? line
-      : `${line} (${owners.join(", ")})`;
+  const rows = groupBy(
+    files.flatMap((own, at) =>
+      own.map((row) => ({ row, platform: platforms[at] ?? "" })),
+    ),
+    ({ row }) => row,
+  );
+  return [...rows.values()].flatMap((same) => {
+    const [first] = same;
+    if (!first) return [];
+    const owners = [...new Set(same.map(({ platform }) => platform))];
+    return fileLine(
+      first.row,
+      owners.length === platforms.length || !isFileRow(first.row.line)
+        ? []
+        : owners,
+    );
   });
 }
 
@@ -3140,12 +3346,14 @@ function formatAssessmentLines(
   payload: LeanVulnerabilityReport,
   /** Other lines already say what GitHits could not decide. */
   explained: boolean,
+  /** How many undecided package advisories the text lists. */
+  listed: number,
   surface: VulnerabilitiesTextSurface,
   terminalWidth: number | undefined,
 ): string[] {
   const disputed = payload.summary.nonAffectingDisagreementCount ?? 0;
   return [
-    ...formatScopeTotals(payload, explained, surface, terminalWidth),
+    ...formatScopeTotals(payload, explained, listed, surface, terminalWidth),
     ...(disputed > 0
       ? disputedExclusionLines(
           disputed,
@@ -3166,6 +3374,7 @@ function formatAssessmentLines(
 function formatScopeTotals(
   payload: LeanVulnerabilityReport,
   explained: boolean,
+  listed: number,
   surface: VulnerabilitiesTextSurface,
   terminalWidth: number | undefined,
 ): string[] {
@@ -3177,11 +3386,14 @@ function formatScopeTotals(
   ) {
     const action =
       surface === "mcp" ? 'advisory_scope="unknown"' : "--scope unknown";
-    const count = `${unknown} package ${unknown === 1 ? "advisory" : "advisories"} undecided.`;
-    const actionHint =
-      payload.filter?.advisoryScope === "unknown"
-        ? ""
-        : `Use ${action} to list.`;
+    const selected = payload.filter?.advisoryScope === "unknown";
+    // The list gives each ID, its reason and, in the CLI, its lookup.
+    const below = !selected && listed >= unknown;
+    if (below && surface === "cli") return [];
+    const count = `${unknown} package ${unknown === 1 ? "advisory" : "advisories"} undecided${below ? ", listed below" : ""}.`;
+    const actionHint = selected
+      ? ""
+      : `Use ${action} ${below ? "for severity and affected ranges" : "to list"}.`;
     const width = normaliseTerminalWidth(terminalWidth);
     const line = [count, actionHint].filter(Boolean).join(" ");
     return actionHint && measureTerminalWidth(line) > width
@@ -3675,7 +3887,8 @@ function formatAdvisoryLines(
           advisory.assessmentStatus,
           advisory.affectsInspectedVersion,
         );
-  if (concise && advisory.aliases?.length) {
+  // Verbose text has a row for every alias.
+  if (concise && !verbose && advisory.aliases?.length) {
     const aliases = advisory.aliases.slice(0, 2).map(sanitizeIdentity);
     if (advisory.aliases.length > 2) {
       const more = advisory.aliases.length - 2;

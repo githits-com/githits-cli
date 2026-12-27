@@ -104,6 +104,14 @@ async function mcpJson(
   };
 }
 
+/** Each surface names its own command for the vulnerability report. */
+function sameReport(text: string): string {
+  return text
+    .replace(/githits pkg vulns '([^']+)'/g, "REPORT $1")
+    .replace(/pkg_vulns target="([^"]+)"/g, "REPORT $1")
+    .replace(/--verbose|verbose=true/g, "VERBOSE");
+}
+
 describe("package_summary parity", () => {
   it.each(["NOT_FOUND", "REPLACED", "A_FUTURE_STATUS"])(
     "keeps repository availability %s identical in CLI/MCP JSON",
@@ -461,7 +469,9 @@ describe("package_summary parity", () => {
         }
         const result = await tool.handler({ target, verbose }, {});
         expect(result.isError).toBeUndefined();
-        expect(result.content[0]?.text).toBe(cliText);
+        expect(sameReport(result.content[0]?.text ?? "")).toBe(
+          sameReport(cliText),
+        );
         expect(cliText).toContain(`${name} @ ${version}`);
         expect(cliText).toMatch(/Registry latest\s+99\.0\.0/);
         expect(cliText).toContain("5 affect this version");
@@ -813,7 +823,9 @@ describe("selected-release CLI/MCP parity", () => {
           packageIntelligenceService: service,
         });
         const result = await tool.handler({ target, verbose }, {});
-        expect(writes.join("").trimEnd()).toBe(result.content[0]?.text ?? "");
+        expect(sameReport(writes.join("").trimEnd())).toBe(
+          sameReport(result.content[0]?.text ?? ""),
+        );
         const text = result.content[0]?.text ?? "";
         if (reason) {
           expect(text).toContain(`latest ${latestVersion}`);
@@ -1032,18 +1044,6 @@ describe("undecided overview counts on both surfaces", () => {
     }
     return output.join("").trimEnd();
   }
-  // Each surface names its own command for the vulnerability report.
-  const sameReport = (text: string) =>
-    text
-      .replace(
-        /githits pkg vulns 'npm:express@4\.18\.2' --verbose/g,
-        "REPORT npm:express@4.18.2",
-      )
-      .replace(
-        /pkg_vulns target="npm:express@4\.18\.2" verbose=true/g,
-        "REPORT npm:express@4.18.2",
-      );
-
   it.each([false, true])(
     "renders the same statement and report pointer in CLI and MCP text (verbose=%s)",
     async (verbose) => {

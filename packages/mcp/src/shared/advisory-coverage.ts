@@ -63,9 +63,9 @@ export function coverageProgress(
 /**
  * What the caller can do next, read from `progress` before `retryAt`.
  * CONTINUING: GitHits is still checking, so read again later. REQUEST_AGAIN:
- * `retryAt` is when a new request can help; without a time, the backend's
- * `nextStep` already says what to do. STOPPED: no retry. Undefined when
- * progress was not selected.
+ * `retryAt` is when a new request can help. The backend's `nextStep` already
+ * says so for both, so only a time is added to it. STOPPED: no retry.
+ * Undefined when progress was not selected.
  */
 function progressNote(
   gap: RetryGuidance,
@@ -76,7 +76,10 @@ function progressNote(
   const at = gap.retryAt ? time(gap.retryAt) : undefined;
   switch (progress) {
     case "CONTINUING":
-      return `GitHits is still checking; read again ${at ? `after ${at}` : "later"}.`;
+      if (at) return `Read again after ${at}.`;
+      return gap.nextStep?.trim()
+        ? ""
+        : "GitHits is still checking; read again later.";
     case "REQUEST_AGAIN":
       if (at) return `Request again after ${at}.`;
       return gap.nextStep?.trim()
@@ -107,12 +110,15 @@ export function advisoryLookupCommand(ids: readonly string[]): string {
 }
 
 const REASONS_LABEL = "Reasons and IDs: ";
+const FINDINGS_LABEL = "Advisories and fixes: ";
 
 /** Callers never wrap a command row, as with `File:` rows, so it pastes whole. */
 export function isCommandRow(line: string): boolean {
   const row = line.trimStart();
   return (
-    row.startsWith("Details: githits vulns ") || row.startsWith(REASONS_LABEL)
+    row.startsWith("Details: githits vulns ") ||
+    row.startsWith(REASONS_LABEL) ||
+    row.startsWith(FINDINGS_LABEL)
   );
 }
 
@@ -160,25 +166,6 @@ export function advisoryGapMessage(gap: {
     : gap.message;
 }
 
-export function formatVerboseCoverageGaps(
-  gaps: readonly GapGuidance[],
-  lookup = false,
-  rows: readonly VulnerabilityComponentCoverage[] = [],
-): string[] {
-  return gaps.flatMap((gap) => {
-    const retry =
-      progressNote(gap, (retryAt) => retryAt) ??
-      (gap.retryAt ? `Scheduled retry: ${gap.retryAt}` : "");
-    return [
-      `${gap.advisoryId && !mentionsAdvisoryId(gap.message, gap.advisoryId) ? `${gap.advisoryId}. ` : ""}${gap.message} ${gap.nextStep}`,
-      ...(retry ? [retry] : []),
-      ...lookupLines(gap.advisoryId, lookup, ""),
-      ...checkIdLines(groupedGapIds(gap, rows), lookup, ""),
-      ...gapOriginLines(gap.distributionOrigins, "  "),
-    ];
-  });
-}
-
 /** Every advisory ID on one row, which wraps as a list. */
 export function advisoryIdLines(
   ids: readonly string[],
@@ -207,13 +194,18 @@ export function checkIdLines(
  */
 function groupGuidance<T extends string | number>(
   checks: readonly { gap: GapGuidance; members: readonly T[] }[],
-): { guidance: string; members: T[] }[] {
+  verbose: boolean,
+): { guidance: string; members: T[]; gaps: GapGuidance[] }[] {
   const uses = new Map<string, { gap: GapGuidance; members: Set<T> }>();
   for (const { gap, members } of checks) {
-    const guidance = formatGapGuidance([gap]);
-    const use = uses.get(guidance) ?? { gap, members: new Set<T>() };
+    // Verbose text lists the origins, so gaps with others stay apart.
+    const key = JSON.stringify([
+      formatGapGuidance([gap], verbose),
+      verbose ? gapOriginLines(gap.distributionOrigins, "") : [],
+    ]);
+    const use = uses.get(key) ?? { gap, members: new Set<T>() };
     for (const member of members) use.members.add(member);
-    uses.set(guidance, use);
+    uses.set(key, use);
   }
   const compare = (a: T, b: T): number => (a < b ? -1 : a > b ? 1 : 0);
   const groups = new Map<
@@ -240,8 +232,9 @@ function groupGuidance<T extends string | number>(
           : 0),
     )
     .map(({ gaps, members }) => ({
-      guidance: formatGapGuidance(gaps),
+      guidance: formatGapGuidance(gaps, verbose),
       members,
+      gaps,
     }));
 }
 
@@ -249,15 +242,27 @@ function groupGuidance<T extends string | number>(
  * Checks grouped by guidance under the number of distinct advisories they
  * leave undecided. Checks overlap, so the header counts IDs, never rows or
  * row counts, and gives no number when a group's IDs were not selected.
- * Checks that name no advisory follow, uncounted.
+ * Checks that name no advisory follow, uncounted. Verbose text adds exact
+ * retry times and the details of each gap's origins.
  */
-export function formatCompactCoverageGaps(
+export function formatCoverageGaps(
   gaps: readonly GapGuidance[],
   lookup = false,
   rows: readonly VulnerabilityComponentCoverage[] = [],
+  verbose = false,
 ): string[] {
+  const origins = (entries: readonly GapGuidance[]): string[] =>
+    verbose
+      ? [
+          ...new Set(
+            entries.flatMap((gap) =>
+              gapOriginLines(gap.distributionOrigins, "    "),
+            ),
+          ),
+        ]
+      : [];
   const checks: { gap: GapGuidance; members: readonly string[] }[] = [];
-  const unnamed = new Set<string>();
+  const unnamed = new Map<string, string[]>();
   let countable = true;
   for (const gap of gaps) {
     const members = compactGapIds(gap, rows);
@@ -265,7 +270,7 @@ export function formatCompactCoverageGaps(
       checks.push({ gap, members });
       continue;
     }
-    unnamed.add(formatGapGuidance([gap]));
+    unnamed.set(formatGapGuidance([gap], verbose), origins([gap]));
     if (gap.advisoryCount && !componentRowFor(gap, rows)) countable = false;
   }
   // Groups keep the backend's ID order; single advisories follow by ID.
@@ -283,7 +288,10 @@ export function formatCompactCoverageGaps(
         ? `${undecided.size} undecided ${undecided.size === 1 ? "advisory" : "advisories"}`
         : "Undecided advisories",
     );
-  for (const { guidance, members } of groupGuidance(checks)) {
+  for (const { guidance, members, gaps: own } of groupGuidance(
+    checks,
+    verbose,
+  )) {
     const [id] = members;
     if (lookup || members.length > 1 || !id || grouped.has(id))
       lines.push(`  ${guidance}`, ...checkIdLines(members, lookup, "  "));
@@ -294,8 +302,11 @@ export function formatCompactCoverageGaps(
           ? `  ${guidance}`
           : `  ${sanitizeTerminalText(id)}: ${guidance}`,
       );
+    lines.push(...origins(own));
   }
-  return lines.concat([...unnamed].sort());
+  return lines.concat(
+    [...unnamed].sort(([a], [b]) => (a < b ? -1 : 1)).flat(2),
+  );
 }
 
 /**
@@ -327,9 +338,13 @@ function compactRetryAt(value: string): string | undefined {
 /**
  * Each gap keeps the backend's reason and next step. One advisory's reasons
  * come first and a shared next step appears once; a scheduled retry stays
- * with its own gap.
+ * with its own gap. Verbose text keeps its exact time.
  */
-function formatGapGuidance(gaps: readonly GapGuidance[]): string {
+function formatGapGuidance(
+  gaps: readonly GapGuidance[],
+  verbose = false,
+): string {
+  const time = verbose ? (value: string): string => value : compactRetryAt;
   const reasons = new Set<string>();
   const steps = new Set<string>();
   const retries = new Set<string>();
@@ -346,10 +361,9 @@ function formatGapGuidance(gaps: readonly GapGuidance[]): string {
     )
     .map(({ gap }) => gap);
   for (const gap of ordered) {
-    const note = progressNote(gap, compactRetryAt);
+    const note = progressNote(gap, time);
     // Without selected progress, a scheduled retry keeps its plain wording.
-    const retry =
-      note === undefined && gap.retryAt && compactRetryTime(gap.retryAt);
+    const retry = note === undefined && gap.retryAt && time(gap.retryAt);
     if (!note && !retry) {
       reasons.add(prose(compactGapMessage(gap)));
       steps.add(prose(gap.nextStep));
@@ -359,7 +373,7 @@ function formatGapGuidance(gaps: readonly GapGuidance[]): string {
     retries.add(
       note
         ? `${guidance} ${note}`
-        : `${guidance.replace(/\.$/, "")} (retry after ${retry} UTC).`,
+        : `${guidance.replace(/\.$/, "")} (retry after ${retry}).`,
     );
   }
   return [...reasons, ...steps, ...[...retries].sort()]
@@ -457,8 +471,9 @@ interface ComponentIdentity {
 
 /**
  * The checks without an advisory that print with `own`: each goes to the
- * first of `entries` it is about, so it prints once. A check without a version
- * or platform is about every one of its component.
+ * first of `entries` it is about, so it prints once. A check without a platform
+ * is about all of its version. One without a version goes with no entry: only
+ * the backend knows which version it is about, even when the report has one.
  */
 export function checksOf<T extends GapGuidance>(
   checks: readonly T[],
@@ -467,11 +482,11 @@ export function checksOf<T extends GapGuidance>(
 ): T[] {
   return checks.filter((check) => {
     const { component, componentVersion, platform } = check;
-    if (!component) return false;
+    if (!component || !componentVersion) return false;
     const first = entries.find(
       (entry) =>
         sameComponent(entry, { component }) &&
-        (!componentVersion || entry.componentVersion === componentVersion) &&
+        entry.componentVersion === componentVersion &&
         (!platform || entry.platform === platform),
     );
     return !!first && own.includes(first);
@@ -511,8 +526,8 @@ function standaloneCheck(gap: GapGuidance, verbose: boolean): string {
  * the affected group. Compact text has no undecided rows: it puts the check
  * under the affected group, else leaves it to verbose text when the
  * component's undecided advisories are in the report's count. The rest,
- * including a check about a component the report covers nowhere, stay for
- * `formatReportChecks`.
+ * including a check about a component the report covers nowhere or without its
+ * version, stay for `formatReportChecks`.
  */
 export function placeComponentChecks<T extends GapGuidance>(
   checks: readonly T[],
@@ -564,24 +579,26 @@ interface SharedGuidance {
 }
 
 /**
- * Compact text: where the checks of undecided advisories print when a list
- * shows them, so that each appears once. `listed` holds each entry's names,
- * its ID first. A check goes under its entry; guidance that repeats for
- * several is `shared` and heads the list, widest first. `rest` keeps the
- * checks of advisories the report does not list.
+ * Where the checks of undecided advisories print when a list shows them, so
+ * that each appears once. `listed` holds each entry's names, its ID first. A
+ * check goes under its entry; guidance that repeats for several is `shared`
+ * and heads the list, widest first. `rest` keeps the checks of advisories the
+ * report does not list, and in verbose text those with origins to detail.
  */
 export function placeListedChecks<T extends GapGuidance>(
   gaps: readonly T[],
   listed: readonly (readonly string[])[],
+  verbose = false,
 ): { shared: SharedGuidance[]; reasons: (string | undefined)[]; rest: T[] } {
   const rest: T[] = [];
   const checks: { gap: T; members: number[] }[] = [];
   for (const gap of gaps) {
-    const ids = gap.component
-      ? []
-      : gap.advisoryId
-        ? [gap.advisoryId]
-        : groupedGapIds(gap, []);
+    const ids =
+      gap.component || (verbose && gap.distributionOrigins?.length)
+        ? []
+        : gap.advisoryId
+          ? [gap.advisoryId]
+          : groupedGapIds(gap, []);
     const entries = listed.flatMap((names, index) =>
       ids.some((id) => names.includes(id)) ? [index] : [],
     );
@@ -597,7 +614,7 @@ export function placeListedChecks<T extends GapGuidance>(
   }
   const reasons = listed.map((): string | undefined => undefined);
   const shared: SharedGuidance[] = [];
-  for (const { guidance, members } of groupGuidance(checks)) {
+  for (const { guidance, members } of groupGuidance(checks, verbose)) {
     const [entry] = members;
     if (members.length === 1 && entry !== undefined) reasons[entry] = guidance;
     else
@@ -628,7 +645,7 @@ export function formatReportChecks(
   const release = gaps.filter((gap) => !gap.component);
   const checks = verbose
     ? release.map((gap) => withOrigins(standaloneCheck(gap, true), gap))
-    : formatCompactCoverageGaps(release);
+    : formatCoverageGaps(release);
   const section = (heading: string, lines: readonly string[]): string[] =>
     lines.length
       ? [
@@ -642,7 +659,7 @@ export function formatReportChecks(
     section(
       COMPONENT_CHECKS_HEADING,
       about.map((gap) => {
-        const line = `${checkedComponent(gap, about)}: ${standaloneCheck(gap, verbose)}`;
+        const line = `${checkedComponent(gap)}: ${standaloneCheck(gap, verbose)}`;
         return verbose ? withOrigins(line, gap) : line;
       }),
     ),
@@ -650,20 +667,14 @@ export function formatReportChecks(
   );
 }
 
-/** Names a check's component, with the platform only to tell two apart. */
-function checkedComponent(
-  gap: GapGuidance,
-  all: readonly GapGuidance[],
-): string {
-  const { component, componentVersion, platform } = gap;
-  const shared = all.some(
-    (other) =>
-      other.component === component &&
-      other.componentVersion === componentVersion &&
-      other.platform !== platform,
-  );
+/** Names a check's component, with the version and platform it gives. */
+function checkedComponent({
+  component,
+  componentVersion,
+  platform,
+}: GapGuidance): string {
   return sanitizeTerminalText(
-    `${component}${componentVersion ? ` ${componentVersion}` : ""}${shared && platform ? ` (${platform})` : ""}`,
+    `${component}${componentVersion ? ` ${componentVersion}` : ""}${platform ? ` (${bundledPlatform(platform)})` : ""}`,
   );
 }
 
@@ -699,7 +710,10 @@ export function wrapCoverageLines(
   return text.split("\n").flatMap((line) => {
     if (isCommandRow(line) || isFileRow(line))
       return [sanitizeTerminalText(line)];
-    const reason = /^(\s+)\d+(?:, still being checked)?: /.exec(line);
+    const reason =
+      /^(\s+)(?:\d+(?:, still being checked)?|Also(?: \([^)]*\))?): /.exec(
+        line,
+      );
     return wrap(line, reason ? `${reason[1]}  ` : undefined);
   });
 }
@@ -904,6 +918,196 @@ export function replacedByComponentRow(
   return isComponentAdvisoryGap(gap) && !!componentRowFor(gap, rows);
 }
 
+/** The undecided advisories a gap names, whatever rows there are. */
+function gapAdvisoryIds(gap: GapGuidance): readonly string[] {
+  return compactGapIds(gap, []);
+}
+
+/**
+ * The undecided rows a gap belongs to: they give a reason for each of its
+ * advisories. A suggested upgrade's gaps can leave out the version and
+ * platform; one that fits several versions belongs to none, since only the
+ * backend knows which it is about.
+ */
+function rowsForGap(
+  gap: GapGuidance,
+  rows: readonly VulnerabilityComponentCoverage[],
+): VulnerabilityComponentCoverage[] {
+  const ids = gapAdvisoryIds(gap);
+  const { component } = gap;
+  if (!component || !ids.length) return [];
+  const own = undecidedComponentRows(rows).filter((row) => {
+    const about = {
+      component,
+      componentVersion: gap.componentVersion ?? row.componentVersion,
+      platform: gap.platform ?? row.platform,
+    };
+    const named = new Set(rowAdvisoryIds(row));
+    return gapIsAbout(about, row) && ids.every((id) => named.has(id));
+  });
+  return new Set(own.map((row) => row.componentVersion)).size > 1 ? [] : own;
+}
+
+function sentences(text: string): string[] {
+  return coverageProse(text)
+    .split(/(?<=[.!?])\s+/)
+    .filter(Boolean);
+}
+
+/** What a gap adds to the row it belongs to. */
+interface RowNote {
+  /** The reason it follows, or undefined when no reason has all its IDs. */
+  reason: VulnerabilityComponentReason | undefined;
+  sentences: string[];
+  ids: readonly string[];
+  /** The advisory of a gap about one, which its sentences can name. */
+  advisoryId?: string;
+  /** Details of origins the row lacks. */
+  origins: string[];
+}
+
+/** A note with the index of its reason and the platforms it is about. */
+interface PlacedNote extends RowNote {
+  at: number | undefined;
+  platforms: string[];
+}
+
+/**
+ * The sentences of a gap that its row does not have verbatim for every
+ * advisory of the gap. A reworded sentence can hold another action or cause,
+ * so it counts as missing. A gap whose progress, retry time or origins the
+ * row lacks keeps all of its text, because they qualify every sentence.
+ */
+function rowNote(
+  gap: GapGuidance,
+  row: VulnerabilityComponentCoverage,
+): RowNote | undefined {
+  const ids = gapAdvisoryIds(gap);
+  const covering = (id: string): VulnerabilityComponentReason[] =>
+    row.reasons.filter((reason) => reason.advisoryIds.includes(id));
+  const listed = new Set((row.distributionOrigins ?? []).map(originKey));
+  const originsListed = (gap.distributionOrigins ?? []).every((origin) =>
+    listed.has(originKey(origin)),
+  );
+  const progress = coverageProgress(gap.progress) ?? "STOPPED";
+  const partial =
+    !gap.retryAt &&
+    originsListed &&
+    ids.every((id) =>
+      covering(id).some(
+        (reason) => coverageProgress(reason.progress) === progress,
+      ),
+    );
+  const stated = ids.map(
+    (id) =>
+      new Set(
+        covering(id).flatMap((reason) => [
+          ...sentences(reason.summary),
+          ...sentences(reason.nextStep),
+        ]),
+      ),
+  );
+  const missing = [
+    ...sentences(compactGapMessage(gap)),
+    ...sentences(gap.nextStep),
+  ].filter(
+    (sentence) => !partial || !stated.every((text) => text.has(sentence)),
+  );
+  const note = partial ? "" : verboseRetryNote(gap);
+  if (note) missing.push(note);
+  if (!missing.length) return undefined;
+  const [reason] = row.reasons
+    .filter(({ advisoryIds }) => ids.every((id) => advisoryIds.includes(id)))
+    .sort((a, b) => a.advisoryIds.length - b.advisoryIds.length);
+  return {
+    reason,
+    sentences: missing,
+    ids,
+    ...(gap.advisoryId && { advisoryId: gap.advisoryId }),
+    origins: originsListed ? [] : gapOriginLines(gap.distributionOrigins, "  "),
+  };
+}
+
+/**
+ * `Also:` lines with what the gaps of a merged row add to it, for each reason
+ * they follow. Gaps that differ only in the advisory they name share a line,
+ * and one that is not about every platform of the row names its own.
+ */
+function rowNoteLines(
+  gaps: readonly GapGuidance[],
+  merged: readonly VulnerabilityComponentCoverage[],
+  rows: readonly VulnerabilityComponentCoverage[],
+): (reason: number | undefined, indent: string) => string[] {
+  const notes = new Map<string, PlacedNote>();
+  for (const gap of gaps) {
+    const own = rowsForGap(gap, rows);
+    for (const row of merged.filter((entry) => own.includes(entry))) {
+      const note = rowNote(gap, row);
+      if (!note) continue;
+      const at = note.reason && row.reasons.indexOf(note.reason);
+      const key = JSON.stringify([at, note.sentences, note.ids, note.origins]);
+      const known = notes.get(key) ?? { ...note, at, platforms: [] };
+      if (!known.platforms.includes(row.platform))
+        known.platforms.push(row.platform);
+      notes.set(key, known);
+    }
+  }
+  const groups = new Map<string, PlacedNote[]>();
+  for (const note of notes.values()) {
+    const { at, platforms, advisoryId, origins } = note;
+    const shape = note.sentences.map((sentence) =>
+      advisoryId ? sentence.replaceAll(advisoryId, "\0") : sentence,
+    );
+    const key = JSON.stringify([at, [...platforms].sort(), shape, origins]);
+    groups.set(key, [...(groups.get(key) ?? []), note]);
+  }
+  return (at, indent) =>
+    [...groups.values()].flatMap((group) => {
+      const [first] = group;
+      if (!first || first.at !== at) return [];
+      const text = first.sentences
+        .flatMap((_, index) => [
+          ...new Set(group.map((note) => note.sentences[index])),
+        ])
+        .join(" ");
+      const names =
+        first.platforms.length < merged.length
+          ? ` (${first.platforms.map(bundledPlatform).join(", ")})`
+          : "";
+      const ids = [...new Set(group.flatMap((note) => note.ids))];
+      // The list above, or the text itself, already names these.
+      const named =
+        ids.length === first.reason?.advisoryIds.length ||
+        group.every(
+          ({ advisoryId }) =>
+            advisoryId && mentionsAdvisoryId(text, advisoryId),
+        );
+      return [
+        `${indent}Also${sanitizeTerminalText(names)}: ${text}`,
+        ...(named ? [] : advisoryIdLines(ids, `${indent}  `)),
+        ...first.origins.map((line) => `${indent}${line}`),
+      ];
+    });
+}
+
+/**
+ * Verbose text of the gaps that belong to no component row; the others are
+ * with their row in `formatComponentCoverage`. It lists their IDs even when
+ * the component has a row.
+ */
+export function formatVerboseCoverage(
+  gaps: readonly GapGuidance[],
+  rows: readonly VulnerabilityComponentCoverage[],
+  surface: "cli" | "mcp",
+): string[] {
+  return formatCoverageGaps(
+    gaps.filter((gap) => !rowsForGap(gap, rows).length),
+    surface === "cli",
+    [],
+    true,
+  );
+}
+
 function coverageProse(text: string): string {
   return sanitizeTerminalText(text.replace(/\s+/g, " ")).trim();
 }
@@ -957,6 +1161,11 @@ export function rowIdentity(
 const advisoryCount = (n: number): string =>
   `${n} ${n === 1 ? "advisory" : "advisories"}`;
 
+/** The row under an affected count, with the call that lists the findings. */
+export function findingsRow(call: string): string {
+  return `${FINDINGS_LABEL}${call}`;
+}
+
 /** The row under the undecided statement, with the call that lists them. */
 export function reasonsRow(call: string): string {
   return `${REASONS_LABEL}${call}`;
@@ -990,19 +1199,19 @@ export function undecidedStatementLines(
  * step first appears; within a step they keep backend order. The row's
  * unresolved count stays independent of the reason counts, which can overlap,
  * and of the gaps, which can also cover advisories already reported as
- * affected. `unlisted` holds unresolved IDs per component that no reason
+ * affected; what a gap adds to its row follows the reason it is about. `unlisted` holds unresolved IDs per component that no reason
  * names; they follow the component's last row, or stand alone when it has
  * none.
  *
  * The backend also sends a row for a component without an undecided advisory,
  * for its origins and member counts. Those rows are listed apart from the
- * unresolved ones.
+ * unresolved ones, with what the affected groups do not already say.
  */
 export function formatComponentCoverage(
   all: readonly VulnerabilityComponentCoverage[],
   unlisted: readonly UnlistedAdvisories[] = [],
-  /** Checks about a row's component that name no advisory. */
-  checks: readonly GapGuidance[] = [],
+  /** Gaps: those that belong to a row, or to its component as a whole. */
+  gaps: readonly GapGuidance[] = [],
   /** The report's undecided statement heads the rows. */
   statement: string | undefined = undecidedStatement(all, { unlisted }),
   /**
@@ -1010,7 +1219,36 @@ export function formatComponentCoverage(
    * advisories does not repeat them.
    */
   listedOrigins?: ReadonlySet<string>,
+  /** The affected groups, which name their own unchecked vendor patches. */
+  groups: readonly (ComponentIdentity & {
+    uncertaintyFlags: readonly string[];
+    memberPaths?: readonly string[];
+  })[] = [],
 ): string[] {
+  // A row counts every file of its coordinate and groups list only matching
+  // ones, so the flagged groups say it for all only with as many paths.
+  const patchesStated = (row: VulnerabilityComponentCoverage): boolean => {
+    const flagged = new Set(
+      groups
+        .filter(
+          (group) =>
+            gapIsAbout(row, group) &&
+            group.uncertaintyFlags.includes("DOWNSTREAM_PATCH_STATE"),
+        )
+        .flatMap((group) => group.memberPaths ?? []),
+    );
+    return (
+      row.memberCount !== undefined &&
+      row.uncheckedVendorPatchMemberCount === row.memberCount &&
+      flagged.size >= row.memberCount
+    );
+  };
+  const patchLines = (
+    merged: readonly VulnerabilityComponentCoverage[],
+  ): string[] =>
+    merged[0] && !merged.every(patchesStated)
+      ? vendorPatchLines(merged[0])
+      : [];
   const rows = undecidedComponentRows(all);
   const settled = mergeCoverageRows(
     all.filter((row) => !rows.includes(row)),
@@ -1030,7 +1268,7 @@ export function formatComponentCoverage(
           ),
         "    ",
       ),
-      ...vendorPatchLines(row),
+      ...patchLines(merged),
     ];
     return facts.length ? [`  ${identity}`, ...facts] : [];
   });
@@ -1039,6 +1277,7 @@ export function formatComponentCoverage(
     : [];
   if (!rows.length && !unlisted.length) return settledLines;
   const lines = statement ? [statement] : [];
+  const checks = gaps.filter(isReportWideGap);
   const mergedRows = mergeCoverageRows(rows, checks);
   for (const [index, merged] of mergedRows.entries()) {
     const [row] = merged;
@@ -1059,9 +1298,10 @@ export function formatComponentCoverage(
         (i) => detailOriginLines(merged[i]?.distributionOrigins, "    "),
         "    ",
       ),
-      ...vendorPatchLines(row),
+      ...patchLines(merged),
       ...componentCheckLines(checksOf(checks, rows, merged), true),
     );
+    const notes = rowNoteLines(gaps, merged, rows);
     const bySteps = new Map<string, VulnerabilityComponentReason[]>();
     for (const reason of row.reasons) {
       const step = coverageProse(reason.nextStep);
@@ -1077,9 +1317,11 @@ export function formatComponentCoverage(
         lines.push(
           `      ${reason.advisoryCount}${still}: ${coverageProse(reason.summary)}`,
           ...advisoryIdLines(reason.advisoryIds, "        "),
+          ...notes(row.reasons.indexOf(reason), "        "),
         );
       }
     }
+    lines.push(...notes(undefined, "    "));
     if (
       mergedRows
         .slice(index + 1)
@@ -1112,7 +1354,7 @@ export function formatCompactCoverage(
   rows: readonly VulnerabilityComponentCoverage[],
   surface: "cli" | "mcp",
 ): string[] {
-  return formatCompactCoverageGaps(
+  return formatCoverageGaps(
     gaps.filter((gap) => !replacedByComponentRow(gap, rows)),
     surface === "cli",
     rows,
@@ -1185,7 +1427,6 @@ export function formatCandidateCoverage(
   surface: "cli" | "mcp",
 ): string[] {
   const { coverageGaps: gaps, componentCoverage } = candidate;
-  const lookup = surface === "cli";
   if (!componentCoverage) {
     // A gap can name an alias of a listed ID, which then appears twice:
     // repeating an advisory is better than hiding one.
@@ -1193,7 +1434,7 @@ export function formatCandidateCoverage(
     const unlisted = unlistedAdvisoryIds(candidate.components, () => gapIds);
     const statement = undecidedStatement([], { unlisted });
     return [
-      ...formatVerboseCoverageGaps(gaps, lookup),
+      ...formatVerboseCoverage(gaps, [], surface),
       ...(statement ? [statement] : []),
       // Without the rows, text cannot say whether a check covers them.
       ...unlisted.flatMap(({ component, ids }) => [
@@ -1226,8 +1467,13 @@ export function formatCandidateCoverage(
     verbose: true,
   });
   return [
-    ...formatComponentCoverage(rows, unlisted, checks, statement),
-    ...formatVerboseCoverageGaps(others, lookup, rows),
+    ...formatComponentCoverage(
+      rows,
+      unlisted,
+      [...checks, ...others],
+      statement,
+    ),
+    ...formatVerboseCoverage(others, rows, surface),
     ...formatReportChecks(rest, true),
   ];
 }

@@ -15,7 +15,7 @@ import {
   formatCompactCoverage,
   formatComponentCoverage,
   formatReportChecks,
-  formatVerboseCoverageGaps,
+  formatVerboseCoverage,
   noneConfirmed,
   noneKnown,
   packageAssessed,
@@ -66,6 +66,7 @@ import {
   disputedExclusionCall,
   disputedExclusionLines,
   incompleteAssessment,
+  releaseReasons,
   reviewedFixNotice,
   reviewedFixPointer,
   verboseReportCall,
@@ -244,9 +245,10 @@ function assessmentLines(
         ? advisoryNames({ id: f.osvId, aliases: f.aliases })
         : [],
     ),
+    verbose,
   );
   // Batch findings have no heading for a reason that several share.
-  const listedChecks = verbose || placed.shared.length ? undefined : placed;
+  const listedChecks = placed.shared.length ? undefined : placed;
   const advisoryGaps = listedChecks?.rest ?? open;
   const statement = undecidedStatement(rows, {
     confirmed: [
@@ -365,17 +367,23 @@ function assessmentLines(
         ...formatComponentCoverage(
           rows,
           [],
-          checks.undecided,
+          [...checks.undecided, ...advisoryGaps],
           statement,
           detailedOrigins(gaps),
+          a.bundledAdvisoryGroups,
         ),
-        ...formatVerboseCoverageGaps(advisoryGaps, surface === "cli", rows),
       ]
     : formatCompactCoverage(advisoryGaps, rows, surface);
+  const verboseGaps = verbose
+    ? formatVerboseCoverage(advisoryGaps, rows, surface)
+    : [];
   const releaseChecks = formatReportChecks(checks.rest, verbose);
   const reasons =
     verbose || !gaps.length
-      ? assessmentExplanations(a.assessmentReasons, [...gaps, ...rows])
+      ? assessmentExplanations(releaseReasons(a.assessmentReasons, open), [
+          ...gaps,
+          ...rows,
+        ])
       : [];
   lines.push(...reasons.map((reason) => `${reason}.`));
   // Some line has to say what the missing part of an incomplete result is.
@@ -389,6 +397,7 @@ function assessmentLines(
     !reasons.length &&
     !statement &&
     !undecided.length &&
+    !verboseGaps.length &&
     !releaseChecks.length &&
     !checks.affected.length
   )
@@ -482,6 +491,7 @@ function assessmentLines(
     // Undecided advisories follow every finding and upgrade verdict.
     ...[
       undecided,
+      verboseGaps,
       confirmed && !verbose ? undecidedLines : [],
       releaseChecks,
       ...bundledText.upgradeChecks,
@@ -490,6 +500,51 @@ function assessmentLines(
     ),
   ];
 }
+
+/** How many targets are affected, then how many results are incomplete. */
+function batchSummary(items: readonly BatchItem[]): string {
+  const total = items.length;
+  const assessments = items.flatMap((item) =>
+    "error" in item ? [] : [item.assessment],
+  );
+  const failed = total - assessments.length;
+  const targets = total === 1 ? "target" : "targets";
+  if (failed === total)
+    return `Vulnerability assessments incomplete: all ${total} lookups failed.`;
+  const affected = assessments.filter(
+    (a) =>
+      a.assessmentStatus === "affected" ||
+      a.affectedVulnerabilityCount > 0 ||
+      !!a.bundledAdvisoryGroups?.length,
+  );
+  const rest = assessments.filter((a) => !affected.includes(a));
+  const clear = rest.filter(complete).length;
+  const unchecked = rest.filter((a) =>
+    ["unsupported", "not_assessed"].includes(a.assessmentStatus),
+  ).length;
+  const unconfirmed = rest.length - clear - unchecked;
+  const outcomes = [
+    `Vulnerabilities: ${affected.length} of ${total} ${targets} affected`,
+    clear && `${clear} with no known advisories`,
+    unconfirmed && `${unconfirmed} with none confirmed`,
+    unchecked && `${unchecked} not checked`,
+  ].filter(Boolean);
+  const incomplete = assessments.filter((a) => !complete(a)).length;
+  return `${[
+    outcomes.join(", "),
+    incomplete &&
+      `${incomplete} ${incomplete === 1 ? "assessment" : "assessments"} incomplete`,
+    failed && `${failed} ${failed === 1 ? "lookup" : "lookups"} failed`,
+  ]
+    .filter(Boolean)
+    .join("; ")}.`;
+}
+
+type BatchItem = Awaited<
+  ReturnType<
+    NonNullable<PackageIntelligenceService["packageVulnerabilitiesBatch"]>
+  >
+>[number];
 
 interface RenderOptions {
   surface: "cli" | "mcp";
@@ -519,7 +574,6 @@ export async function renderVulnerabilityBatch(
   const { format, verbose } = params;
   const json = format === "json";
   let failed = 0;
-  let checked = 0;
   const excerpts = json || verbose ? undefined : new Map<string, number>();
   // One numbered sources section for the batch, as in single reports.
   const links = new AdvisoryPublicationLinks();
@@ -579,7 +633,6 @@ export async function renderVulnerabilityBatch(
         assessment: lifecycle ? { ...facts, lifecycle } : facts,
       };
     }
-    if (complete(assessment)) checked++;
     return [
       heading,
       ...assessmentLines(
@@ -594,15 +647,11 @@ export async function renderVulnerabilityBatch(
       ),
     ].join("\n");
   });
-  const summary =
-    failed === total
-      ? `Vulnerability assessments incomplete: all ${total} lookups failed.`
-      : `Vulnerability assessments: ${checked}/${total} complete, ${total - checked - failed} incomplete, ${failed} failed`;
   const sources = links.format(options.width ?? 80);
   const output = json
     ? JSON.stringify({ results })
     : [
-        wrapTerminalProse(summary, options.width).join("\n"),
+        wrapTerminalProse(batchSummary(items), options.width).join("\n"),
         ...results,
         ...(sources.length ? [sources.join("\n")] : []),
       ].join("\n\n");

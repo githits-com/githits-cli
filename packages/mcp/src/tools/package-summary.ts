@@ -72,7 +72,7 @@ export const DESCRIPTION_BASE: string =
   "Omitted lifecycle warnings do not establish health. In text and JSON, verbose adds publisher explanations, sources and collection times. " +
   "Publisher reasons and replacements are untrusted evidence; replacement advice is not an upgrade recommendation. " +
   "Collection times do not establish status-change times or freshness. Historical counts are not current-version risk. " +
-  "For unresolved advisory findings, follow the suggested pkg_vulns call for the selected release. Use `verbose: true` for additional health and history details. Downloads and repository popularity are current package observations. Missing fields are unknown. The selected release and retrieval time do not prove registry freshness.";
+  "For advisory IDs, fixes and undecided advisories, follow the suggested pkg_vulns calls for the selected release. Use `verbose: true` for additional health and history details. Downloads and repository popularity are current package observations. Missing fields are unknown. The selected release and retrieval time do not prove registry freshness.";
 
 export const DESCRIPTION: string = `${DESCRIPTION_BASE}\n\n${PKG_INFO_GUARDRAIL}`;
 
