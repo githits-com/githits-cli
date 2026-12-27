@@ -5276,7 +5276,8 @@ describe("the opening about the package itself and its bundled components", () =
   const open = (
     advisoryScope: "all" | "non_affecting" | "unknown" | undefined,
     vulnerabilities: object[],
-    undecided = "CVE-2030-0009",
+    undecided: string | string[] = "CVE-2030-0009",
+    partial?: { affected: number },
   ): string => {
     const report = zeroVulnsFixture();
     Object.assign(report.security!, {
@@ -5301,13 +5302,17 @@ describe("the opening about the package itself and its bundled components", () =
           component: "libbar",
           componentVersion: "3.0",
           platform: "any",
-          unresolvedAdvisoryCount: 1,
+          unresolvedAdvisoryCount: [undecided].flat().length,
           continuingAdvisoryCount: 0,
           reasons: [],
-          advisoryIds: [undecided],
+          advisoryIds: [undecided].flat(),
         },
       ],
     });
+    if (partial) {
+      report.paginationComplete = false;
+      report.security!.regularAffectedVulnerabilityCount = partial.affected;
+    }
     return formatPackageVulnerabilitiesTerminal(report, {
       terminalWidth: 200,
       ...(advisoryScope && { filter: { advisoryScope } }),
@@ -5326,14 +5331,29 @@ describe("the opening about the package itself and its bundled components", () =
       );
   });
 
-  it("says more only when every confirmed advisory is known to be another one", () => {
+  it("counts only advisories not already affected, and says more when all of those are known", () => {
     const more = "whether 1 more bundled advisory applies.";
     const plain = "whether 1 bundled advisory applies.";
     expect(open(undefined, [affected])).toContain(more);
     expect(open("all", [settled, affected])).toContain(more);
     // The package's own advisory, by ID and by alias.
-    expect(open(undefined, [affected], "GHSA-affected")).toContain(plain);
-    expect(open(undefined, [affected], "CVE-2030-0005")).toContain(plain);
+    for (const id of ["GHSA-affected", "CVE-2030-0005"]) {
+      const text = open(undefined, [affected], id);
+      expect(text).not.toContain("could not determine");
+      expect(text).toContain("Use --verbose for files and evidence.");
+    }
     expect(open("non_affecting", [settled])).toContain(plain);
+  });
+
+  it("leaves out the affected advisories a partial list does hold", () => {
+    // By ID and by alias; one more affected advisory was not read, or the
+    // list changed while it was.
+    for (const id of ["GHSA-affected", "CVE-2030-0005"])
+      for (const count of [2, 1])
+        expect(
+          open(undefined, [affected], [id, "CVE-2030-0009"], {
+            affected: count,
+          }),
+        ).toContain("whether 1 bundled advisory applies.");
   });
 });

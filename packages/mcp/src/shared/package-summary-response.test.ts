@@ -1268,6 +1268,54 @@ describe("combined overview uncertainty", () => {
       expect(text).not.toMatch(/none affected|inconsistent/);
     },
   );
+  it.each([
+    [
+      2,
+      "CONTINUING",
+      undefined,
+      "2 affect this version; GitHits is still checking",
+    ],
+    [
+      0,
+      "CONTINUING",
+      undefined,
+      "None confirmed to affect this version; GitHits is still checking",
+    ],
+    [2, "STOPPED", undefined, "2 affect this version All versions"],
+    // One advisory's own check does not leave the whole count open.
+    [2, "CONTINUING", "CVE-2026-1", "2 affect this version All versions"],
+  ])(
+    "marks a count that a running check can raise: %s, %s, %s",
+    (count, progress, advisoryId, expected) => {
+      const fixture = happyFixture();
+      fixture.security = {
+        vulnerabilityCount: count,
+        hasCurrentVulnerabilities: count > 0,
+        allVulnerabilityCount: 0,
+        assessmentStatus: count ? "AFFECTED" : "NON_AFFECTING",
+        assessmentComplete: false,
+        assessmentReasons: ["SHIPPED_COMPONENTS_INCOMPLETE"],
+        unknownVulnerabilityCount: 0,
+        coverageGaps: [
+          {
+            check: "shipped_components",
+            reason: "preparation_pending",
+            message: "Fixture check is running.",
+            nextStep: "Fixture step.",
+            progress,
+            ...(advisoryId && { advisoryId }),
+          },
+        ],
+      };
+      for (const surface of ["cli", "mcp"] as const)
+        expect(
+          formatPackageSummaryTerminal(fixture, { surface }).replace(
+            /\s+/g,
+            " ",
+          ),
+        ).toContain(expected);
+    },
+  );
   it("does not default missing affectedness to false", () => {
     const fixture = happyFixture();
     fixture.security = { vulnerabilityCount: 1 };
@@ -1816,11 +1864,14 @@ describe("undecided advisory counts in overviews", () => {
       const text = vulnerabilityText(render(summary, { verbose }));
       // The 6 are among the 7 of the other platform.
       expect(text.replace(/\s+/g, " ")).toContain(
-        statement(10, " (2 still being checked; read again later)"),
+        statement(
+          10,
+          " (2 still being checked; read again later): 10 on linux_x86_64; 6 on win_amd64",
+        ),
       );
       expect(
         text.includes(
-          "By component: 7 in libfoo 2.1.0 (linux_x86_64), 6 in libfoo 2.1.0 (win_amd64), 3 in libbar 2.1.0",
+          "By component: 7 in libfoo 2.1.0 (linux_x86_64), 6 in libfoo 2.1.0 (win_amd64), 3 in libbar 2.1.0 (linux_x86_64)",
         ),
       ).toBe(verbose);
     }

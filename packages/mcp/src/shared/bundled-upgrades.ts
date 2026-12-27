@@ -1,4 +1,5 @@
 import type { VulnerabilityReport } from "@githits/core-internal";
+import { bundledPlatform } from "./platform-rows.js";
 import { sanitizeProse, sanitizeTerminalText } from "./terminal-text.js";
 import {
   compareVersionsAscending,
@@ -33,6 +34,71 @@ export function bundledUpgradeBlocker(status: string): string | undefined {
     : (bundledUpgradeBlockers.get(key) ?? "verdict unknown");
 }
 
+type BundledReplacementCheck = NonNullable<
+  NonNullable<
+    NonNullable<VulnerabilityReport["security"]>["bundledAdvisoryGroups"]
+  >[number]["replacementCheck"]
+>;
+
+/** The profile whose wheel the backend compares upgrades with. */
+const COMPARED_PROFILE = "linux-x64";
+
+/**
+ * Which affected groups the suggested upgrades were compared with. The
+ * backend compares upgrades with the x86-64 glibc wheel alone; each PyPI
+ * group's `replacementCheck` names the profiles its wheel covers and says why
+ * the others have no result. Groups without one belong to the comparison.
+ * One file can cover the compared profile and others, whose names then say
+ * more than the file's platform.
+ */
+export function upgradeScope<
+  G extends { platform: string; replacementCheck?: BundledReplacementCheck },
+  C extends { version: string; status: string },
+>(
+  groups: readonly G[],
+  guidance: { candidates: readonly C[] } | undefined,
+): {
+  compared: G[];
+  candidates: C[];
+  /** Backend text for the platforms outside the comparison. */
+  notes: string[];
+  /** The compared platforms, when other affected ones are not. */
+  platforms: string;
+} {
+  const covers = ({ replacementCheck: check }: G, compared: boolean) =>
+    !!check &&
+    [...check.verifiedProfiles, ...check.unverifiedProfiles].some(
+      (profile) => (profile === COMPARED_PROFILE) === compared,
+    );
+  const compared = groups.filter(
+    (group) => !group.replacementCheck || covers(group, true),
+  );
+  const open = groups.filter(
+    (group) => covers(group, false) || (!guidance && group.replacementCheck),
+  );
+  return {
+    compared,
+    // The backend lowers a verified status to partial while another platform
+    // has no proof. The wheel it was compared with keeps its own.
+    candidates: (guidance?.candidates ?? []).map((candidate) =>
+      compared.length &&
+      compared.every((group) =>
+        group.replacementCheck?.verifiedVersions.includes(candidate.version),
+      )
+        ? { ...candidate, status: "VERIFIED" }
+        : candidate,
+    ),
+    notes: [...new Set(open.flatMap((g) => g.replacementCheck?.message ?? []))],
+    platforms: !open.length
+      ? ""
+      : compared.some((group) => open.includes(group))
+        ? bundledPlatform(COMPARED_PROFILE)
+        : [...new Set(compared.map((g) => bundledPlatform(g.platform)))].join(
+            ", ",
+          ),
+  };
+}
+
 /** Older injected services can omit the comparison, and `packageCheck` with it. */
 export function isComparedUpgrade<T extends { packageCheck?: string }>(
   candidate: T,
@@ -48,6 +114,10 @@ export function isComparedUpgrade<T extends { packageCheck?: string }>(
 export function unknownOutcome(count: number, total: number): string {
   if (total === 1) return "outcome unknown";
   return `outcome unknown for ${count === total ? "all" : `${count} of the`} ${total}`;
+}
+
+export function upgradeLabel(platforms: string): string {
+  return platforms ? `Upgrade (${platforms})` : "Upgrade";
 }
 
 export interface UpgradeComparison {
@@ -82,9 +152,11 @@ export function compareUpgrade(
   candidate: UpgradeCandidate,
   /** The package itself is affected, so say if the upgrade clears it. */
   direct = false,
+  /** The platforms compared, when other affected ones are not. */
+  platforms = "",
 ): UpgradeComparison {
   const version = sanitizeTerminalText(candidate.version);
-  const prefix = `  Upgrade: ${sanitizeTerminalText(name)} ${version}`;
+  const prefix = `  ${upgradeLabel(platforms)}: ${sanitizeTerminalText(name)} ${version}`;
   const glibc = candidate.requiredGlibcVersion;
   const platform = glibc ? `, ${bundledUpgradePlatform(glibc)}` : "";
   const ids = new Set([...installed.values()].flatMap((set) => [...set]));
@@ -236,6 +308,8 @@ export interface UpgradeOutcome {
   sentence: string;
   /** Some upgrade is verified to fix every bundled advisory. */
   verified: boolean;
+  /** The sentence covers only some of the affected platforms. */
+  scoped?: boolean;
   /** The one upgrade worth a review, if exactly one is. */
   reviewTarget?: string;
 }
@@ -243,12 +317,69 @@ export interface UpgradeOutcome {
 /**
  * The upgrade outcome of a report's bundled advisories, from the backend's
  * verdicts and counts. `direct` tells whether the package itself is affected.
+ * An outcome that holds for some affected platforms names them, then says
+ * why the others have none. Without guidance only that reason is known.
  */
+export function scopedUpgradeOutcome<
+  G extends {
+    component: string;
+    platform: string;
+    replacementCheck?: BundledReplacementCheck;
+  },
+>(
+  name: string,
+  groups: readonly G[],
+  idsOf: (group: G) => readonly string[],
+  guidance: UpgradeGuidance | undefined,
+  direct: boolean,
+): UpgradeOutcome | undefined {
+  if (!groups.length) return undefined;
+  const scope = upgradeScope(groups, guidance);
+  const reasons = sanitizeProse(scope.notes.join(" "));
+  // A package without a newer release has none for any platform.
+  const settled = guidance?.status.toLowerCase() === "no_newer_stable_release";
+  if (!guidance || (!scope.compared.length && !settled))
+    return reasons ? { sentence: reasons, verified: false } : undefined;
+  const outcome = upgradeOutcome(
+    name,
+    advisoriesByComponent(scope.compared, idsOf),
+    { ...guidance, candidates: scope.candidates },
+    direct,
+    !!scope.platforms,
+  );
+  if (settled || (!reasons && !scope.platforms)) return outcome;
+  const only =
+    scope.platforms && scope.candidates.length ? `${scope.platforms}: ` : "";
+  return {
+    ...outcome,
+    sentence: `${only}${outcome.sentence} ${reasons}`.trimEnd(),
+    verified: false,
+    scoped: true,
+  };
+}
+
+/** The distinct advisories of each bundled component. */
+export function advisoriesByComponent<G extends { component: string }>(
+  groups: readonly G[],
+  idsOf: (group: G) => readonly string[],
+): Map<string, Set<string>> {
+  const installed = new Map<string, Set<string>>();
+  for (const group of groups)
+    installed.set(
+      group.component,
+      new Set([...(installed.get(group.component) ?? []), ...idsOf(group)]),
+    );
+  return installed;
+}
+
+/** The outcome where one comparison covers every affected platform. */
 export function upgradeOutcome(
   name: string,
   installed: ReadonlyMap<string, ReadonlySet<string>>,
   guidance: UpgradeGuidance,
   direct: boolean,
+  /** Other platforms are affected too, so "them" would be ambiguous. */
+  partial = false,
 ): UpgradeOutcome {
   const choices = guidance.candidates.map((candidate) =>
     compareUpgrade(name, installed, candidate, direct),
@@ -261,7 +392,7 @@ export function upgradeOutcome(
       !candidate.requiredGlibcVersion,
   );
   return {
-    sentence: upgradeSentence(name, guidance, choices, direct),
+    sentence: upgradeSentence(name, guidance, choices, direct || partial),
     verified: choices.some((choice) => choice.verified),
     ...(reviewable.length === 1 && { reviewTarget: reviewable[0]?.version }),
   };

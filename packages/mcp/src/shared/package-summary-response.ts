@@ -40,10 +40,12 @@ import {
 import {
   advisoryGapMessage,
   checkIdLines,
+  coverageProgress,
   formatCompactCoverageGaps,
   formatReportChecks,
   isCommandRow,
   isReportWideGap,
+  mergeCoverageRows,
   placeComponentChecks,
   reasonsRow,
   rowIdentity,
@@ -984,8 +986,9 @@ function undecidedCounts(
 /**
  * What GitHits could not determine, with the call that lists the advisories
  * and reasons. An advisory can be undecided for the package and a component,
- * so the two counts are never added together. The overview selects no
- * confirmed bundled IDs, so it cannot say "more" as the report does.
+ * so the two counts are never added together. The overview serves no affected
+ * IDs, so its count can hold advisories that already count as affected, and it
+ * cannot say "more" as the report does.
  */
 function undecidedLines(
   lean: LeanPackageSummary,
@@ -998,9 +1001,14 @@ function undecidedLines(
   const outside = counts.undecidedOutsideComponentsCount;
   const rows = undecidedComponentRows(counts.componentCoverage);
   const lines = [
-    undecidedStatement(rows),
+    undecidedStatement(counts.componentCoverage),
     verbose && rows.length
-      ? `By component: ${rows.map((row) => `${row.unresolvedAdvisoryCount} in ${rowIdentity(row, rows)}`).join(", ")}`
+      ? `By component: ${mergeCoverageRows(rows)
+          .map(
+            (row) =>
+              `${row[0]?.unresolvedAdvisoryCount} in ${rowIdentity(row, counts.componentCoverage)}`,
+          )
+          .join(", ")}`
       : undefined,
     outside
       ? `GitHits could not determine whether ${outside} ${outside === 1 ? "advisory applies" : "advisories apply"} to the package itself.`
@@ -1048,7 +1056,15 @@ function formatVulnerabilityStatus(
   )
     selected = "None confirmed to affect this version";
   else selected = "None known to affect this version";
-  const lines = [selected, ...undecided];
+  // A check of the whole release can still raise the count.
+  const checking = vulns?.coverageGaps?.some(
+    (gap) =>
+      isReportWideGap(gap) && coverageProgress(gap.progress) === "CONTINUING",
+  );
+  const lines = [
+    checking ? `${selected}; GitHits is still checking` : selected,
+    ...undecided,
+  ];
   const unknown = vulns?.unknownVulnerabilityCount ?? 0;
   if (unknown > 0)
     lines.push(

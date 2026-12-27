@@ -9,6 +9,14 @@ import {
   gapOriginLines,
   originKey,
 } from "./distribution-origin.js";
+import {
+  bundledPlatform,
+  checkedPlatforms,
+  groupBy,
+  mergePlatforms,
+  perPlatformLines,
+  platformNames,
+} from "./platform-rows.js";
 import { quoteCliArg } from "./shell-quote.js";
 import { sanitizeTerminalText } from "./terminal-text.js";
 
@@ -252,9 +260,7 @@ export function formatCompactCoverageGaps(
   const unnamed = new Set<string>();
   let countable = true;
   for (const gap of gaps) {
-    const members = gap.advisoryId
-      ? [gap.advisoryId]
-      : groupedGapIds(gap, rows);
+    const members = compactGapIds(gap, rows);
     if (members.length) {
       checks.push({ gap, members });
       continue;
@@ -374,6 +380,14 @@ export function groupedGapIds(
   return gap.undecidedAdvisoryIds !== undefined
     ? (gap.undecidedAdvisoryIds ?? [])
     : (gap.advisoryIds ?? []);
+}
+
+/** The undecided advisories compact text lists for a gap. */
+function compactGapIds(
+  gap: GapGuidance,
+  rows: readonly VulnerabilityComponentCoverage[],
+): readonly string[] {
+  return gap.advisoryId ? [gap.advisoryId] : groupedGapIds(gap, rows);
 }
 
 /** Whether a component gap is about this bundled component, version and platform. */
@@ -662,16 +676,16 @@ export function isFileRow(line: string): boolean {
  * The backend's count of a row's members whose vendor patches were not
  * checked, as given: nothing when it counts none or is absent.
  */
-function vendorPatchLines(
-  row: VulnerabilityComponentCoverage,
-  identity: string,
-): string[] {
+function vendorPatchLines(row: VulnerabilityComponentCoverage): string[] {
   const unchecked = row.uncheckedVendorPatchMemberCount;
   const members = row.memberCount;
   if (!unchecked || members === undefined) return [];
   const files =
     unchecked < members ? ` (${unchecked} of ${members} files)` : "";
-  return [`    Vendor patches not checked for ${identity}${files}.`];
+  // The row above names the platforms.
+  return [
+    `    Vendor patches not checked for ${sanitizeTerminalText(`${row.component} ${row.componentVersion}`)}${files}.`,
+  ];
 }
 
 /**
@@ -776,42 +790,102 @@ function rowAdvisoryIds(row: VulnerabilityComponentCoverage): string[] {
 
 /**
  * The one statement about bundled advisories GitHits could not decide. It
- * counts each advisory once: rows for several platforms can share them.
- * `confirmed` holds the IDs of every reported advisory. One advisory can be
- * confirmed for the package or one component and undecided for another, so the
- * statement says "more" only if none is in both.
+ * counts each advisory once: rows for several platforms can share them. An
+ * advisory confirmed for the package or another component, version or platform is
+ * already counted as affected, and one in `listed` is already shown as
+ * undecided, so neither is counted again. Where the checked platforms differ,
+ * it ends with the count of each.
  */
 export function undecidedStatement(
   rows: readonly VulnerabilityComponentCoverage[],
   options: {
+    /** The IDs of every reported affected advisory. */
     confirmed?: Iterable<string>;
-    /** Some confirmed advisory is not in `confirmed`, so nothing rules out both. */
+    /** Some confirmed advisory is not in `confirmed`, so the count can hold it. */
     unknownConfirmed?: boolean;
+    /** Undecided advisories listed above the statement. */
+    listed?: Iterable<string>;
     /** Unresolved advisories no row holds. */
     unlisted?: readonly UnlistedAdvisories[];
+    /** The reported groups: a platform with a group and no row has none. */
+    groups?: readonly { platform: string }[];
+    /** The rows follow, so say how many affected advisories they hold too. */
+    verbose?: boolean;
   } = {},
 ): string | undefined {
-  const ids = new Set([
+  const confirmed = new Set(options.confirmed);
+  const listed = new Set(options.listed);
+  const all = new Set([
     ...rows.flatMap(rowAdvisoryIds),
     ...(options.unlisted ?? []).flatMap((rest) => rest.ids),
   ]);
-  if (!ids.size) return undefined;
-  const confirmed = [...(options.confirmed ?? [])];
-  const more =
-    !options.unknownConfirmed &&
-    confirmed.length > 0 &&
-    !confirmed.some((id) => ids.has(id));
-  const one = ids.size === 1;
-  const pending = rows.filter((row) => row.continuingAdvisoryCount);
-  const pendingIds = pending.flatMap((row) => [
-    ...new Set(rowAdvisoryIds(row)),
-  ]);
-  // The backend counts these per row; rows that share advisories have no sum.
-  const continuing =
-    new Set(pendingIds).size === pendingIds.length
-      ? pending.reduce((sum, row) => sum + row.continuingAdvisoryCount, 0)
-      : "some";
-  return `GitHits could not determine whether ${ids.size}${more ? " more" : ""} bundled ${one ? "advisory applies" : "advisories apply"}${continuing ? ` (${continuing} still being checked; read again later)` : ""}.`;
+  const counted = new Set(
+    [...all].filter((id) => !confirmed.has(id) && !listed.has(id)),
+  );
+  const both = [...all].filter((id) => confirmed.has(id)).length;
+  const sentences: string[] = [];
+  if (counted.size) {
+    const kind = listed.size
+      ? " other"
+      : confirmed.size && !options.unknownConfirmed
+        ? " more"
+        : "";
+    const pending = rows.filter((row) => row.continuingAdvisoryCount);
+    const pendingIds = pending.flatMap((row) => [
+      ...new Set(rowAdvisoryIds(row)),
+    ]);
+    // The backend counts these per row: rows that share advisories have no
+    // sum, and a row with an advisory left out above has no count of its own.
+    const continuing =
+      new Set(pendingIds).size === pendingIds.length &&
+      pendingIds.every((id) => counted.has(id))
+        ? pending.reduce((sum, row) => sum + row.continuingAdvisoryCount, 0)
+        : "some";
+    sentences.push(
+      `GitHits could not determine whether ${counted.size}${kind} bundled ${counted.size === 1 ? "advisory applies" : "advisories apply"}${continuing ? ` (${continuing} still being checked; read again later)` : ""}${options.unlisted?.length ? "" : undecidedByPlatform(rows, options.groups, counted)}.`,
+    );
+  }
+  if (options.verbose && both)
+    sentences.push(
+      `${both} of the affected advisories ${both === 1 ? "is" : "are"} also undecided for another component, version or platform.`,
+    );
+  return sentences.join(" ") || undefined;
+}
+
+/**
+ * ` on a` when one row of platforms holds them all, `: 4 on a; 14 on b` when
+ * they differ, or empty when every checked platform has the same. Only
+ * `counted` advisories count.
+ */
+function undecidedByPlatform(
+  rows: readonly VulnerabilityComponentCoverage[],
+  groups: readonly { platform: string }[] | undefined,
+  counted: ReadonlySet<string>,
+): string {
+  const ids = (entries: readonly VulnerabilityComponentCoverage[]): string[] =>
+    distinctIds(entries).filter((id) => counted.has(id));
+  const checked = checkedPlatforms(groups, rows);
+  // A file for any platform is part of each platform's result.
+  if (checked.has("any")) return "";
+  const undecided = groupBy(
+    [
+      ...groupBy(undecidedComponentRows(rows), (row) => row.platform).values(),
+    ].filter((entries) => ids(entries).length),
+    ids,
+  );
+  const counts = [...undecided.values()].map((entries) => ({
+    count: ids(entries[0] ?? []).length,
+    names: platformNames(entries.flat(), checked),
+  }));
+  if (counts.length < 2)
+    return counts[0]?.names ? ` on ${counts[0].names}` : "";
+  return `: ${counts.map(({ count, names }) => `${count} on ${names}`).join("; ")}`;
+}
+
+function distinctIds(
+  rows: readonly VulnerabilityComponentCoverage[],
+): string[] {
+  return [...new Set(rows.flatMap(rowAdvisoryIds))].sort();
 }
 
 /** A gap that names an advisory, or counts a group, of one bundled component. */
@@ -834,19 +908,49 @@ function coverageProse(text: string): string {
   return sanitizeTerminalText(text.replace(/\s+/g, " ")).trim();
 }
 
-/** Names a row; the platform only when it tells two rows apart. */
+/**
+ * Component rows with the platforms that have the same undecided advisories,
+ * reasons, counts and checks together. Origins can differ within a row.
+ */
+export function mergeCoverageRows(
+  rows: readonly VulnerabilityComponentCoverage[],
+  checks: readonly GapGuidance[] = [],
+): VulnerabilityComponentCoverage[][] {
+  return mergePlatforms(rows, (entries) =>
+    entries.map((row) => {
+      const { platform: _, distributionOrigins: __, ...facts } = row;
+      return [facts, platformCheckLines(checks, rows, [row], true)];
+    }),
+  );
+}
+
+/** The lines of the checks about these entries that name their platform. */
+export function platformCheckLines(
+  checks: readonly GapGuidance[],
+  entries: readonly ComponentIdentity[],
+  own: readonly ComponentIdentity[],
+  verbose: boolean,
+): string[] {
+  return componentCheckLines(
+    checksOf(
+      checks.filter((check) => check.platform),
+      entries,
+      own,
+    ),
+    verbose,
+  );
+}
+
+/** Names a coverage row, with its platforms in a report that has several. */
 export function rowIdentity(
-  row: VulnerabilityComponentCoverage,
+  row: readonly VulnerabilityComponentCoverage[],
   rows: readonly VulnerabilityComponentCoverage[],
 ): string {
-  const shared = rows.some(
-    (other) =>
-      other !== row &&
-      other.component === row.component &&
-      other.componentVersion === row.componentVersion,
-  );
+  const [first] = row;
+  if (!first) return "";
+  const names = row.map((entry) => bundledPlatform(entry.platform)).join(", ");
   return sanitizeTerminalText(
-    `${row.component} ${row.componentVersion}${shared ? ` (${row.platform})` : ""}`,
+    `${first.component} ${first.componentVersion}${checkedPlatforms(rows).size > 1 ? ` (${names})` : ""}`,
   );
 }
 
@@ -880,8 +984,8 @@ export function undecidedStatementLines(
 }
 
 /**
- * Verbose text: one entry per bundled component, version and platform with
- * unresolved advisories, then each backend reason with every advisory it
+ * Verbose text: one entry per bundled component and version with unresolved
+ * advisories, split only where platforms differ, then each backend reason with every advisory it
  * covers. Reasons sharing a next step sit under it once, in the order the
  * step first appears; within a step they keep backend order. The row's
  * unresolved count stays independent of the reason counts, which can overlap,
@@ -908,28 +1012,38 @@ export function formatComponentCoverage(
   listedOrigins?: ReadonlySet<string>,
 ): string[] {
   const rows = undecidedComponentRows(all);
-  const settled = all
-    .filter((row) => !rows.includes(row))
-    .flatMap((row) => {
-      const identity = rowIdentity(row, all);
-      const facts = [
-        ...detailOriginLines(
-          row.distributionOrigins?.filter(
-            (origin) => !listedOrigins?.has(originKey(origin)),
+  const settled = mergeCoverageRows(
+    all.filter((row) => !rows.includes(row)),
+  ).flatMap((merged) => {
+    const [row] = merged;
+    if (!row) return [];
+    const identity = rowIdentity(merged, all);
+    const facts = [
+      ...perPlatformLines(
+        merged,
+        (index) =>
+          detailOriginLines(
+            merged[index]?.distributionOrigins?.filter(
+              (origin) => !listedOrigins?.has(originKey(origin)),
+            ),
+            "    ",
           ),
-          "    ",
-        ),
-        ...vendorPatchLines(row, identity),
-      ];
-      return facts.length ? [`  ${identity}`, ...facts] : [];
-    });
+        "    ",
+      ),
+      ...vendorPatchLines(row),
+    ];
+    return facts.length ? [`  ${identity}`, ...facts] : [];
+  });
   const settledLines = settled.length
     ? ["Bundled components without undecided advisories", ...settled]
     : [];
   if (!rows.length && !unlisted.length) return settledLines;
   const lines = statement ? [statement] : [];
-  for (const [index, row] of rows.entries()) {
-    const identity = rowIdentity(row, all);
+  const mergedRows = mergeCoverageRows(rows, checks);
+  for (const [index, merged] of mergedRows.entries()) {
+    const [row] = merged;
+    if (!row) continue;
+    const identity = rowIdentity(merged, all);
     const total = row.unresolvedAdvisoryCount;
     const continuing = row.continuingAdvisoryCount
       ? `, ${row.continuingAdvisoryCount} still being checked`
@@ -940,9 +1054,13 @@ export function formatComponentCoverage(
       `  ${identity}: ${advisoryCount(total)}${continuing}${repeated}`,
       // A row covers every member of its coordinate; groups can cover
       // fewer, so rows keep their full list.
-      ...detailOriginLines(row.distributionOrigins, "    "),
-      ...vendorPatchLines(row, identity),
-      ...componentCheckLines(checksOf(checks, rows, [row]), true),
+      ...perPlatformLines(
+        merged,
+        (i) => detailOriginLines(merged[i]?.distributionOrigins, "    "),
+        "    ",
+      ),
+      ...vendorPatchLines(row),
+      ...componentCheckLines(checksOf(checks, rows, merged), true),
     );
     const bySteps = new Map<string, VulnerabilityComponentReason[]>();
     for (const reason of row.reasons) {
@@ -962,7 +1080,11 @@ export function formatComponentCoverage(
         );
       }
     }
-    if (rows.slice(index + 1).some((next) => sameComponent(next, row)))
+    if (
+      mergedRows
+        .slice(index + 1)
+        .some(([next]) => next && sameComponent(next, row))
+    )
       continue;
     for (const { ids } of unlisted.filter((rest) => sameComponent(rest, row)))
       lines.push(
@@ -995,6 +1117,16 @@ export function formatCompactCoverage(
     surface === "cli",
     rows,
   );
+}
+
+/** The advisories `formatCompactCoverage` lists. */
+export function compactCoverageIds(
+  gaps: readonly GapGuidance[],
+  rows: readonly VulnerabilityComponentCoverage[],
+): string[] {
+  return gaps
+    .filter((gap) => !replacedByComponentRow(gap, rows))
+    .flatMap((gap) => compactGapIds(gap, rows));
 }
 
 /** Other checks, then the bundled section, with a blank line between them. */
@@ -1091,6 +1223,7 @@ export function formatCandidateCoverage(
     ]),
     // The advisories of the upgrade's own package are not selected.
     unknownConfirmed: candidate.packageCheck === "AFFECTED",
+    verbose: true,
   });
   return [
     ...formatComponentCoverage(rows, unlisted, checks, statement),

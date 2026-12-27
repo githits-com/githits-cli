@@ -11,6 +11,7 @@ import {
 import {
   affectedOutcome,
   affectedVersion,
+  compactCoverageIds,
   formatCompactCoverage,
   formatComponentCoverage,
   formatReportChecks,
@@ -235,6 +236,18 @@ function assessmentLines(
     a.bundledAdvisoryGroups?.flatMap((group) => group.advisoryIds) ?? [];
   const confirmed = a.affectedVulnerabilityCount > 0 || bundledIds.length > 0;
   const affected = a.findings.filter((f) => f.assessmentStatus === "affected");
+  const { advisoryGaps: open, reportChecks } = splitReportChecks(gaps);
+  const placed = placeListedChecks(
+    open,
+    a.findings.map((f) =>
+      f.assessmentStatus === "unknown"
+        ? advisoryNames({ id: f.osvId, aliases: f.aliases })
+        : [],
+    ),
+  );
+  // Batch findings have no heading for a reason that several share.
+  const listedChecks = verbose || placed.shared.length ? undefined : placed;
+  const advisoryGaps = listedChecks?.rest ?? open;
   const statement = undecidedStatement(rows, {
     confirmed: [
       ...bundledIds,
@@ -243,6 +256,10 @@ function assessmentLines(
       ),
     ],
     unknownConfirmed: affected.length !== a.affectedVulnerabilityCount,
+    // With nothing confirmed the statement is in the opening, above the list.
+    listed: verbose || !confirmed ? [] : compactCoverageIds(advisoryGaps, rows),
+    groups: a.bundledAdvisoryGroups ?? [],
+    verbose,
   });
   const undecidedLines = undecidedStatementLines(
     statement,
@@ -261,18 +278,6 @@ function assessmentLines(
     bundledSpread: batchSpread(a.bundledAdvisoryGroups ?? []),
     undecided: verbose || confirmed ? statement : undecidedLines[0],
   });
-  const { advisoryGaps: open, reportChecks } = splitReportChecks(gaps);
-  const placed = placeListedChecks(
-    open,
-    a.findings.map((f) =>
-      f.assessmentStatus === "unknown"
-        ? advisoryNames({ id: f.osvId, aliases: f.aliases })
-        : [],
-    ),
-  );
-  // Batch findings have no heading for a reason that several share.
-  const listedChecks = verbose || placed.shared.length ? undefined : placed;
-  const advisoryGaps = listedChecks?.rest ?? open;
   const checks = placeComponentChecks(
     reportChecks,
     rows,
@@ -288,9 +293,11 @@ function assessmentLines(
   );
   if (outcome) lines.push(outcome);
   if (bundledText.upgrade) lines.push(bundledText.upgrade.sentence);
-  // The bundled sentence already names these.
+  // The bundled sentence already names these, unless it covers one platform.
   const stated = a.bundledUpgradeGuidance?.candidates.flatMap((candidate) =>
-    bundledText.upgrade && candidate.status.toLowerCase() === "verified"
+    bundledText.upgrade &&
+    !bundledText.upgrade.scoped &&
+    candidate.status.toLowerCase() === "verified"
       ? candidate.version
       : [],
   );

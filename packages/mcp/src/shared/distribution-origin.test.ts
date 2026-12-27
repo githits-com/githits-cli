@@ -14,7 +14,7 @@ import {
   detailOriginLines,
   gapOriginLines,
   originLabel,
-  scopedOriginLabels,
+  rowOriginLabels,
 } from "./distribution-origin.js";
 import captures from "./fixtures/distribution-origins.json";
 import {
@@ -330,49 +330,30 @@ describe("distribution origin labels", () => {
     ]);
   });
 
-  it("names each row's exact scope when a line spans several", () => {
+  it("names a label's platforms unless it holds on every platform of the row", () => {
     const row = (
-      componentVersion: string,
       platform: string,
       origins: DistributionOrigin[] = [origin({})],
     ) => ({
       component: "MIT Kerberos",
-      componentVersion,
+      componentVersion: "1",
       platform,
       distributionOrigins: origins,
     });
-    const same = (p: string) => p;
-    // Groups and rows at the same coordinates.
     const line = (rows: ReturnType<typeof row>[]) =>
-      scopedOriginLabels(rows, rows, same);
-    expect(line([row("1", "x86")])).toEqual([VERIFIED_KERBEROS]);
-    // A shared version is not repeated; each platform keeps its line.
-    expect(line([row("1", "x86"), row("1", "arm")])).toEqual([
+      rowOriginLabels(rows, rows);
+    expect(line([row("x86")])).toEqual([VERIFIED_KERBEROS]);
+    expect(line([row("x86"), row("arm")])).toEqual([VERIFIED_KERBEROS]);
+    expect(line([row("x86"), row("arm", [])])).toEqual([
       `x86: ${VERIFIED_KERBEROS}`,
-      `arm: ${VERIFIED_KERBEROS}`,
     ]);
-    // Crossed: the same build on 1/x86 and 2/arm, both versions on both.
-    expect(
-      line([
-        row("1", "x86"),
-        row("1", "arm", []),
-        row("2", "x86", []),
-        row("2", "arm"),
-      ]),
-    ).toEqual([`1 x86: ${VERIFIED_KERBEROS}`, `2 arm: ${VERIFIED_KERBEROS}`]);
     // Identical lines merge.
-    expect(line([row("1", "x86"), row("1", "x86")])).toEqual([
-      VERIFIED_KERBEROS,
+    expect(line([row("x86"), row("x86")])).toEqual([VERIFIED_KERBEROS]);
+    // Platforms come from the groups: a coverage row on one of two grouped
+    // platforms still names its platform.
+    expect(rowOriginLabels([row("x86"), row("arm")], [row("x86")])).toEqual([
+      `x86: ${VERIFIED_KERBEROS}`,
     ]);
-    // Scopes come from the groups: a row on one of two grouped platforms
-    // still names its platform.
-    expect(
-      scopedOriginLabels(
-        [row("1", "x86"), row("1", "arm")],
-        [row("1", "x86")],
-        same,
-      ),
-    ).toEqual([`x86: ${VERIFIED_KERBEROS}`]);
   });
 });
 
@@ -1067,13 +1048,13 @@ describe("vendor patch counts", () => {
       const value = kerberos(cases.platforms);
       const text = flat(render(value, { surface }));
       expect(text).toContain(
-        `MIT Kerberos 1.15.1 (${x86}, ${arm}): 12 advisories, 12 medium (highest 5) ${x86}: ${VERIFIED_KERBEROS} IDs:`,
+        `MIT Kerberos 1.15.1: 12 advisories, 12 medium (highest 5) ${x86}: ${VERIFIED_KERBEROS} IDs:`,
       );
       expect(text).toContain(
-        `Vendor patches not checked for OpenSSL, MIT Kerberos 1.15.1 ${arm}.`,
+        `Vendor patches not checked for OpenSSL, MIT Kerberos 1.15.1 (${arm}).`,
       );
       expect(await batch(value, surface)).toContain(
-        `Vendor patches not checked for OpenSSL, MIT Kerberos 1.15.1 ${arm}. OpenSSL 3.5.8 (${x86}): 27 advisories (highest 5) MIT Kerberos 1.15.1 (${x86}, ${arm}): 12 advisories (highest 5) ${x86}: ${VERIFIED_KERBEROS}`,
+        `Vendor patches not checked for OpenSSL, MIT Kerberos 1.15.1 (${arm}). OpenSSL 3.5.8 (${x86}): 27 advisories (highest 5) MIT Kerberos 1.15.1: 12 advisories (highest 5) ${x86}: ${VERIFIED_KERBEROS}`,
       );
     });
 
@@ -1081,13 +1062,13 @@ describe("vendor patch counts", () => {
       const value = kerberos(cases.partialRows);
       const text = flat(render(value, { surface }));
       expect(text).toContain(
-        `MIT Kerberos 1.15.1 (${x86}, ${arm}): 12 advisories, 12 medium (highest 5) ${x86}: ${VERIFIED_KERBEROS} IDs:`,
+        `MIT Kerberos 1.15.1: 12 advisories, 12 medium (highest 5) ${x86}: ${VERIFIED_KERBEROS} IDs:`,
       );
       expect(text).toContain(
-        `Vendor patches not checked for OpenSSL, MIT Kerberos 1.15.1 ${arm}.`,
+        `Vendor patches not checked for OpenSSL, MIT Kerberos 1.15.1 (${arm}).`,
       );
       expect(await batch(value, surface)).toContain(
-        `Vendor patches not checked for OpenSSL, MIT Kerberos 1.15.1 ${arm}. OpenSSL 3.5.8 (${x86}): 27 advisories (highest 5) MIT Kerberos 1.15.1 (${x86}, ${arm}): 12 advisories (highest 5) ${x86}: ${VERIFIED_KERBEROS}`,
+        `Vendor patches not checked for OpenSSL, MIT Kerberos 1.15.1 (${arm}). OpenSSL 3.5.8 (${x86}): 27 advisories (highest 5) MIT Kerberos 1.15.1: 12 advisories (highest 5) ${x86}: ${VERIFIED_KERBEROS}`,
       );
     });
 

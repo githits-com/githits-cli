@@ -87,6 +87,7 @@ import {
 } from "./package-vulnerability-report.js";
 import { promoteGenericVersionNotFound } from "./promote-version-not-found.js";
 import { type ReadTarget, readTargetSchema } from "./read-target.js";
+import type { BundledReplacementCheck } from "./replacement-check.js";
 import {
   type ServiceDiagnostics,
   withServiceDiagnostics,
@@ -458,6 +459,8 @@ export interface BundledAdvisoryGroup {
   componentSeveritySummary?: BundledComponentSeveritySummary;
   /** Origins of the group's matched members; absent when none. */
   distributionOrigins?: DistributionOrigin[];
+  /** PyPI text only; absent where the backend gives none. */
+  replacementCheck?: BundledReplacementCheck;
 }
 
 export interface VulnerabilitySecurityDetails {

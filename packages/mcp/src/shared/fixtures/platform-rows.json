@@ -1,0 +1,4644 @@
+{
+  "compact": {
+    "lxml@6.2.1": {
+      "packageVulnerabilities": {
+        "lifecycle": {
+          "contentSafety": {
+            "filtered": false
+          },
+          "findings": [],
+          "retainedWarnings": [],
+          "upstreamSupport": null
+        },
+        "package": {
+          "name": "lxml",
+          "registry": "pypi",
+          "registryRepository": null,
+          "version": "6.2.1"
+        },
+        "security": {
+          "advisories": {
+            "entries": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false,
+              "totalCount": 0
+            }
+          },
+          "affectedVulnerabilityCount": 23,
+          "allVulnerabilityCount": 38,
+          "assessmentComplete": false,
+          "assessmentReasons": ["SHIPPED_COMPONENTS_INCOMPLETE"],
+          "assessmentStatus": "AFFECTED",
+          "bundledAdvisoryGroups": [
+            {
+              "advisoryCount": 20,
+              "component": "libxml2",
+              "componentAdvisories": [
+                {
+                  "advisoryId": "CVE-2025-49794",
+                  "severityBand": "CRITICAL",
+                  "severityScore": 9.1
+                },
+                {
+                  "advisoryId": "CVE-2025-49796",
+                  "severityBand": "CRITICAL",
+                  "severityScore": 9.1
+                },
+                {
+                  "advisoryId": "CVE-2025-7425",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.8
+                },
+                {
+                  "advisoryId": "CVE-2025-8732",
+                  "severityBand": "LOW",
+                  "severityScore": 1.9
+                },
+                {
+                  "advisoryId": "CVE-2026-0989",
+                  "severityBand": "LOW",
+                  "severityScore": 3.7
+                },
+                {
+                  "advisoryId": "CVE-2026-0990",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.9
+                },
+                {
+                  "advisoryId": "CVE-2026-0992",
+                  "severityBand": "LOW",
+                  "severityScore": 2.9
+                },
+                {
+                  "advisoryId": "CVE-2026-137067",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.8
+                },
+                {
+                  "advisoryId": "CVE-2026-137068",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.7
+                },
+                {
+                  "advisoryId": "CVE-2026-137069",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.7
+                },
+                {
+                  "advisoryId": "CVE-2026-137072",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.8
+                },
+                {
+                  "advisoryId": "CVE-2026-6732",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.5
+                },
+                {
+                  "advisoryId": "CVE-2026-86137",
+                  "severityBand": "LOW",
+                  "severityScore": 2.9
+                },
+                {
+                  "advisoryId": "CVE-2026-86138",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.9
+                },
+                {
+                  "advisoryId": "CVE-2026-86139",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.9
+                },
+                {
+                  "advisoryId": "CVE-2026-86140",
+                  "severityBand": "HIGH",
+                  "severityScore": 8
+                },
+                {
+                  "advisoryId": "CVE-2026-86141",
+                  "severityBand": "LOW",
+                  "severityScore": 2.9
+                },
+                {
+                  "advisoryId": "CVE-2026-86142",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.9
+                },
+                {
+                  "advisoryId": "CVE-2026-86143",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.9
+                },
+                {
+                  "advisoryId": "CVE-2026-86144",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.6
+                }
+              ],
+              "componentVersion": "2.14.6",
+              "platform": "manylinux_2_28_aarch64",
+              "replacementCheck": {
+                "message": "Same-platform replacement checks for linux-arm64 are not available yet.",
+                "unverifiedProfiles": ["linux-arm64"],
+                "verifiedProfiles": [],
+                "verifiedVersions": []
+              },
+              "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"]
+            },
+            {
+              "advisoryCount": 19,
+              "component": "libxml2",
+              "componentAdvisories": [
+                {
+                  "advisoryId": "CVE-2025-49794",
+                  "severityBand": "CRITICAL",
+                  "severityScore": 9.1
+                },
+                {
+                  "advisoryId": "CVE-2025-49796",
+                  "severityBand": "CRITICAL",
+                  "severityScore": 9.1
+                },
+                {
+                  "advisoryId": "CVE-2025-7425",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.8
+                },
+                {
+                  "advisoryId": "CVE-2025-8732",
+                  "severityBand": "LOW",
+                  "severityScore": 1.9
+                },
+                {
+                  "advisoryId": "CVE-2026-0989",
+                  "severityBand": "LOW",
+                  "severityScore": 3.7
+                },
+                {
+                  "advisoryId": "CVE-2026-0990",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.9
+                },
+                {
+                  "advisoryId": "CVE-2026-0992",
+                  "severityBand": "LOW",
+                  "severityScore": 2.9
+                },
+                {
+                  "advisoryId": "CVE-2026-137067",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.8
+                },
+                {
+                  "advisoryId": "CVE-2026-137068",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.7
+                },
+                {
+                  "advisoryId": "CVE-2026-137069",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.7
+                },
+                {
+                  "advisoryId": "CVE-2026-137072",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.8
+                },
+                {
+                  "advisoryId": "CVE-2026-6732",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.5
+                },
+                {
+                  "advisoryId": "CVE-2026-86137",
+                  "severityBand": "LOW",
+                  "severityScore": 2.9
+                },
+                {
+                  "advisoryId": "CVE-2026-86138",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.9
+                },
+                {
+                  "advisoryId": "CVE-2026-86139",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.9
+                },
+                {
+                  "advisoryId": "CVE-2026-86140",
+                  "severityBand": "HIGH",
+                  "severityScore": 8
+                },
+                {
+                  "advisoryId": "CVE-2026-86141",
+                  "severityBand": "LOW",
+                  "severityScore": 2.9
+                },
+                {
+                  "advisoryId": "CVE-2026-86142",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.9
+                },
+                {
+                  "advisoryId": "CVE-2026-86144",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.6
+                }
+              ],
+              "componentVersion": "2.14.6",
+              "platform": "manylinux_2_28_x86_64",
+              "replacementCheck": {
+                "message": "No newer eligible stable release is available to check for the x86-64 glibc wheel.",
+                "unverifiedProfiles": ["linux-x64"],
+                "verifiedProfiles": [],
+                "verifiedVersions": []
+              },
+              "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"]
+            },
+            {
+              "advisoryCount": 20,
+              "component": "libxml2",
+              "componentAdvisories": [
+                {
+                  "advisoryId": "CVE-2025-49794",
+                  "severityBand": "CRITICAL",
+                  "severityScore": 9.1
+                },
+                {
+                  "advisoryId": "CVE-2025-49796",
+                  "severityBand": "CRITICAL",
+                  "severityScore": 9.1
+                },
+                {
+                  "advisoryId": "CVE-2025-7425",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.8
+                },
+                {
+                  "advisoryId": "CVE-2025-8732",
+                  "severityBand": "LOW",
+                  "severityScore": 1.9
+                },
+                {
+                  "advisoryId": "CVE-2026-0989",
+                  "severityBand": "LOW",
+                  "severityScore": 3.7
+                },
+                {
+                  "advisoryId": "CVE-2026-0990",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.9
+                },
+                {
+                  "advisoryId": "CVE-2026-0992",
+                  "severityBand": "LOW",
+                  "severityScore": 2.9
+                },
+                {
+                  "advisoryId": "CVE-2026-137067",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.8
+                },
+                {
+                  "advisoryId": "CVE-2026-137068",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.7
+                },
+                {
+                  "advisoryId": "CVE-2026-137069",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.7
+                },
+                {
+                  "advisoryId": "CVE-2026-137072",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.8
+                },
+                {
+                  "advisoryId": "CVE-2026-6732",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.5
+                },
+                {
+                  "advisoryId": "CVE-2026-86137",
+                  "severityBand": "LOW",
+                  "severityScore": 2.9
+                },
+                {
+                  "advisoryId": "CVE-2026-86138",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.9
+                },
+                {
+                  "advisoryId": "CVE-2026-86139",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.9
+                },
+                {
+                  "advisoryId": "CVE-2026-86140",
+                  "severityBand": "HIGH",
+                  "severityScore": 8
+                },
+                {
+                  "advisoryId": "CVE-2026-86141",
+                  "severityBand": "LOW",
+                  "severityScore": 2.9
+                },
+                {
+                  "advisoryId": "CVE-2026-86142",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.9
+                },
+                {
+                  "advisoryId": "CVE-2026-86143",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.9
+                },
+                {
+                  "advisoryId": "CVE-2026-86144",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.6
+                }
+              ],
+              "componentVersion": "2.14.6",
+              "platform": "musllinux_1_2_x86_64",
+              "replacementCheck": {
+                "message": "Same-platform replacement checks for linuxmusl-x64 are not available yet.",
+                "unverifiedProfiles": ["linuxmusl-x64"],
+                "verifiedProfiles": [],
+                "verifiedVersions": []
+              },
+              "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"]
+            },
+            {
+              "advisoryCount": 3,
+              "component": "libxslt",
+              "componentAdvisories": [
+                {
+                  "advisoryId": "CVE-2025-10911",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.5
+                },
+                {
+                  "advisoryId": "CVE-2025-11731",
+                  "severityBand": "LOW",
+                  "severityScore": 3.1
+                },
+                {
+                  "advisoryId": "CVE-2025-7424",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                }
+              ],
+              "componentVersion": "1.1.43",
+              "platform": "manylinux_2_28_aarch64",
+              "replacementCheck": {
+                "message": "Same-platform replacement checks for linux-arm64 are not available yet.",
+                "unverifiedProfiles": ["linux-arm64"],
+                "verifiedProfiles": [],
+                "verifiedVersions": []
+              },
+              "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"]
+            },
+            {
+              "advisoryCount": 1,
+              "component": "libxslt",
+              "componentAdvisories": [
+                {
+                  "advisoryId": "CVE-2025-10911",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.5
+                }
+              ],
+              "componentVersion": "1.1.43",
+              "platform": "manylinux_2_28_x86_64",
+              "replacementCheck": {
+                "message": "No newer eligible stable release is available to check for the x86-64 glibc wheel.",
+                "unverifiedProfiles": ["linux-x64"],
+                "verifiedProfiles": [],
+                "verifiedVersions": []
+              },
+              "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"]
+            },
+            {
+              "advisoryCount": 3,
+              "component": "libxslt",
+              "componentAdvisories": [
+                {
+                  "advisoryId": "CVE-2025-10911",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.5
+                },
+                {
+                  "advisoryId": "CVE-2025-11731",
+                  "severityBand": "LOW",
+                  "severityScore": 3.1
+                },
+                {
+                  "advisoryId": "CVE-2025-7424",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                }
+              ],
+              "componentVersion": "1.1.43",
+              "platform": "musllinux_1_2_x86_64",
+              "replacementCheck": {
+                "message": "Same-platform replacement checks for linuxmusl-x64 are not available yet.",
+                "unverifiedProfiles": ["linuxmusl-x64"],
+                "verifiedProfiles": [],
+                "verifiedVersions": []
+              },
+              "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"]
+            }
+          ],
+          "bundledUpgradeGuidance": {
+            "candidates": [],
+            "coverageGaps": [],
+            "status": "NO_NEWER_STABLE_RELEASE",
+            "upstreamReleases": []
+          },
+          "componentCoverage": [
+            {
+              "advisoryIds": [
+                "CVE-2024-40896",
+                "CVE-2025-7424",
+                "CVE-2025-6170",
+                "CVE-2026-11979"
+              ],
+              "component": "libxml2",
+              "componentVersion": "2.14.6",
+              "continuingAdvisoryCount": 0,
+              "distributionOrigins": [],
+              "memberCount": 2,
+              "platform": "manylinux_2_28_aarch64",
+              "uncheckedVendorPatchMemberCount": 2,
+              "unresolvedAdvisoryCount": 4
+            },
+            {
+              "advisoryIds": [
+                "CVE-2024-40896",
+                "CVE-2025-7424",
+                "CVE-2025-6170",
+                "CVE-2026-11979"
+              ],
+              "component": "libxml2",
+              "componentVersion": "2.14.6",
+              "continuingAdvisoryCount": 0,
+              "distributionOrigins": [],
+              "memberCount": 2,
+              "platform": "manylinux_2_28_x86_64",
+              "uncheckedVendorPatchMemberCount": 2,
+              "unresolvedAdvisoryCount": 4
+            },
+            {
+              "advisoryIds": [
+                "CVE-2024-40896",
+                "CVE-2025-7424",
+                "CVE-2025-6170",
+                "CVE-2026-11979"
+              ],
+              "component": "libxml2",
+              "componentVersion": "2.14.6",
+              "continuingAdvisoryCount": 0,
+              "distributionOrigins": [],
+              "memberCount": 2,
+              "platform": "musllinux_1_2_x86_64",
+              "uncheckedVendorPatchMemberCount": 2,
+              "unresolvedAdvisoryCount": 4
+            },
+            {
+              "advisoryIds": [],
+              "component": "libxslt",
+              "componentVersion": "1.1.43",
+              "continuingAdvisoryCount": 0,
+              "distributionOrigins": [],
+              "memberCount": 1,
+              "platform": "manylinux_2_28_aarch64",
+              "uncheckedVendorPatchMemberCount": 1,
+              "unresolvedAdvisoryCount": 0
+            },
+            {
+              "advisoryIds": [],
+              "component": "libxslt",
+              "componentVersion": "1.1.43",
+              "continuingAdvisoryCount": 0,
+              "distributionOrigins": [],
+              "memberCount": 1,
+              "platform": "manylinux_2_28_x86_64",
+              "uncheckedVendorPatchMemberCount": 1,
+              "unresolvedAdvisoryCount": 0
+            },
+            {
+              "advisoryIds": [],
+              "component": "libxslt",
+              "componentVersion": "1.1.43",
+              "continuingAdvisoryCount": 0,
+              "distributionOrigins": [],
+              "memberCount": 1,
+              "platform": "musllinux_1_2_x86_64",
+              "uncheckedVendorPatchMemberCount": 1,
+              "unresolvedAdvisoryCount": 0
+            }
+          ],
+          "corpusChecks": [
+            {
+              "acquisitionStatus": "SUCCEEDED",
+              "corpus": "OSV_PACKAGES",
+              "state": "READ"
+            },
+            {
+              "acquisitionStatus": "SUCCEEDED",
+              "corpus": "CVE_LIST_PACKAGES",
+              "state": "EMPTY"
+            },
+            {
+              "acquisitionStatus": "SUCCEEDED",
+              "corpus": "GITHUB_PROJECT_PACKAGES",
+              "state": "READ"
+            },
+            {
+              "acquisitionStatus": null,
+              "corpus": "OSV_REPOSITORY",
+              "state": "READ"
+            }
+          ],
+          "coverageGaps": [
+            {
+              "advisoryCount": 2,
+              "advisoryId": null,
+              "check": "shipped_components",
+              "component": "libxml2",
+              "componentVersion": "2.14.6",
+              "message": "2 libxml2 advisories (CVE-2025-6170, CVE-2025-7424). GitHits could not tell whether the bundled code is affected. GitHits could not establish an affected version range from the source. Git history alone cannot clear this release.",
+              "nextStep": "Check the publisher's affected releases for this component version.",
+              "platform": "manylinux_2_28_aarch64",
+              "progress": "STOPPED",
+              "reason": "bundled_git_scope_unresolved",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2025-7424", "CVE-2025-6170"]
+            },
+            {
+              "advisoryCount": 2,
+              "advisoryId": null,
+              "check": "shipped_components",
+              "component": "libxml2",
+              "componentVersion": "2.14.6",
+              "message": "2 libxml2 advisories (CVE-2025-6170, CVE-2025-7424). GitHits could not tell whether the bundled code is affected. GitHits could not establish an affected version range from the source. Git history alone cannot clear this release.",
+              "nextStep": "Check the publisher's affected releases for this component version.",
+              "platform": "manylinux_2_28_x86_64",
+              "progress": "STOPPED",
+              "reason": "bundled_git_scope_unresolved",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2025-7424", "CVE-2025-6170"]
+            },
+            {
+              "advisoryCount": 2,
+              "advisoryId": null,
+              "check": "shipped_components",
+              "component": "libxml2",
+              "componentVersion": "2.14.6",
+              "message": "2 libxml2 advisories (CVE-2025-6170, CVE-2025-7424). GitHits could not tell whether the bundled code is affected. GitHits could not establish an affected version range from the source. Git history alone cannot clear this release.",
+              "nextStep": "Check the publisher's affected releases for this component version.",
+              "platform": "musllinux_1_2_x86_64",
+              "progress": "STOPPED",
+              "reason": "bundled_git_scope_unresolved",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2025-7424", "CVE-2025-6170"]
+            },
+            {
+              "advisoryCount": null,
+              "advisoryId": "CVE-2026-11979",
+              "check": "shipped_components",
+              "component": "libxml2",
+              "componentVersion": "2.14.6",
+              "message": "CVE-2026-11979 \u2014 GitHits could not tell whether the bundled code is affected. This commit and the last affected commits are on separate branches. Git history cannot show whether this release is affected.",
+              "nextStep": "Check the publisher's affected releases for this component version.",
+              "platform": "manylinux_2_28_aarch64",
+              "progress": "STOPPED",
+              "reason": "bundled_git_scope_unresolved",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2026-11979"]
+            },
+            {
+              "advisoryCount": null,
+              "advisoryId": "CVE-2026-11979",
+              "check": "shipped_components",
+              "component": "libxml2",
+              "componentVersion": "2.14.6",
+              "message": "CVE-2026-11979 \u2014 GitHits could not tell whether the bundled code is affected. This commit and the last affected commits are on separate branches. Git history cannot show whether this release is affected.",
+              "nextStep": "Check the publisher's affected releases for this component version.",
+              "platform": "manylinux_2_28_x86_64",
+              "progress": "STOPPED",
+              "reason": "bundled_git_scope_unresolved",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2026-11979"]
+            },
+            {
+              "advisoryCount": null,
+              "advisoryId": "CVE-2026-11979",
+              "check": "shipped_components",
+              "component": "libxml2",
+              "componentVersion": "2.14.6",
+              "message": "CVE-2026-11979 \u2014 GitHits could not tell whether the bundled code is affected. This commit and the last affected commits are on separate branches. Git history cannot show whether this release is affected.",
+              "nextStep": "Check the publisher's affected releases for this component version.",
+              "platform": "musllinux_1_2_x86_64",
+              "progress": "STOPPED",
+              "reason": "bundled_git_scope_unresolved",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2026-11979"]
+            },
+            {
+              "advisoryCount": null,
+              "advisoryId": "CVE-2024-40896",
+              "check": "shipped_components",
+              "component": "libxml2",
+              "componentVersion": "2.14.6",
+              "message": "A Git scope for CVE-2024-40896 remains unresolved. The advisory supplies a release range, but it does not settle all recorded Git boundaries. GitHits needs release evidence that accounts for those boundaries.",
+              "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+              "platform": "manylinux_2_28_aarch64",
+              "progress": "STOPPED",
+              "reason": "diverged_git_fix_boundary",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2024-40896"]
+            },
+            {
+              "advisoryCount": null,
+              "advisoryId": "CVE-2024-40896",
+              "check": "shipped_components",
+              "component": "libxml2",
+              "componentVersion": "2.14.6",
+              "message": "A Git scope for CVE-2024-40896 remains unresolved. The advisory supplies a release range, but it does not settle all recorded Git boundaries. GitHits needs release evidence that accounts for those boundaries.",
+              "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+              "platform": "manylinux_2_28_x86_64",
+              "progress": "STOPPED",
+              "reason": "diverged_git_fix_boundary",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2024-40896"]
+            },
+            {
+              "advisoryCount": null,
+              "advisoryId": "CVE-2024-40896",
+              "check": "shipped_components",
+              "component": "libxml2",
+              "componentVersion": "2.14.6",
+              "message": "A Git scope for CVE-2024-40896 remains unresolved. The advisory supplies a release range, but it does not settle all recorded Git boundaries. GitHits needs release evidence that accounts for those boundaries.",
+              "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+              "platform": "musllinux_1_2_x86_64",
+              "progress": "STOPPED",
+              "reason": "diverged_git_fix_boundary",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2024-40896"]
+            }
+          ],
+          "currentVersionAffected": true,
+          "lastModifiedAt": "2026-12-15T17:28:16Z",
+          "nonAffectingDisagreementCount": 0,
+          "nonAffectingExamples": {
+            "entries": [
+              {
+                "advisoryPublications": [
+                  {
+                    "advisoryId": "CVE-2024-56171",
+                    "originalId": "CVE-2024-56171",
+                    "sourcePublisher": "OSV",
+                    "url": "https://nvd.nist.gov/vuln/detail/CVE-2024-56171"
+                  }
+                ],
+                "fixedIn": [],
+                "id": "CVE-2024-56171"
+              },
+              {
+                "advisoryPublications": [
+                  {
+                    "advisoryId": "CVE-2025-24928",
+                    "originalId": "CVE-2025-24928",
+                    "sourcePublisher": "OSV",
+                    "url": "https://nvd.nist.gov/vuln/detail/CVE-2025-24928"
+                  }
+                ],
+                "fixedIn": [],
+                "id": "CVE-2025-24928"
+              },
+              {
+                "advisoryPublications": [
+                  {
+                    "advisoryId": "GHSA-vfmq-68hx-4jfw",
+                    "originalId": "GHSA-vfmq-68hx-4jfw",
+                    "sourcePublisher": "GITHUB_PROJECT",
+                    "url": "https://github.com/lxml/lxml/security/advisories/GHSA-vfmq-68hx-4jfw"
+                  },
+                  {
+                    "advisoryId": "GHSA-vfmq-68hx-4jfw",
+                    "originalId": "GHSA-vfmq-68hx-4jfw",
+                    "sourcePublisher": "OSV",
+                    "url": "https://github.com/lxml/lxml/security/advisories/GHSA-vfmq-68hx-4jfw"
+                  }
+                ],
+                "fixedIn": ["6.1.0"],
+                "id": "GHSA-vfmq-68hx-4jfw"
+              }
+            ]
+          },
+          "nonAffectingVulnerabilityCount": 15,
+          "related": {
+            "entries": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false,
+              "totalCount": 0
+            }
+          },
+          "unknownVulnerabilityCount": 0,
+          "upgradePaths": []
+        }
+      }
+    },
+    "memray@1.21.0": {
+      "packageVulnerabilities": {
+        "lifecycle": {
+          "contentSafety": {
+            "filtered": false
+          },
+          "findings": [],
+          "retainedWarnings": [],
+          "upstreamSupport": null
+        },
+        "package": {
+          "name": "memray",
+          "registry": "pypi",
+          "registryRepository": null,
+          "version": "1.21.0"
+        },
+        "security": {
+          "advisories": {
+            "entries": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false,
+              "totalCount": 0
+            }
+          },
+          "affectedVulnerabilityCount": 74,
+          "allVulnerabilityCount": 99,
+          "assessmentComplete": false,
+          "assessmentReasons": ["SHIPPED_COMPONENTS_INCOMPLETE"],
+          "assessmentStatus": "AFFECTED",
+          "bundledAdvisoryGroups": [
+            {
+              "advisoryCount": 15,
+              "component": "OpenSSL",
+              "componentAdvisories": [
+                {
+                  "advisoryId": "CVE-2026-107493",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.7
+                },
+                {
+                  "advisoryId": "CVE-2026-107494",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-107496",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-120664",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-120666",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.5
+                },
+                {
+                  "advisoryId": "CVE-2026-121482",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-124709",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-35190",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2026-84785",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.5
+                },
+                {
+                  "advisoryId": "CVE-2026-84786",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-88822",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.5
+                },
+                {
+                  "advisoryId": "CVE-2026-88823",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-95690",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2026-95691",
+                  "severityBand": "HIGH",
+                  "severityScore": 8.1
+                },
+                {
+                  "advisoryId": "CVE-2026-95692",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                }
+              ],
+              "componentVersion": "3.5.9",
+              "platform": "manylinux_2_28_x86_64",
+              "replacementCheck": {
+                "message": "No newer eligible stable release is available to check for the x86-64 glibc wheel.",
+                "unverifiedProfiles": ["linux-x64"],
+                "verifiedProfiles": [],
+                "verifiedVersions": []
+              },
+              "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"]
+            },
+            {
+              "advisoryCount": 15,
+              "component": "OpenSSL",
+              "componentAdvisories": [
+                {
+                  "advisoryId": "CVE-2026-107493",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.7
+                },
+                {
+                  "advisoryId": "CVE-2026-107494",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-107496",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-120664",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-120666",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.5
+                },
+                {
+                  "advisoryId": "CVE-2026-121482",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-124709",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-35190",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2026-84785",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.5
+                },
+                {
+                  "advisoryId": "CVE-2026-84786",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-88822",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.5
+                },
+                {
+                  "advisoryId": "CVE-2026-88823",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-95690",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2026-95691",
+                  "severityBand": "HIGH",
+                  "severityScore": 8.1
+                },
+                {
+                  "advisoryId": "CVE-2026-95692",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                }
+              ],
+              "componentVersion": "3.5.9",
+              "platform": "musllinux_1_2_x86_64",
+              "replacementCheck": {
+                "message": "Same-platform replacement checks for linuxmusl-x64 are not available yet.",
+                "unverifiedProfiles": ["linuxmusl-x64"],
+                "verifiedProfiles": [],
+                "verifiedVersions": []
+              },
+              "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"]
+            },
+            {
+              "advisoryCount": 51,
+              "component": "curl",
+              "componentAdvisories": [
+                {
+                  "advisoryId": "CURL-CVE-2026-107928",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-107929",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-111480",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-111481",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-111482",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-111878",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-111950",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-111951",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-111952",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-111954",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-115528",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-124333",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-86409",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-86410",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-86414",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-87862",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-87863",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-87864",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-87865",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-87866",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-92386",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-92387",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-92388",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-92389",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-92390",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-92391",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-94266",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CVE-2025-10966",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 4.3
+                },
+                {
+                  "advisoryId": "CVE-2025-14017",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.3
+                },
+                {
+                  "advisoryId": "CVE-2025-15079",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2025-15224",
+                  "severityBand": "LOW",
+                  "severityScore": 3.1
+                },
+                {
+                  "advisoryId": "CVE-2026-10536",
+                  "severityBand": "CRITICAL",
+                  "severityScore": 9.8
+                },
+                {
+                  "advisoryId": "CVE-2026-11856",
+                  "severityBand": "CRITICAL",
+                  "severityScore": 9.8
+                },
+                {
+                  "advisoryId": "CVE-2026-12064",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-124332",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CVE-2026-124334",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CVE-2026-124335",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CVE-2026-125700",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CVE-2026-18924",
+                  "severityBand": "CRITICAL",
+                  "severityScore": 9.1
+                },
+                {
+                  "advisoryId": "CVE-2026-19931",
+                  "severityBand": "CRITICAL",
+                  "severityScore": 9.8
+                },
+                {
+                  "advisoryId": "CVE-2026-80229",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-80230",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-80231",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-80255",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-82209",
+                  "severityBand": "HIGH",
+                  "severityScore": 8.2
+                },
+                {
+                  "advisoryId": "CVE-2026-8458",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.5
+                },
+                {
+                  "advisoryId": "CVE-2026-8926",
+                  "severityBand": "CRITICAL",
+                  "severityScore": 9.1
+                },
+                {
+                  "advisoryId": "CVE-2026-8932",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-9079",
+                  "severityBand": "CRITICAL",
+                  "severityScore": 9.8
+                },
+                {
+                  "advisoryId": "CVE-2026-9080",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.3
+                },
+                {
+                  "advisoryId": "CVE-2026-9547",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.4
+                }
+              ],
+              "componentVersion": "8.14.1",
+              "platform": "musllinux_1_2_x86_64",
+              "replacementCheck": {
+                "message": "Same-platform replacement checks for linuxmusl-x64 are not available yet.",
+                "unverifiedProfiles": ["linuxmusl-x64"],
+                "verifiedProfiles": [],
+                "verifiedVersions": []
+              },
+              "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"]
+            },
+            {
+              "advisoryCount": 3,
+              "component": "curl",
+              "componentAdvisories": [
+                {
+                  "advisoryId": "CVE-2026-13608",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.4
+                },
+                {
+                  "advisoryId": "CVE-2026-82208",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-9545",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                }
+              ],
+              "componentVersion": "8.14.1",
+              "platform": "musllinux_1_2_x86_64",
+              "replacementCheck": {
+                "message": "Same-platform replacement checks for linuxmusl-x64 are not available yet.",
+                "unverifiedProfiles": ["linuxmusl-x64"],
+                "verifiedProfiles": [],
+                "verifiedVersions": []
+              },
+              "uncertaintyFlags": [
+                "DOWNSTREAM_PATCH_STATE",
+                "OPTIONAL_FEATURE_APPLICABILITY"
+              ]
+            },
+            {
+              "advisoryCount": 19,
+              "component": "curl",
+              "componentAdvisories": [
+                {
+                  "advisoryId": "CURL-CVE-2026-111480",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-111481",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-111482",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-111483",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-111484",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-111878",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-111950",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-111951",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-111952",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-111953",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-111954",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-115528",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-115529",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CURL-CVE-2026-124333",
+                  "severityBand": "LOW",
+                  "severityScore": 3
+                },
+                {
+                  "advisoryId": "CVE-2026-124332",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-124334",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-124335",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-125700",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-125701",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                }
+              ],
+              "componentVersion": "8.23.0",
+              "platform": "manylinux_2_28_x86_64",
+              "replacementCheck": {
+                "message": "No newer eligible stable release is available to check for the x86-64 glibc wheel.",
+                "unverifiedProfiles": ["linux-x64"],
+                "verifiedProfiles": [],
+                "verifiedVersions": []
+              },
+              "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"]
+            }
+          ],
+          "bundledUpgradeGuidance": {
+            "candidates": [],
+            "coverageGaps": [],
+            "status": "NO_NEWER_STABLE_RELEASE",
+            "upstreamReleases": []
+          },
+          "componentCoverage": [
+            {
+              "advisoryIds": [],
+              "component": "OpenSSL",
+              "componentVersion": "3.5.9",
+              "continuingAdvisoryCount": 0,
+              "distributionOrigins": [],
+              "memberCount": 1,
+              "platform": "manylinux_2_28_x86_64",
+              "uncheckedVendorPatchMemberCount": 1,
+              "unresolvedAdvisoryCount": 0
+            },
+            {
+              "advisoryIds": [],
+              "component": "OpenSSL",
+              "componentVersion": "3.5.9",
+              "continuingAdvisoryCount": 0,
+              "distributionOrigins": [],
+              "memberCount": 1,
+              "platform": "musllinux_1_2_x86_64",
+              "uncheckedVendorPatchMemberCount": 1,
+              "unresolvedAdvisoryCount": 0
+            },
+            {
+              "advisoryIds": [],
+              "component": "curl",
+              "componentVersion": "8.14.1",
+              "continuingAdvisoryCount": 0,
+              "distributionOrigins": [
+                {
+                  "architecture": "x86_64",
+                  "distribution": "alpine",
+                  "evidenceKind": "VERIFIED_BUILD",
+                  "packageName": "libcurl",
+                  "release": "8.14.1-r4",
+                  "stream": "alpine:3.22"
+                }
+              ],
+              "memberCount": 1,
+              "platform": "musllinux_1_2_x86_64",
+              "uncheckedVendorPatchMemberCount": 0,
+              "unresolvedAdvisoryCount": 0
+            },
+            {
+              "advisoryIds": [
+                "CVE-2023-38545",
+                "CVE-2025-0725",
+                "CVE-2023-38546"
+              ],
+              "component": "curl",
+              "componentVersion": "8.23.0",
+              "continuingAdvisoryCount": 0,
+              "distributionOrigins": [],
+              "memberCount": 1,
+              "platform": "manylinux_2_28_x86_64",
+              "uncheckedVendorPatchMemberCount": 1,
+              "unresolvedAdvisoryCount": 3
+            }
+          ],
+          "corpusChecks": [
+            {
+              "acquisitionStatus": "SUCCEEDED",
+              "corpus": "OSV_PACKAGES",
+              "state": "READ"
+            },
+            {
+              "acquisitionStatus": "SUCCEEDED",
+              "corpus": "CVE_LIST_PACKAGES",
+              "state": "READ"
+            },
+            {
+              "acquisitionStatus": "SUCCEEDED",
+              "corpus": "GITHUB_PROJECT_PACKAGES",
+              "state": "READ"
+            },
+            {
+              "acquisitionStatus": null,
+              "corpus": "OSV_REPOSITORY",
+              "state": "READ"
+            }
+          ],
+          "coverageGaps": [
+            {
+              "advisoryCount": null,
+              "advisoryId": null,
+              "check": "shipped_components",
+              "component": null,
+              "componentVersion": null,
+              "message": "manylinux_2_28_aarch64: This AArch64 wheel contains a bundled library, such as SQLite or OpenSSL, that GitHits checks on Linux x86-64.",
+              "nextStep": "Check the publisher's advisories for this AArch64 wheel.",
+              "platform": "manylinux_2_28_aarch64",
+              "progress": "STOPPED",
+              "reason": "artifact_native_profile_unavailable",
+              "retryAt": null,
+              "undecidedAdvisoryIds": null
+            },
+            {
+              "advisoryCount": null,
+              "advisoryId": "CVE-2025-0725",
+              "check": "shipped_components",
+              "component": "curl",
+              "componentVersion": "8.23.0",
+              "message": "CVE-2025-0725 \u2014 GitHits could not tell whether the bundled code is affected. The advisory does not give a usable range of commits.",
+              "nextStep": "Check the publisher's affected releases for this component version.",
+              "platform": "manylinux_2_28_x86_64",
+              "progress": "STOPPED",
+              "reason": "bundled_git_scope_unresolved",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2025-0725"]
+            },
+            {
+              "advisoryCount": null,
+              "advisoryId": "CVE-2023-38545",
+              "check": "shipped_components",
+              "component": "curl",
+              "componentVersion": "8.23.0",
+              "message": "A Git scope for CVE-2023-38545 remains unresolved. GitHits could not match a release tag at this commit to the advisory\u2019s affected release range.",
+              "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+              "platform": "manylinux_2_28_x86_64",
+              "progress": "STOPPED",
+              "reason": "diverged_git_fix_boundary",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2023-38545"]
+            },
+            {
+              "advisoryCount": null,
+              "advisoryId": "CVE-2023-38546",
+              "check": "shipped_components",
+              "component": "curl",
+              "componentVersion": "8.23.0",
+              "message": "A Git scope for CVE-2023-38546 remains unresolved. GitHits could not match a release tag at this commit to the advisory\u2019s affected release range.",
+              "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+              "platform": "manylinux_2_28_x86_64",
+              "progress": "STOPPED",
+              "reason": "diverged_git_fix_boundary",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2023-38546"]
+            }
+          ],
+          "currentVersionAffected": true,
+          "lastModifiedAt": "2026-12-25T17:27:55Z",
+          "nonAffectingDisagreementCount": 0,
+          "nonAffectingExamples": {
+            "entries": [
+              {
+                "advisoryPublications": [
+                  {
+                    "advisoryId": "CVE-2026-8924",
+                    "originalId": "CVE-2026-8924",
+                    "sourcePublisher": "CVE_LIST",
+                    "url": "https://www.cve.org/CVERecord?id=CVE-2026-8924"
+                  },
+                  {
+                    "advisoryId": "CVE-2026-8924",
+                    "originalId": "CVE-2026-8924",
+                    "sourcePublisher": "OSV",
+                    "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-8924"
+                  }
+                ],
+                "fixedIn": [],
+                "id": "CVE-2026-8924"
+              },
+              {
+                "advisoryPublications": [
+                  {
+                    "advisoryId": "CVE-2026-8927",
+                    "originalId": "CVE-2026-8927",
+                    "sourcePublisher": "CVE_LIST",
+                    "url": "https://www.cve.org/CVERecord?id=CVE-2026-8927"
+                  },
+                  {
+                    "advisoryId": "CVE-2026-8927",
+                    "originalId": "CVE-2026-8927",
+                    "sourcePublisher": "OSV",
+                    "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-8927"
+                  }
+                ],
+                "fixedIn": [],
+                "id": "CVE-2026-8927"
+              },
+              {
+                "advisoryPublications": [],
+                "fixedIn": [],
+                "id": "CURL-CVE-2026-92392"
+              }
+            ]
+          },
+          "nonAffectingVulnerabilityCount": 25,
+          "related": {
+            "entries": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false,
+              "totalCount": 0
+            }
+          },
+          "unknownVulnerabilityCount": 0,
+          "upgradePaths": []
+        }
+      }
+    },
+    "psycopg2-binary@2.9.13": {
+      "packageVulnerabilities": {
+        "lifecycle": {
+          "contentSafety": {
+            "filtered": false
+          },
+          "findings": [],
+          "retainedWarnings": [],
+          "upstreamSupport": null
+        },
+        "package": {
+          "name": "psycopg2-binary",
+          "registry": "pypi",
+          "registryRepository": null,
+          "version": "2.9.13"
+        },
+        "security": {
+          "advisories": {
+            "entries": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false,
+              "totalCount": 0
+            }
+          },
+          "affectedVulnerabilityCount": 50,
+          "allVulnerabilityCount": 58,
+          "assessmentComplete": false,
+          "assessmentReasons": ["SHIPPED_COMPONENTS_INCOMPLETE"],
+          "assessmentStatus": "AFFECTED",
+          "bundledAdvisoryGroups": [
+            {
+              "advisoryCount": 12,
+              "component": "MIT Kerberos",
+              "componentAdvisories": [
+                {
+                  "advisoryId": "CVE-2026-107364",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.8
+                },
+                {
+                  "advisoryId": "CVE-2026-107708",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.9
+                },
+                {
+                  "advisoryId": "CVE-2026-107778",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.1
+                },
+                {
+                  "advisoryId": "CVE-2026-107884",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 4.1
+                },
+                {
+                  "advisoryId": "CVE-2026-118380",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 4.7
+                },
+                {
+                  "advisoryId": "CVE-2026-131917",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2026-131918",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2026-137717",
+                  "severityBand": "HIGH",
+                  "severityScore": 8.6
+                },
+                {
+                  "advisoryId": "CVE-2026-138338",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2026-144713",
+                  "severityBand": "HIGH",
+                  "severityScore": 8.2
+                },
+                {
+                  "advisoryId": "CVE-2026-144716",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.3
+                },
+                {
+                  "advisoryId": "CVE-2026-71199",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                }
+              ],
+              "componentVersion": "1.15.1",
+              "platform": "manylinux_2_17_x86_64",
+              "replacementCheck": {
+                "message": "No newer eligible stable release is available to check for the x86-64 glibc wheel.",
+                "unverifiedProfiles": ["linux-x64"],
+                "verifiedProfiles": [],
+                "verifiedVersions": []
+              },
+              "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"]
+            },
+            {
+              "advisoryCount": 13,
+              "component": "MIT Kerberos",
+              "componentAdvisories": [
+                {
+                  "advisoryId": "CVE-2026-107364",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.8
+                },
+                {
+                  "advisoryId": "CVE-2026-107708",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.9
+                },
+                {
+                  "advisoryId": "CVE-2026-107778",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.1
+                },
+                {
+                  "advisoryId": "CVE-2026-107884",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 4.1
+                },
+                {
+                  "advisoryId": "CVE-2026-111423",
+                  "severityBand": "HIGH",
+                  "severityScore": 8.2
+                },
+                {
+                  "advisoryId": "CVE-2026-118380",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 4.7
+                },
+                {
+                  "advisoryId": "CVE-2026-131917",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2026-131918",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2026-137717",
+                  "severityBand": "HIGH",
+                  "severityScore": 8.6
+                },
+                {
+                  "advisoryId": "CVE-2026-138338",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2026-144713",
+                  "severityBand": "HIGH",
+                  "severityScore": 8.2
+                },
+                {
+                  "advisoryId": "CVE-2026-144716",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.3
+                },
+                {
+                  "advisoryId": "CVE-2026-71199",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                }
+              ],
+              "componentVersion": "1.21.3",
+              "platform": "musllinux_1_2_x86_64",
+              "replacementCheck": {
+                "message": "Same-platform replacement checks for linuxmusl-x64 are not available yet.",
+                "unverifiedProfiles": ["linuxmusl-x64"],
+                "verifiedProfiles": [],
+                "verifiedVersions": []
+              },
+              "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"]
+            },
+            {
+              "advisoryCount": 37,
+              "component": "OpenSSL",
+              "componentAdvisories": [
+                {
+                  "advisoryId": "CVE-2026-107493",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.7
+                },
+                {
+                  "advisoryId": "CVE-2026-107494",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-107496",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-120664",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-120666",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.5
+                },
+                {
+                  "advisoryId": "CVE-2026-121482",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-124709",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-14456",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-14457",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-18798",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-35189",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2026-35190",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2026-35191",
+                  "severityBand": "LOW",
+                  "severityScore": 3.7
+                },
+                {
+                  "advisoryId": "CVE-2026-42772",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2026-54872",
+                  "severityBand": "LOW",
+                  "severityScore": 3.7
+                },
+                {
+                  "advisoryId": "CVE-2026-54873",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-54874",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-63072",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-63073",
+                  "severityBand": "CRITICAL",
+                  "severityScore": 9.8
+                },
+                {
+                  "advisoryId": "CVE-2026-63074",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.9
+                },
+                {
+                  "advisoryId": "CVE-2026-63075",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-63076",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-72897",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-75803",
+                  "severityBand": "CRITICAL",
+                  "severityScore": 9.1
+                },
+                {
+                  "advisoryId": "CVE-2026-75804",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2026-75805",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2026-75806",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2026-77696",
+                  "severityBand": "LOW",
+                  "severityScore": 3.7
+                },
+                {
+                  "advisoryId": "CVE-2026-84782",
+                  "severityBand": "HIGH",
+                  "severityScore": 8.2
+                },
+                {
+                  "advisoryId": "CVE-2026-84784",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-84785",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.5
+                },
+                {
+                  "advisoryId": "CVE-2026-84786",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-88822",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.5
+                },
+                {
+                  "advisoryId": "CVE-2026-88823",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-95690",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2026-95691",
+                  "severityBand": "HIGH",
+                  "severityScore": 8.1
+                },
+                {
+                  "advisoryId": "CVE-2026-95692",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                }
+              ],
+              "componentVersion": "3.5.7",
+              "platform": "musllinux_1_2_x86_64",
+              "replacementCheck": {
+                "message": "Same-platform replacement checks for linuxmusl-x64 are not available yet.",
+                "unverifiedProfiles": ["linuxmusl-x64"],
+                "verifiedProfiles": [],
+                "verifiedVersions": []
+              },
+              "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"]
+            },
+            {
+              "advisoryCount": 27,
+              "component": "OpenSSL",
+              "componentAdvisories": [
+                {
+                  "advisoryId": "CVE-2026-107493",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.7
+                },
+                {
+                  "advisoryId": "CVE-2026-107494",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-107496",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-120664",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-120666",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.5
+                },
+                {
+                  "advisoryId": "CVE-2026-121482",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-124709",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-35189",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2026-35190",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2026-35191",
+                  "severityBand": "LOW",
+                  "severityScore": 3.7
+                },
+                {
+                  "advisoryId": "CVE-2026-42772",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2026-54872",
+                  "severityBand": "LOW",
+                  "severityScore": 3.7
+                },
+                {
+                  "advisoryId": "CVE-2026-54873",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-72897",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-75804",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2026-75805",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2026-75806",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2026-77696",
+                  "severityBand": "LOW",
+                  "severityScore": 3.7
+                },
+                {
+                  "advisoryId": "CVE-2026-84782",
+                  "severityBand": "HIGH",
+                  "severityScore": 8.2
+                },
+                {
+                  "advisoryId": "CVE-2026-84784",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-84785",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.5
+                },
+                {
+                  "advisoryId": "CVE-2026-84786",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-88822",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.5
+                },
+                {
+                  "advisoryId": "CVE-2026-88823",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-95690",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2026-95691",
+                  "severityBand": "HIGH",
+                  "severityScore": 8.1
+                },
+                {
+                  "advisoryId": "CVE-2026-95692",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                }
+              ],
+              "componentVersion": "3.5.8",
+              "platform": "manylinux_2_17_x86_64",
+              "replacementCheck": {
+                "message": "No newer eligible stable release is available to check for the x86-64 glibc wheel.",
+                "unverifiedProfiles": ["linux-x64"],
+                "verifiedProfiles": [],
+                "verifiedVersions": []
+              },
+              "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"]
+            }
+          ],
+          "bundledUpgradeGuidance": {
+            "candidates": [],
+            "coverageGaps": [
+              {
+                "advisoryId": null,
+                "reason": "upstream_release_range_unresolved",
+                "sampleAdvisoryIds": [
+                  "CVE-2026-107364",
+                  "CVE-2026-107708",
+                  "CVE-2026-107778"
+                ]
+              }
+            ],
+            "status": "NO_NEWER_STABLE_RELEASE",
+            "upstreamReleases": [
+              {
+                "advisoryIds": ["CVE-2026-107884", "CVE-2026-71199"],
+                "component": "MIT Kerberos",
+                "fixedRelease": "1.22.3",
+                "newestRelease": "1.22.5"
+              },
+              {
+                "advisoryIds": [
+                  "CVE-2026-131917",
+                  "CVE-2026-131918",
+                  "CVE-2026-138338",
+                  "CVE-2026-144713",
+                  "CVE-2026-144716"
+                ],
+                "component": "MIT Kerberos",
+                "fixedRelease": "1.22.4",
+                "newestRelease": "1.22.5"
+              }
+            ]
+          },
+          "componentCoverage": [
+            {
+              "advisoryIds": [
+                "CVE-2026-155441",
+                "CVE-2017-11462",
+                "CVE-2017-15088",
+                "CVE-2024-37371",
+                "CVE-2018-5709",
+                "CVE-2020-28196",
+                "CVE-2021-36222",
+                "CVE-2024-26461",
+                "CVE-2024-37370",
+                "CVE-2018-5710",
+                "CVE-2024-26462",
+                "CVE-2024-26458",
+                "CVE-2022-39028",
+                "CVE-2023-36054"
+              ],
+              "component": "MIT Kerberos",
+              "componentVersion": "1.15.1",
+              "continuingAdvisoryCount": 0,
+              "distributionOrigins": [
+                {
+                  "architecture": "x86_64",
+                  "distribution": "centos",
+                  "evidenceKind": "VERIFIED_BUILD",
+                  "packageName": "krb5-libs",
+                  "release": "0:1.15.1-55.el7_9",
+                  "stream": "centos:7"
+                }
+              ],
+              "memberCount": 1,
+              "platform": "manylinux_2_17_x86_64",
+              "uncheckedVendorPatchMemberCount": 0,
+              "unresolvedAdvisoryCount": 14
+            },
+            {
+              "advisoryIds": [
+                "CVE-2026-155441",
+                "CVE-2017-11462",
+                "CVE-2017-11368",
+                "CVE-2016-3119",
+                "CVE-2022-39028",
+                "CVE-2023-36054"
+              ],
+              "component": "MIT Kerberos",
+              "componentVersion": "1.21.3",
+              "continuingAdvisoryCount": 0,
+              "distributionOrigins": [
+                {
+                  "architecture": "x86_64",
+                  "distribution": "alpine",
+                  "evidenceKind": "VERIFIED_BUILD",
+                  "packageName": "krb5-libs",
+                  "release": "1.21.3-r0",
+                  "stream": "alpine:3.22"
+                }
+              ],
+              "memberCount": 1,
+              "platform": "musllinux_1_2_x86_64",
+              "uncheckedVendorPatchMemberCount": 0,
+              "unresolvedAdvisoryCount": 6
+            },
+            {
+              "advisoryIds": [],
+              "component": "OpenSSL",
+              "componentVersion": "3.5.7",
+              "continuingAdvisoryCount": 0,
+              "distributionOrigins": [],
+              "memberCount": 1,
+              "platform": "musllinux_1_2_x86_64",
+              "uncheckedVendorPatchMemberCount": 1,
+              "unresolvedAdvisoryCount": 0
+            },
+            {
+              "advisoryIds": [],
+              "component": "OpenSSL",
+              "componentVersion": "3.5.8",
+              "continuingAdvisoryCount": 0,
+              "distributionOrigins": [],
+              "memberCount": 1,
+              "platform": "manylinux_2_17_x86_64",
+              "uncheckedVendorPatchMemberCount": 1,
+              "unresolvedAdvisoryCount": 0
+            }
+          ],
+          "corpusChecks": [
+            {
+              "acquisitionStatus": "SUCCEEDED",
+              "corpus": "OSV_PACKAGES",
+              "state": "EMPTY"
+            },
+            {
+              "acquisitionStatus": "SUCCEEDED",
+              "corpus": "CVE_LIST_PACKAGES",
+              "state": "EMPTY"
+            },
+            {
+              "acquisitionStatus": "NOT_TRACKED",
+              "corpus": "GITHUB_PROJECT_PACKAGES",
+              "state": "NOT_CHECKED"
+            },
+            {
+              "acquisitionStatus": null,
+              "corpus": "OSV_REPOSITORY",
+              "state": "EMPTY"
+            }
+          ],
+          "coverageGaps": [
+            {
+              "advisoryCount": null,
+              "advisoryId": null,
+              "check": "shipped_components",
+              "component": null,
+              "componentVersion": null,
+              "message": "manylinux_2_28_aarch64: This AArch64 wheel contains a bundled library, such as SQLite or OpenSSL, that GitHits checks on Linux x86-64.",
+              "nextStep": "Check the publisher's advisories for this AArch64 wheel.",
+              "platform": "manylinux_2_28_aarch64",
+              "progress": "STOPPED",
+              "reason": "artifact_native_profile_unavailable",
+              "retryAt": null,
+              "undecidedAdvisoryIds": null
+            },
+            {
+              "advisoryCount": 3,
+              "advisoryId": null,
+              "check": "shipped_components",
+              "component": "MIT Kerberos",
+              "componentVersion": "1.21.3",
+              "message": "3 MIT Kerberos 1.21.3 advisories (CVE-2016-3119, CVE-2017-11368, CVE-2017-11462). GitHits could not tell whether the bundled code is affected. The advisory does not give a usable range of commits.",
+              "nextStep": "Check the publisher's affected releases for this component version.",
+              "platform": "musllinux_1_2_x86_64",
+              "progress": "STOPPED",
+              "reason": "bundled_git_scope_unresolved",
+              "retryAt": null,
+              "undecidedAdvisoryIds": [
+                "CVE-2017-11462",
+                "CVE-2017-11368",
+                "CVE-2016-3119"
+              ]
+            },
+            {
+              "advisoryCount": null,
+              "advisoryId": "CVE-2017-11462",
+              "check": "shipped_components",
+              "component": "MIT Kerberos",
+              "componentVersion": "1.15.1",
+              "message": "CVE-2017-11462 \u2014 MIT Kerberos 1.15.1 \u2014 GitHits could not tell whether the bundled code is affected. The advisory does not give a usable range of commits.",
+              "nextStep": "Check the publisher's affected releases for this component version.",
+              "platform": "manylinux_2_17_x86_64",
+              "progress": "STOPPED",
+              "reason": "bundled_git_scope_unresolved",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2017-11462"]
+            },
+            {
+              "advisoryCount": null,
+              "advisoryId": "CVE-2017-15088",
+              "check": "shipped_components",
+              "component": "MIT Kerberos",
+              "componentVersion": "1.15.1",
+              "message": "CVE-2017-15088 \u2014 MIT Kerberos 1.15.1 \u2014 GitHits could not tell whether the bundled code is affected. The advisory gives both a last-affected commit and a fix. The branch history does not show whether this release is affected.",
+              "nextStep": "Check the publisher's affected releases for this component version.",
+              "platform": "manylinux_2_17_x86_64",
+              "progress": "STOPPED",
+              "reason": "bundled_git_scope_unresolved",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2017-15088"]
+            },
+            {
+              "advisoryCount": 3,
+              "advisoryId": null,
+              "check": "shipped_components",
+              "component": "MIT Kerberos",
+              "componentVersion": "1.15.1",
+              "message": "3 MIT Kerberos 1.15.1 advisories (CVE-2018-5709, CVE-2018-5710, CVE-2022-39028). GitHits could not tell whether the bundled code is affected. This commit and the last affected commits are on separate branches. Git history cannot show whether this release is affected.",
+              "nextStep": "Check the publisher's affected releases for this component version.",
+              "platform": "manylinux_2_17_x86_64",
+              "progress": "STOPPED",
+              "reason": "bundled_git_scope_unresolved",
+              "retryAt": null,
+              "undecidedAdvisoryIds": [
+                "CVE-2018-5709",
+                "CVE-2018-5710",
+                "CVE-2022-39028"
+              ]
+            },
+            {
+              "advisoryCount": 2,
+              "advisoryId": null,
+              "check": "shipped_components",
+              "component": "MIT Kerberos",
+              "componentVersion": "1.15.1",
+              "message": "2 MIT Kerberos 1.15.1 advisories (CVE-2020-28196, CVE-2021-36222). The advisory's fix commits are on another branch, and its Git range gives more than one range of affected releases, which GitHits cannot compare with this one. GitHits cannot tell whether this release has an equivalent fix.",
+              "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+              "platform": "manylinux_2_17_x86_64",
+              "progress": "STOPPED",
+              "reason": "bundled_git_scope_unresolved",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2020-28196", "CVE-2021-36222"]
+            },
+            {
+              "advisoryCount": null,
+              "advisoryId": "CVE-2022-39028",
+              "check": "shipped_components",
+              "component": "MIT Kerberos",
+              "componentVersion": "1.21.3",
+              "message": "CVE-2022-39028 \u2014 MIT Kerberos 1.21.3 \u2014 GitHits could not tell whether the bundled code is affected. This commit and the last affected commits are on separate branches. Git history cannot show whether this release is affected.",
+              "nextStep": "Check the publisher's affected releases for this component version.",
+              "platform": "musllinux_1_2_x86_64",
+              "progress": "STOPPED",
+              "reason": "bundled_git_scope_unresolved",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2022-39028"]
+            },
+            {
+              "advisoryCount": null,
+              "advisoryId": "CVE-2023-36054",
+              "check": "shipped_components",
+              "component": "MIT Kerberos",
+              "componentVersion": "1.15.1",
+              "message": "CVE-2023-36054 \u2014 MIT Kerberos 1.15.1 \u2014 The advisory supplies a release range, but it does not settle all recorded Git boundaries. GitHits needs release evidence that accounts for those boundaries.",
+              "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+              "platform": "manylinux_2_17_x86_64",
+              "progress": "STOPPED",
+              "reason": "bundled_git_scope_unresolved",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2023-36054"]
+            },
+            {
+              "advisoryCount": null,
+              "advisoryId": "CVE-2023-36054",
+              "check": "shipped_components",
+              "component": "MIT Kerberos",
+              "componentVersion": "1.21.3",
+              "message": "CVE-2023-36054 \u2014 MIT Kerberos 1.21.3 \u2014 The advisory supplies a release range, but it does not settle all recorded Git boundaries. GitHits needs release evidence that accounts for those boundaries.",
+              "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+              "platform": "musllinux_1_2_x86_64",
+              "progress": "STOPPED",
+              "reason": "bundled_git_scope_unresolved",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2023-36054"]
+            },
+            {
+              "advisoryCount": 3,
+              "advisoryId": null,
+              "check": "shipped_components",
+              "component": "MIT Kerberos",
+              "componentVersion": "1.15.1",
+              "message": "3 MIT Kerberos 1.15.1 advisories (CVE-2024-26458, CVE-2024-26461, CVE-2024-26462). GitHits could not tell whether the bundled code is affected. This Git range lists only one affected commit. Git history does not show that this release follows it.",
+              "nextStep": "Check the publisher's affected releases for this component version.",
+              "platform": "manylinux_2_17_x86_64",
+              "progress": "STOPPED",
+              "reason": "bundled_git_scope_unresolved",
+              "retryAt": null,
+              "undecidedAdvisoryIds": [
+                "CVE-2024-26461",
+                "CVE-2024-26462",
+                "CVE-2024-26458"
+              ]
+            },
+            {
+              "advisoryCount": 2,
+              "advisoryId": null,
+              "check": "shipped_components",
+              "component": "MIT Kerberos",
+              "componentVersion": "1.15.1",
+              "message": "2 MIT Kerberos 1.15.1 advisories (CVE-2024-37370, CVE-2024-37371). GitHits could not match a release tag at this commit to the advisory\u2019s affected release range.",
+              "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+              "platform": "manylinux_2_17_x86_64",
+              "progress": "STOPPED",
+              "reason": "bundled_git_scope_unresolved",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2024-37371", "CVE-2024-37370"]
+            },
+            {
+              "advisoryCount": null,
+              "advisoryId": "CVE-2026-155441",
+              "check": "shipped_components",
+              "component": "MIT Kerberos",
+              "componentVersion": "1.15.1",
+              "message": "CVE-2026-155441 \u2014 MIT Kerberos 1.15.1 \u2014 The advisory's fix commits are on another branch, and its Git range does not state which releases are affected in a form that GitHits can compare. GitHits cannot tell whether this release has an equivalent fix.",
+              "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+              "platform": "manylinux_2_17_x86_64",
+              "progress": "STOPPED",
+              "reason": "bundled_git_scope_unresolved",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2026-155441"]
+            },
+            {
+              "advisoryCount": null,
+              "advisoryId": "CVE-2026-155441",
+              "check": "shipped_components",
+              "component": "MIT Kerberos",
+              "componentVersion": "1.21.3",
+              "message": "CVE-2026-155441 \u2014 MIT Kerberos 1.21.3 \u2014 The advisory's fix commits are on another branch, and its Git range does not state which releases are affected in a form that GitHits can compare. GitHits cannot tell whether this release has an equivalent fix.",
+              "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+              "platform": "musllinux_1_2_x86_64",
+              "progress": "STOPPED",
+              "reason": "bundled_git_scope_unresolved",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2026-155441"]
+            },
+            {
+              "advisoryCount": 14,
+              "advisoryId": null,
+              "check": "shipped_components",
+              "component": "MIT Kerberos",
+              "componentVersion": "1.15.1",
+              "message": "GitHits checked the verified build centos:7 krb5-libs 0:1.15.1-55.el7_9 and found no stored distribution fix record for 14 MIT Kerberos 1.15.1 advisories (CVE-2017-11462, CVE-2017-15088, CVE-2018-5709 +11 more).",
+              "nextStep": "Check the distribution advisories for this release.",
+              "platform": "manylinux_2_17_x86_64",
+              "progress": "STOPPED",
+              "reason": "distribution_fix_unresolved",
+              "retryAt": null,
+              "undecidedAdvisoryIds": [
+                "CVE-2026-155441",
+                "CVE-2017-11462",
+                "CVE-2017-15088",
+                "CVE-2024-37371",
+                "CVE-2018-5709",
+                "CVE-2020-28196",
+                "CVE-2021-36222",
+                "CVE-2024-26461",
+                "CVE-2024-37370",
+                "CVE-2018-5710",
+                "CVE-2024-26462",
+                "CVE-2024-26458",
+                "CVE-2022-39028",
+                "CVE-2023-36054"
+              ]
+            },
+            {
+              "advisoryCount": 6,
+              "advisoryId": null,
+              "check": "shipped_components",
+              "component": "MIT Kerberos",
+              "componentVersion": "1.21.3",
+              "message": "GitHits checked the verified build alpine:3.22 krb5-libs 1.21.3-r0 and found no stored distribution fix record for 6 MIT Kerberos 1.21.3 advisories (CVE-2016-3119, CVE-2017-11368, CVE-2017-11462 +3 more).",
+              "nextStep": "Check the distribution advisories for this release.",
+              "platform": "musllinux_1_2_x86_64",
+              "progress": "STOPPED",
+              "reason": "distribution_fix_unresolved",
+              "retryAt": null,
+              "undecidedAdvisoryIds": [
+                "CVE-2026-155441",
+                "CVE-2017-11462",
+                "CVE-2017-11368",
+                "CVE-2016-3119",
+                "CVE-2022-39028",
+                "CVE-2023-36054"
+              ]
+            }
+          ],
+          "currentVersionAffected": true,
+          "lastModifiedAt": "2026-12-25T17:27:56Z",
+          "nonAffectingDisagreementCount": 0,
+          "nonAffectingExamples": {
+            "entries": [
+              {
+                "advisoryPublications": [],
+                "fixedIn": [],
+                "id": "CVE-2018-5709"
+              },
+              {
+                "advisoryPublications": [],
+                "fixedIn": [],
+                "id": "CVE-2021-37750"
+              },
+              {
+                "advisoryPublications": [],
+                "fixedIn": [],
+                "id": "CVE-2018-5710"
+              }
+            ]
+          },
+          "nonAffectingVulnerabilityCount": 8,
+          "related": {
+            "entries": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false,
+              "totalCount": 0
+            }
+          },
+          "unknownVulnerabilityCount": 0,
+          "upgradePaths": []
+        }
+      }
+    },
+    "pyodbc@5.5.0": {
+      "packageVulnerabilities": {
+        "lifecycle": {
+          "contentSafety": {
+            "filtered": false
+          },
+          "findings": [],
+          "retainedWarnings": [],
+          "upstreamSupport": null
+        },
+        "package": {
+          "name": "pyodbc",
+          "registry": "pypi",
+          "registryRepository": null,
+          "version": "5.5.0"
+        },
+        "security": {
+          "advisories": {
+            "entries": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false,
+              "totalCount": 0
+            }
+          },
+          "affectedVulnerabilityCount": 0,
+          "allVulnerabilityCount": 0,
+          "assessmentComplete": true,
+          "assessmentReasons": [],
+          "assessmentStatus": "NON_AFFECTING",
+          "bundledAdvisoryGroups": [],
+          "bundledUpgradeGuidance": null,
+          "componentCoverage": [],
+          "corpusChecks": [
+            {
+              "acquisitionStatus": "SUCCEEDED",
+              "corpus": "OSV_PACKAGES",
+              "state": "READ"
+            },
+            {
+              "acquisitionStatus": "SUCCEEDED",
+              "corpus": "CVE_LIST_PACKAGES",
+              "state": "EMPTY"
+            },
+            {
+              "acquisitionStatus": "NOT_TRACKED",
+              "corpus": "GITHUB_PROJECT_PACKAGES",
+              "state": "NOT_CHECKED"
+            },
+            {
+              "acquisitionStatus": null,
+              "corpus": "OSV_REPOSITORY",
+              "state": "EMPTY"
+            }
+          ],
+          "coverageGaps": [],
+          "currentVersionAffected": false,
+          "lastModifiedAt": null,
+          "nonAffectingDisagreementCount": 0,
+          "nonAffectingExamples": {
+            "entries": []
+          },
+          "nonAffectingVulnerabilityCount": 0,
+          "related": {
+            "entries": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false,
+              "totalCount": 0
+            }
+          },
+          "unknownVulnerabilityCount": 0,
+          "upgradePaths": []
+        }
+      }
+    },
+    "psycopg2-binary@2.9.10": {
+      "packageVulnerabilities": {
+        "lifecycle": {
+          "contentSafety": {
+            "filtered": false
+          },
+          "findings": [],
+          "retainedWarnings": [],
+          "upstreamSupport": null
+        },
+        "package": {
+          "name": "psycopg2-binary",
+          "registry": "pypi",
+          "registryRepository": null,
+          "version": "2.9.10"
+        },
+        "security": {
+          "advisories": {
+            "entries": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false,
+              "totalCount": 0
+            }
+          },
+          "affectedVulnerabilityCount": 50,
+          "allVulnerabilityCount": 56,
+          "assessmentComplete": false,
+          "assessmentReasons": ["SHIPPED_COMPONENTS_INCOMPLETE"],
+          "assessmentStatus": "AFFECTED",
+          "bundledAdvisoryGroups": [
+            {
+              "advisoryCount": 12,
+              "component": "MIT Kerberos",
+              "componentAdvisories": [
+                {
+                  "advisoryId": "CVE-2026-107364",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.8
+                },
+                {
+                  "advisoryId": "CVE-2026-107708",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.9
+                },
+                {
+                  "advisoryId": "CVE-2026-107778",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.1
+                },
+                {
+                  "advisoryId": "CVE-2026-107884",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 4.1
+                },
+                {
+                  "advisoryId": "CVE-2026-118380",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 4.7
+                },
+                {
+                  "advisoryId": "CVE-2026-131917",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2026-131918",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2026-137717",
+                  "severityBand": "HIGH",
+                  "severityScore": 8.6
+                },
+                {
+                  "advisoryId": "CVE-2026-138338",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2026-144713",
+                  "severityBand": "HIGH",
+                  "severityScore": 8.2
+                },
+                {
+                  "advisoryId": "CVE-2026-144716",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.3
+                },
+                {
+                  "advisoryId": "CVE-2026-71199",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                }
+              ],
+              "componentVersion": "1.15.1",
+              "platform": "manylinux_2_17_x86_64",
+              "replacementCheck": {
+                "message": "No replacement was verified for the x86-64 glibc wheel. Consult the candidate checks for that wheel.",
+                "unverifiedProfiles": ["linux-x64"],
+                "verifiedProfiles": [],
+                "verifiedVersions": []
+              },
+              "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"]
+            },
+            {
+              "advisoryCount": 13,
+              "component": "MIT Kerberos",
+              "componentAdvisories": [
+                {
+                  "advisoryId": "CVE-2026-107364",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.8
+                },
+                {
+                  "advisoryId": "CVE-2026-107708",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.9
+                },
+                {
+                  "advisoryId": "CVE-2026-107778",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.1
+                },
+                {
+                  "advisoryId": "CVE-2026-107884",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 4.1
+                },
+                {
+                  "advisoryId": "CVE-2026-111423",
+                  "severityBand": "HIGH",
+                  "severityScore": 8.2
+                },
+                {
+                  "advisoryId": "CVE-2026-118380",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 4.7
+                },
+                {
+                  "advisoryId": "CVE-2026-131917",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2026-131918",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2026-137717",
+                  "severityBand": "HIGH",
+                  "severityScore": 8.6
+                },
+                {
+                  "advisoryId": "CVE-2026-138338",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2026-144713",
+                  "severityBand": "HIGH",
+                  "severityScore": 8.2
+                },
+                {
+                  "advisoryId": "CVE-2026-144716",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 6.3
+                },
+                {
+                  "advisoryId": "CVE-2026-71199",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                }
+              ],
+              "componentVersion": "1.21.3",
+              "platform": "musllinux_1_2_x86_64",
+              "replacementCheck": {
+                "message": "Same-platform replacement checks for linuxmusl-x64 are not available yet.",
+                "unverifiedProfiles": ["linuxmusl-x64"],
+                "verifiedProfiles": [],
+                "verifiedVersions": []
+              },
+              "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"]
+            },
+            {
+              "advisoryCount": 36,
+              "component": "OpenSSL",
+              "componentAdvisories": [
+                {
+                  "advisoryId": "CVE-2023-5678",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2024-0727",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.5
+                },
+                {
+                  "advisoryId": "CVE-2024-13176",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 4.6
+                },
+                {
+                  "advisoryId": "CVE-2024-2511",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.9
+                },
+                {
+                  "advisoryId": "CVE-2024-4741",
+                  "severityBand": "CRITICAL",
+                  "severityScore": 9.8
+                },
+                {
+                  "advisoryId": "CVE-2024-5535",
+                  "severityBand": "CRITICAL",
+                  "severityScore": 9.1
+                },
+                {
+                  "advisoryId": "CVE-2024-9143",
+                  "severityBand": "HIGH",
+                  "severityScore": 8.8
+                },
+                {
+                  "advisoryId": "CVE-2025-68160",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 4.7
+                },
+                {
+                  "advisoryId": "CVE-2025-69418",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 4
+                },
+                {
+                  "advisoryId": "CVE-2025-69419",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.4
+                },
+                {
+                  "advisoryId": "CVE-2025-69420",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2025-69421",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2025-9230",
+                  "severityBand": "CRITICAL",
+                  "severityScore": 9.8
+                },
+                {
+                  "advisoryId": "CVE-2026-107493",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.7
+                },
+                {
+                  "advisoryId": "CVE-2026-107496",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-120664",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-22795",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.5
+                },
+                {
+                  "advisoryId": "CVE-2026-22796",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2026-28387",
+                  "severityBand": "HIGH",
+                  "severityScore": 8.1
+                },
+                {
+                  "advisoryId": "CVE-2026-28388",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-28389",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-28390",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-34180",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-35189",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2026-42766",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.9
+                },
+                {
+                  "advisoryId": "CVE-2026-45447",
+                  "severityBand": "HIGH",
+                  "severityScore": 8.8
+                },
+                {
+                  "advisoryId": "CVE-2026-54872",
+                  "severityBand": "LOW",
+                  "severityScore": 3.7
+                },
+                {
+                  "advisoryId": "CVE-2026-54874",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-63072",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-7383",
+                  "severityBand": "HIGH",
+                  "severityScore": 8.1
+                },
+                {
+                  "advisoryId": "CVE-2026-75806",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                },
+                {
+                  "advisoryId": "CVE-2026-77696",
+                  "severityBand": "LOW",
+                  "severityScore": 3.7
+                },
+                {
+                  "advisoryId": "CVE-2026-84782",
+                  "severityBand": "HIGH",
+                  "severityScore": 8.2
+                },
+                {
+                  "advisoryId": "CVE-2026-84786",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-9076",
+                  "severityBand": "HIGH",
+                  "severityScore": 7.5
+                },
+                {
+                  "advisoryId": "CVE-2026-95690",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                }
+              ],
+              "componentVersion": "1.1.1w",
+              "platform": "manylinux_2_17_x86_64",
+              "replacementCheck": {
+                "message": "No replacement was verified for the x86-64 glibc wheel. Consult the candidate checks for that wheel.",
+                "unverifiedProfiles": ["linux-x64"],
+                "verifiedProfiles": [],
+                "verifiedVersions": []
+              },
+              "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"]
+            },
+            {
+              "advisoryCount": 3,
+              "component": "OpenSSL",
+              "componentAdvisories": [
+                {
+                  "advisoryId": "CVE-2024-13176",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 4.6
+                },
+                {
+                  "advisoryId": "CVE-2024-9143",
+                  "severityBand": "HIGH",
+                  "severityScore": 8.8
+                },
+                {
+                  "advisoryId": "CVE-2025-27587",
+                  "severityBand": "MEDIUM",
+                  "severityScore": 5.3
+                }
+              ],
+              "componentVersion": "3.1.7",
+              "platform": "musllinux_1_2_x86_64",
+              "replacementCheck": {
+                "message": "Same-platform replacement checks for linuxmusl-x64 are not available yet.",
+                "unverifiedProfiles": ["linuxmusl-x64"],
+                "verifiedProfiles": [],
+                "verifiedVersions": []
+              },
+              "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"]
+            }
+          ],
+          "bundledUpgradeGuidance": {
+            "candidates": [
+              {
+                "components": [
+                  {
+                    "candidateVersions": ["1.15.1"],
+                    "clearedAdvisoryCount": 0,
+                    "component": "MIT Kerberos",
+                    "introducedAdvisoryIds": [],
+                    "remainingAdvisoryIds": [
+                      "CVE-2026-107364",
+                      "CVE-2026-107708",
+                      "CVE-2026-107778",
+                      "CVE-2026-107884",
+                      "CVE-2026-118380",
+                      "CVE-2026-131917",
+                      "CVE-2026-131918",
+                      "CVE-2026-137717",
+                      "CVE-2026-138338",
+                      "CVE-2026-144713",
+                      "CVE-2026-144716",
+                      "CVE-2026-71199"
+                    ],
+                    "unresolvedAdvisoryIds": [],
+                    "unresolvedCandidateAdvisoryIds": [
+                      "CVE-2017-11462",
+                      "CVE-2017-15088",
+                      "CVE-2018-5709",
+                      "CVE-2018-5710",
+                      "CVE-2020-28196",
+                      "CVE-2021-36222",
+                      "CVE-2022-39028",
+                      "CVE-2023-36054",
+                      "CVE-2024-26458",
+                      "CVE-2024-26461",
+                      "CVE-2024-26462",
+                      "CVE-2024-37370",
+                      "CVE-2024-37371",
+                      "CVE-2026-155441"
+                    ]
+                  },
+                  {
+                    "candidateVersions": ["3.5.8"],
+                    "clearedAdvisoryCount": 26,
+                    "component": "OpenSSL",
+                    "introducedAdvisoryIds": [
+                      "CVE-2026-107494",
+                      "CVE-2026-120666",
+                      "CVE-2026-121482",
+                      "CVE-2026-124709",
+                      "CVE-2026-35190",
+                      "CVE-2026-35191",
+                      "CVE-2026-42772",
+                      "CVE-2026-54873",
+                      "CVE-2026-72897",
+                      "CVE-2026-75804",
+                      "CVE-2026-75805",
+                      "CVE-2026-84784",
+                      "CVE-2026-84785",
+                      "CVE-2026-88822",
+                      "CVE-2026-88823",
+                      "CVE-2026-95691",
+                      "CVE-2026-95692"
+                    ],
+                    "remainingAdvisoryIds": [
+                      "CVE-2026-107493",
+                      "CVE-2026-107496",
+                      "CVE-2026-120664",
+                      "CVE-2026-35189",
+                      "CVE-2026-54872",
+                      "CVE-2026-75806",
+                      "CVE-2026-77696",
+                      "CVE-2026-84782",
+                      "CVE-2026-84786",
+                      "CVE-2026-95690"
+                    ],
+                    "unresolvedAdvisoryIds": [],
+                    "unresolvedCandidateAdvisoryIds": []
+                  }
+                ],
+                "packageCheck": "NON_AFFECTING",
+                "requiredGlibcVersion": null,
+                "status": "PARTIAL",
+                "version": "2.9.13"
+              },
+              {
+                "components": [
+                  {
+                    "candidateVersions": ["1.15.1"],
+                    "clearedAdvisoryCount": 0,
+                    "component": "MIT Kerberos",
+                    "introducedAdvisoryIds": [],
+                    "remainingAdvisoryIds": [
+                      "CVE-2026-107364",
+                      "CVE-2026-107708",
+                      "CVE-2026-107778",
+                      "CVE-2026-107884",
+                      "CVE-2026-118380",
+                      "CVE-2026-131917",
+                      "CVE-2026-131918",
+                      "CVE-2026-137717",
+                      "CVE-2026-138338",
+                      "CVE-2026-144713",
+                      "CVE-2026-144716",
+                      "CVE-2026-71199"
+                    ],
+                    "unresolvedAdvisoryIds": [],
+                    "unresolvedCandidateAdvisoryIds": [
+                      "CVE-2017-11462",
+                      "CVE-2017-15088",
+                      "CVE-2018-5709",
+                      "CVE-2018-5710",
+                      "CVE-2020-28196",
+                      "CVE-2021-36222",
+                      "CVE-2022-39028",
+                      "CVE-2023-36054",
+                      "CVE-2024-26458",
+                      "CVE-2024-26461",
+                      "CVE-2024-26462",
+                      "CVE-2024-37370",
+                      "CVE-2024-37371",
+                      "CVE-2026-155441"
+                    ]
+                  },
+                  {
+                    "candidateVersions": ["3.5.4"],
+                    "clearedAdvisoryCount": 8,
+                    "component": "OpenSSL",
+                    "introducedAdvisoryIds": [
+                      "CVE-2025-11187",
+                      "CVE-2025-15467",
+                      "CVE-2025-15468",
+                      "CVE-2025-66199",
+                      "CVE-2026-107494",
+                      "CVE-2026-120666",
+                      "CVE-2026-121482",
+                      "CVE-2026-124709",
+                      "CVE-2026-14456",
+                      "CVE-2026-14457",
+                      "CVE-2026-18798",
+                      "CVE-2026-2673",
+                      "CVE-2026-31789",
+                      "CVE-2026-31790",
+                      "CVE-2026-34181",
+                      "CVE-2026-34182",
+                      "CVE-2026-34183",
+                      "CVE-2026-35190",
+                      "CVE-2026-35191",
+                      "CVE-2026-42764",
+                      "CVE-2026-42767",
+                      "CVE-2026-42768",
+                      "CVE-2026-42769",
+                      "CVE-2026-42770",
+                      "CVE-2026-42772",
+                      "CVE-2026-45445",
+                      "CVE-2026-45446",
+                      "CVE-2026-54873",
+                      "CVE-2026-63073",
+                      "CVE-2026-63074",
+                      "CVE-2026-63075",
+                      "CVE-2026-63076",
+                      "CVE-2026-72897",
+                      "CVE-2026-75803",
+                      "CVE-2026-75804",
+                      "CVE-2026-75805",
+                      "CVE-2026-84784",
+                      "CVE-2026-84785",
+                      "CVE-2026-88822",
+                      "CVE-2026-88823",
+                      "CVE-2026-95691",
+                      "CVE-2026-95692"
+                    ],
+                    "remainingAdvisoryIds": [
+                      "CVE-2025-68160",
+                      "CVE-2025-69418",
+                      "CVE-2025-69419",
+                      "CVE-2025-69420",
+                      "CVE-2025-69421",
+                      "CVE-2026-107493",
+                      "CVE-2026-107496",
+                      "CVE-2026-120664",
+                      "CVE-2026-22795",
+                      "CVE-2026-22796",
+                      "CVE-2026-28387",
+                      "CVE-2026-28388",
+                      "CVE-2026-28389",
+                      "CVE-2026-28390",
+                      "CVE-2026-34180",
+                      "CVE-2026-35189",
+                      "CVE-2026-42766",
+                      "CVE-2026-45447",
+                      "CVE-2026-54872",
+                      "CVE-2026-54874",
+                      "CVE-2026-63072",
+                      "CVE-2026-7383",
+                      "CVE-2026-75806",
+                      "CVE-2026-77696",
+                      "CVE-2026-84782",
+                      "CVE-2026-84786",
+                      "CVE-2026-9076",
+                      "CVE-2026-95690"
+                    ],
+                    "unresolvedAdvisoryIds": [],
+                    "unresolvedCandidateAdvisoryIds": []
+                  }
+                ],
+                "packageCheck": "NON_AFFECTING",
+                "requiredGlibcVersion": null,
+                "status": "PARTIAL",
+                "version": "2.9.11"
+              }
+            ],
+            "coverageGaps": [
+              {
+                "advisoryId": null,
+                "reason": "upstream_release_range_unresolved",
+                "sampleAdvisoryIds": [
+                  "CVE-2026-107364",
+                  "CVE-2026-107708",
+                  "CVE-2026-107778"
+                ]
+              }
+            ],
+            "status": "NO_VERIFIED_REPLACEMENT",
+            "upstreamReleases": [
+              {
+                "advisoryIds": ["CVE-2026-107884", "CVE-2026-71199"],
+                "component": "MIT Kerberos",
+                "fixedRelease": "1.22.3",
+                "newestRelease": "1.22.5"
+              },
+              {
+                "advisoryIds": [
+                  "CVE-2026-131917",
+                  "CVE-2026-131918",
+                  "CVE-2026-138338",
+                  "CVE-2026-144713",
+                  "CVE-2026-144716"
+                ],
+                "component": "MIT Kerberos",
+                "fixedRelease": "1.22.4",
+                "newestRelease": "1.22.5"
+              }
+            ]
+          },
+          "componentCoverage": [
+            {
+              "advisoryIds": [
+                "CVE-2026-155441",
+                "CVE-2017-11462",
+                "CVE-2017-15088",
+                "CVE-2024-37371",
+                "CVE-2018-5709",
+                "CVE-2020-28196",
+                "CVE-2021-36222",
+                "CVE-2024-26461",
+                "CVE-2024-37370",
+                "CVE-2018-5710",
+                "CVE-2024-26462",
+                "CVE-2024-26458",
+                "CVE-2022-39028",
+                "CVE-2023-36054"
+              ],
+              "component": "MIT Kerberos",
+              "componentVersion": "1.15.1",
+              "continuingAdvisoryCount": 0,
+              "distributionOrigins": [
+                {
+                  "architecture": "x86_64",
+                  "distribution": "centos",
+                  "evidenceKind": "VERIFIED_BUILD",
+                  "packageName": "krb5-libs",
+                  "release": "0:1.15.1-55.el7_9",
+                  "stream": "centos:7"
+                }
+              ],
+              "memberCount": 1,
+              "platform": "manylinux_2_17_x86_64",
+              "uncheckedVendorPatchMemberCount": 0,
+              "unresolvedAdvisoryCount": 14
+            },
+            {
+              "advisoryIds": [
+                "CVE-2026-155441",
+                "CVE-2017-11462",
+                "CVE-2018-5709",
+                "CVE-2017-11368",
+                "CVE-2018-5710",
+                "CVE-2016-3119",
+                "CVE-2022-39028",
+                "CVE-2023-36054"
+              ],
+              "component": "MIT Kerberos",
+              "componentVersion": "1.21.3",
+              "continuingAdvisoryCount": 0,
+              "distributionOrigins": [],
+              "memberCount": 1,
+              "platform": "musllinux_1_2_x86_64",
+              "uncheckedVendorPatchMemberCount": 1,
+              "unresolvedAdvisoryCount": 8
+            },
+            {
+              "advisoryIds": [],
+              "component": "OpenSSL",
+              "componentVersion": "1.1.1w",
+              "continuingAdvisoryCount": 0,
+              "distributionOrigins": [],
+              "memberCount": 1,
+              "platform": "manylinux_2_17_x86_64",
+              "uncheckedVendorPatchMemberCount": 1,
+              "unresolvedAdvisoryCount": 0
+            },
+            {
+              "advisoryIds": [
+                "CVE-2026-120665",
+                "CVE-2026-63073",
+                "CVE-2026-28386",
+                "CVE-2026-34182",
+                "CVE-2026-75803",
+                "CVE-2025-15467",
+                "CVE-2026-45447",
+                "CVE-2026-84782",
+                "CVE-2026-28387",
+                "CVE-2026-7383",
+                "CVE-2026-95691",
+                "CVE-2026-107493",
+                "CVE-2025-69420",
+                "CVE-2025-69421",
+                "CVE-2026-107494",
+                "CVE-2026-107496",
+                "CVE-2026-120664",
+                "CVE-2026-120667",
+                "CVE-2026-121482",
+                "CVE-2026-123780",
+                "CVE-2026-124709",
+                "CVE-2026-14457",
+                "CVE-2026-18798",
+                "CVE-2026-28388",
+                "CVE-2026-28389",
+                "CVE-2026-28390",
+                "CVE-2026-31790",
+                "CVE-2026-34180",
+                "CVE-2026-34183",
+                "CVE-2026-42764",
+                "CVE-2026-42765",
+                "CVE-2026-45445",
+                "CVE-2026-54873",
+                "CVE-2026-54874",
+                "CVE-2026-63072",
+                "CVE-2026-63075",
+                "CVE-2026-63076",
+                "CVE-2026-72897",
+                "CVE-2026-84783",
+                "CVE-2026-84784",
+                "CVE-2026-84786",
+                "CVE-2026-88823",
+                "CVE-2026-9076",
+                "CVE-2026-95692",
+                "CVE-2025-69419",
+                "CVE-2026-34181",
+                "CVE-2026-120666",
+                "CVE-2026-84785",
+                "CVE-2026-88822",
+                "CVE-2026-42771",
+                "CVE-2025-11187",
+                "CVE-2021-4160",
+                "CVE-2025-15468",
+                "CVE-2025-66199",
+                "CVE-2026-121481",
+                "CVE-2026-42766",
+                "CVE-2026-42767",
+                "CVE-2026-63074",
+                "CVE-2026-31789",
+                "CVE-2026-22795",
+                "CVE-2026-22796",
+                "CVE-2026-35189",
+                "CVE-2026-35190",
+                "CVE-2026-42769",
+                "CVE-2026-42772",
+                "CVE-2026-75804",
+                "CVE-2026-75805",
+                "CVE-2026-75806",
+                "CVE-2026-95690",
+                "CVE-2026-35188",
+                "CVE-2026-45446",
+                "CVE-2025-68160",
+                "CVE-2025-69418",
+                "CVE-2026-35191",
+                "CVE-2026-42768",
+                "CVE-2026-42770",
+                "CVE-2026-54872",
+                "CVE-2026-77696"
+              ],
+              "component": "OpenSSL",
+              "componentVersion": "3.1.7",
+              "continuingAdvisoryCount": 0,
+              "distributionOrigins": [],
+              "memberCount": 1,
+              "platform": "musllinux_1_2_x86_64",
+              "uncheckedVendorPatchMemberCount": 1,
+              "unresolvedAdvisoryCount": 78
+            }
+          ],
+          "corpusChecks": [
+            {
+              "acquisitionStatus": "SUCCEEDED",
+              "corpus": "OSV_PACKAGES",
+              "state": "EMPTY"
+            },
+            {
+              "acquisitionStatus": "SUCCEEDED",
+              "corpus": "CVE_LIST_PACKAGES",
+              "state": "EMPTY"
+            },
+            {
+              "acquisitionStatus": "NOT_TRACKED",
+              "corpus": "GITHUB_PROJECT_PACKAGES",
+              "state": "NOT_CHECKED"
+            },
+            {
+              "acquisitionStatus": null,
+              "corpus": "OSV_REPOSITORY",
+              "state": "EMPTY"
+            }
+          ],
+          "coverageGaps": [
+            {
+              "advisoryCount": null,
+              "advisoryId": null,
+              "check": "shipped_components",
+              "component": null,
+              "componentVersion": null,
+              "message": "manylinux_2_17_aarch64: This AArch64 wheel contains a bundled library, such as SQLite or OpenSSL, that GitHits checks on Linux x86-64.",
+              "nextStep": "Check the publisher's advisories for this AArch64 wheel.",
+              "platform": "manylinux_2_17_aarch64",
+              "progress": "STOPPED",
+              "reason": "artifact_native_profile_unavailable",
+              "retryAt": null,
+              "undecidedAdvisoryIds": null
+            },
+            {
+              "advisoryCount": 3,
+              "advisoryId": null,
+              "check": "shipped_components",
+              "component": "MIT Kerberos",
+              "componentVersion": "1.21.3",
+              "message": "3 MIT Kerberos advisories (CVE-2016-3119, CVE-2017-11368, CVE-2017-11462). GitHits could not tell whether the bundled code is affected. The advisory does not give a usable range of commits.",
+              "nextStep": "Check the publisher's affected releases for this component version.",
+              "platform": "musllinux_1_2_x86_64",
+              "progress": "STOPPED",
+              "reason": "bundled_git_scope_unresolved",
+              "retryAt": null,
+              "undecidedAdvisoryIds": [
+                "CVE-2017-11462",
+                "CVE-2017-11368",
+                "CVE-2016-3119"
+              ]
+            },
+            {
+              "advisoryCount": null,
+              "advisoryId": "CVE-2017-11462",
+              "check": "shipped_components",
+              "component": "MIT Kerberos",
+              "componentVersion": "1.15.1",
+              "message": "CVE-2017-11462 \u2014 MIT Kerberos 1.15.1 \u2014 GitHits could not tell whether the bundled code is affected. The advisory does not give a usable range of commits.",
+              "nextStep": "Check the publisher's affected releases for this component version.",
+              "platform": "manylinux_2_17_x86_64",
+              "progress": "STOPPED",
+              "reason": "bundled_git_scope_unresolved",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2017-11462"]
+            },
+            {
+              "advisoryCount": null,
+              "advisoryId": "CVE-2017-15088",
+              "check": "shipped_components",
+              "component": "MIT Kerberos",
+              "componentVersion": "1.15.1",
+              "message": "CVE-2017-15088 \u2014 MIT Kerberos 1.15.1 \u2014 GitHits could not tell whether the bundled code is affected. The advisory gives both a last-affected commit and a fix. The branch history does not show whether this release is affected.",
+              "nextStep": "Check the publisher's affected releases for this component version.",
+              "platform": "manylinux_2_17_x86_64",
+              "progress": "STOPPED",
+              "reason": "bundled_git_scope_unresolved",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2017-15088"]
+            },
+            {
+              "advisoryCount": 3,
+              "advisoryId": null,
+              "check": "shipped_components",
+              "component": "MIT Kerberos",
+              "componentVersion": "1.21.3",
+              "message": "3 MIT Kerberos advisories (CVE-2018-5709, CVE-2018-5710, CVE-2022-39028). GitHits could not tell whether the bundled code is affected. This commit and the last affected commits are on separate branches. Git history cannot show whether this release is affected.",
+              "nextStep": "Check the publisher's affected releases for this component version.",
+              "platform": "musllinux_1_2_x86_64",
+              "progress": "STOPPED",
+              "reason": "bundled_git_scope_unresolved",
+              "retryAt": null,
+              "undecidedAdvisoryIds": [
+                "CVE-2018-5709",
+                "CVE-2018-5710",
+                "CVE-2022-39028"
+              ]
+            },
+            {
+              "advisoryCount": 3,
+              "advisoryId": null,
+              "check": "shipped_components",
+              "component": "MIT Kerberos",
+              "componentVersion": "1.15.1",
+              "message": "3 MIT Kerberos 1.15.1 advisories (CVE-2018-5709, CVE-2018-5710, CVE-2022-39028). GitHits could not tell whether the bundled code is affected. This commit and the last affected commits are on separate branches. Git history cannot show whether this release is affected.",
+              "nextStep": "Check the publisher's affected releases for this component version.",
+              "platform": "manylinux_2_17_x86_64",
+              "progress": "STOPPED",
+              "reason": "bundled_git_scope_unresolved",
+              "retryAt": null,
+              "undecidedAdvisoryIds": [
+                "CVE-2018-5709",
+                "CVE-2018-5710",
+                "CVE-2022-39028"
+              ]
+            },
+            {
+              "advisoryCount": 2,
+              "advisoryId": null,
+              "check": "shipped_components",
+              "component": "MIT Kerberos",
+              "componentVersion": "1.15.1",
+              "message": "2 MIT Kerberos 1.15.1 advisories (CVE-2020-28196, CVE-2021-36222). The advisory's fix commits are on another branch, and its Git range gives more than one range of affected releases, which GitHits cannot compare with this one. GitHits cannot tell whether this release has an equivalent fix.",
+              "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+              "platform": "manylinux_2_17_x86_64",
+              "progress": "STOPPED",
+              "reason": "bundled_git_scope_unresolved",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2020-28196", "CVE-2021-36222"]
+            },
+            {
+              "advisoryCount": null,
+              "advisoryId": "CVE-2021-4160",
+              "check": "shipped_components",
+              "component": "OpenSSL",
+              "componentVersion": "3.1.7",
+              "message": "CVE-2021-4160 \u2014 Git marks OpenSSL affected, but the maintainer's release bounds do not establish applicability to the shipped version.",
+              "nextStep": "Check the maintainer's affected and fixed releases for this component version.",
+              "platform": "musllinux_1_2_x86_64",
+              "progress": "STOPPED",
+              "reason": "bundled_git_scope_conflict",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2021-4160"]
+            },
+            {
+              "advisoryCount": null,
+              "advisoryId": "CVE-2023-36054",
+              "check": "shipped_components",
+              "component": "MIT Kerberos",
+              "componentVersion": "1.15.1",
+              "message": "CVE-2023-36054 \u2014 MIT Kerberos 1.15.1 \u2014 The advisory supplies a release range, but it does not settle all recorded Git boundaries. GitHits needs release evidence that accounts for those boundaries.",
+              "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+              "platform": "manylinux_2_17_x86_64",
+              "progress": "STOPPED",
+              "reason": "bundled_git_scope_unresolved",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2023-36054"]
+            },
+            {
+              "advisoryCount": 3,
+              "advisoryId": null,
+              "check": "shipped_components",
+              "component": "MIT Kerberos",
+              "componentVersion": "1.15.1",
+              "message": "3 MIT Kerberos 1.15.1 advisories (CVE-2024-26458, CVE-2024-26461, CVE-2024-26462). GitHits could not tell whether the bundled code is affected. This Git range lists only one affected commit. Git history does not show that this release follows it.",
+              "nextStep": "Check the publisher's affected releases for this component version.",
+              "platform": "manylinux_2_17_x86_64",
+              "progress": "STOPPED",
+              "reason": "bundled_git_scope_unresolved",
+              "retryAt": null,
+              "undecidedAdvisoryIds": [
+                "CVE-2024-26461",
+                "CVE-2024-26462",
+                "CVE-2024-26458"
+              ]
+            },
+            {
+              "advisoryCount": 2,
+              "advisoryId": null,
+              "check": "shipped_components",
+              "component": "MIT Kerberos",
+              "componentVersion": "1.15.1",
+              "message": "2 MIT Kerberos 1.15.1 advisories (CVE-2024-37370, CVE-2024-37371). GitHits could not match a release tag at this commit to the advisory\u2019s affected release range.",
+              "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+              "platform": "manylinux_2_17_x86_64",
+              "progress": "STOPPED",
+              "reason": "bundled_git_scope_unresolved",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2024-37371", "CVE-2024-37370"]
+            },
+            {
+              "advisoryCount": 77,
+              "advisoryId": null,
+              "check": "shipped_components",
+              "component": "OpenSSL",
+              "componentVersion": "3.1.7",
+              "message": "77 OpenSSL advisories (CVE-2025-11187, CVE-2025-15467, CVE-2025-15468 +74 more). OpenSSL did not assess the shipped release line.",
+              "nextStep": "Check the OpenSSL notice for assessed release lines and fixes.",
+              "platform": "musllinux_1_2_x86_64",
+              "progress": "STOPPED",
+              "reason": "openssl_line_unassessed",
+              "retryAt": null,
+              "undecidedAdvisoryIds": [
+                "CVE-2026-120665",
+                "CVE-2026-63073",
+                "CVE-2026-28386",
+                "CVE-2026-34182",
+                "CVE-2026-75803",
+                "CVE-2025-15467",
+                "CVE-2026-45447",
+                "CVE-2026-84782",
+                "CVE-2026-28387",
+                "CVE-2026-7383",
+                "CVE-2026-95691",
+                "CVE-2026-107493",
+                "CVE-2025-69420",
+                "CVE-2025-69421",
+                "CVE-2026-107494",
+                "CVE-2026-107496",
+                "CVE-2026-120664",
+                "CVE-2026-120667",
+                "CVE-2026-121482",
+                "CVE-2026-123780",
+                "CVE-2026-124709",
+                "CVE-2026-14457",
+                "CVE-2026-18798",
+                "CVE-2026-28388",
+                "CVE-2026-28389",
+                "CVE-2026-28390",
+                "CVE-2026-31790",
+                "CVE-2026-34180",
+                "CVE-2026-34183",
+                "CVE-2026-42764",
+                "CVE-2026-42765",
+                "CVE-2026-45445",
+                "CVE-2026-54873",
+                "CVE-2026-54874",
+                "CVE-2026-63072",
+                "CVE-2026-63075",
+                "CVE-2026-63076",
+                "CVE-2026-72897",
+                "CVE-2026-84783",
+                "CVE-2026-84784",
+                "CVE-2026-84786",
+                "CVE-2026-88823",
+                "CVE-2026-9076",
+                "CVE-2026-95692",
+                "CVE-2025-69419",
+                "CVE-2026-34181",
+                "CVE-2026-120666",
+                "CVE-2026-84785",
+                "CVE-2026-88822",
+                "CVE-2026-42771",
+                "CVE-2025-11187",
+                "CVE-2025-15468",
+                "CVE-2025-66199",
+                "CVE-2026-121481",
+                "CVE-2026-42766",
+                "CVE-2026-42767",
+                "CVE-2026-63074",
+                "CVE-2026-31789",
+                "CVE-2026-22795",
+                "CVE-2026-22796",
+                "CVE-2026-35189",
+                "CVE-2026-35190",
+                "CVE-2026-42769",
+                "CVE-2026-42772",
+                "CVE-2026-75804",
+                "CVE-2026-75805",
+                "CVE-2026-75806",
+                "CVE-2026-95690",
+                "CVE-2026-35188",
+                "CVE-2026-45446",
+                "CVE-2025-68160",
+                "CVE-2025-69418",
+                "CVE-2026-35191",
+                "CVE-2026-42768",
+                "CVE-2026-42770",
+                "CVE-2026-54872",
+                "CVE-2026-77696"
+              ]
+            },
+            {
+              "advisoryCount": null,
+              "advisoryId": "CVE-2025-69421",
+              "check": "shipped_components",
+              "component": "OpenSSL",
+              "componentVersion": "3.1.7",
+              "message": "CVE-2025-69421 \u2014 GitHits could not tell whether the bundled code is affected. The advisory gives both a last-affected commit and a fix. The branch history does not show whether this release is affected.",
+              "nextStep": "Check the publisher's affected releases for this component version.",
+              "platform": "musllinux_1_2_x86_64",
+              "progress": "STOPPED",
+              "reason": "bundled_git_scope_unresolved",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2025-69421"]
+            },
+            {
+              "advisoryCount": null,
+              "advisoryId": "CVE-2026-155441",
+              "check": "shipped_components",
+              "component": "MIT Kerberos",
+              "componentVersion": "1.15.1",
+              "message": "CVE-2026-155441 \u2014 MIT Kerberos 1.15.1 \u2014 The advisory's fix commits are on another branch, and its Git range does not state which releases are affected in a form that GitHits can compare. GitHits cannot tell whether this release has an equivalent fix.",
+              "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+              "platform": "manylinux_2_17_x86_64",
+              "progress": "STOPPED",
+              "reason": "bundled_git_scope_unresolved",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2026-155441"]
+            },
+            {
+              "advisoryCount": null,
+              "advisoryId": "CVE-2025-15467",
+              "check": "shipped_components",
+              "component": "OpenSSL",
+              "componentVersion": "3.1.7",
+              "message": "A Git scope for CVE-2025-15467 remains unresolved. The advisory supplies a release range, but it does not settle all recorded Git boundaries. GitHits needs release evidence that accounts for those boundaries.",
+              "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+              "platform": "musllinux_1_2_x86_64",
+              "progress": "STOPPED",
+              "reason": "diverged_git_fix_boundary",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2025-15467"]
+            },
+            {
+              "advisoryCount": null,
+              "advisoryId": "CVE-2025-68160",
+              "check": "shipped_components",
+              "component": "OpenSSL",
+              "componentVersion": "3.1.7",
+              "message": "A Git scope for CVE-2025-68160 remains unresolved. The advisory supplies a release range, but it does not settle all recorded Git boundaries. GitHits needs release evidence that accounts for those boundaries.",
+              "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+              "platform": "musllinux_1_2_x86_64",
+              "progress": "STOPPED",
+              "reason": "diverged_git_fix_boundary",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2025-68160"]
+            },
+            {
+              "advisoryCount": null,
+              "advisoryId": "CVE-2025-69418",
+              "check": "shipped_components",
+              "component": "OpenSSL",
+              "componentVersion": "3.1.7",
+              "message": "A Git scope for CVE-2025-69418 remains unresolved. The advisory supplies a release range, but it does not settle all recorded Git boundaries. GitHits needs release evidence that accounts for those boundaries.",
+              "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+              "platform": "musllinux_1_2_x86_64",
+              "progress": "STOPPED",
+              "reason": "diverged_git_fix_boundary",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2025-69418"]
+            },
+            {
+              "advisoryCount": null,
+              "advisoryId": "CVE-2025-69419",
+              "check": "shipped_components",
+              "component": "OpenSSL",
+              "componentVersion": "3.1.7",
+              "message": "A Git scope for CVE-2025-69419 remains unresolved. The advisory supplies a release range, but it does not settle all recorded Git boundaries. GitHits needs release evidence that accounts for those boundaries.",
+              "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+              "platform": "musllinux_1_2_x86_64",
+              "progress": "STOPPED",
+              "reason": "diverged_git_fix_boundary",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2025-69419"]
+            },
+            {
+              "advisoryCount": null,
+              "advisoryId": "CVE-2025-69420",
+              "check": "shipped_components",
+              "component": "OpenSSL",
+              "componentVersion": "3.1.7",
+              "message": "A Git scope for CVE-2025-69420 remains unresolved. The advisory supplies a release range, but it does not settle all recorded Git boundaries. GitHits needs release evidence that accounts for those boundaries.",
+              "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+              "platform": "musllinux_1_2_x86_64",
+              "progress": "STOPPED",
+              "reason": "diverged_git_fix_boundary",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2025-69420"]
+            },
+            {
+              "advisoryCount": null,
+              "advisoryId": "CVE-2026-121481",
+              "check": "shipped_components",
+              "component": "OpenSSL",
+              "componentVersion": "3.1.7",
+              "message": "A Git scope for CVE-2026-121481 remains unresolved. The advisory's fix commits are on another branch, and its Git range does not state which releases are affected in a form that GitHits can compare. GitHits cannot tell whether this release has an equivalent fix.",
+              "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+              "platform": "musllinux_1_2_x86_64",
+              "progress": "STOPPED",
+              "reason": "diverged_git_fix_boundary",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2026-121481"]
+            },
+            {
+              "advisoryCount": null,
+              "advisoryId": "CVE-2026-22795",
+              "check": "shipped_components",
+              "component": "OpenSSL",
+              "componentVersion": "3.1.7",
+              "message": "A Git scope for CVE-2026-22795 remains unresolved. The advisory supplies a release range, but it does not settle all recorded Git boundaries. GitHits needs release evidence that accounts for those boundaries.",
+              "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+              "platform": "musllinux_1_2_x86_64",
+              "progress": "STOPPED",
+              "reason": "diverged_git_fix_boundary",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2026-22795"]
+            },
+            {
+              "advisoryCount": null,
+              "advisoryId": "CVE-2026-22796",
+              "check": "shipped_components",
+              "component": "OpenSSL",
+              "componentVersion": "3.1.7",
+              "message": "A Git scope for CVE-2026-22796 remains unresolved. The advisory supplies a release range, but it does not settle all recorded Git boundaries. GitHits needs release evidence that accounts for those boundaries.",
+              "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+              "platform": "musllinux_1_2_x86_64",
+              "progress": "STOPPED",
+              "reason": "diverged_git_fix_boundary",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2026-22796"]
+            },
+            {
+              "advisoryCount": 14,
+              "advisoryId": null,
+              "check": "shipped_components",
+              "component": "MIT Kerberos",
+              "componentVersion": "1.15.1",
+              "message": "GitHits checked the verified build centos:7 krb5-libs 0:1.15.1-55.el7_9 and found no stored distribution fix record for 14 MIT Kerberos 1.15.1 advisories (CVE-2017-11462, CVE-2017-15088, CVE-2018-5709 +11 more).",
+              "nextStep": "Check the distribution advisories for this release.",
+              "platform": "manylinux_2_17_x86_64",
+              "progress": "STOPPED",
+              "reason": "distribution_fix_unresolved",
+              "retryAt": null,
+              "undecidedAdvisoryIds": [
+                "CVE-2026-155441",
+                "CVE-2017-11462",
+                "CVE-2017-15088",
+                "CVE-2024-37371",
+                "CVE-2018-5709",
+                "CVE-2020-28196",
+                "CVE-2021-36222",
+                "CVE-2024-26461",
+                "CVE-2024-37370",
+                "CVE-2018-5710",
+                "CVE-2024-26462",
+                "CVE-2024-26458",
+                "CVE-2022-39028",
+                "CVE-2023-36054"
+              ]
+            },
+            {
+              "advisoryCount": null,
+              "advisoryId": "CVE-2026-28387",
+              "check": "shipped_components",
+              "component": "OpenSSL",
+              "componentVersion": "3.1.7",
+              "message": "A Git scope for CVE-2026-28387 remains unresolved. The advisory supplies a release range, but it does not settle all recorded Git boundaries. GitHits needs release evidence that accounts for those boundaries.",
+              "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+              "platform": "musllinux_1_2_x86_64",
+              "progress": "STOPPED",
+              "reason": "diverged_git_fix_boundary",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2026-28387"]
+            },
+            {
+              "advisoryCount": 2,
+              "advisoryId": null,
+              "check": "advisory_coverage",
+              "component": "MIT Kerberos",
+              "componentVersion": "1.21.3",
+              "message": "2 more advisories have incomplete checks for MIT Kerberos 1.21.3 (musllinux_1_2_x86_64). Git history does not show whether this release includes the fix.",
+              "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+              "platform": "musllinux_1_2_x86_64",
+              "progress": "STOPPED",
+              "reason": "additional_advisory_gaps",
+              "retryAt": null,
+              "undecidedAdvisoryIds": ["CVE-2026-155441", "CVE-2023-36054"]
+            }
+          ],
+          "currentVersionAffected": true,
+          "lastModifiedAt": "2026-12-25T17:27:56Z",
+          "nonAffectingDisagreementCount": 0,
+          "nonAffectingExamples": {
+            "entries": [
+              {
+                "advisoryPublications": [],
+                "fixedIn": [],
+                "id": "CVE-2021-37750"
+              },
+              {
+                "advisoryPublications": [],
+                "fixedIn": [],
+                "id": "CVE-2017-11368"
+              },
+              {
+                "advisoryPublications": [],
+                "fixedIn": [],
+                "id": "CVE-2018-20217"
+              }
+            ]
+          },
+          "nonAffectingVulnerabilityCount": 6,
+          "related": {
+            "entries": [],
+            "pageInfo": {
+              "endCursor": null,
+              "hasNextPage": false,
+              "totalCount": 0
+            }
+          },
+          "unknownVulnerabilityCount": 0,
+          "upgradePaths": []
+        }
+      }
+    }
+  },
+  "lxml libxslt evidence": {
+    "lifecycle": {
+      "upstreamSupport": null,
+      "findings": [],
+      "retainedWarnings": [],
+      "contentSafety": {
+        "filtered": false
+      }
+    },
+    "package": {
+      "name": "lxml",
+      "registry": "pypi",
+      "version": "6.2.1"
+    },
+    "security": {
+      "assessmentStatus": "AFFECTED",
+      "assessmentReasons": ["SHIPPED_COMPONENTS_INCOMPLETE"],
+      "corpusChecks": [
+        {
+          "corpus": "OSV_PACKAGES",
+          "state": "READ",
+          "acquisitionStatus": "SUCCEEDED",
+          "lastSuccessAt": "2026-12-26T19:07:05Z",
+          "lastFullSuccessAt": "2026-12-16T18:33:44Z"
+        },
+        {
+          "corpus": "CVE_LIST_PACKAGES",
+          "state": "EMPTY",
+          "acquisitionStatus": "SUCCEEDED",
+          "lastSuccessAt": "2026-12-26T19:32:05Z",
+          "lastFullSuccessAt": null
+        },
+        {
+          "corpus": "GITHUB_PROJECT_PACKAGES",
+          "state": "READ",
+          "acquisitionStatus": "SUCCEEDED",
+          "lastSuccessAt": "2026-12-23T21:49:29Z",
+          "lastFullSuccessAt": null
+        },
+        {
+          "corpus": "OSV_REPOSITORY",
+          "state": "READ",
+          "acquisitionStatus": null,
+          "lastSuccessAt": null,
+          "lastFullSuccessAt": null
+        }
+      ],
+      "coverageGaps": [],
+      "componentCoverage": [
+        {
+          "component": "libxml2",
+          "componentVersion": "2.14.6",
+          "platform": "manylinux_2_28_aarch64",
+          "unresolvedAdvisoryCount": 4,
+          "continuingAdvisoryCount": 0,
+          "reasons": [
+            {
+              "summary": "GitHits could not determine the advisory's affected releases, and Git history alone cannot show this release is unaffected.",
+              "nextStep": "Check which releases the publisher lists as affected.",
+              "progress": "STOPPED",
+              "advisoryCount": 2,
+              "advisoryIds": ["CVE-2025-7424", "CVE-2025-6170"]
+            },
+            {
+              "summary": "The advisory's affected release list does not settle whether its commit rules cover this release.",
+              "nextStep": "Check which releases the publisher lists as affected.",
+              "progress": "STOPPED",
+              "advisoryCount": 1,
+              "advisoryIds": ["CVE-2024-40896"]
+            },
+            {
+              "summary": "Git history cannot tell whether this release is affected because the last affected commits are on another branch.",
+              "nextStep": "Check which releases the publisher lists as affected.",
+              "progress": "STOPPED",
+              "advisoryCount": 1,
+              "advisoryIds": ["CVE-2026-11979"]
+            }
+          ],
+          "memberCount": 2,
+          "uncheckedVendorPatchMemberCount": 2
+        },
+        {
+          "component": "libxml2",
+          "componentVersion": "2.14.6",
+          "platform": "manylinux_2_28_x86_64",
+          "unresolvedAdvisoryCount": 4,
+          "continuingAdvisoryCount": 0,
+          "reasons": [
+            {
+              "summary": "GitHits could not determine the advisory's affected releases, and Git history alone cannot show this release is unaffected.",
+              "nextStep": "Check which releases the publisher lists as affected.",
+              "progress": "STOPPED",
+              "advisoryCount": 2,
+              "advisoryIds": ["CVE-2025-7424", "CVE-2025-6170"]
+            },
+            {
+              "summary": "The advisory's affected release list does not settle whether its commit rules cover this release.",
+              "nextStep": "Check which releases the publisher lists as affected.",
+              "progress": "STOPPED",
+              "advisoryCount": 1,
+              "advisoryIds": ["CVE-2024-40896"]
+            },
+            {
+              "summary": "Git history cannot tell whether this release is affected because the last affected commits are on another branch.",
+              "nextStep": "Check which releases the publisher lists as affected.",
+              "progress": "STOPPED",
+              "advisoryCount": 1,
+              "advisoryIds": ["CVE-2026-11979"]
+            }
+          ],
+          "memberCount": 2,
+          "uncheckedVendorPatchMemberCount": 2
+        },
+        {
+          "component": "libxml2",
+          "componentVersion": "2.14.6",
+          "platform": "musllinux_1_2_x86_64",
+          "unresolvedAdvisoryCount": 4,
+          "continuingAdvisoryCount": 0,
+          "reasons": [
+            {
+              "summary": "GitHits could not determine the advisory's affected releases, and Git history alone cannot show this release is unaffected.",
+              "nextStep": "Check which releases the publisher lists as affected.",
+              "progress": "STOPPED",
+              "advisoryCount": 2,
+              "advisoryIds": ["CVE-2025-7424", "CVE-2025-6170"]
+            },
+            {
+              "summary": "The advisory's affected release list does not settle whether its commit rules cover this release.",
+              "nextStep": "Check which releases the publisher lists as affected.",
+              "progress": "STOPPED",
+              "advisoryCount": 1,
+              "advisoryIds": ["CVE-2024-40896"]
+            },
+            {
+              "summary": "Git history cannot tell whether this release is affected because the last affected commits are on another branch.",
+              "nextStep": "Check which releases the publisher lists as affected.",
+              "progress": "STOPPED",
+              "advisoryCount": 1,
+              "advisoryIds": ["CVE-2026-11979"]
+            }
+          ],
+          "memberCount": 2,
+          "uncheckedVendorPatchMemberCount": 2
+        },
+        {
+          "component": "libxslt",
+          "componentVersion": "1.1.43",
+          "platform": "manylinux_2_28_aarch64",
+          "unresolvedAdvisoryCount": 0,
+          "continuingAdvisoryCount": 0,
+          "reasons": [],
+          "memberCount": 1,
+          "uncheckedVendorPatchMemberCount": 1
+        },
+        {
+          "component": "libxslt",
+          "componentVersion": "1.1.43",
+          "platform": "manylinux_2_28_x86_64",
+          "unresolvedAdvisoryCount": 0,
+          "continuingAdvisoryCount": 0,
+          "reasons": [],
+          "memberCount": 1,
+          "uncheckedVendorPatchMemberCount": 1
+        },
+        {
+          "component": "libxslt",
+          "componentVersion": "1.1.43",
+          "platform": "musllinux_1_2_x86_64",
+          "unresolvedAdvisoryCount": 0,
+          "continuingAdvisoryCount": 0,
+          "reasons": [],
+          "memberCount": 1,
+          "uncheckedVendorPatchMemberCount": 1
+        }
+      ],
+      "assessmentComplete": false,
+      "unknownVulnerabilityCount": 0,
+      "affectedVulnerabilityCount": 23,
+      "nonAffectingVulnerabilityCount": 15,
+      "nonAffectingDisagreementCount": 0,
+      "allVulnerabilityCount": 38,
+      "currentVersionAffected": true,
+      "upgradePaths": [],
+      "vulnerabilities": [],
+      "bundledUpgradeGuidance": {
+        "status": "NO_NEWER_STABLE_RELEASE",
+        "upstreamReleases": [],
+        "coverageGaps": [],
+        "candidates": []
+      },
+      "bundledAdvisoryGroups": [
+        {
+          "component": "libxslt",
+          "componentVersion": "1.1.43",
+          "platform": "manylinux_2_28_aarch64",
+          "memberPaths": ["lxml/etree.cpython-311-aarch64-linux-gnu.so"],
+          "advisoryCount": 3,
+          "artifactPath": "/packages/bb/97/4b36ddc15686356497726a817f1113dd525690bc1ad247aaa3abd841936e/lxml-6.2.1-cp311-cp311-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl",
+          "matchBasis": "VERIFIED_NATIVE_IDENTITY",
+          "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"],
+          "upstreamCommit": "71be7a32637760d769b193d95e0c745ecb86b679",
+          "artifactDigest": "sha256:fd0dd865b5c1614a3944cda0aa250e095c75062c31a7c29b6ddbab010809e63c",
+          "componentAdvisories": [
+            {
+              "advisoryId": "CVE-2025-10911",
+              "severityScore": 5.5,
+              "severityType": "CVSS_V3",
+              "severityBand": "MEDIUM"
+            },
+            {
+              "advisoryId": "CVE-2025-11731",
+              "severityScore": 3.1,
+              "severityType": "CVSS_V3",
+              "severityBand": "LOW"
+            },
+            {
+              "advisoryId": "CVE-2025-7424",
+              "severityScore": 7.5,
+              "severityType": "CVSS_V3",
+              "severityBand": "HIGH"
+            }
+          ],
+          "componentSeveritySummary": {
+            "highestScore": 7.5,
+            "critical": 0,
+            "high": 1,
+            "medium": 1,
+            "low": 1,
+            "unscored": 0
+          },
+          "replacementCheck": {
+            "verifiedVersions": [],
+            "verifiedProfiles": [],
+            "unverifiedProfiles": ["linux-arm64"],
+            "message": "Same-platform replacement checks for linux-arm64 are not available yet."
+          }
+        },
+        {
+          "component": "libxslt",
+          "componentVersion": "1.1.43",
+          "platform": "manylinux_2_28_x86_64",
+          "memberPaths": ["lxml/etree.cpython-311-x86_64-linux-gnu.so"],
+          "advisoryCount": 1,
+          "artifactPath": "/packages/94/6b/20d8187a249cbda48d7b63b74496fd7322f004476b03b30874753bad3131/lxml-6.2.1-cp311-cp311-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl",
+          "matchBasis": "VERIFIED_NATIVE_IDENTITY",
+          "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"],
+          "upstreamCommit": "71be7a32637760d769b193d95e0c745ecb86b679",
+          "artifactDigest": "sha256:e00bf11565ee75e55d552e80bb59b9691bdaa91f7b9bf8d5bec2c41910c286bc",
+          "componentAdvisories": [
+            {
+              "advisoryId": "CVE-2025-10911",
+              "severityScore": 5.5,
+              "severityType": "CVSS_V3",
+              "severityBand": "MEDIUM"
+            }
+          ],
+          "componentSeveritySummary": {
+            "highestScore": 5.5,
+            "critical": 0,
+            "high": 0,
+            "medium": 1,
+            "low": 0,
+            "unscored": 0
+          },
+          "replacementCheck": {
+            "verifiedVersions": [],
+            "verifiedProfiles": [],
+            "unverifiedProfiles": ["linux-x64"],
+            "message": "No newer eligible stable release is available to check for the x86-64 glibc wheel."
+          }
+        },
+        {
+          "component": "libxslt",
+          "componentVersion": "1.1.43",
+          "platform": "musllinux_1_2_x86_64",
+          "memberPaths": ["lxml/etree.cpython-311-x86_64-linux-musl.so"],
+          "advisoryCount": 3,
+          "artifactPath": "/packages/0c/97/ac05988a28d8e4e14a75a62e05004ec123d041edfecf70aad30331fd46b7/lxml-6.2.1-cp311-cp311-musllinux_1_2_x86_64.whl",
+          "matchBasis": "VERIFIED_NATIVE_IDENTITY",
+          "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"],
+          "upstreamCommit": "71be7a32637760d769b193d95e0c745ecb86b679",
+          "artifactDigest": "sha256:4e18c0daa99213edfac9be2275ed6fad4cc47a4da71a4d1dc243b45b0fa1645a",
+          "componentAdvisories": [
+            {
+              "advisoryId": "CVE-2025-10911",
+              "severityScore": 5.5,
+              "severityType": "CVSS_V3",
+              "severityBand": "MEDIUM"
+            },
+            {
+              "advisoryId": "CVE-2025-11731",
+              "severityScore": 3.1,
+              "severityType": "CVSS_V3",
+              "severityBand": "LOW"
+            },
+            {
+              "advisoryId": "CVE-2025-7424",
+              "severityScore": 7.5,
+              "severityType": "CVSS_V3",
+              "severityBand": "HIGH"
+            }
+          ],
+          "componentSeveritySummary": {
+            "highestScore": 7.5,
+            "critical": 0,
+            "high": 1,
+            "medium": 1,
+            "low": 1,
+            "unscored": 0
+          },
+          "replacementCheck": {
+            "verifiedVersions": [],
+            "verifiedProfiles": [],
+            "unverifiedProfiles": ["linuxmusl-x64"],
+            "message": "Same-platform replacement checks for linuxmusl-x64 are not available yet."
+          }
+        }
+      ],
+      "regularAffectedVulnerabilityCount": 0
+    },
+    "related": {
+      "totalCount": 0,
+      "vulnerabilities": []
+    },
+    "bundled": {
+      "vulnerabilities": [
+        {
+          "advisoryPublications": [
+            {
+              "advisoryId": "CVE-2025-7424",
+              "originalId": "CVE-2025-7424",
+              "sourcePublisher": "CVE_LIST",
+              "url": "https://www.cve.org/CVERecord?id=CVE-2025-7424"
+            }
+          ],
+          "relationship": "PACKAGE",
+          "assessmentComplete": true,
+          "osvId": "CVE-2025-7424",
+          "summary": "Libxslt: type confusion in xmlnode.psvi between stylesheet and source nodes",
+          "aliases": [],
+          "duplicateIds": [],
+          "severityScore": 7.5,
+          "severityType": "CVSS_V3",
+          "affectedVersionRanges": [],
+          "affectedVersionRangesCount": 0,
+          "affectedVersionRangesTruncated": false,
+          "fixedInVersions": [],
+          "publishedAt": "2025-07-10T14:05:41Z",
+          "modifiedAt": "2026-11-23T14:26:58Z",
+          "isMalicious": false,
+          "affectsInspectedVersion": true,
+          "assessmentStatus": "AFFECTED",
+          "assessmentReasons": [],
+          "matchedAffectedVersionRanges": [],
+          "evidence": [
+            {
+              "kind": "BUNDLED_COMPONENT",
+              "bundledArtifact": {
+                "platform": "manylinux_2_28_aarch64",
+                "component": "libxslt",
+                "path": "/packages/bb/97/4b36ddc15686356497726a817f1113dd525690bc1ad247aaa3abd841936e/lxml-6.2.1-cp311-cp311-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl",
+                "sha512": "70db9712339333b6c260977423991f12c683d04263b4e5505bff92176f4b086ac1a224a54f8aeabdb02a18e8c9569fa0c7a8891d7f6e6ee5fb2bca96311cce45",
+                "artifactDigest": "sha256:fd0dd865b5c1614a3944cda0aa250e095c75062c31a7c29b6ddbab010809e63c",
+                "matchBasis": "VERIFIED_NATIVE_IDENTITY",
+                "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"],
+                "members": [
+                  {
+                    "path": "lxml/etree.cpython-311-aarch64-linux-gnu.so",
+                    "version": "1.1.43",
+                    "symbols": [],
+                    "upstreamCommit": "71be7a32637760d769b193d95e0c745ecb86b679"
+                  }
+                ],
+                "replacement": null
+              },
+              "relationship": "PACKAGE",
+              "sourceId": "CVE-2025-7424",
+              "assessmentStatus": "AFFECTED",
+              "complete": true,
+              "reasons": [],
+              "affectedEntryIndices": null,
+              "repositoryUrl": null,
+              "commitSha": null,
+              "proofKind": null,
+              "sourceModifiedNs": "1795444018121000000",
+              "contentDigest": null,
+              "assessedContentDigest": null,
+              "evaluatedAt": null,
+              "checkedAt": null,
+              "sourceStale": null,
+              "withdrawnAt": null
+            },
+            {
+              "kind": "BUNDLED_COMPONENT",
+              "bundledArtifact": {
+                "platform": "musllinux_1_2_x86_64",
+                "component": "libxslt",
+                "path": "/packages/0c/97/ac05988a28d8e4e14a75a62e05004ec123d041edfecf70aad30331fd46b7/lxml-6.2.1-cp311-cp311-musllinux_1_2_x86_64.whl",
+                "sha512": "8b7d3262e29533ff410540d3a29e303430b70b1e7510bef653914f12c0615054da09c6dfcbaf30bb2fe994dbd6c1cc09cfc23178d1a64b3aff676077b3b004c7",
+                "artifactDigest": "sha256:4e18c0daa99213edfac9be2275ed6fad4cc47a4da71a4d1dc243b45b0fa1645a",
+                "matchBasis": "VERIFIED_NATIVE_IDENTITY",
+                "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"],
+                "members": [
+                  {
+                    "path": "lxml/etree.cpython-311-x86_64-linux-musl.so",
+                    "version": "1.1.43",
+                    "symbols": [],
+                    "upstreamCommit": "71be7a32637760d769b193d95e0c745ecb86b679"
+                  }
+                ],
+                "replacement": null
+              },
+              "relationship": "PACKAGE",
+              "sourceId": "CVE-2025-7424",
+              "assessmentStatus": "AFFECTED",
+              "complete": true,
+              "reasons": [],
+              "affectedEntryIndices": null,
+              "repositoryUrl": null,
+              "commitSha": null,
+              "proofKind": null,
+              "sourceModifiedNs": "1795444018121000000",
+              "contentDigest": null,
+              "assessedContentDigest": null,
+              "evaluatedAt": null,
+              "checkedAt": null,
+              "sourceStale": null,
+              "withdrawnAt": null
+            }
+          ]
+        },
+        {
+          "advisoryPublications": [
+            {
+              "advisoryId": "CVE-2025-10911",
+              "originalId": "CVE-2025-10911",
+              "sourcePublisher": "CVE_LIST",
+              "url": "https://www.cve.org/CVERecord?id=CVE-2025-10911"
+            }
+          ],
+          "relationship": "PACKAGE",
+          "assessmentComplete": true,
+          "osvId": "CVE-2025-10911",
+          "summary": "Libxslt: use-after-free with key data stored cross-rvt",
+          "aliases": [],
+          "duplicateIds": [],
+          "severityScore": 5.5,
+          "severityType": "CVSS_V3",
+          "affectedVersionRanges": [],
+          "affectedVersionRangesCount": 0,
+          "affectedVersionRangesTruncated": false,
+          "fixedInVersions": [],
+          "publishedAt": "2025-09-25T15:13:14Z",
+          "modifiedAt": "2026-11-05T14:47:05Z",
+          "isMalicious": false,
+          "affectsInspectedVersion": true,
+          "assessmentStatus": "AFFECTED",
+          "assessmentReasons": [],
+          "matchedAffectedVersionRanges": [],
+          "evidence": [
+            {
+              "kind": "BUNDLED_COMPONENT",
+              "bundledArtifact": {
+                "platform": "manylinux_2_28_aarch64",
+                "component": "libxslt",
+                "path": "/packages/bb/97/4b36ddc15686356497726a817f1113dd525690bc1ad247aaa3abd841936e/lxml-6.2.1-cp311-cp311-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl",
+                "sha512": "70db9712339333b6c260977423991f12c683d04263b4e5505bff92176f4b086ac1a224a54f8aeabdb02a18e8c9569fa0c7a8891d7f6e6ee5fb2bca96311cce45",
+                "artifactDigest": "sha256:fd0dd865b5c1614a3944cda0aa250e095c75062c31a7c29b6ddbab010809e63c",
+                "matchBasis": "VERIFIED_NATIVE_IDENTITY",
+                "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"],
+                "members": [
+                  {
+                    "path": "lxml/etree.cpython-311-aarch64-linux-gnu.so",
+                    "version": "1.1.43",
+                    "symbols": [],
+                    "upstreamCommit": "71be7a32637760d769b193d95e0c745ecb86b679"
+                  }
+                ],
+                "replacement": null
+              },
+              "relationship": "PACKAGE",
+              "sourceId": "CVE-2025-10911",
+              "assessmentStatus": "AFFECTED",
+              "complete": true,
+              "reasons": [],
+              "affectedEntryIndices": null,
+              "repositoryUrl": null,
+              "commitSha": null,
+              "proofKind": null,
+              "sourceModifiedNs": "1793890025497000000",
+              "contentDigest": null,
+              "assessedContentDigest": null,
+              "evaluatedAt": null,
+              "checkedAt": null,
+              "sourceStale": null,
+              "withdrawnAt": null
+            },
+            {
+              "kind": "BUNDLED_COMPONENT",
+              "bundledArtifact": {
+                "platform": "manylinux_2_28_x86_64",
+                "component": "libxslt",
+                "path": "/packages/94/6b/20d8187a249cbda48d7b63b74496fd7322f004476b03b30874753bad3131/lxml-6.2.1-cp311-cp311-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl",
+                "sha512": "77354ac064c8465d48cee6d8a089259d421938c3a7b0cd52615253366730ec173c1c7f53bb8f8219c97e70c4fa0fd42a5b5c5fcbf8c802d4a8e8ee7eedad2fe5",
+                "artifactDigest": "sha256:e00bf11565ee75e55d552e80bb59b9691bdaa91f7b9bf8d5bec2c41910c286bc",
+                "matchBasis": "VERIFIED_NATIVE_IDENTITY",
+                "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"],
+                "members": [
+                  {
+                    "path": "lxml/etree.cpython-311-x86_64-linux-gnu.so",
+                    "version": "1.1.43",
+                    "symbols": [],
+                    "upstreamCommit": "71be7a32637760d769b193d95e0c745ecb86b679"
+                  }
+                ],
+                "replacement": null
+              },
+              "relationship": "PACKAGE",
+              "sourceId": "CVE-2025-10911",
+              "assessmentStatus": "AFFECTED",
+              "complete": true,
+              "reasons": [],
+              "affectedEntryIndices": null,
+              "repositoryUrl": null,
+              "commitSha": null,
+              "proofKind": null,
+              "sourceModifiedNs": "1793890025497000000",
+              "contentDigest": null,
+              "assessedContentDigest": null,
+              "evaluatedAt": null,
+              "checkedAt": null,
+              "sourceStale": null,
+              "withdrawnAt": null
+            },
+            {
+              "kind": "BUNDLED_COMPONENT",
+              "bundledArtifact": {
+                "platform": "musllinux_1_2_x86_64",
+                "component": "libxslt",
+                "path": "/packages/0c/97/ac05988a28d8e4e14a75a62e05004ec123d041edfecf70aad30331fd46b7/lxml-6.2.1-cp311-cp311-musllinux_1_2_x86_64.whl",
+                "sha512": "8b7d3262e29533ff410540d3a29e303430b70b1e7510bef653914f12c0615054da09c6dfcbaf30bb2fe994dbd6c1cc09cfc23178d1a64b3aff676077b3b004c7",
+                "artifactDigest": "sha256:4e18c0daa99213edfac9be2275ed6fad4cc47a4da71a4d1dc243b45b0fa1645a",
+                "matchBasis": "VERIFIED_NATIVE_IDENTITY",
+                "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"],
+                "members": [
+                  {
+                    "path": "lxml/etree.cpython-311-x86_64-linux-musl.so",
+                    "version": "1.1.43",
+                    "symbols": [],
+                    "upstreamCommit": "71be7a32637760d769b193d95e0c745ecb86b679"
+                  }
+                ],
+                "replacement": null
+              },
+              "relationship": "PACKAGE",
+              "sourceId": "CVE-2025-10911",
+              "assessmentStatus": "AFFECTED",
+              "complete": true,
+              "reasons": [],
+              "affectedEntryIndices": null,
+              "repositoryUrl": null,
+              "commitSha": null,
+              "proofKind": null,
+              "sourceModifiedNs": "1793890025497000000",
+              "contentDigest": null,
+              "assessedContentDigest": null,
+              "evaluatedAt": null,
+              "checkedAt": null,
+              "sourceStale": null,
+              "withdrawnAt": null
+            }
+          ]
+        },
+        {
+          "advisoryPublications": [
+            {
+              "advisoryId": "CVE-2025-11731",
+              "originalId": "CVE-2025-11731",
+              "sourcePublisher": "CVE_LIST",
+              "url": "https://www.cve.org/CVERecord?id=CVE-2025-11731"
+            }
+          ],
+          "relationship": "PACKAGE",
+          "assessmentComplete": true,
+          "osvId": "CVE-2025-11731",
+          "summary": "Libxslt: type confusion in exsltfuncresultcompfunction of libxslt",
+          "aliases": [],
+          "duplicateIds": [],
+          "severityScore": 3.1,
+          "severityType": "CVSS_V3",
+          "affectedVersionRanges": [],
+          "affectedVersionRangesCount": 0,
+          "affectedVersionRangesTruncated": false,
+          "fixedInVersions": [],
+          "publishedAt": "2025-10-14T06:02:35Z",
+          "modifiedAt": "2026-11-25T14:28:06Z",
+          "isMalicious": false,
+          "affectsInspectedVersion": true,
+          "assessmentStatus": "AFFECTED",
+          "assessmentReasons": [],
+          "matchedAffectedVersionRanges": [],
+          "evidence": [
+            {
+              "kind": "BUNDLED_COMPONENT",
+              "bundledArtifact": {
+                "platform": "manylinux_2_28_aarch64",
+                "component": "libxslt",
+                "path": "/packages/bb/97/4b36ddc15686356497726a817f1113dd525690bc1ad247aaa3abd841936e/lxml-6.2.1-cp311-cp311-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl",
+                "sha512": "70db9712339333b6c260977423991f12c683d04263b4e5505bff92176f4b086ac1a224a54f8aeabdb02a18e8c9569fa0c7a8891d7f6e6ee5fb2bca96311cce45",
+                "artifactDigest": "sha256:fd0dd865b5c1614a3944cda0aa250e095c75062c31a7c29b6ddbab010809e63c",
+                "matchBasis": "VERIFIED_NATIVE_IDENTITY",
+                "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"],
+                "members": [
+                  {
+                    "path": "lxml/etree.cpython-311-aarch64-linux-gnu.so",
+                    "version": "1.1.43",
+                    "symbols": [],
+                    "upstreamCommit": "71be7a32637760d769b193d95e0c745ecb86b679"
+                  }
+                ],
+                "replacement": null
+              },
+              "relationship": "PACKAGE",
+              "sourceId": "CVE-2025-11731",
+              "assessmentStatus": "AFFECTED",
+              "complete": true,
+              "reasons": [],
+              "affectedEntryIndices": null,
+              "repositoryUrl": null,
+              "commitSha": null,
+              "proofKind": null,
+              "sourceModifiedNs": "1795616886519000000",
+              "contentDigest": null,
+              "assessedContentDigest": null,
+              "evaluatedAt": null,
+              "checkedAt": null,
+              "sourceStale": null,
+              "withdrawnAt": null
+            },
+            {
+              "kind": "BUNDLED_COMPONENT",
+              "bundledArtifact": {
+                "platform": "musllinux_1_2_x86_64",
+                "component": "libxslt",
+                "path": "/packages/0c/97/ac05988a28d8e4e14a75a62e05004ec123d041edfecf70aad30331fd46b7/lxml-6.2.1-cp311-cp311-musllinux_1_2_x86_64.whl",
+                "sha512": "8b7d3262e29533ff410540d3a29e303430b70b1e7510bef653914f12c0615054da09c6dfcbaf30bb2fe994dbd6c1cc09cfc23178d1a64b3aff676077b3b004c7",
+                "artifactDigest": "sha256:4e18c0daa99213edfac9be2275ed6fad4cc47a4da71a4d1dc243b45b0fa1645a",
+                "matchBasis": "VERIFIED_NATIVE_IDENTITY",
+                "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"],
+                "members": [
+                  {
+                    "path": "lxml/etree.cpython-311-x86_64-linux-musl.so",
+                    "version": "1.1.43",
+                    "symbols": [],
+                    "upstreamCommit": "71be7a32637760d769b193d95e0c745ecb86b679"
+                  }
+                ],
+                "replacement": null
+              },
+              "relationship": "PACKAGE",
+              "sourceId": "CVE-2025-11731",
+              "assessmentStatus": "AFFECTED",
+              "complete": true,
+              "reasons": [],
+              "affectedEntryIndices": null,
+              "repositoryUrl": null,
+              "commitSha": null,
+              "proofKind": null,
+              "sourceModifiedNs": "1795616886519000000",
+              "contentDigest": null,
+              "assessedContentDigest": null,
+              "evaluatedAt": null,
+              "checkedAt": null,
+              "sourceStale": null,
+              "withdrawnAt": null
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
