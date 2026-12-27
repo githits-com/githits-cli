@@ -18,6 +18,7 @@ import type {
   UnifiedSearchOutcome,
   VulnerabilityReport,
 } from "@githits/core-internal";
+import { verifiedPaths } from "../../../core-internal/src/services/upgrade-path-test-helpers.js";
 
 export const defaultUnifiedSearchOutcome: UnifiedSearchOutcome = {
   state: "completed",
@@ -392,7 +393,7 @@ export const defaultVulnerabilityReport: VulnerabilityReport = {
     nonAffectingVulnerabilityCount: 0,
     allVulnerabilityCount: 6,
     currentVersionAffected: true,
-    upgradePaths: ["4.18.2"],
+    ...verifiedPaths("4.18.2"),
     vulnerabilities: [
       {
         osvId: "GHSA-mmmm-mmmm-mmmm",

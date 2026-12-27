@@ -31,6 +31,7 @@ import {
   PackageIntelligenceVersionNotFoundError,
 } from "@githits/core-internal";
 import unsupportedZig from "../../crates/githits-api/tests/fixtures/unsupported-zig-vulnerability.json";
+import { verifiedPaths } from "../../packages/core-internal/src/services/upgrade-path-test-helpers.js";
 import {
   type PkgVulnsCommandDependencies,
   pkgVulnsAction,
@@ -813,7 +814,7 @@ describe("package_vulnerabilities parity", () => {
         nonAffectingVulnerabilityCount: 0,
         allVulnerabilityCount: 2,
         currentVersionAffected: true,
-        upgradePaths: ["4.18.2"],
+        ...verifiedPaths("4.18.2"),
         vulnerabilities: [critAdvisory, highAdvisory],
       },
     };

@@ -1,4 +1,7 @@
-import type { VulnerabilityReport } from "@githits/core-internal";
+import type {
+  UpgradePathDetail,
+  VulnerabilityReport,
+} from "@githits/core-internal";
 import { openResultKey, openResultText } from "./advisory-coverage.js";
 import { bundledPlatform, groupBy } from "./platform-rows.js";
 import { sanitizeProse, sanitizeTerminalText } from "./terminal-text.js";
@@ -8,11 +11,6 @@ import {
   upgradePlatforms,
   type ViewComponent,
 } from "./upgrade-profiles.js";
-import {
-  compareVersionsAscending,
-  isPrerelease,
-  releaseDirection,
-} from "./version-order.js";
 
 type UpgradeCandidate = NonNullable<
   NonNullable<VulnerabilityReport["security"]>["bundledUpgradeGuidance"]
@@ -741,54 +739,48 @@ function list(versions: readonly string[], conjunction: "and" | "or"): string {
   return names.length ? `${names.join(", ")} ${conjunction} ${last}` : last;
 }
 
-/** Verified versions by what they are, in the order the sentence names them. */
-function groupPaths(
-  registry: string,
-  version: string,
-  paths: readonly string[],
-): Record<"newer" | "unordered" | "prereleases" | "older", string[]> {
-  const groups = {
-    newer: [] as string[],
-    unordered: [] as string[],
-    prereleases: [] as string[],
-    older: [] as string[],
-  };
-  for (const path of [...paths].sort(compareVersionsAscending)) {
-    const direction = releaseDirection(registry, version, path);
-    if (direction === "older") groups.older.push(path);
-    else if (isPrerelease(registry, path)) groups.prereleases.push(path);
-    else groups[direction ?? "unordered"].push(path);
-  }
-  return groups;
+/** A verified version; without evidence from an older service, only its name. */
+type UpgradePath = Pick<UpgradePathDetail, "version"> &
+  Partial<UpgradePathDetail>;
+
+/** The versions of `upgradePaths` with the evidence the service gave. */
+export function describedUpgradePaths(source: {
+  upgradePaths?: readonly string[];
+  upgradePathDetails?: readonly UpgradePathDetail[];
+}): readonly UpgradePath[] | undefined {
+  return (
+    source.upgradePathDetails ??
+    source.upgradePaths?.map((version) => ({ version }))
+  );
+}
+
+/** What the opening calls a verified version. */
+function pathKind(
+  path: UpgradePath,
+): "newer" | "prerelease" | "unclassified" | "older" | "version" {
+  if (path.direction === "DOWNGRADE") return "older";
+  if (path.direction !== "UPGRADE") return "version";
+  if (path.prerelease) return "prerelease";
+  return path.prerelease === false ? "newer" : "unclassified";
 }
 
 /**
  * The verified version a report names first, for its upgrade review. The
- * bundled sentence, which names `stated`, precedes `packageUpgradeSentence`.
+ * bundled sentence, which names `stated`, precedes `packageUpgradeSentence`,
+ * which follows the backend's order.
  */
 export function firstVerifiedVersion(
-  registry: string,
-  version: string,
   paths: readonly string[],
   stated: readonly string[] = [],
 ): string | undefined {
-  const { newer, unordered, prereleases, older } = groupPaths(
-    registry,
-    version,
-    paths,
-  );
-  return (
-    stated.find((path) => paths.includes(path)) ??
-    [...newer, ...unordered, ...prereleases, ...older][0]
-  );
+  return stated.find((path) => paths.includes(path)) ?? paths[0];
 }
 
-function named(noun: string, versions: readonly string[]): string[] {
-  if (!versions.length) return [];
+function named(noun: string, versions: readonly string[]): string {
   const names = list(versions, "and");
-  return [
-    versions.length === 1 ? `${noun} ${names} fixes` : `${noun}s ${names} fix`,
-  ];
+  return versions.length === 1
+    ? `${noun} ${names} fixes`
+    : `${noun}s ${names} fix`;
 }
 
 /**
@@ -796,14 +788,13 @@ function named(noun: string, versions: readonly string[]): string[] {
  * verified as not affected by any known advisory of the package or by a
  * reported bundled one, so it fixes all of them. An empty list means that no
  * version was verified, not that no fix exists. Without a newer stable
- * release the backend can list a prerelease or an older version. A version
- * whose direction is unclear is called neither an upgrade nor a downgrade.
+ * release the backend can list a prerelease or an older version. Versions keep
+ * the backend's order, and only the backend says which kind each one is.
  */
 export function packageUpgradeSentence(options: {
-  registry: string;
   version: string | null;
   /** Absent when the backend did not say. */
-  paths: readonly string[] | undefined;
+  paths: readonly UpgradePath[] | undefined;
   /** Versions another sentence already names. */
   stated?: readonly string[];
   /** The package's own affected advisories. */
@@ -811,20 +802,20 @@ export function packageUpgradeSentence(options: {
   /** Bundled components are affected too, so `direct` is not every advisory. */
   bundled: boolean;
 }): string | undefined {
-  const { registry, version, paths, stated = [], direct, bundled } = options;
+  const { version, paths, stated = [], direct, bundled } = options;
   if (!paths || version === null || (!direct && !bundled)) return undefined;
   if (!paths.length)
     // The bundled sentence or rows say what an upgrade does for those.
     return bundled
       ? undefined
       : `No upgrade is confirmed to fix ${direct === 1 ? "it" : "them"}.`;
-  const unstated = paths.filter((path) => !stated.includes(path));
+  const unstated = paths.filter((path) => !stated.includes(path.version));
   if (!unstated.length) return undefined;
-  const { newer, unordered, prereleases, older } = groupPaths(
-    registry,
-    version,
-    unstated,
-  );
+  const groups = new Map<ReturnType<typeof pathKind>, UpgradePath[]>();
+  for (const path of unstated) {
+    const kind = pathKind(path);
+    groups.set(kind, [...(groups.get(kind) ?? []), path]);
+  }
   const all = bundled
     ? "all of these advisories"
     : direct === 1
@@ -832,24 +823,58 @@ export function packageUpgradeSentence(options: {
       : direct === 2
         ? "both advisories"
         : `all ${direct} advisories`;
-  const [first = "", ...others] = [
-    ...(newer.length ? [`Upgrade to ${list(newer, "or")} fixes`] : []),
-    ...named("Version", unordered),
-    ...named("Prerelease", prereleases),
-    ...(older.length ? [`Downgrade to ${list(older, "or")} fixes`] : []),
-  ];
+  const [first = "", ...others] = [...groups].map(([kind, group]) => {
+    const versions = group.map((path) => path.version);
+    if (kind === "newer") return `Upgrade to ${list(versions, "or")} fixes`;
+    if (kind === "older") {
+      const labels = group.map((path) =>
+        path.prerelease ? `${path.version} (prerelease)` : path.version,
+      );
+      return `Downgrade to ${list(labels, "or")} fixes`;
+    }
+    return named(
+      kind === "prerelease"
+        ? "Prerelease"
+        : kind === "unclassified"
+          ? "Newer version"
+          : "Version",
+      versions,
+    );
+  });
+  const unclassified = unstated
+    .filter((path) => path.prerelease === null)
+    .map((path) => path.version);
+  const caveats = unclassified.length
+    ? [
+        `GitHits could not tell whether ${list(unclassified, "or")} is a prerelease`,
+      ]
+    : groups.has("newer") || groups.has("version")
+      ? []
+      : [
+          groups.has("older")
+            ? "no newer stable release is verified"
+            : "no stable release is verified",
+        ];
   return `${[
     `${first} ${all}`,
     ...others.map(
       (other) =>
         `${other.charAt(0).toLowerCase()}${other.slice(1)} ${!bundled && direct === 1 ? "it" : "them"} too`,
     ),
-    ...(newer.length || unordered.length
-      ? []
-      : [
-          older.length
-            ? "no newer stable release is verified"
-            : "no stable release is verified",
-        ]),
+    ...caveats,
   ].join("; ")}.`;
+}
+
+/**
+ * Says once per package that the backend listed its verified versions without
+ * the registry's answer. A retry reads that answer once it is stored.
+ */
+export function unpublishedPathNotice(
+  paths: readonly UpgradePath[] = [],
+): string | undefined {
+  const versions = paths
+    .filter((path) => path.publication === "NOT_CHECKED")
+    .map((path) => path.version);
+  if (!versions.length) return undefined;
+  return `GitHits has not finished checking whether ${list(versions, "and")} ${versions.length === 1 ? "is" : "are"} published. Try again shortly.`;
 }

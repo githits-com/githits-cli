@@ -5,6 +5,7 @@ import type {
 } from "@githits/core-internal";
 import advisoryRecordUrls from "../../../../crates/githits-api/tests/fixtures/advisory-record-urls.json";
 import bundledRanking from "../../../../crates/githits-api/tests/fixtures/bundled-component-ranking.json";
+import { verifiedPaths } from "../../../core-internal/src/services/upgrade-path-test-helpers.js";
 import { createMockPackageIntelligenceService } from "../services/test-helpers.js";
 import {
   prepareVulnerabilityBatch,
@@ -46,7 +47,7 @@ function fixture(): VulnerabilityReport {
       unknownVulnerabilityCount: 0,
       allVulnerabilityCount: 1,
       currentVersionAffected: true,
-      upgradePaths: ["2"],
+      ...verifiedPaths("2"),
       vulnerabilities: [
         {
           osvId: "GHSA-package",

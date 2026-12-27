@@ -34,7 +34,11 @@ import {
   primaryPublication,
 } from "./advisory-publication-links.js";
 import { severitySpread, vulnSeverityLabel } from "./bundled-severity.js";
-import { packageUpgradeSentence } from "./bundled-upgrades.js";
+import {
+  describedUpgradePaths,
+  packageUpgradeSentence,
+  unpublishedPathNotice,
+} from "./bundled-upgrades.js";
 import { detailedOrigins } from "./distribution-origin.js";
 import { normaliseFindingAnalysis } from "./finding-analysis.js";
 import type { MappedError } from "./mapped-error.js";
@@ -350,15 +354,17 @@ function assessmentLines(
       ? candidate.version
       : [],
   );
+  const paths = describedUpgradePaths(a);
   const packageUpgrade = packageUpgradeSentence({
-    registry: target.registry,
     version: a.version,
-    paths: a.upgradePaths,
+    paths,
     stated,
     direct: a.affectedVulnerabilityCount,
     bundled: bundledIds.length > 0,
   });
   if (packageUpgrade) lines.push(packageUpgrade);
+  const unpublished = unpublishedPathNotice(paths);
+  if (unpublished) lines.push(unpublished);
   // With nothing confirmed the outcome holds the statement.
   if (!confirmed && !verbose && undecidedText.command)
     lines.push(undecidedText.command);

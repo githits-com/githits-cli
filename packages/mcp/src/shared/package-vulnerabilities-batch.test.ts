@@ -3,6 +3,7 @@ import {
   PackageIntelligenceVersionNotFoundError,
   type VulnerabilityReport,
 } from "@githits/core-internal";
+import { verifiedPaths } from "../../../core-internal/src/services/upgrade-path-test-helpers.js";
 import { createMockPackageIntelligenceService } from "../services/test-helpers.js";
 import {
   prepareVulnerabilityBatch,
@@ -197,7 +198,7 @@ it("keeps an unknown finding distinct from package upgrades and prefers the orig
           coverageGaps: [],
           affectedVulnerabilityCount: 0,
           unknownVulnerabilityCount: 1,
-          upgradePaths: ["3"],
+          ...verifiedPaths("3"),
           findings: [
             {
               osvId: "GHSA-example",
@@ -415,7 +416,7 @@ it("lists every batch finding in report order, each disputed one with its warnin
           coverageGaps: [],
           affectedVulnerabilityCount: 13,
           unknownVulnerabilityCount: 0,
-          upgradePaths: ["2.0.0"],
+          ...verifiedPaths("2.0.0"),
           findings,
         },
       },
@@ -520,7 +521,7 @@ it("keeps each reordered full block with its own source link", async () => {
           coverageGaps: [],
           affectedVulnerabilityCount: 3,
           unknownVulnerabilityCount: 0,
-          upgradePaths: ["2.0.0"],
+          ...verifiedPaths("2.0.0"),
           findings,
         },
       },
@@ -649,7 +650,7 @@ it("indents each target and renders direct findings as advisory blocks", async (
     coverageGaps: [],
     affectedVulnerabilityCount: 2,
     unknownVulnerabilityCount: 0,
-    upgradePaths: ["2.0.1"],
+    ...verifiedPaths("2.0.1"),
     findings: [
       finding,
       {
@@ -809,7 +810,7 @@ it("names every verified upgrade and reviews the first one named", async () => {
           coverageGaps: [],
           affectedVulnerabilityCount: 1,
           unknownVulnerabilityCount: 0,
-          upgradePaths: ["2", "1.5"],
+          ...verifiedPaths("1.5", "2"),
           findings: [
             {
               osvId: "MAL-1",
@@ -1573,7 +1574,7 @@ it("keeps a batch finding whose analysis is unavailable and marks it", async () 
           coverageGaps: [],
           affectedVulnerabilityCount: 2,
           unknownVulnerabilityCount: 0,
-          upgradePaths: ["2"],
+          ...verifiedPaths("2"),
           findings: [
             { ...base, osvId: "GHSA-failed", analysis: null, analysisError },
             { ...base, osvId: "GHSA-intact" },
@@ -1696,7 +1697,7 @@ it("lists every batch finding as a row, as a single report does", async () => {
           coverageGaps: [],
           affectedVulnerabilityCount: 13,
           unknownVulnerabilityCount: 0,
-          upgradePaths: ["2.0.0"],
+          ...verifiedPaths("2.0.0"),
           findings,
         },
       },
@@ -1923,7 +1924,7 @@ it("reviews the version the opening names when an older service gives no compari
     cli: (version: string) => `--to '${version}'`,
     mcp: (version: string) => `target_version="${version}"`,
   };
-  const over = { version: "1", upgradePaths: ["2", "3"] };
+  const over = { version: "1", ...verifiedPaths("2", "3") };
   for (const surface of ["cli", "mcp"] as const)
     for (const verbose of [false, true]) {
       const older = await renderCandidates([candidate], surface, verbose, over);
@@ -3029,7 +3030,7 @@ it("opens and orders a batch target as the single report does", async () => {
     { osvId: "GHSA-mid", severityScore: 5, publishedAt: "2023-01-01" },
   ].map((row) => ({ ...row, fixedInVersions: ["2.0.0"] }));
   const facts = {
-    upgradePaths: ["2.0.0"],
+    ...verifiedPaths({ version: "2.0.0", publication: "NOT_CHECKED" }),
     affectedVulnerabilityCount: 3,
     unknownVulnerabilityCount: 0,
     assessmentComplete: true,
@@ -3086,7 +3087,7 @@ it("opens and orders a batch target as the single report does", async () => {
       );
       for (const text of [single, output]) {
         expect(text.replace(/\s+/g, " ")).toContain(
-          "3 advisories affect this version (2 high, 1 medium). Upgrade to 2.0.0 fixes all 3 advisories.",
+          "3 advisories affect this version (2 high, 1 medium). Upgrade to 2.0.0 fixes all 3 advisories. GitHits has not finished checking whether 2.0.0 is published. Try again shortly.",
         );
         expect(
           [...text.matchAll(/^ {2}[a-z]+ +(GHSA-\S+)/gm)].map(([, id]) => id),

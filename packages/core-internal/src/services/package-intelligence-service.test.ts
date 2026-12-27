@@ -20,6 +20,7 @@ import {
 } from "./package-intelligence-service.js";
 import type { ServiceDiagnostics } from "./runtime-diagnostics.js";
 import { abortDuringRequest, createMockTokenProvider } from "./test-helpers.js";
+import { verifiedPaths } from "./upgrade-path-test-helpers.js";
 
 function asFetchFn<T extends (...args: never[]) => unknown>(
   fn: T,
@@ -1107,7 +1108,7 @@ const VULNS_HAPPY_BODY = {
         nonAffectingVulnerabilityCount: 3,
         allVulnerabilityCount: 5,
         currentVersionAffected: true,
-        upgradePaths: ["4.18.2"],
+        ...verifiedPaths("4.18.2"),
         advisories: {
           entries: [
             {

@@ -35,6 +35,7 @@ import type {
   RegistryRepository,
   TransitiveDependencyVulnerability,
   TransitiveVulnerabilityAuditCounts,
+  UpgradePathDetail,
   UpstreamAdvisories,
   VulnerabilityBatchAssessment,
   VulnerabilityComponentCoverage,
@@ -110,6 +111,7 @@ import {
   bundledUpgradePlatform,
   bundledUpgradeVerdicts,
   compareUpgrade,
+  describedUpgradePaths,
   firstVerifiedVersion,
   isComparedUpgrade,
   packageUpgradeSentence,
@@ -117,6 +119,7 @@ import {
   type UpgradeComparison,
   type UpgradeOutcome,
   unknownOutcome,
+  unpublishedPathNotice,
   upgradeLabel,
   upgradeScope,
 } from "./bundled-upgrades.js";
@@ -418,6 +421,7 @@ export interface LeanVulnerabilityReport {
   >["bundledUpgradeGuidance"];
   upstreamAdvisories?: UpstreamAdvisories | null;
   upgradePaths?: string[];
+  upgradePathDetails?: UpgradePathDetail[];
   upgradePathsStatus?: "candidates_only";
   transitive?: LeanTransitiveVulnerabilityAudit;
 }
@@ -532,12 +536,10 @@ export function buildPackageVulnerabilitiesSuccessPayload(
 
   const upgradePaths = security?.upgradePaths;
   if (upgradePaths && upgradePaths.length > 0) {
-    // Ascending semver-ish order (pre-releases sort below their base
-    // version) for predictable display of backend-filtered candidate fixes.
-    // This ordering does not establish release existence or upgrade suitability.
-    const unique = Array.from(new Set(upgradePaths));
-    unique.sort(compareVersionsAscending);
-    payload.upgradePaths = unique;
+    // The backend orders them; the details list the same versions in that order.
+    payload.upgradePaths = upgradePaths;
+    if (security.upgradePathDetails)
+      payload.upgradePathDetails = security.upgradePathDetails;
     payload.upgradePathsStatus = "candidates_only";
   }
 
@@ -1844,16 +1846,18 @@ export function formatPackageVulnerabilitiesTerminal(
         ? candidate.version
         : [],
   );
+  const paths = describedUpgradePaths(report.security ?? {});
   const packageUpgrade = packageUpgradeSentence({
-    registry: payload.registry,
     version: payload.version,
-    paths: report.security?.upgradePaths && (payload.upgradePaths ?? []),
+    paths,
     stated,
     direct: affectedPackageCount(payload),
     bundled: bundledIds.length > 0,
   });
   if (packageUpgrade)
     headerBlock.push(...wrapTerminalProse(packageUpgrade, width));
+  const unpublished = unpublishedPathNotice(paths);
+  if (unpublished) headerBlock.push(...wrapTerminalProse(unpublished, width));
   const selectedAdvisoryCount = payload.advisories?.length ?? 0;
   const selectedCountLine = formatSelectedAdvisoryCountLine(
     selectedAdvisoryCount,
@@ -5325,9 +5329,7 @@ export function upgradeReviewAction(
 ): string | undefined {
   const { registry, name, version, upgradePaths = [] } = payload;
   if (!registry || !version) return undefined;
-  const target =
-    firstVerifiedVersion(registry, version, upgradePaths, stated) ??
-    reviewTarget;
+  const target = firstVerifiedVersion(upgradePaths, stated) ?? reviewTarget;
   if (surface === "cli")
     return `githits pkg upgrade-review ${shellQuoteExact(`${registry}:${name}@${version}`)} --to ${target === undefined ? "TARGET" : shellQuoteExact(target)}`;
   return sanitizeTerminalText(

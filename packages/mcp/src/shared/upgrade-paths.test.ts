@@ -1,0 +1,148 @@
+import { describe, expect, it } from "bun:test";
+import { verifiedPaths } from "../../../core-internal/src/services/upgrade-path-test-helpers.js";
+import {
+  describedUpgradePaths,
+  firstVerifiedVersion,
+  packageUpgradeSentence,
+  unpublishedPathNotice,
+} from "./bundled-upgrades.js";
+
+type Path = Parameters<typeof verifiedPaths>[number];
+const prerelease = (version: string) => ({ version, prerelease: true });
+const unclassified = (version: string) => ({ version, prerelease: null });
+const older = (version: string) => ({ version, direction: "DOWNGRADE" });
+
+describe("packageUpgradeSentence", () => {
+  const sentence = (
+    paths: Path[],
+    over: Partial<Parameters<typeof packageUpgradeSentence>[0]> = {},
+  ) =>
+    packageUpgradeSentence({
+      version: "4.0.0",
+      paths: verifiedPaths(...paths).upgradePathDetails,
+      direct: 4,
+      bundled: false,
+      ...over,
+    });
+
+  it.each<[Path[], string]>([
+    [["4.1.0"], "Upgrade to 4.1.0 fixes all 4 advisories."],
+    [
+      ["4.1.0", "5.0.0", "6.0.0"],
+      "Upgrade to 4.1.0, 5.0.0 or 6.0.0 fixes all 4 advisories.",
+    ],
+    // The backend's evidence decides, whatever the version looks like.
+    [["31.1-rc-jre"], "Upgrade to 31.1-rc-jre fixes all 4 advisories."],
+    [
+      [prerelease("5.0.0-rc.1")],
+      "Prerelease 5.0.0-rc.1 fixes all 4 advisories; no stable release is verified.",
+    ],
+    [
+      [prerelease("5.0.0-rc.1"), prerelease("5.0.0-rc.2")],
+      "Prereleases 5.0.0-rc.1 and 5.0.0-rc.2 fix all 4 advisories; no stable release is verified.",
+    ],
+    [
+      [older("3.1.0")],
+      "Downgrade to 3.1.0 fixes all 4 advisories; no newer stable release is verified.",
+    ],
+    [
+      [older("3.9.0"), { ...older("3.8.0-rc.1"), prerelease: true }],
+      "Downgrade to 3.9.0 or 3.8.0-rc.1 (prerelease) fixes all 4 advisories; no newer stable release is verified.",
+    ],
+    [
+      [prerelease("5.0.0-rc.1"), older("3.1.0")],
+      "Prerelease 5.0.0-rc.1 fixes all 4 advisories; downgrade to 3.1.0 fixes them too; no newer stable release is verified.",
+    ],
+    [[], "No upgrade is confirmed to fix them."],
+  ])("%j", (paths, expected) => {
+    expect(sentence(paths)).toBe(expected);
+  });
+
+  it.each<[Path[], string]>([
+    [
+      [unclassified("5.0.x")],
+      "Newer version 5.0.x fixes all 4 advisories; GitHits could not tell whether 5.0.x is a prerelease.",
+    ],
+    [
+      [prerelease("5.0.0-rc.1"), unclassified("5.0.x")],
+      "Prerelease 5.0.0-rc.1 fixes all 4 advisories; newer version 5.0.x fixes them too; GitHits could not tell whether 5.0.x is a prerelease.",
+    ],
+    [
+      [{ ...older("3.x"), prerelease: null }],
+      "Downgrade to 3.x fixes all 4 advisories; GitHits could not tell whether 3.x is a prerelease.",
+    ],
+  ])("never presents an unclassified version as stable: %j", (paths, text) => {
+    expect(sentence(paths)).toBe(text);
+  });
+
+  it("claims no direction when the service gives no evidence", () => {
+    const plain = (...upgradePaths: string[]) =>
+      sentence([], { paths: describedUpgradePaths({ upgradePaths }) });
+    expect(plain("5.0.0-rc.1")).toBe(
+      "Version 5.0.0-rc.1 fixes all 4 advisories.",
+    );
+    expect(plain("3.1.0", "4.1.0")).toBe(
+      "Versions 3.1.0 and 4.1.0 fix all 4 advisories.",
+    );
+  });
+
+  it("fits one or two advisories", () => {
+    expect(sentence(["4.1.0"], { direct: 1 })).toBe(
+      "Upgrade to 4.1.0 fixes it.",
+    );
+    expect(sentence([], { direct: 1 })).toBe(
+      "No upgrade is confirmed to fix it.",
+    );
+    expect(sentence(["4.1.0"], { direct: 2 })).toBe(
+      "Upgrade to 4.1.0 fixes both advisories.",
+    );
+  });
+
+  it("leaves bundled components to their own sentence and gives no total for both", () => {
+    const bundled = { bundled: true, direct: 1 };
+    expect(sentence([], bundled)).toBeUndefined();
+    expect(
+      sentence(["4.1.0"], { ...bundled, stated: ["4.1.0"] }),
+    ).toBeUndefined();
+    expect(sentence(["4.1.0"], bundled)).toBe(
+      "Upgrade to 4.1.0 fixes all of these advisories.",
+    );
+  });
+
+  it("says nothing without a version, an affected advisory or the backend's answer", () => {
+    expect(sentence([], { paths: undefined })).toBeUndefined();
+    expect(sentence(["4.1.0"], { version: null })).toBeUndefined();
+    expect(sentence(["4.1.0"], { direct: 0 })).toBeUndefined();
+  });
+});
+
+it("asks once for a retry when the registry check did not finish", () => {
+  const notice = (...paths: Path[]) =>
+    unpublishedPathNotice(verifiedPaths(...paths).upgradePathDetails);
+  const open = (version: string) => ({ version, publication: "NOT_CHECKED" });
+  expect(notice(open("4.1.0"))).toBe(
+    "GitHits has not finished checking whether 4.1.0 is published. Try again shortly.",
+  );
+  expect(notice(open("4.1.0"), open("5.0.0"))).toBe(
+    "GitHits has not finished checking whether 4.1.0 and 5.0.0 are published. Try again shortly.",
+  );
+  expect(notice("4.1.0")).toBeUndefined();
+  expect(notice()).toBeUndefined();
+  expect(unpublishedPathNotice([{ version: "4.1.0" }])).toBeUndefined();
+});
+
+it.each([
+  [["4.20.0", "5.0.0"], undefined, "4.20.0"],
+  [["5.0.0-rc.1", "3.0.0"], undefined, "5.0.0-rc.1"],
+  // Downgrades keep the backend's order too.
+  [["3.1.0", "3.0.0"], undefined, "3.1.0"],
+  // The bundled sentence comes first, but only verified versions count.
+  [["4.20.0", "5.0.0"], ["5.0.0"], "5.0.0"],
+  [["4.20.0"], ["6.0.0"], "4.20.0"],
+  [[], ["6.0.0"], undefined],
+])(
+  "reviews the version named first of %j after %j: %s",
+  (paths, stated, expected) => {
+    expect(firstVerifiedVersion(paths, stated)).toBe(expected as string);
+  },
+);

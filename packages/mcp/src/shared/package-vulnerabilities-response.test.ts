@@ -3,6 +3,7 @@ import type {
   VulnerabilityCoverageGap,
   VulnerabilityReport,
 } from "@githits/core-internal";
+import { verifiedPaths } from "../../../core-internal/src/services/upgrade-path-test-helpers.js";
 import { defaultVulnerabilityReport } from "../services/test-helpers.js";
 import {
   buildPackageVulnerabilitiesSuccessPayload,
@@ -2276,7 +2277,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       nonAffectingVulnerabilityCount: 0,
       allVulnerabilityCount: 1,
       currentVersionAffected: true,
-      upgradePaths: ["6.0.0\u001bM"],
+      ...verifiedPaths("6.0.0\u001bM"),
       vulnerabilities: [
         {
           osvId: "GHSA-direct\u001b[31m",
@@ -2519,10 +2520,13 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
 
   it.each([
     { paths: ["3.3.10"], cli: "'3.3.10'", mcp: '"3.3.10"' },
-    { paths: ["3.3.10", "3.3.10"], cli: "'3.3.10'", mcp: '"3.3.10"' },
     { paths: ["4.20.0", "5.0.0"], cli: "'4.20.0'", mcp: '"4.20.0"' },
-    // The version the opening names first, not the first one listed.
-    { paths: ["4.0.0", "5.0.0"], cli: "'5.0.0'", mcp: '"5.0.0"' },
+    // The backend's order decides, also between versions it calls older.
+    {
+      paths: ["5.0.0-rc.1", "4.0.0"],
+      cli: "'5.0.0-rc.1'",
+      mcp: '"5.0.0-rc.1"',
+    },
     { paths: [], cli: "TARGET", mcp: '"TARGET"' },
     { paths: [`3'rc"1`], cli: `'3'"'"'rc"1'`, mcp: String.raw`"3'rc\"1"` },
   ])("formats the upgrade-review target for $paths", ({ paths, cli, mcp }) => {
@@ -2545,19 +2549,25 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
   it("names every verified version, and calls an older one a downgrade", () => {
     const fixture = cloneFixture();
     if (fixture.security) {
-      fixture.security.upgradePaths = ["4.17.4", "4.18.2", "5.0.0"];
+      Object.assign(
+        fixture.security,
+        verifiedPaths(
+          { version: "5.0.0-rc.1", prerelease: true },
+          { version: "4.17.4", direction: "DOWNGRADE" },
+        ),
+      );
     }
     const output = formatPackageVulnerabilitiesTerminal(fixture, {
       useColors: false,
     });
     expect(output).toContain(
-      "Upgrade to 4.18.2 or 5.0.0 fixes all 6 advisories; downgrade to 4.17.4 fixes\nthem too.",
+      "Prerelease 5.0.0-rc.1 fixes all 6 advisories; downgrade to 4.17.4 fixes them\ntoo; no newer stable release is verified.",
     );
   });
 
   it("says that no upgrade is confirmed when no paths", () => {
     const fixture = cloneFixture();
-    if (fixture.security) fixture.security.upgradePaths = [];
+    if (fixture.security) Object.assign(fixture.security, verifiedPaths());
     const output = formatPackageVulnerabilitiesTerminal(fixture, {
       useColors: false,
     });
@@ -2886,47 +2896,28 @@ describe("compareVersionsAscending — semver-ish display ordering", () => {
   });
 });
 
-describe("upgrade-path display ordering", () => {
-  it("sorts upgradePaths ascending and dedupes", () => {
+describe("upgrade paths in JSON", () => {
+  it("keeps the backend's versions, order and evidence", () => {
     const fixture = structuredClone(defaultVulnerabilityReport);
-    if (fixture.security) {
-      // Matches the express-like shape the live backend produces —
-      // advisory iteration order mixes majors and pre-releases.
-      fixture.security.upgradePaths = [
-        "4.19.2",
-        "5.0.0-beta.3",
-        "3.11.0",
-        "4.5.0",
-        "4.20.0",
-        "5.0.0",
-        "4.0.0-rc1",
-        "4.19.2", // duplicate — should be stripped
-      ];
-    }
-    const payload = buildPackageVulnerabilitiesSuccessPayload(fixture);
-    expect(payload.upgradePaths).toEqual([
-      "3.11.0",
-      "4.0.0-rc1",
-      "4.5.0",
-      "4.19.2",
-      "4.20.0",
-      "5.0.0-beta.3",
-      "5.0.0",
-    ]);
+    const paths = verifiedPaths(
+      { version: "5.0.0-rc.1", prerelease: true },
+      { version: "5.0.0.x", prerelease: null, publication: "NOT_CHECKED" },
+      { version: "3.11.0", direction: "DOWNGRADE" },
+      { version: "4.5.0", direction: "DOWNGRADE" },
+    );
+    Object.assign(fixture.security ?? {}, paths);
+    expect(buildPackageVulnerabilitiesSuccessPayload(fixture)).toMatchObject({
+      ...paths,
+      upgradePathsStatus: "candidates_only",
+    });
   });
 
-  it("sorts Swift v-prefixed upgradePaths ascending", () => {
+  it("omits the evidence when the service gives none", () => {
     const fixture = structuredClone(defaultVulnerabilityReport);
-    if (fixture.security) {
-      fixture.security.upgradePaths = [
-        "v4.5.0",
-        "v3.11.0",
-        "v3.10.0",
-        "v4.5.0",
-      ];
-    }
+    if (fixture.security) delete fixture.security.upgradePathDetails;
     const payload = buildPackageVulnerabilitiesSuccessPayload(fixture);
-    expect(payload.upgradePaths).toEqual(["v3.10.0", "v3.11.0", "v4.5.0"]);
+    expect(payload.upgradePaths).toEqual(["4.18.2"]);
+    expect(payload).not.toHaveProperty("upgradePathDetails");
   });
 });
 
@@ -4257,7 +4248,7 @@ it("cites the primary project publication once and keeps extensive proof in verb
     allVulnerabilityCount: 1,
     nonAffectingVulnerabilityCount: 0,
     vulnerabilities: [row],
-    upgradePaths: ["2"],
+    ...verifiedPaths("2"),
   };
   const json = buildPackageVulnerabilitiesSuccessPayload(report, {
     compactJson: true,
