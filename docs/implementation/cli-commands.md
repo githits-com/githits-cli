@@ -742,7 +742,8 @@ repository popularity and native advisory history. A historical selection
 shows the observed registry latest separately. The Vulnerabilities
 field says how many advisories affect that release (`4 affect this version`,
 `None known to affect this version`, or `None confirmed ...` when the check is
-incomplete), and `All versions:` counts those of the package itself, without
+incomplete), adds `; GitHits is still checking` while a check of the whole
+release runs, and `All versions:` counts those of the package itself, without
 bundled components.
 The full package-wide advisory report is available through
 `githits pkg vulns <registry>:<name> --scope all`.

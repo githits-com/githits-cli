@@ -40,6 +40,7 @@ import {
 import {
   advisoryGapMessage,
   checkIdLines,
+  coverageProgress,
   formatCompactCoverageGaps,
   formatReportChecks,
   isCommandRow,
@@ -1054,7 +1055,15 @@ function formatVulnerabilityStatus(
   )
     selected = "None confirmed to affect this version";
   else selected = "None known to affect this version";
-  const lines = [selected, ...undecided];
+  // A check of the whole release can still raise the count.
+  const checking = vulns?.coverageGaps?.some(
+    (gap) =>
+      isReportWideGap(gap) && coverageProgress(gap.progress) === "CONTINUING",
+  );
+  const lines = [
+    checking ? `${selected}; GitHits is still checking` : selected,
+    ...undecided,
+  ];
   const unknown = vulns?.unknownVulnerabilityCount ?? 0;
   if (unknown > 0)
     lines.push(
