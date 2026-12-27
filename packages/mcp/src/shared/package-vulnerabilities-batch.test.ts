@@ -1964,18 +1964,22 @@ it("qualifies a version that the bundled sentence calls an upgrade", async () =>
       },
     ],
   };
-  for (const [prerelease, expected] of [
+  for (const [evidence, expected] of [
     [
-      null,
+      { sourceNamedVersion: "3.b" },
+      "Upgrade to 3 (a build of 3.b, which an advisory names) fixes all of these advisories.",
+    ],
+    [
+      { prerelease: null },
       "Newer version 3 fixes all of these advisories; GitHits could not tell whether 3 is a prerelease.",
     ],
     [
-      true,
+      { prerelease: true },
       "Prerelease 3 fixes all of these advisories; no stable release is verified.",
     ],
-    [false, undefined],
+    [{}, undefined],
   ] as const) {
-    const paths = verifiedPaths({ version: "3", prerelease });
+    const paths = verifiedPaths({ version: "3", ...evidence });
     for (const surface of ["cli", "mcp"] as const)
       for (const verbose of [false, true]) {
         const text = await renderCandidates([candidate], surface, verbose, {

@@ -797,7 +797,8 @@ export function packageUpgradeSentence(options: {
   paths: readonly UpgradePath[] | undefined;
   /**
    * Versions the bundled sentence already names as upgrades. One that is not
-   * known to be newer and stable is named again, with what is known about it.
+   * known to be newer and stable, or is another build of the release an
+   * advisory names, is named again with what is known about it.
    */
   stated?: readonly string[];
   /** The package's own affected advisories. */
@@ -819,7 +820,8 @@ export function packageUpgradeSentence(options: {
     const kind = pathKind(path);
     if (
       stated.includes(path.version) &&
-      (kind === "newer" || kind === "version")
+      (kind === "newer" || kind === "version") &&
+      !path.sourceNamedVersion
     )
       continue;
     const last = groups.at(-1);
@@ -839,14 +841,23 @@ export function packageUpgradeSentence(options: {
         : `all ${direct} advisories`;
   const shown = groups.flatMap(({ group }) => group);
   const builds = shown.filter((path) => path.sourceNamedVersion);
-  const oneAdvisory = direct === 1 && !bundled;
+  const releases = [
+    ...new Set(builds.flatMap((path) => path.sourceNamedVersion ?? [])),
+  ];
+  // The backend does not say which advisory names a release.
+  const attribution =
+    direct === 1 && !bundled
+      ? "which the advisory names"
+      : releases.length > 1
+        ? "each named by an advisory"
+        : "which an advisory names";
   const [first = "", ...others] = groups.map(({ kind, group }) => {
     const versions = group.map((path) => {
       const notes = [
         // The phrase for newer prereleases already says it.
         kind === "older" && path.prerelease ? "prerelease" : "",
         path.sourceNamedVersion && builds.length === 1
-          ? `a build of ${path.sourceNamedVersion}, which ${oneAdvisory ? "the" : "an"} advisory names`
+          ? `a build of ${path.sourceNamedVersion}, ${attribution}`
           : "",
       ].filter(Boolean);
       return notes.length
@@ -875,7 +886,7 @@ export function packageUpgradeSentence(options: {
                   builds.map((path) => path.version),
                   "and",
                 )
-          } are builds of ${list([...new Set(builds.flatMap((path) => path.sourceNamedVersion ?? []))], "and")}, which ${oneAdvisory ? "the advisory names" : "the advisories name"}`,
+          } are builds of ${list(releases, "and")}, ${attribution}`,
         ]
       : [];
   const unclassified = shown

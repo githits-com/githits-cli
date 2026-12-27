@@ -417,17 +417,21 @@ describe("ordinary package and Related output", () => {
         expect(text).not.toContain("once this package ships");
         // The bundled sentence does not say what the backend doubts.
         expect(text).not.toContain("2 fixes all of these advisories");
-        for (const [prerelease, qualified] of [
+        for (const [evidence, qualified] of [
           [
-            null,
+            { sourceNamedVersion: "2.b" },
+            "Upgrade to 2 (a build of 2.b, which an advisory names) fixes all of these advisories.",
+          ],
+          [
+            { prerelease: null },
             "Newer version 2 fixes all of these advisories; GitHits could not tell whether 2 is a prerelease.",
           ],
           [
-            true,
+            { prerelease: true },
             "Prerelease 2 fixes all of these advisories; no stable release is verified.",
           ],
         ] as const) {
-          Object.assign(security, verifiedPaths({ version: "2", prerelease }));
+          Object.assign(security, verifiedPaths({ version: "2", ...evidence }));
           expect(render(verbose, surface)).toContain(qualified);
         }
         Object.assign(security, verifiedPaths("2"));

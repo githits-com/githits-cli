@@ -2902,7 +2902,11 @@ describe("upgrade paths in JSON", () => {
     const paths = verifiedPaths(
       { version: "5.0.0-rc.1", prerelease: true },
       { version: "5.0.0.x", prerelease: null, publication: "NOT_CHECKED" },
-      { version: "3.11.0", direction: "DOWNGRADE" },
+      {
+        version: "3.11.0.a",
+        direction: "DOWNGRADE",
+        sourceNamedVersion: "3.11.0.b",
+      },
       { version: "4.5.0", direction: "DOWNGRADE" },
     );
     Object.assign(fixture.security ?? {}, paths);
