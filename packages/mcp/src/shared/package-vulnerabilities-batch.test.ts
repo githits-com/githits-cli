@@ -2571,7 +2571,11 @@ it.each(
     const [first] = candidates;
     const [ffmpeg] = first?.componentCoverage ?? [];
     if (!first || !ffmpeg) throw new Error("missing candidate");
-    const about = (component: string | null, message: string) => ({
+    const about = (
+      component: string | null,
+      message: string,
+      componentVersion: string | null = null,
+    ) => ({
       check: "shipped_components",
       reason: "distribution_fix_unresolved",
       message,
@@ -2581,7 +2585,7 @@ it.each(
       advisoryId: null,
       advisoryCount: null,
       component,
-      componentVersion: null,
+      componentVersion,
       platform: null,
     });
     const ids = ["CVE-2030-0001", "CVE-2030-0002"];
@@ -2594,8 +2598,9 @@ it.each(
             assessmentComplete: false,
             assessmentReasons: [],
             coverageGaps: [
-              about("libbar", "Undecided row check."),
-              about("libaff", "Affected component check."),
+              about("libbar", "Undecided row check.", "3.0"),
+              about("libaff", "Affected component check.", "5.1.4"),
+              about("libaff", "Unversioned component check."),
               about("libnone", "Unlisted component check."),
               about(null, "Release check."),
               {
@@ -2645,7 +2650,12 @@ it.each(
                 {
                   ...first,
                   coverageGaps: [
-                    about(ffmpeg.component, "Upgrade row check."),
+                    about(
+                      ffmpeg.component,
+                      "Upgrade row check.",
+                      ffmpeg.componentVersion,
+                    ),
+                    about(ffmpeg.component, "Unversioned upgrade check."),
                     about("libnew", "Upgrade component check."),
                   ],
                 },
@@ -2679,8 +2689,12 @@ it.each(
     expect(before("      IDs: CVE-2023-6605")).toStartWith(
       "    libaff 5.1.4: 1 advisory",
     );
-    expect(before("    libnone: Unlisted component check.")).toBe(
+    // Without a version it is under no component, even the only one.
+    expect(before("    libaff: Unversioned component check.")).toBe(
       "  Incomplete checks for bundled components",
+    );
+    expect(before("    libnone: Unlisted component check.")).toStartWith(
+      "    libaff: Unversioned",
     );
     expect(before("    Release check. Fixture action.")).toBe(
       "  Incomplete checks for this release",
@@ -2691,10 +2705,13 @@ it.each(
       );
     else expect(output).not.toContain("Upgrade row check.");
     if (verbose)
-      expect(before("      libnew: Upgrade component check.")).toBe(
+      expect(before("      FFmpeg: Unversioned upgrade check.")).toBe(
         "    Incomplete checks for bundled components",
       );
-    else expect(output).not.toContain("libnew");
+    else expect(output).not.toContain("Unversioned upgrade check.");
+    expect(output.includes("      libnew: Upgrade component check.")).toBe(
+      verbose,
+    );
     // What a check that counts its advisories adds follows its reason.
     expect(output).toContain(
       "  GitHits could not determine whether 2 more bundled advisories apply.\n",

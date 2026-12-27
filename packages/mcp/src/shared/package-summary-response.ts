@@ -1006,7 +1006,7 @@ function undecidedCounts(
 
 /**
  * What GitHits could not determine, with the call that lists the advisories
- * and reasons. An advisory can be undecided for the package and a component,
+ * and reasons unless the text already has it. An advisory can be undecided for the package and a component,
  * so the two counts are never added together. The overview serves no affected
  * IDs, so its count can hold advisories that already count as affected, and it
  * cannot say "more" as the report does.
@@ -1034,8 +1034,12 @@ function undecidedLines(
       : undefined,
   ].filter((line) => line !== undefined);
   const target = reportTarget(lean);
-  if (lines.length && target)
-    lines.push(reasonsRow(verboseReportCall(target, surface)));
+  if (!lines.length || !target) return lines;
+  // The default report gives the reasons of the package's own advisories, and
+  // its call is already there when advisories affect the release.
+  if (rows.length) lines.push(reasonsRow(verboseReportCall(target, surface)));
+  else if (!lean.vulnerabilities?.total)
+    lines.push(reasonsRow(vulnerabilityReportCall(target, surface)));
   return lines;
 }
 

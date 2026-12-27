@@ -2571,7 +2571,7 @@ function formatBundledArtifacts(
     const advisories = rankAdvisories(group.advisories ?? []).map(
       (advisory) => {
         const lines: string[] = [];
-        const files = new Map<string, Set<string>>();
+        const matched = new Map<string, FileMatch[]>();
         const fixes = new Set<string>();
         const { id } = advisory;
         const reference = publications.references(
@@ -2627,71 +2627,77 @@ function formatBundledArtifacts(
         );
         for (const match of advisory.matches ?? []) {
           for (const member of match.members) {
-            const symbols = member.symbols.length;
-            const file = `      File: ${escapeLineValue(member.path)}${symbols ? ` (${symbols} matching ${symbols === 1 ? "symbol" : "symbols"})` : ""}`;
-            const publishers = files.get(file) ?? new Set<string>();
-            if (match.sourcePublisher)
-              publishers.add(publisherName(match.sourcePublisher));
-            files.set(file, publishers);
+            const path = escapeLineValue(member.path);
+            matched.set(path, [
+              ...(matched.get(path) ?? []),
+              {
+                symbols: member.symbols.length,
+                publisher:
+                  match.sourcePublisher && publisherName(match.sourcePublisher),
+              },
+            ]);
           }
           if (match.replacement)
             fixes.add(
               `      Verified fix for this advisory on ${platform}: ${sanitizeIdentity(match.replacement.version)}.`,
             );
         }
-        const names = new Map(
-          [...files].map(([file, publishers]) => [
-            file,
-            [...publishers].sort().join(", "),
-          ]),
-        );
-        return { lines, names, files: [] as string[], fixes };
+        return {
+          lines,
+          matched: new Map(
+            [...matched].map(([path, matches]) => [path, fileNotes(matches)]),
+          ),
+          files: [] as FileRow[],
+          fixes: [...fixes],
+        };
       },
     );
     // Files that every advisory matches are listed once, above them. Files
     // that none matches take that place when there are any. A file names the
-    // publishers whose records match it for most advisories; an advisory with
-    // others names its own, unless they differ by file too.
+    // publishers whose records match it. When these differ only by advisory,
+    // the file has the most common ones and the other advisories name theirs.
+    // When they differ by file too, each advisory lists its own files.
     const [first, ...others] = advisories;
     const common =
       first && !unmatched.length
-        ? [...first.names.keys()].filter((file) =>
-            others.every(({ names }) => names.has(file)),
+        ? [...first.matched].filter(([path, { symbols }]) =>
+            others.every(
+              ({ matched }) => matched.get(path)?.symbols === symbols,
+            ),
           )
         : [];
-    const mixed = common.filter((file) =>
-      others.some(({ names }) => names.get(file) !== first?.names.get(file)),
+    const uniform = common.filter(([path, { publishers }]) =>
+      others.every(
+        ({ matched }) => matched.get(path)?.publishers === publishers,
+      ),
     );
-    const ownNames = advisories.map(
-      ({ names }) => new Set(mixed.map((file) => names.get(file))),
+    const own = advisories.map(({ matched }) => [
+      ...new Set([...matched.values()].map(({ publishers }) => publishers)),
+    ]);
+    const byAdvisory =
+      uniform.length < common.length && own.every(({ length }) => length === 1);
+    const usual = byAdvisory
+      ? [
+          ...groupBy(own.flat(), (publishers) => publishers ?? "").values(),
+        ].sort((a, b) => b.length - a.length)[0]?.[0]
+      : undefined;
+    const shared = byAdvisory
+      ? common.map(([path, notes]) =>
+          fileRow("    ", path, { ...notes, publishers: usual }),
+        )
+      : uniform.map(([path, notes]) => fileRow("    ", path, notes));
+    const above = new Set(
+      (byAdvisory ? common : uniform).map(([path]) => path),
     );
-    const named = mixed.length > 0 && ownNames.every(({ size }) => size === 1);
-    const uses = groupBy(
-      ownNames.flatMap((names) => [...names]),
-      (names) => [names ?? ""],
-    );
-    const usual = [...uses.values()].sort(
-      (a, b) => b.length - a.length,
-    )[0]?.[0];
-    const withNames = (file: string, names: string | undefined): string =>
-      names ? `${file} (${names})` : file;
-    const shared = common
-      .filter((file) => named || !mixed.includes(file))
-      .map((file) =>
-        withNames(file, mixed.includes(file) ? usual : first?.names.get(file)),
-      );
     for (const [index, advisory] of advisories.entries()) {
-      const [publishers] = named ? (ownNames[index] ?? []) : [];
+      const publishers = byAdvisory ? own[index]?.[0] : undefined;
       if (publishers && publishers !== usual)
-        advisory.lines[0] += ` | matched from ${publishers}`;
+        advisory.lines[0] += ` | ${matchedFrom(publishers)}`;
       advisory.files = [
-        ...[...advisory.names]
-          .filter(
-            ([file]) =>
-              !common.includes(file) || (mixed.includes(file) && !named),
-          )
-          .map(([file, names]) => withNames(file, names)),
-        ...advisory.fixes,
+        ...[...advisory.matched]
+          .filter(([path]) => !above.has(path))
+          .map(([path, notes]) => fileRow("      ", path, notes)),
+        ...advisory.fixes.map((line) => ({ line, notes: [] })),
       ];
     }
     return {
@@ -2701,7 +2707,7 @@ function formatBundledArtifacts(
       summary,
       origins,
       unmatched,
-      shared: shared.map((line) => line.slice(2)),
+      shared,
       advisories,
     };
   });
@@ -2741,7 +2747,7 @@ function formatBundledArtifacts(
               ...origins,
               ...checkLines,
               ...unmatched,
-              ...first.shared,
+              ...first.shared.map((row) => fileLine(row)),
             ]
           : [
               header,
@@ -2760,7 +2766,7 @@ function formatBundledArtifacts(
         ...first.advisories.flatMap(({ lines, files }, index) => [
           ...lines,
           ...(wheels.length === 1
-            ? files
+            ? files.map((row) => fileLine(row))
             : wheelFiles(
                 wheels.map((wheel) => wheel.advisories[index]?.files ?? []),
                 platforms,
@@ -2770,16 +2776,96 @@ function formatBundledArtifacts(
     });
 }
 
+/** One publisher's record of an advisory matching a file. */
+interface FileMatch {
+  symbols: number;
+  publisher: string | undefined;
+}
+
+/** What a file row says about its matches. */
+interface FileNotes {
+  /** Matching symbols, with publishers where their counts differ. */
+  symbols: string;
+  /** Unset when `symbols` names them, or the response has none. */
+  publishers: string | undefined;
+}
+
+/** A row of a wheel's file list; only file rows have notes. */
+interface FileRow {
+  line: string;
+  notes: string[];
+}
+
+const matchedFrom = (publishers: string): string =>
+  `matched from ${publishers}`;
+
+function fileNotes(matches: readonly FileMatch[]): FileNotes {
+  const counts = [...groupBy(matches, ({ symbols }) => symbols).values()]
+    .map((same) => ({
+      symbols: same[0]?.symbols ?? 0,
+      publishers: [...new Set(same.flatMap(({ publisher }) => publisher ?? []))]
+        .sort()
+        .join(", "),
+    }))
+    .sort((a, b) => b.symbols - a.symbols);
+  const label = (n: number): string =>
+    `${n} matching ${n === 1 ? "symbol" : "symbols"}`;
+  const [only, ...more] = counts;
+  if (only && !more.length)
+    return {
+      symbols: only.symbols ? label(only.symbols) : "",
+      publishers: only.publishers || undefined,
+    };
+  return {
+    symbols: counts
+      .map(({ symbols, publishers }) =>
+        publishers ? `${label(symbols)} from ${publishers}` : label(symbols),
+      )
+      .join("; "),
+    publishers: undefined,
+  };
+}
+
+function fileRow(indent: string, path: string, notes: FileNotes): FileRow {
+  return {
+    line: `${indent}File: ${path}`,
+    notes: [
+      ...(notes.symbols ? [notes.symbols] : []),
+      ...(notes.publishers ? [matchedFrom(notes.publishers)] : []),
+    ],
+  };
+}
+
+/** A file row has one parenthetical: the wheels it is in, then its matches. */
+function fileLine(
+  { line, notes }: FileRow,
+  platforms: readonly string[] = [],
+): string {
+  const all = [...(platforms.length ? [platforms.join(", ")] : []), ...notes];
+  return all.length ? `${line} (${all.join("; ")})` : line;
+}
+
 /** Each wheel's file rows once, naming the wheels unless all have the row. */
 function wheelFiles(
-  files: readonly (readonly string[])[],
+  files: readonly (readonly FileRow[])[],
   platforms: readonly string[],
 ): string[] {
-  return [...new Set(files.flat())].map((line) => {
-    const owners = platforms.filter((_, at) => files[at]?.includes(line));
-    return owners.length === platforms.length || !isFileRow(line)
-      ? line
-      : `${line} (${owners.join(", ")})`;
+  const rows = groupBy(
+    files.flatMap((own, at) =>
+      own.map((row) => ({ row, platform: platforms[at] ?? "" })),
+    ),
+    ({ row }) => row,
+  );
+  return [...rows.values()].flatMap((same) => {
+    const [first] = same;
+    if (!first) return [];
+    const owners = [...new Set(same.map(({ platform }) => platform))];
+    return fileLine(
+      first.row,
+      owners.length === platforms.length || !isFileRow(first.row.line)
+        ? []
+        : owners,
+    );
   });
 }
 

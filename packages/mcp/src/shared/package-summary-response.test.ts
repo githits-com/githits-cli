@@ -1929,14 +1929,21 @@ describe("undecided advisory counts in overviews", () => {
         const lines = getVulnerabilityLines(output).map((value) =>
           value.slice("Vulnerabilities  ".length),
         );
+        // The default report has the reasons of the package's own advisories.
+        const verboseCall = counts.componentCoverage?.length
+          ? [pointer[surface]]
+          : [];
         // The call keeps a row of its own, so it can be copied whole.
-        expect(lines).toContain(pointer[surface]);
+        expect(lines.filter((line) => /^Reasons and IDs/.test(line))).toEqual(
+          verboseCall,
+        );
         expect(lines.join(" ")).toStartWith(
           [
             "2 affect this version",
             findings[surface],
             ...expected,
-            pointer[surface],
+            ...verboseCall,
+            "All versions:",
           ].join(" "),
         );
         // One sentence and one call for the package's own advisories.
@@ -1946,6 +1953,23 @@ describe("undecided advisory counts in overviews", () => {
       }
     },
   );
+
+  it("gives the default report call once when only the package's own advisories are undecided", () => {
+    const summary = fixture({
+      componentCoverage: [],
+      undecidedOutsideComponentsCount: 1,
+    });
+    Object.assign(summary.security!, { vulnerabilityCount: 0 });
+    for (const [surface, call] of [
+      ["cli", "Reasons and IDs: githits pkg vulns 'npm:express@4.18.2'"],
+      ["mcp", 'Reasons and IDs: pkg_vulns target="npm:express@4.18.2"'],
+    ] as const) {
+      const lines = render(summary, { surface })
+        .split("\n")
+        .map((line) => line.trim());
+      expect(lines.filter((line) => line.includes("vulns"))).toEqual([call]);
+    }
+  });
 
   it("replaces advisory paragraphs with the counts and keeps report-wide checks verbatim", () => {
     const counts = {
@@ -1968,23 +1992,33 @@ describe("undecided advisory counts in overviews", () => {
       ...reportWide,
       check: "shipped_components",
       message: "GitHits has no fix record for this build.",
+      componentVersion: "2.1.0" as string | null,
     };
-    const text = (component: string, verbose: boolean) =>
+    const text = (
+      component: string,
+      verbose: boolean,
+      componentVersion: string | null = "2.1.0",
+    ) =>
       render(
         fixture(
           {
             componentCoverage: [row("libfoo", "any", 8)],
             undecidedOutsideComponentsCount: 0,
           },
-          [{ ...check, component } as typeof reportWide],
+          [{ ...check, component, componentVersion } as typeof reportWide],
         ),
         { verbose },
       );
     expect(text("libfoo", false)).not.toContain(check.message);
-    expect(text("libfoo", true)).toContain(`  libfoo: ${check.message}`);
+    expect(text("libfoo", true)).toContain(`  libfoo 2.1.0: ${check.message}`);
+    // The counted version may not be the one this check is about.
+    for (const verbose of [false, true])
+      expect(text("libfoo", verbose, null)).toContain(
+        `Incomplete checks for bundled components\n  libfoo: ${check.message}`,
+      );
     // Nothing else says that this component was not fully checked.
     expect(text("libbar", false)).toContain(
-      `Incomplete checks for bundled components\n  libbar: ${check.message}`,
+      `Incomplete checks for bundled components\n  libbar 2.1.0: ${check.message}`,
     );
   });
 

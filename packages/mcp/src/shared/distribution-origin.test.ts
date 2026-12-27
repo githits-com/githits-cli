@@ -980,7 +980,8 @@ describe("vendor patch counts", () => {
         "partial",
         ["Vendor patches not checked for MIT Kerberos 1.15.1 (1 of 2 files)."],
       ],
-      ["unchecked", ["Vendor patches not checked for MIT Kerberos 1.15.1."]],
+      // The affected group already says it for every file.
+      ["unchecked", []],
       ["checked", []],
       ["noRow", []],
     ] as const)(
@@ -988,6 +989,10 @@ describe("vendor patch counts", () => {
       async (name, expected) => {
         const value = kerberos(cases[name]);
         expect(rowCaveat(value, surface)).toEqual([...expected]);
+        if (name === "unchecked")
+          expect(flat(render(value, { surface, verbose: true }))).toMatch(
+            /MIT Kerberos 1\.15\.1 \([^|]*\| 12 advisories[^|]*\|[^|]*vendor patches not checked/,
+          );
         // The section's opening caveat names every component.
         const lines = (await batch(value, surface, true)).match(
           /(?<!components \([^)]*\) )Vendor patches not checked for MIT Kerberos.*?\.(?= |$)/g,

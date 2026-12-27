@@ -770,7 +770,7 @@ the registry latest when available. Batch text and JSON preserve duplicates.
 When advisory checks are incomplete, the overview includes their reported
 coverage gaps and next steps. Text gives one `pkg vulns` command for the exact
 resolved release when advisories affect it (`Advisories and fixes:`), and the
-`--verbose` one when some are undecided (`Reasons and IDs:`).
+`--verbose` one when bundled advisories are undecided (`Reasons and IDs:`).
 
 Results stay on stdout. The CLI exits 1 if any target fails or any evidence
 source is throttled. Other nullable evidence errors leave the resolved release

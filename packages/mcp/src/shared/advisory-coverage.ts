@@ -471,8 +471,9 @@ interface ComponentIdentity {
 
 /**
  * The checks without an advisory that print with `own`: each goes to the
- * first of `entries` it is about, so it prints once. A check without a version
- * or platform is about every one of its component.
+ * first of `entries` it is about, so it prints once. A check without a platform
+ * is about all of its version. One without a version goes with no entry: only
+ * the backend knows which version it is about, even when the report has one.
  */
 export function checksOf<T extends GapGuidance>(
   checks: readonly T[],
@@ -481,32 +482,15 @@ export function checksOf<T extends GapGuidance>(
 ): T[] {
   return checks.filter((check) => {
     const { component, componentVersion, platform } = check;
-    if (!component) return false;
+    if (!component || !componentVersion) return false;
     const first = entries.find(
       (entry) =>
         sameComponent(entry, { component }) &&
-        (!componentVersion || entry.componentVersion === componentVersion) &&
+        entry.componentVersion === componentVersion &&
         (!platform || entry.platform === platform),
     );
     return !!first && own.includes(first);
   });
-}
-
-/**
- * Whether a check without a version can be about several versions of its
- * component. Only the backend knows which, so it goes under none of them.
- */
-function isAmbiguousCheck(
-  { component, componentVersion, platform }: GapGuidance,
-  entries: readonly ComponentIdentity[],
-): boolean {
-  if (!component || componentVersion) return false;
-  const versions = entries.filter(
-    (entry) =>
-      sameComponent(entry, { component }) &&
-      (!platform || entry.platform === platform),
-  );
-  return new Set(versions.map((entry) => entry.componentVersion)).size > 1;
 }
 
 /** A check under its component's entry, with the backend's text as given. */
@@ -542,8 +526,8 @@ function standaloneCheck(gap: GapGuidance, verbose: boolean): string {
  * the affected group. Compact text has no undecided rows: it puts the check
  * under the affected group, else leaves it to verbose text when the
  * component's undecided advisories are in the report's count. The rest,
- * including a check about a component the report covers nowhere or in several
- * versions that it does not tell apart, stay for `formatReportChecks`.
+ * including a check about a component the report covers nowhere or without its
+ * version, stay for `formatReportChecks`.
  */
 export function placeComponentChecks<T extends GapGuidance>(
   checks: readonly T[],
@@ -551,16 +535,13 @@ export function placeComponentChecks<T extends GapGuidance>(
   groups: readonly ComponentIdentity[],
   verbose: boolean,
 ): { undecided: T[]; affected: T[]; rest: T[] } {
-  const clear = checks.filter(
-    (check) => !isAmbiguousCheck(check, [...groups, ...rows]),
-  );
-  const all = verbose ? [] : checksOf(clear, groups);
-  const undecided = checksOf(clear, undecidedComponentRows(rows)).filter(
+  const all = verbose ? [] : checksOf(checks, groups);
+  const undecided = checksOf(checks, undecidedComponentRows(rows)).filter(
     (check) => !all.includes(check),
   );
   const affected = verbose
     ? checksOf(
-        clear.filter((check) => !undecided.includes(check)),
+        checks.filter((check) => !undecided.includes(check)),
         groups,
       )
     : all;
@@ -1256,6 +1237,12 @@ export function formatComponentCoverage(
         gapIsAbout(row, group) &&
         group.uncertaintyFlags.includes("DOWNSTREAM_PATCH_STATE"),
     );
+  const patchLines = (
+    merged: readonly VulnerabilityComponentCoverage[],
+  ): string[] =>
+    merged[0] && !merged.every(patchesStated)
+      ? vendorPatchLines(merged[0])
+      : [];
   const rows = undecidedComponentRows(all);
   const settled = mergeCoverageRows(
     all.filter((row) => !rows.includes(row)),
@@ -1275,7 +1262,7 @@ export function formatComponentCoverage(
           ),
         "    ",
       ),
-      ...(merged.every(patchesStated) ? [] : vendorPatchLines(row)),
+      ...patchLines(merged),
     ];
     return facts.length ? [`  ${identity}`, ...facts] : [];
   });
@@ -1305,7 +1292,7 @@ export function formatComponentCoverage(
         (i) => detailOriginLines(merged[i]?.distributionOrigins, "    "),
         "    ",
       ),
-      ...vendorPatchLines(row),
+      ...patchLines(merged),
       ...componentCheckLines(checksOf(checks, rows, merged), true),
     );
     const notes = rowNoteLines(gaps, merged, rows);

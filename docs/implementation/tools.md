@@ -556,7 +556,7 @@ text shows a numbered heading and the observed registry latest. Incomplete
 security checks include the backend's explanation, next step and retry time
 when available. The `Advisories and fixes:` row gives the `pkg_vulns`
 call for the exact selected release, and `Reasons and IDs:` the verbose one for
-undecided advisories.
+undecided bundled advisories.
 
 ### `pkg_vulns` response shape
 

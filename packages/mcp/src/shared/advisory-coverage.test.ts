@@ -1162,8 +1162,8 @@ describe("checks that name no advisory", () => {
     ];
     expect(placed({})).toEqual(both);
     expect(placed({ component: "LibFoo" })).toEqual(both);
-    // A missing version or platform matches any of the component.
-    expect(placed({ componentVersion: null, platform: null })).toEqual(both);
+    // A missing platform matches any of the version.
+    expect(placed({ platform: null })).toEqual(both);
     // Counted, but not listed as affected.
     expect(placed({}, [libfoo], [])).toEqual([
       [1, 0, 0],
@@ -1184,6 +1184,8 @@ describe("checks that name no advisory", () => {
       [0, 0, 1],
     ];
     expect(placed({ componentVersion: "9" })).toEqual(rest);
+    // Only the backend knows which version a check without one is about.
+    expect(placed({ componentVersion: null })).toEqual(rest);
     expect(placed({}, [], [])).toEqual(rest);
     expect(placed({ component: null })).toEqual(rest);
   });
@@ -1532,16 +1534,58 @@ describe("a check without its component's version", () => {
     },
   );
 
-  it("goes under the only version on its platform", () => {
-    const own = entry("3.5.8");
-    for (const verbose of [false, true])
-      expect(
-        placeComponentChecks(
-          [check],
-          [],
-          [own, entry("1.1.1k", "linux_x86_64")],
-          verbose,
-        ).affected,
-      ).toEqual([check]);
+  it.each([false, true])(
+    "goes under no version when the report has only one (verbose=%s)",
+    (verbose) => {
+      // Its message can be about a version that the report does not show.
+      for (const [rows, groups] of [
+        [[], [entry("3.5.8")]],
+        [[{ ...undecided, ...entry("3.5.8") }], []],
+      ] as const) {
+        const placed = placeComponentChecks([check], rows, groups, verbose);
+        expect(placed).toEqual({ undecided: [], affected: [], rest: [check] });
+        expect(formatReportChecks(placed.rest, verbose)).toEqual([
+          "Incomplete checks for bundled components",
+          `  OpenSSL: ${check.message} ${check.nextStep}`,
+        ]);
+      }
+    },
+  );
+});
+
+describe("vendor patch caveat of an undecided row", () => {
+  const row = { ...libfoo, memberCount: 4, uncheckedVendorPatchMemberCount: 4 };
+  const group = {
+    component: "libfoo",
+    componentVersion: "2.1.0",
+    platform: row.platform,
+    uncertaintyFlags: ["DOWNSTREAM_PATCH_STATE"],
+  };
+  const caveats = (rows: (typeof row)[], groups: (typeof group)[]): string[] =>
+    formatComponentCoverage(rows, [], [], undefined, undefined, groups).filter(
+      (line) => line.includes("Vendor patches"),
+    );
+  const whole = "    Vendor patches not checked for libfoo 2.1.0.";
+
+  it("is left out when the affected group says it for every file", () => {
+    expect(caveats([row], [group])).toEqual([]);
+  });
+
+  it("stays when only some files are unchecked", () => {
+    expect(
+      caveats([{ ...row, uncheckedVendorPatchMemberCount: 1 }], [group]),
+    ).toEqual([
+      "    Vendor patches not checked for libfoo 2.1.0 (1 of 4 files).",
+    ]);
+  });
+
+  it("stays when no affected group says it for each of its platforms", () => {
+    expect(caveats([row], [])).toEqual([whole]);
+    expect(caveats([row], [{ ...group, uncertaintyFlags: [] }])).toEqual([
+      whole,
+    ]);
+    expect(caveats([row, { ...row, platform: "win_amd64" }], [group])).toEqual([
+      whole,
+    ]);
   });
 });

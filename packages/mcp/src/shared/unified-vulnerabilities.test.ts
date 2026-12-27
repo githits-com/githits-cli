@@ -740,8 +740,8 @@ describe("ordinary package and Related output", () => {
         expect(
           rows(reportOf({ "CVE-2030-1": both, "CVE-2030-2": both }), surface),
         ).toEqual([
-          "    File: lib/libcrypto.so.3 (CVE List, OSV)",
-          "    File: lib/libssl.so.3 (CVE List, OSV)",
+          "    File: lib/libcrypto.so.3 (matched from CVE List, OSV)",
+          "    File: lib/libssl.so.3 (matched from CVE List, OSV)",
           "    CVE-2030-1 | unrated",
           "    CVE-2030-2 | unrated",
         ]);
@@ -759,8 +759,8 @@ describe("ordinary package and Related output", () => {
           "cli",
         ),
       ).toEqual([
-        "    File: lib/libcrypto.so.3 (CVE List, OSV)",
-        "    File: lib/libssl.so.3 (CVE List, OSV)",
+        "    File: lib/libcrypto.so.3 (matched from CVE List, OSV)",
+        "    File: lib/libssl.so.3 (matched from CVE List, OSV)",
         "    CVE-2030-1 | unrated",
         "    CVE-2030-2 | unrated | matched from OSV",
         "    CVE-2030-3 | unrated",
@@ -778,11 +778,91 @@ describe("ordinary package and Related output", () => {
         ),
       ).toEqual([
         "    CVE-2030-1 | unrated",
-        "      File: lib/libcrypto.so.3 (CVE List, OSV)",
-        "      File: lib/libssl.so.3 (CVE List)",
+        "      File: lib/libcrypto.so.3 (matched from CVE List, OSV)",
+        "      File: lib/libssl.so.3 (matched from CVE List)",
         "    CVE-2030-2 | unrated",
-        "      File: lib/libcrypto.so.3 (OSV)",
-        "      File: lib/libssl.so.3 (OSV)",
+        "      File: lib/libcrypto.so.3 (matched from OSV)",
+        "      File: lib/libssl.so.3 (matched from OSV)",
+      ]);
+    });
+
+    it("does not contradict the file rows with an advisory's publishers", () => {
+      // Both publishers match libcrypto for each advisory, but not libssl.
+      expect(
+        rows(
+          reportOf({
+            "CVE-2030-1": { CVE_LIST: paths, OSV: paths },
+            "CVE-2030-2": { CVE_LIST: [paths[0]!], OSV: paths },
+          }),
+          "cli",
+        ),
+      ).toEqual([
+        "    File: lib/libcrypto.so.3 (matched from CVE List, OSV)",
+        "    CVE-2030-1 | unrated",
+        "      File: lib/libssl.so.3 (matched from CVE List, OSV)",
+        "    CVE-2030-2 | unrated",
+        "      File: lib/libssl.so.3 (matched from OSV)",
+      ]);
+    });
+
+    it("prints a path once when publishers report different symbol counts", () => {
+      const report = reportOf({
+        "CVE-2030-1": { CVE_LIST: paths, OSV: paths },
+        "CVE-2030-2": { CVE_LIST: paths, OSV: paths },
+      });
+      for (const { evidence } of report.bundled!.vulnerabilities)
+        for (const { sourcePublisher, bundledArtifact } of evidence!)
+          for (const member of bundledArtifact!.members)
+            member.symbols =
+              member.path !== paths[0]
+                ? ["a"]
+                : sourcePublisher === "OSV"
+                  ? ["a", "b", "c"]
+                  : ["a"];
+      expect(rows(report, "cli")).toEqual([
+        "    File: lib/libcrypto.so.3 (3 matching symbols from OSV; 1 matching symbol from CVE List)",
+        "    File: lib/libssl.so.3 (1 matching symbol; matched from CVE List, OSV)",
+        "    CVE-2030-1 | unrated",
+        "    CVE-2030-2 | unrated",
+      ]);
+    });
+
+    it("puts the platforms and publishers of a file in one parenthetical", () => {
+      const report = reportOf({
+        "CVE-2030-1": { CVE_LIST: paths, OSV: paths },
+      });
+      const [group] = report.security!.bundledAdvisoryGroups!;
+      const [row] = report.bundled!.vulnerabilities;
+      const arm = {
+        platform: "linux-arm64",
+        artifactDigest: "sha256:arm",
+        artifactPath: "/arm.whl",
+      };
+      const file = "lib/libcrypto-arm.so.3";
+      report.security!.bundledAdvisoryGroups!.push({
+        ...group!,
+        ...arm,
+        memberPaths: [file, paths[1]!],
+      });
+      row!.evidence!.push(
+        ...row!.evidence!.map((entry) => ({
+          ...entry,
+          bundledArtifact: {
+            ...entry.bundledArtifact!,
+            platform: arm.platform,
+            artifactDigest: arm.artifactDigest,
+            path: arm.artifactPath,
+            members: entry.bundledArtifact!.members.map((member) =>
+              member.path === paths[0] ? { ...member, path: file } : member,
+            ),
+          },
+        })),
+      );
+      expect(rows(report, "cli")).toEqual([
+        "    File: lib/libcrypto.so.3 (Linux x64; matched from CVE List, OSV)",
+        "    File: lib/libssl.so.3 (matched from CVE List, OSV)",
+        "    File: lib/libcrypto-arm.so.3 (linux-arm64; matched from CVE List, OSV)",
+        "    CVE-2030-1 | unrated",
       ]);
     });
 
