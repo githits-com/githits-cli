@@ -987,7 +987,14 @@ export function undecidedStatement(
         ? pending.reduce((sum, row) => sum + row.continuingAdvisoryCount, 0)
         : "some";
     sentences.push(
-      `GitHits could not determine whether ${counted.size}${kind} bundled ${counted.size === 1 ? "advisory applies" : "advisories apply"}${continuing ? ` (${continuing} still being checked; read again later)` : ""}${options.unlisted?.length ? "" : undecidedByPlatform(rows, options.groups, counted)}.`,
+      undecidedSentence(
+        counted.size,
+        kind,
+        continuing,
+        options.unlisted?.length
+          ? ""
+          : undecidedByPlatform(rows, options.groups, counted),
+      ),
     );
   }
   if (options.verbose && both)
@@ -995,6 +1002,34 @@ export function undecidedStatement(
       `${both} of the affected advisories ${both === 1 ? "is" : "are"} also undecided for another component, version or platform.`,
     );
   return sentences.join(" ") || undefined;
+}
+
+function undecidedSentence(
+  count: number,
+  kind: "" | " more" | " other",
+  continuing: number | "some",
+  platforms = "",
+): string {
+  return `GitHits could not determine whether ${count}${kind} bundled ${count === 1 ? "advisory applies" : "advisories apply"}${continuing ? ` (${continuing} still being checked; read again later)` : ""}${platforms}.`;
+}
+
+/**
+ * The undecided statement from the backend's count for the release, which
+ * leaves out every confirmed advisory. The rows can hold confirmed ones, so
+ * they give neither a count per platform nor how many are still being checked.
+ */
+export function undecidedCountStatement(
+  count: number,
+  rows: readonly VulnerabilityComponentCoverage[],
+  /** Some advisory is confirmed to affect the release. */
+  affected: boolean,
+): string | undefined {
+  if (!count) return undefined;
+  return undecidedSentence(
+    count,
+    affected ? " more" : "",
+    rows.some((row) => row.continuingAdvisoryCount) ? "some" : 0,
+  );
 }
 
 /**

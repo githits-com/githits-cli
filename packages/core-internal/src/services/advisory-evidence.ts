@@ -13,6 +13,26 @@ export const PROJECT_FIELDS =
 export const COMPACT_CORPUS_FIELDS =
   "corpusChecks { corpus state acquisitionStatus }";
 
+const RELEASE_COUNTS = (score: string): string =>
+  `affectedSeveritySummary { ${score}critical high medium low unscored } affectedMalwareCount undecidedBundledAdvisoryCount`;
+/** The release's counts in a package overview, as the vulnerability report states them. */
+export const RELEASE_COUNT_FIELDS: string = RELEASE_COUNTS("highestScore ");
+/** Text prints no highest score. */
+export const RELEASE_COUNT_TEXT_FIELDS: string = RELEASE_COUNTS("");
+
+/** Selections an older backend can lack; each is left out as a whole. */
+const OPTIONAL_SELECTIONS = [
+  CORPUS_FIELDS,
+  COMPACT_CORPUS_FIELDS,
+  PROJECT_FIELDS,
+  RELEASE_COUNT_FIELDS,
+  RELEASE_COUNT_TEXT_FIELDS,
+].map((selection) => ({
+  selection,
+  // Only the outer fields: the schema rejects an unknown field, not what is in it.
+  fields: selection.replace(/\{.*\}/, "").match(/\w+/g) ?? [],
+}));
+
 export interface CorpusCheck {
   corpus: string;
   state: string;
@@ -49,17 +69,18 @@ export async function postAdvisoryQuery(
   if (response.status !== 200 && response.status !== 400) return response;
   const result = validationFailure.safeParse(response.parsedBody);
   if (!result.success) return response;
-  for (const fields of [CORPUS_FIELDS, COMPACT_CORPUS_FIELDS, PROJECT_FIELDS]) {
-    const field = fields.split(" ")[0];
+  for (const { selection, fields } of OPTIONAL_SELECTIONS) {
     if (
-      request.query.includes(fields) &&
+      request.query.includes(selection) &&
       result.data.errors.every(({ message }) =>
-        message.startsWith(`Cannot query field "${field}" on type "`),
+        fields.some((field) =>
+          message.startsWith(`Cannot query field "${field}" on type "`),
+        ),
       )
     ) {
       return postPkgseerGraphql({
         ...request,
-        query: request.query.replaceAll(fields, ""),
+        query: request.query.replaceAll(selection, ""),
       });
     }
   }

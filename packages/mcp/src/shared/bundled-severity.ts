@@ -77,6 +77,16 @@ export function compareLibraries(
   );
 }
 
+/** Such as `1 malware, 3 critical`: the counts above zero, in the given order. */
+export function severityCounts(
+  counts: Iterable<readonly [string, number]>,
+): string {
+  return [...counts]
+    .filter(([, n]) => n)
+    .map(([band, n]) => `${n} ${sanitizeTerminalText(band)}`)
+    .join(", ");
+}
+
 /** Such as `3 critical, 30 high`, counting each advisory once. */
 export function severitySpread(rows: Iterable<BundledSeverity>): string {
   const counts = new Map<string, number>(BANDS.map((band) => [band, 0]));
@@ -84,8 +94,5 @@ export function severitySpread(rows: Iterable<BundledSeverity>): string {
     const band = severityBand(row);
     counts.set(band, (counts.get(band) ?? 0) + 1);
   }
-  return [...counts]
-    .filter(([, n]) => n)
-    .map(([band, n]) => `${n} ${sanitizeTerminalText(band)}`)
-    .join(", ");
+  return severityCounts(counts);
 }

@@ -4623,9 +4623,9 @@ describe("packageSummaryBatch", () => {
   }
 
   it.each([
-    [false, false, 107],
-    [true, false, 152],
-    [true, true, 140],
+    [false, false, 116],
+    [true, false, 161],
+    [true, true, 149],
   ] as const)(
     "uses one qualified operation for ordered targets (detailed=%s, compact JSON=%s)",
     async (includeVerboseFields, compactJson, fieldBudget) => {
@@ -5123,6 +5123,114 @@ describe("package overview undecided counts", () => {
     expect(fallback.security?.componentCoverage).toBeUndefined();
     expect(fallback.security?.undecidedOutsideComponentsCount).toBeUndefined();
   });
+
+  const bands = "critical high medium low unscored";
+  const releaseCounts = (view: string | undefined): string =>
+    `affectedSeveritySummary { ${view === "text" ? "" : "highestScore "}${bands} } affectedMalwareCount undecidedBundledAdvisoryCount`;
+
+  it.each([false, true])(
+    "selects the release counts once, with the highest score for JSON only (verbose=%s)",
+    async (includeVerboseFields) => {
+      for (const view of ["text", "json", undefined] as const) {
+        const single = capture(body({}));
+        await single.service.packageSummary({
+          registry: "NPM",
+          packageName: "express",
+          includeVerboseFields,
+          view,
+        });
+        const batch = capture({ data: { packageInfoBatch: [] } });
+        await batch.service
+          .packageSummaryBatch({
+            targets: [{ registry: "NPM", packageName: "express" }],
+            includeVerboseFields,
+            view,
+          })
+          .catch(() => undefined);
+        for (const { query } of [single, batch]) {
+          const selection = query().replace(/\s+/g, " ");
+          expect(
+            selection.split(releaseCounts(view)),
+            String(view),
+          ).toHaveLength(2);
+          expect(selection.includes("highestScore")).toBe(view !== "text");
+        }
+      }
+    },
+  );
+
+  it("selects no release counts for the vulnerability report", async () => {
+    const { service, query } = capture(VULNS_HAPPY_BODY);
+    await service.packageVulnerabilities({
+      registry: "NPM",
+      packageName: "express",
+    });
+    expect(query()).not.toMatch(
+      /affectedSeveritySummary|affectedMalwareCount|undecidedBundledAdvisoryCount/,
+    );
+  });
+
+  it("decodes the release counts", async () => {
+    const served = {
+      affectedSeveritySummary: {
+        highestScore: 9.8,
+        critical: 1,
+        high: 0,
+        medium: 2,
+        low: 0,
+        unscored: 1,
+      },
+      affectedMalwareCount: 1,
+      undecidedBundledAdvisoryCount: 0,
+    };
+    const { service } = capture(body(served));
+    const result = await service.packageSummary({
+      registry: "NPM",
+      packageName: "express",
+    });
+    expect(result.security).toMatchObject(served);
+  });
+
+  it.each(["text", "json"] as const)(
+    "asks an older backend again without the release counts (%s)",
+    async (view) => {
+      const queries: string[] = [];
+      const service = new PackageIntelligenceServiceImpl(
+        ENDPOINT,
+        createMockTokenProvider(),
+        asFetchFn(async (_url: string, init?: RequestInit) => {
+          queries.push(JSON.parse(String(init?.body)).query);
+          return jsonResponse(
+            queries.length > 1
+              ? body(counts)
+              : {
+                  errors: [
+                    "affectedSeveritySummary",
+                    "affectedMalwareCount",
+                    "undecidedBundledAdvisoryCount",
+                  ].map((field) => ({
+                    message: `Cannot query field "${field}" on type "PackageInfoSecurity"`,
+                    locations: [{ line: 1, column: 1 }],
+                  })),
+                },
+          );
+        }),
+      );
+      const result = await service.packageSummary({
+        registry: "NPM",
+        packageName: "express",
+        view,
+      });
+      expect(queries).toHaveLength(2);
+      expect(queries[1]).toBe(queries[0]?.replace(releaseCounts(view), ""));
+      expect(result.security).toMatchObject(counts);
+      expect(result.security).not.toHaveProperty("affectedSeveritySummary");
+      expect(result.security).not.toHaveProperty("affectedMalwareCount");
+      expect(result.security).not.toHaveProperty(
+        "undecidedBundledAdvisoryCount",
+      );
+    },
+  );
 });
 
 describe("advisory schema rollout", () => {

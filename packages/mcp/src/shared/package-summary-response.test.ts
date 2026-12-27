@@ -1828,7 +1828,11 @@ describe("undecided advisory counts in overviews", () => {
   function fixture(
     counts: Pick<
       NonNullable<PackageSummary["security"]>,
-      "componentCoverage" | "undecidedOutsideComponentsCount"
+      | "componentCoverage"
+      | "undecidedOutsideComponentsCount"
+      | "undecidedBundledAdvisoryCount"
+      | "affectedSeveritySummary"
+      | "affectedMalwareCount"
     >,
     coverageGaps = [reportWide, perAdvisory, grouped],
   ): PackageSummary {
@@ -2063,6 +2067,126 @@ describe("undecided advisory counts in overviews", () => {
       const lines = render(summary, { surface, width: 40 }).split("\n");
       expect(lines.map((line) => line.trim())).toContain(pointer[surface]);
     }
+  });
+
+  describe("with the release counts of the vulnerability report", () => {
+    const bands = { critical: 0, high: 0, medium: 0, low: 0, unscored: 0 };
+    const field = (summary: PackageSummary, verbose = false): string =>
+      vulnerabilityText(render(summary, { verbose })).replace(/\s+/g, " ");
+
+    it.each([
+      [
+        40,
+        { critical: 1, high: 23, medium: 8, low: 8 },
+        0,
+        "40 affect this version (1 critical, 23 high, 8 medium, 8 low)",
+      ],
+      [
+        4,
+        { high: 1, unscored: 1 },
+        2,
+        "4 affect this version (2 malware, 1 high, 1 unrated)",
+      ],
+      [1, {}, 1, "1 affects this version (1 malware)"],
+      [0, {}, 0, "None confirmed to affect this version"],
+    ])(
+      "splits %i affected advisories by severity, malware first",
+      (total, split, affectedMalwareCount, expected) => {
+        const summary = fixture({
+          affectedSeveritySummary: { ...bands, ...split },
+          affectedMalwareCount,
+        });
+        summary.security!.vulnerabilityCount = total;
+        for (const verbose of [false, true])
+          expect(field(summary, verbose)).toStartWith(
+            `${expected} ${total ? "Advisories and fixes:" : "All versions:"}`,
+          );
+      },
+    );
+
+    it("states the backend's undecided count, not the rows that hold affected advisories", () => {
+      const summary = fixture({
+        componentCoverage: [
+          row("libfoo", "linux_x86_64", 7),
+          row("libbar", "win_amd64", 3),
+        ],
+        undecidedOutsideComponentsCount: 2,
+        undecidedBundledAdvisoryCount: 4,
+      });
+      for (const verbose of [false, true]) {
+        const text = field(summary, verbose);
+        expect(text).toContain(
+          `GitHits could not determine whether 4 more bundled advisories apply. GitHits could not determine whether 2 advisories apply to the package itself. ${pointer.cli}`,
+        );
+        // Row counts include affected advisories, so they would not add up.
+        expect(text).not.toMatch(/linux_x86_64|\d undecided/);
+      }
+      summary.security!.vulnerabilityCount = 0;
+      expect(field(summary)).toContain(
+        "whether 4 bundled advisories apply. GitHits",
+      );
+    });
+
+    it("says that some are still being checked", () => {
+      const text = field(
+        fixture({
+          componentCoverage: [row("libfoo", "any", 7, 3)],
+          undecidedOutsideComponentsCount: 0,
+          undecidedBundledAdvisoryCount: 1,
+        }),
+      );
+      expect(text).toContain(
+        "whether 1 more bundled advisory applies (some still being checked; read again later).",
+      );
+    });
+
+    it("counts advisories that only checks name", () => {
+      const text = field(
+        fixture({
+          componentCoverage: [],
+          undecidedOutsideComponentsCount: 0,
+          undecidedBundledAdvisoryCount: 2,
+        }),
+      );
+      expect(text).toContain(
+        `whether 2 more bundled advisories apply. ${pointer.cli}`,
+      );
+    });
+
+    it("prints no statement when every undecided row is about affected advisories, and keeps the component's check", () => {
+      const message = "GitHits has no fix record for this build.";
+      const text = render(
+        fixture(
+          {
+            componentCoverage: [row("libfoo", "any", 2)],
+            undecidedOutsideComponentsCount: 0,
+            undecidedBundledAdvisoryCount: 0,
+          },
+          [
+            {
+              ...reportWide,
+              check: "shipped_components",
+              component: "libfoo",
+              componentVersion: "2.1.0",
+              message,
+            } as typeof reportWide,
+          ],
+        ),
+      );
+      expect(text).not.toMatch(/could not determine|Reasons and IDs/);
+      expect(text).toContain(`  libfoo 2.1.0: ${message}`);
+    });
+
+    it("keeps the counts in JSON, zeros included", () => {
+      const counts = {
+        affectedSeveritySummary: { highestScore: 7.5, ...bands, high: 2 },
+        affectedMalwareCount: 0,
+        undecidedBundledAdvisoryCount: 0,
+      };
+      expect(
+        buildPackageSummarySuccessPayload(fixture(counts)).vulnerabilities,
+      ).toMatchObject(counts);
+    });
   });
 
   it("renders every gap as before when the backend omits the counts", () => {
