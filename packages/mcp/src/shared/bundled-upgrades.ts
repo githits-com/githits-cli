@@ -1,8 +1,8 @@
 import type { VulnerabilityReport } from "@githits/core-internal";
+import { openResultText } from "./advisory-coverage.js";
 import { bundledPlatform, groupBy } from "./platform-rows.js";
 import { sanitizeProse, sanitizeTerminalText } from "./terminal-text.js";
 import {
-  platformReason,
   type UpgradePlatform,
   upgradePlatformNames,
   upgradePlatforms,
@@ -484,7 +484,9 @@ function platformUpgradeOutcome<
         return {
           ...choice,
           floor: bundledUpgradePlatform(view),
-          reason: choice.undecided ? sanitizeProse(platformReason(view)) : "",
+          // Counts say what they can; verbose text has the reason beside them.
+          reason:
+            choice.undecided && view.reason ? openResultText(view.reason) : "",
         };
       }),
     };
@@ -566,20 +568,40 @@ function platformUpgradeOutcome<
           phrase: (noun?: string) => choice.phrase(noun, options),
         };
       });
-      const reasons = groupBy(
-        choices.flatMap(({ reason }, index) =>
-          reason ? { reason, version: candidates[index]?.version ?? "" } : [],
-        ),
-        ({ reason }) => reason,
+      // An open result with a reason is a sentence of its own; upgrades with
+      // the same result and reason share it.
+      const open = groupBy(
+        choices.flatMap((choice, index) => {
+          if (!choice.reason) return [];
+          const version = sanitizeTerminalText(
+            candidates[index]?.version ?? "",
+          );
+          return {
+            version,
+            result: choice.phrase().slice(version.length),
+            reason: choice.reason,
+          };
+        }),
+        ({ result, reason }) => [result, reason],
       );
-      return [
-        `${scoped ? `${names(members)}: ` : ""}${upgradeSentence(name, guidance.status, choices, direct || scoped)}`,
-        ...[...reasons.values()].map((own) =>
-          choices.length === 1 || own.length === choices.length
-            ? own[0]?.reason
-            : `${own.map(({ version }) => sanitizeTerminalText(version)).join(", ")}: ${own[0]?.reason}`,
+      const others = choices.filter((choice) => !choice.reason);
+      return `${scoped ? `${names(members)}: ` : ""}${[
+        ...(others.length || !open.size
+          ? [
+              upgradeSentence(
+                name,
+                // With an open result nobody can say that no upgrade helps.
+                open.size ? "" : guidance.status,
+                others,
+                direct || scoped,
+              ),
+            ]
+          : []),
+        ...[...open.values()].map(
+          (own) =>
+            `${own.map(({ version }) => version).join(", ")}${own[0]?.result}: ${own[0]?.reason}`,
         ),
-      ].join(" ");
+      ].join(" ")}`;
     });
   const pending = pendingCheck(guidance, [
     ...candidates,

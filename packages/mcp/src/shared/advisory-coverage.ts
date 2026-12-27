@@ -101,6 +101,27 @@ export function verboseRetryNote(gap: RetryGuidance): string {
   return gap.retryAt ? `Scheduled retry: ${gap.retryAt}.` : "";
 }
 
+/** The backend's reason for an open upgrade result. */
+export interface OpenResultReason {
+  summary: string;
+  nextStep: string;
+  retryAt: string | null;
+}
+
+/** That reason with its next step, and when to read the result again. */
+export function openResultText(
+  { summary, nextStep, retryAt }: OpenResultReason,
+  verbose = false,
+): string {
+  const time = verbose ? (value: string): string => value : compactRetryAt;
+  const retry =
+    retryAt && progressNote({ progress: "CONTINUING", retryAt }, time);
+  return [summary, nextStep, retry]
+    .map((text) => coverageProse(text ?? ""))
+    .filter(Boolean)
+    .join(" ");
+}
+
 /**
  * CLI lookup for advisory IDs named by unresolved checks. MCP has no
  * advisory lookup tool, so MCP callers pass no lookup.
@@ -1427,6 +1448,8 @@ export interface CandidateCoverage {
   componentCoverage?: readonly VulnerabilityComponentCoverage[];
   components: readonly CandidateComponent[];
   packageCheck?: string;
+  /** Given for a comparison on one platform. */
+  reason?: OpenResultReason | null;
 }
 
 /**
@@ -1520,7 +1543,10 @@ export function formatUpgradeCoverage(
   surface: "cli" | "mcp",
 ): { own: string[][]; shared: { versions: string[]; lines: string[] }[] } {
   const parts = upgrades.map(({ results }) => upgradeEvidence(results));
-  const own = parts.map(({ rows }) => rows);
+  const own = parts.map(({ rows }, index) => [
+    ...openResultLines(upgrades[index]?.results ?? []),
+    ...rows,
+  ]);
   const shared = new Map<string, { versions: string[]; lines: string[] }>();
   // Every line of a check depends on these; its platform has a name here.
   const checks = groupBy(
@@ -1587,6 +1613,37 @@ export function formatUpgradeCoverage(
   return { own, shared: [...shared.values()] };
 }
 
+/** Why results are open, each reason once with the platforms it is for. */
+function openResultLines(results: UpgradeCoverage["results"]): string[] {
+  const open = results.flatMap(({ platform, reason }) =>
+    reason ? { platform, text: openResultText(reason, true) } : [],
+  );
+  return [...groupBy(open, ({ text }) => text).values()].map((own) => {
+    const names = platformNames(own, checkedPlatforms(results));
+    return `Undecided${names ? ` (${names})` : ""}: ${own[0]?.text}`;
+  });
+}
+
+/**
+ * A gap without the sentences of its platform's reason, which stands above
+ * the rows, so that an `Also:` line does not repeat them.
+ */
+function withoutReason(
+  gap: GapGuidance,
+  reason: OpenResultReason | null | undefined,
+): GapGuidance {
+  if (!reason) return gap;
+  const said = new Set([
+    ...sentences(reason.summary),
+    ...sentences(reason.nextStep),
+  ]);
+  const rest = (text: string): string =>
+    sentences(text)
+      .filter((sentence) => !said.has(sentence))
+      .join(" ");
+  return { ...gap, message: rest(gap.message), nextStep: rest(gap.nextStep) };
+}
+
 /** Lines under the name of what they are about; as they are without one. */
 function labelled(name: string, lines: readonly string[]): string[] {
   if (!name) return [...lines];
@@ -1644,7 +1701,14 @@ function upgradeEvidence(results: UpgradeCoverage["results"]): {
     return {
       platform,
       rows,
-      placed: [...undecided, ...others],
+      placed: [
+        ...undecided,
+        ...others.map((gap) =>
+          rowsForGap(gap, rows).length
+            ? withoutReason(gap, candidate.reason)
+            : gap,
+        ),
+      ],
       checks: [
         ...others.filter((gap) => !rowsForGap(gap, rows).length),
         ...rest.map((gap) => ({ ...gap, platform: null })),

@@ -50,6 +50,7 @@ const NOT_COMPARED: Omit<BundledUpgradeProfile, "profile"> = {
   status: "UNVERIFIED",
   requiredGlibcVersion: null,
   requiredMuslVersion: null,
+  reason: null,
   platform: null,
   artifactPath: null,
   artifactDigest: null,
@@ -179,34 +180,4 @@ export function upgradePlatformNames(
       : groups.map((group) => bundledPlatform(group.platform)),
   );
   return [...new Set(names)].join(", ");
-}
-
-/** The backend's code for a libc floor, which text states with the upgrade. */
-const PLATFORM_FLOOR = "upgrade_platform_floor_required";
-
-/**
- * The checks that kept a platform from a result, leaving out those of single
- * advisories. Checks of the comparison as a whole come first.
- */
-function platformBlockers(
-  view: Pick<BundledUpgradeProfile, "coverageGaps">,
-): BundledUpgradeProfile["coverageGaps"] {
-  const gaps = view.coverageGaps.filter(
-    (gap) => !gap.advisoryId && gap.reason !== PLATFORM_FLOOR,
-  );
-  return [
-    ...gaps.filter((gap) => !gap.component),
-    ...gaps.filter((gap) => gap.component),
-  ];
-}
-
-/**
- * The backend's one reason why a platform has no result, for the opening;
- * empty where the view does not select it. The only place that decides where
- * this reason comes from.
- */
-export function platformReason(
-  view: Pick<BundledUpgradeProfile, "coverageGaps">,
-): string {
-  return platformBlockers(view)[0]?.message ?? "";
 }

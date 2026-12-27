@@ -264,4 +264,59 @@ describe("coverage of an upgrade on several platforms", () => {
     expect(shared).toEqual([]);
     for (const lines of own) expect(lines).toContain("CVE-1");
   });
+
+  it("states a platform's reason above its checks and not again in an Also line", () => {
+    const reason = {
+      summary: "Tags are missing.",
+      nextStep: "Compare the files.",
+      retryAt: null,
+    };
+    const about = (message: string) => ({
+      ...check(message, {
+        advisoryId: "CVE-1",
+        component: "liba",
+        componentVersion: "2",
+      }),
+      nextStep: "Compare the files.",
+    });
+    const on = (platform: string, message: string, fields: object = {}) =>
+      result(platform, {
+        coverageGaps: [about(message), check("The archive is new.")],
+        componentCoverage: [row(platform, ["CVE-1"])],
+        components: [component(["CVE-1"])],
+        reason,
+        ...fields,
+      });
+    expect(text(on("x64", "Tags are missing."))).toBe(
+      [
+        "Undecided: Tags are missing. Compare the files.",
+        "GitHits could not determine whether 1 bundled advisory applies.",
+        "  liba 2: 1 advisory",
+        "    Check the releases.",
+        "      1: The fix is on another branch.",
+        "        IDs: CVE-1",
+        "The archive is new.",
+      ].join("\n"),
+    );
+    // What the reason leaves out stays, and so does everything without one.
+    expect(text(on("x64", "Tags are missing. One is signed."))).toContain(
+      "Also: One is signed.\n",
+    );
+    expect(text(on("x64", "Tags are missing.", { reason: null }))).toContain(
+      "Also: Tags are missing. Compare the files.\n",
+    );
+    const later = { ...reason, retryAt: "2026-12-27T10:00:00Z" };
+    expect(
+      text(
+        on("x64", "Tags are missing."),
+        on("arm", "Tags are missing."),
+        on("musl", "Tags are missing.", { reason: later }),
+      )?.split("\n"),
+    ).toEqual(
+      expect.arrayContaining([
+        "Undecided (x64, arm): Tags are missing. Compare the files.",
+        "Undecided (musl): Tags are missing. Compare the files. Read again after 2026-12-27T10:00:00Z.",
+      ]),
+    );
+  });
 });

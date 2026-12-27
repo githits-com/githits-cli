@@ -245,64 +245,93 @@ describe("upgrade outcome per platform", () => {
     ).toBe("requires glibc 2.28+ and musl 1.2+");
   });
 
-  it("gives a blocked platform the backend's own reason", () => {
+  const reason = {
+    code: "upgrade_inventory_incomplete",
+    summary: "GitHits could not finish the inventory.",
+    nextStep: "Check the release.",
+    retryAt: null as string | null,
+  };
+
+  it("gives a blocked platform the backend's reason, beside what is known", () => {
     const groups = [group("linux-x64", "ab"), group("linux-arm64", "ab")];
-    const blocked = on("linux-arm64", [], {
-      status: "UNVERIFIED",
-      requiredGlibcVersion: "2.27",
-      coverageGaps: [
-        gap("About one advisory.", { advisoryId: "CVE-1" }),
-        gap("About OpenSSL.", { component: "OpenSSL" }),
-        gap("Requires glibc 2.27.", {
-          reason: "upgrade_platform_floor_required",
-        }),
-        gap("GitHits could not identify all components."),
-      ],
-    });
-    const text = outcome(groups, [
-      upgrade("3", [on("linux-x64", [row(1, "b")]), blocked]),
-      upgrade("2", [
-        on("linux-x64", [row(0, "ab")]),
-        on("linux-arm64", [row(0, "ab")]),
-      ]),
-    ])?.sentence;
-    expect(text).toBe(
+    const blocked = (fields: Partial<BundledUpgradeProfile> = {}) =>
+      on("linux-arm64", [], {
+        status: "UNVERIFIED",
+        requiredGlibcVersion: "2.27",
+        reason,
+        // Verbose text and JSON have the checks too; the reason is one of them.
+        coverageGaps: [gap("GitHits could not identify all components.")],
+        ...fields,
+      });
+    const three = (arm: BundledUpgradeProfile) =>
+      upgrade("3", [on("linux-x64", [row(1, "b")]), arm]);
+    const two = upgrade("2", [
+      on("linux-x64", [row(0, "ab")]),
+      on("linux-arm64", [row(0, "ab")]),
+    ]);
+    expect(outcome(groups, [three(blocked()), two])?.sentence).toBe(
       [
         `${X64}: Upgrade to 3 fixes 1 of 2 bundled advisories; 2 leaves 2.`,
-        `${ARM}: No upgrade is confirmed to fix the bundled advisories: 3 could not be compared, requires glibc 2.27+; 2 leaves 2. 3: GitHits could not identify all components.`,
+        // Not "No upgrade fixes": the open one might.
+        `${ARM}: No upgrade is confirmed to fix the bundled advisories: 2 leaves 2. 3 could not be compared, requires glibc 2.27+: GitHits could not finish the inventory. Check the release.`,
       ].join("\n"),
     );
-    expect(text).not.toContain("Consult the candidate checks");
-    // Compact text does not select the checks.
+    const only = (fields: Partial<BundledUpgradeProfile>) =>
+      outcome(groups, [three(blocked(fields))])?.sentence.split("\n")[1];
+    expect(only({ requiredGlibcVersion: null })).toBe(
+      `${ARM}: 3 could not be compared: GitHits could not finish the inventory. Check the release.`,
+    );
+    expect(
+      only({
+        requiredGlibcVersion: null,
+        reason: { ...reason, retryAt: "2026-12-27T10:00:30Z" },
+      }),
+    ).toEndWith("Check the release. Read again after 2026-12-27 10:01 UTC.");
+    // The libc version alone explains it.
+    expect(only({ reason: null })).toBe(
+      `${ARM}: No upgrade is confirmed to fix the bundled advisories: 3 could not be compared, requires glibc 2.27+.`,
+    );
+  });
+
+  it("shares a reason between platforms and upgrades that have the same", () => {
+    const groups = [group("linux-x64", "ab"), group("linux-arm64", "ab")];
+    const open = { status: "UNVERIFIED", reason };
+    const profiles = [on("linux-x64", [], open), on("linux-arm64", [], open)];
+    expect(
+      outcome(groups, [upgrade("3", profiles), upgrade("2", profiles)])
+        ?.sentence,
+    ).toBe(
+      "3, 2 could not be compared: GitHits could not finish the inventory. Check the release.",
+    );
     expect(
       outcome(groups, [
         upgrade("3", [
-          on("linux-x64", [row(1, "b")]),
-          { ...blocked, coverageGaps: [] },
+          on("linux-x64", [], open),
+          on("linux-arm64", [], {
+            ...open,
+            reason: { ...reason, summary: "The registry has no wheel." },
+          }),
         ]),
       ])?.sentence,
     ).toBe(
       [
-        `${X64}: Upgrade to 3 fixes 1 of 2 bundled advisories.`,
-        `${ARM}: No upgrade is confirmed to fix the bundled advisories: 3 could not be compared, requires glibc 2.27+.`,
+        `${X64}: 3 could not be compared: GitHits could not finish the inventory. Check the release.`,
+        `${ARM}: 3 could not be compared: The registry has no wheel. Check the release.`,
       ].join("\n"),
     );
   });
 
-  it("explains a platform where every outcome is unknown", () => {
-    expect(
+  it("explains a platform where every outcome is unknown, not one with counts", () => {
+    const text = (components: BundledUpgradeProfile["components"]) =>
       outcome(
         [group("linux-arm64", "ab")],
-        [
-          upgrade("2", [
-            on("linux-arm64", [row(0, "", "", "ab")], {
-              coverageGaps: [gap("The build is unknown.")],
-            }),
-          ]),
-        ],
-      )?.sentence,
-    ).toBe(
-      "No upgrade is confirmed to fix them: 2 has no confirmed fixes (outcome unknown for all 2). The build is unknown.",
+        [upgrade("2", [on("linux-arm64", components, { reason })])],
+      )?.sentence;
+    expect(text([row(0, "", "", "ab")])).toBe(
+      "2 has no confirmed fixes (outcome unknown for all 2): GitHits could not finish the inventory. Check the release.",
+    );
+    expect(text([row(1, "", "", "b")])).toBe(
+      "Upgrade to 2 fixes 1 of 2 bundled advisories (outcome unknown for 1 of the 2).",
     );
   });
 

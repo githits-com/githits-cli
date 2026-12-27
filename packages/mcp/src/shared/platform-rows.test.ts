@@ -641,6 +641,12 @@ describe("platform rows (real dev records)", () => {
               status: "UNVERIFIED",
               requiredMuslVersion: "1.3",
               components: [],
+              reason: {
+                code: "fixture",
+                summary: "The musl inventory is incomplete.",
+                nextStep: "Check the release.",
+                retryAt: null,
+              },
               coverageGaps: [
                 {
                   reason: "fixture",
@@ -655,7 +661,7 @@ describe("platform rows (real dev records)", () => {
         },
       ] as never;
     };
-    const opening = `${X86}: Upgrade to 2 (liba 9) fixes both bundled advisories and adds 1. ${MUSL}: No upgrade is confirmed to fix the bundled advisories: 2 could not be compared, requires musl 1.3+. The musl build is unknown.`;
+    const opening = `${X86}: Upgrade to 2 (liba 9) fixes both bundled advisories and adds 1. ${MUSL}: 2 could not be compared, requires musl 1.3+: The musl inventory is incomplete. Check the release.`;
 
     it.each([single, batch])(
       "opens with each platform's result (%p)",
@@ -762,7 +768,8 @@ describe("platform rows (real dev records)", () => {
         opening,
         `Upgrade (${X86}): lxml 2 bundles liba 9, fixes 2 of 2 (1 new advisory)`,
         `Upgrade (${MUSL}): lxml 2 unverified, requires musl 1.3+`,
-        `Upgrade to lxml 2 1 new advisory (${X86}) IDs: CVE-2030-3 ${MUSL}: The musl build is unknown. Check the build.`,
+        // The reason stands above the platform's checks.
+        `Upgrade to lxml 2 1 new advisory (${X86}) IDs: CVE-2030-3 Undecided (${MUSL}): The musl inventory is incomplete. Check the release. ${MUSL}: The musl build is unknown. Check the build.`,
       ])
         expect(text).toContain(part);
     });
@@ -918,7 +925,7 @@ describe("platform rows (real dev records)", () => {
         opening,
         `Upgrade (${X86}): psycopg2-binary 2 (liba 9) fixes 2 of 2 (1 new)`,
         `Upgrade (${MUSL}): psycopg2-binary 2 unverified, requires musl 1.3+`,
-        `Upgrade to psycopg2-binary 2 1 new advisory (${X86}) IDs: CVE-2030-3 ${MUSL}: The musl build is unknown. Check the build.`,
+        `Upgrade to psycopg2-binary 2 1 new advisory (${X86}) IDs: CVE-2030-3 Undecided (${MUSL}): The musl inventory is incomplete. Check the release. ${MUSL}: The musl build is unknown. Check the build.`,
       ])
         expect(text).toContain(part);
     });

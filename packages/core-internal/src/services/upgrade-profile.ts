@@ -5,6 +5,14 @@ import {
   type VulnerabilityComponentCoverage,
 } from "./vulnerability-coverage-gap.js";
 
+/** Why a comparison on one platform is open, and what would settle it. */
+export interface UpgradeProfileReason {
+  code: string;
+  summary: string;
+  nextStep: string;
+  retryAt: string | null;
+}
+
 /**
  * How one suggested upgrade compares on one platform profile, such as
  * `linux-arm64`. Its verdict, counts and checks are about that platform's
@@ -16,6 +24,11 @@ export interface BundledUpgradeProfile {
   status: string;
   requiredGlibcVersion: string | null;
   requiredMuslVersion: string | null;
+  /**
+   * The backend's one reason why this platform is undecided or could not be
+   * compared; null when the counts or the libc version explain the result.
+   */
+  reason?: UpgradeProfileReason | null;
   /** The upgrade's wheel; its tag can differ from the installed one's. JSON only. */
   platform?: string | null;
   artifactPath?: string | null;
@@ -80,6 +93,14 @@ export function upgradeProfilesSchema(
         artifactDigest: nullableString.optional(),
         requiredGlibcVersion: nullableString,
         requiredMuslVersion: nullableString,
+        reason: z
+          .object({
+            code: z.string(),
+            summary: z.string(),
+            nextStep: z.string(),
+            retryAt: nullableString,
+          })
+          .nullish(),
         coverageGaps: z
           .array(
             z.object({
@@ -123,7 +144,7 @@ export function upgradeProfilesSchema(
 
 const GAP =
   "reason message nextStep retryAt progress advisoryId advisoryCount component componentVersion platform";
-/** What each view selects beside the verdict, the libc floors and the counts. */
+/** What each view selects beside the verdict, its reason, the libc floors and the counts. */
 const VIEWS: Record<
   "compact" | "verbose" | "json",
   { fields: string; component: string }
@@ -140,12 +161,12 @@ const VIEWS: Record<
 };
 
 /**
- * Compact text gives the results and leaves the checks behind them to verbose
- * text. JSON selects everything.
+ * Compact text gives the results with the one reason for an open result, and
+ * leaves the checks behind them to verbose text. JSON selects everything.
  */
 export function upgradeProfilesSelection(
   view: "compact" | "verbose" | "json",
 ): string {
   const { fields, component } = VIEWS[view];
-  return `profiles { profile status requiredGlibcVersion requiredMuslVersion${fields && ` ${fields}`} components { component${component} installedVersions candidateVersions clearedAdvisoryCount remainingAdvisoryIds unresolvedAdvisoryIds introducedAdvisoryIds unresolvedCandidateAdvisoryIds } }`;
+  return `profiles { profile status requiredGlibcVersion requiredMuslVersion reason { code summary nextStep retryAt }${fields && ` ${fields}`} components { component${component} installedVersions candidateVersions clearedAdvisoryCount remainingAdvisoryIds unresolvedAdvisoryIds introducedAdvisoryIds unresolvedCandidateAdvisoryIds } }`;
 }
