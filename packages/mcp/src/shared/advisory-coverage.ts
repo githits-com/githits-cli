@@ -1,5 +1,6 @@
 import type {
   VulnerabilityBatchAssessment,
+  VulnerabilityComponentCounts,
   VulnerabilityComponentCoverage,
   VulnerabilityComponentReason,
   VulnerabilityCoverageGap,
@@ -599,7 +600,7 @@ function standaloneCheck(gap: GapGuidance, verbose: boolean): string {
  */
 export function placeComponentChecks<T extends GapGuidance>(
   checks: readonly T[],
-  rows: readonly VulnerabilityComponentCoverage[],
+  rows: readonly VulnerabilityComponentCounts[],
   groups: readonly ComponentIdentity[],
   verbose: boolean,
 ): { undecided: T[]; affected: T[]; rest: T[] } {
@@ -1016,19 +1017,22 @@ function undecidedSentence(
 /**
  * The undecided statement from the backend's count for the release, which
  * leaves out every confirmed advisory. The rows can hold confirmed ones, so
- * they give neither a count per platform nor how many are still being checked.
+ * they give no count per platform, and a running check is said apart: it can be
+ * about an advisory that the count leaves out.
  */
 export function undecidedCountStatement(
   count: number,
-  rows: readonly VulnerabilityComponentCoverage[],
+  rows: readonly VulnerabilityComponentCounts[],
   /** Some advisory is confirmed to affect the release. */
   affected: boolean,
 ): string | undefined {
-  if (!count) return undefined;
-  return undecidedSentence(
-    count,
-    affected ? " more" : "",
-    rows.some((row) => row.continuingAdvisoryCount) ? "some" : 0,
+  return (
+    [
+      ...(count ? [undecidedSentence(count, affected ? " more" : "", 0)] : []),
+      ...(rows.some((row) => row.continuingAdvisoryCount)
+        ? ["Some bundled checks are still running; read again later."]
+        : []),
+    ].join(" ") || undefined
   );
 }
 

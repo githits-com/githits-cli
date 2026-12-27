@@ -5031,7 +5031,7 @@ describe("packageSummaryBatch", () => {
 describe("package overview undecided counts", () => {
   const ENDPOINT = "https://pkgseer.dev";
   const text =
-    "coverageGaps { check reason message nextStep retryAt progress advisoryId advisoryCount component componentVersion platform } componentCoverage { component componentVersion platform unresolvedAdvisoryCount continuingAdvisoryCount advisoryIds } undecidedOutsideComponentsCount";
+    "coverageGaps { check reason message nextStep retryAt progress advisoryId advisoryCount component componentVersion platform } componentCoverage { component componentVersion platform unresolvedAdvisoryCount continuingAdvisoryCount } undecidedOutsideComponentsCount";
   const counts = {
     componentCoverage: [
       {
@@ -5040,7 +5040,6 @@ describe("package overview undecided counts", () => {
         platform: "manylinux_2_28_x86_64",
         unresolvedAdvisoryCount: 2,
         continuingAdvisoryCount: 1,
-        advisoryIds: ["CVE-2030-0001", "CVE-2030-0002"],
       },
     ],
     undecidedOutsideComponentsCount: 1,
@@ -5068,7 +5067,7 @@ describe("package overview undecided counts", () => {
   };
 
   it.each([false, true])(
-    "selects the counts and their IDs, never reasons, for overview text only (verbose=%s)",
+    "selects row counts, never IDs or reasons, for overview text only (verbose=%s)",
     async (includeVerboseFields) => {
       for (const view of ["text", "json", undefined] as const) {
         const { service, query } = capture(body({}));
@@ -5081,7 +5080,7 @@ describe("package overview undecided counts", () => {
         const selection = query().replace(/\s+/g, " ");
         expect(selection.includes(text), String(view)).toBe(view === "text");
         expect(selection).not.toContain("reasons");
-        expect(selection.includes("advisoryIds")).toBe(view === "text");
+        expect(selection).not.toContain("advisoryIds");
       }
     },
   );
@@ -5110,7 +5109,7 @@ describe("package overview undecided counts", () => {
           view === "text",
         );
         expect(selection).not.toContain("reasons");
-        expect(selection.includes("advisoryIds")).toBe(view === "text");
+        expect(selection).not.toContain("advisoryIds");
       }
     },
   );
@@ -5197,6 +5196,87 @@ describe("package overview undecided counts", () => {
       packageName: "express",
     });
     expect(result.security).toMatchObject(served);
+  });
+
+  const target = { registry: "NPM", packageName: "express" } as const;
+  const required = [
+    "affectedSeveritySummary",
+    "affectedMalwareCount",
+    "undecidedBundledAdvisoryCount",
+  ];
+
+  it.each(required)("rejects a response without %s", async (field) => {
+    for (const view of ["text", "json"] as const) {
+      const single = body({ [field]: undefined });
+      await expect(
+        capture(single).service.packageSummary({ ...target, view }),
+      ).rejects.toBeInstanceOf(MalformedPackageIntelligenceResponseError);
+      const batch = {
+        data: { packageInfoBatch: [{ info: single.data.packageInfo }] },
+      };
+      await expect(
+        capture(batch).service.packageSummaryBatch({ targets: [target], view }),
+      ).rejects.toBeInstanceOf(MalformedPackageIntelligenceResponseError);
+    }
+  });
+
+  it.each(required)(
+    "reports a protocol mismatch, without a second request, when the schema lacks %s",
+    async (field) => {
+      const wire = mock((_url: unknown, _init?: RequestInit) =>
+        Promise.resolve(
+          jsonResponse({
+            errors: [
+              {
+                message: `Cannot query field "${field}" on type "PackageInfoSecurity"`,
+              },
+            ],
+          }),
+        ),
+      );
+      const service = new PackageIntelligenceServiceImpl(
+        ENDPOINT,
+        createMockTokenProvider(),
+        asFetchFn(wire),
+      );
+      await expect(
+        service.packageSummary({ ...target, view: "text" }),
+      ).rejects.toMatchObject({
+        message: expect.stringContaining("Backend protocol mismatch"),
+      });
+      expect(wire).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("keeps each batch row's own counts", async () => {
+    const rows = [
+      { high: 2, affectedMalwareCount: 0, undecidedBundledAdvisoryCount: 59 },
+      { high: 0, affectedMalwareCount: 1, undecidedBundledAdvisoryCount: 0 },
+      { high: 7, affectedMalwareCount: 3, undecidedBundledAdvisoryCount: 4 },
+    ].map(({ high, ...rest }) => ({
+      affectedSeveritySummary: {
+        critical: 0,
+        high,
+        medium: 1,
+        low: 0,
+        unscored: 0,
+      },
+      ...rest,
+    }));
+    const { service } = capture({
+      data: {
+        packageInfoBatch: rows.map((row) => ({
+          info: body(row).data.packageInfo,
+        })),
+      },
+    });
+    const items = await service.packageSummaryBatch({
+      targets: rows.map(() => target),
+      view: "text",
+    });
+    expect(items).toHaveLength(rows.length);
+    for (const [index, row] of rows.entries())
+      expect(items[index]).toMatchObject({ info: { security: row } });
   });
 });
 

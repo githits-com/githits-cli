@@ -1819,11 +1819,6 @@ describe("undecided advisory counts in overviews", () => {
     platform,
     unresolvedAdvisoryCount,
     continuingAdvisoryCount,
-    reasons: [],
-    advisoryIds: Array.from(
-      { length: unresolvedAdvisoryCount },
-      (_, at) => `CVE-2030-${component}-${at}`,
-    ),
   });
   function fixture(
     counts: Pick<
@@ -2106,17 +2101,42 @@ describe("undecided advisory counts in overviews", () => {
       );
     });
 
-    it("says that some are still being checked", () => {
-      const text = field(
-        fixture({
-          componentCoverage: [row("libfoo", "any", 7, 3)],
-          undecidedOutsideComponentsCount: 0,
-          undecidedBundledAdvisoryCount: 1,
-        }),
-      );
-      expect(text).toContain(
-        "whether 1 more bundled advisory applies (some still being checked; read again later).",
-      );
+    it.each([
+      [1, "whether 1 more bundled advisory applies. "],
+      // Only an affected advisory is still being checked.
+      [0, "Advisories and fixes: githits pkg vulns 'npm:express@4.18.2' "],
+    ])(
+      "says apart from the count of %i that bundled checks are running",
+      (undecidedBundledAdvisoryCount, before) => {
+        // libfoo's advisory is affected and still checking; libbar's is
+        // undecided and its checks have stopped.
+        const text = field(
+          fixture({
+            componentCoverage: [
+              row("libfoo", "any", 1, 1),
+              row("libbar", "any", undecidedBundledAdvisoryCount),
+            ],
+            undecidedOutsideComponentsCount: 0,
+            undecidedBundledAdvisoryCount,
+          }),
+        );
+        expect(text).toContain(
+          `${before}Some bundled checks are still running; read again later.`,
+        );
+        expect(text).not.toContain("still being checked");
+      },
+    );
+
+    it("does not mention running checks when all have stopped", () => {
+      expect(
+        field(
+          fixture({
+            componentCoverage: [row("libfoo", "any", 2)],
+            undecidedOutsideComponentsCount: 0,
+            undecidedBundledAdvisoryCount: 2,
+          }),
+        ),
+      ).not.toContain("still running");
     });
 
     it("counts advisories that only checks name", () => {

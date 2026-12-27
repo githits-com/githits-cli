@@ -1003,8 +1003,6 @@ describe("undecided overview counts on both surfaces", () => {
         platform: "linux_x86_64",
         unresolvedAdvisoryCount: 3,
         continuingAdvisoryCount: 1,
-        reasons: [],
-        advisoryIds: ["CVE-2030-1", "CVE-2030-2", "CVE-2030-3"],
       },
     ],
     undecidedOutsideComponentsCount: 1,
@@ -1066,7 +1064,7 @@ describe("undecided overview counts on both surfaces", () => {
       const mcp = result.content[0]?.text ?? "";
       expect(sameReport(cli)).toBe(sameReport(mcp));
       expect(cli).toMatch(
-        /1 affects this version \(1 malware\)[\s\S]*GitHits could not determine whether 2 more bundled advisories\s+apply\s+\(some\s+still being checked; read again later\)\.[\s\S]*whether 1 advisory\s+applies to the\s+package itself\.\n\s+Reasons and IDs: githits pkg vulns 'npm:express@4\.18\.2' --verbose\n/,
+        /1 affects this version \(1 malware\)[\s\S]*GitHits could not determine whether 2 more bundled advisories\s+apply\.\s+Some\s+bundled\s+checks\s+are\s+still\s+running;\s+read\s+again\s+later\.[\s\S]*whether 1 advisory\s+applies to the\s+package itself\.\n\s+Reasons and IDs: githits pkg vulns 'npm:express@4\.18\.2' --verbose\n/,
       );
       expect(mcp).toContain(
         'Reasons and IDs: pkg_vulns target="npm:express@4.18.2" verbose=true',
@@ -1081,9 +1079,22 @@ describe("undecided overview counts on both surfaces", () => {
   );
 
   it("renders the counts for every batch item on both surfaces", async () => {
+    const other = summaryWithCounts();
+    Object.assign(other.security!, {
+      vulnerabilityCount: 5,
+      affectedMalwareCount: 0,
+      affectedSeveritySummary: {
+        critical: 1,
+        high: 3,
+        medium: 0,
+        low: 0,
+        unscored: 1,
+      },
+      undecidedBundledAdvisoryCount: 7,
+    });
     const packageSummaryBatch = mock(async (_params: { view?: string }) => [
       { info: summaryWithCounts() },
-      { info: summaryWithCounts() },
+      { info: other },
     ]);
     const service = createMockPackageIntelligenceService({
       packageSummaryBatch,
@@ -1102,11 +1113,9 @@ describe("undecided overview counts on both surfaces", () => {
     );
     const mcp = result.content[0]?.text ?? "";
     expect(sameReport(cli)).toBe(sameReport(mcp));
-    expect(
-      cli.match(
-        /could not determine whether 2 more bundled advisories\s+apply/g,
-      ),
-    ).toHaveLength(2);
+    expect(cli.replace(/\s+/g, " ")).toMatch(
+      /1 affects this version \(1 malware\).*whether 2 more bundled.*5 affect this version \(1 critical, 3 high, 1 unrated\).*whether 7 more bundled/,
+    );
     expect(cli.match(/Reasons and IDs: /g)).toHaveLength(2);
     expect(packageSummaryBatch.mock.calls.map(([params]) => params)).toEqual([
       expect.objectContaining({ view: "text" }),
