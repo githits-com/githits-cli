@@ -48,6 +48,7 @@ import { InvalidPackageSpecError, parsePackageSpec } from "./package-spec.js";
 import {
   advisoryNames,
   batchBundledLines,
+  batchRelatedAdvisories,
   formatAdvisoryBlocks,
   groupSeverities,
   isPlaceholderSummary,
@@ -55,6 +56,7 @@ import {
   OPTIONAL_BUNDLED_FEATURE,
   packageSpread,
   portAssessmentWarning,
+  relatedAdvisoryLines,
   upgradeReviewAction,
 } from "./package-vulnerabilities-response.js";
 import {
@@ -155,7 +157,11 @@ type BatchFinding = VulnerabilityBatchAssessment["findings"][number];
 const BATCH_INDENT = "  ";
 
 /** Batch findings carry only the facts the shared advisory block renders. */
-function batchAdvisory(f: BatchFinding, disputed: boolean): LeanAdvisory {
+function batchAdvisory(
+  f: BatchFinding,
+  disputed: boolean,
+  matched: readonly string[] | undefined,
+): LeanAdvisory {
   const title = f.summary?.trim().replace(/\s+/g, " ");
   const severityLabel = vulnSeverityLabel(f.severityScore);
   const fixes = f.fixedInVersions ?? [];
@@ -175,6 +181,7 @@ function batchAdvisory(f: BatchFinding, disputed: boolean): LeanAdvisory {
     ...(disputed ? { assessmentReasons: ["REVIEWED_FIX_DISAGREEMENT"] } : {}),
     fixEvidence: fixes.length ? "source_reported" : "not_reported",
     ...(fixes.length ? { fixedIn: fixes } : {}),
+    ...(matched?.length ? { matchedAffectedVersionRanges: [...matched] } : {}),
     advisoryPublications: publications(f),
   };
 }
@@ -256,7 +263,31 @@ function assessmentLines(
   );
   // Batch findings have no heading for a reason that several share.
   const listedChecks = placed.shared.length ? undefined : placed;
-  const advisoryGaps = listedChecks?.rest ?? open;
+  const relatedRows = batchRelatedAdvisories(
+    a.relatedAdvisories?.entries ?? [],
+  );
+  const related = placeListedChecks(
+    listedChecks?.rest ?? open,
+    relatedRows.map(advisoryNames),
+    verbose,
+  );
+  const advisoryGaps = related.rest;
+  const matched = new Map(
+    a.affectedAdvisories?.entries.map((row) => [
+      row.osvId,
+      row.matchedAffectedVersionRanges,
+    ]),
+  );
+  // A failed page leaves out details, never an affected advisory.
+  const unread = [
+    ...(a.affectedAdvisories?.complete === false
+      ? [
+          ...(verbose && bundled ? ["advisory titles"] : []),
+          ...(affected.length ? ["matched version ranges"] : []),
+        ]
+      : []),
+    ...(a.relatedAdvisories?.complete === false ? ["related advisories"] : []),
+  ];
   const possibleIds = possiblyAffectedIds(rows);
   const possible = possibleIds.length;
   const listing = possiblyAffectedListing(verbose);
@@ -416,6 +447,8 @@ function assessmentLines(
     !statement &&
     !possible &&
     !undecided.length &&
+    !related.shared.length &&
+    !related.reasons.some(Boolean) &&
     !verboseGaps.length &&
     !releaseChecks.length &&
     !checks.affected.length
@@ -465,7 +498,7 @@ function assessmentLines(
   const listed = formatAdvisoryBlocks(
     a.findings.map((f, index) => ({
       advisory: {
-        ...batchAdvisory(f, !!disagreement && matches(f)),
+        ...batchAdvisory(f, !!disagreement && matches(f), matched.get(f.osvId)),
         check: listedChecks?.reasons[index],
       },
       concise: f.assessmentStatus === "affected",
@@ -500,6 +533,10 @@ function assessmentLines(
           stated,
         )
       : undefined;
+  const sections = (parts: readonly (readonly string[])[]): string[] =>
+    parts.flatMap((section) =>
+      section.length ? ["", ...section.flatMap(wrap).flatMap(indent)] : [],
+    );
   return [
     ...head.flatMap(indent),
     // The upgrade review leads the findings, as in a single report.
@@ -508,13 +545,28 @@ function assessmentLines(
     ...(tail.length ? [""] : []),
     ...tail.flatMap(indent),
     // Undecided advisories follow every finding and upgrade verdict.
-    ...[
+    ...sections([
       // Batches take no severity filter.
       possiblyAffectedLines(rows, {
         groups: a.bundledAdvisoryGroups ?? [],
         confirmed: confirmedIds,
         listing,
       }),
+    ]),
+    ...(relatedRows.length
+      ? [
+          "",
+          ...indent(
+            relatedAdvisoryLines(relatedRows, related, {
+              verbose,
+              surface,
+              terminalWidth: bodyWidth,
+              links,
+            }).join("\n"),
+          ),
+        ]
+      : []),
+    ...sections([
       undecided,
       verboseGaps,
       confirmed && !verbose
@@ -524,9 +576,12 @@ function assessmentLines(
         : [],
       releaseChecks,
       ...bundledText.upgradeChecks,
-    ].flatMap((section) =>
-      section.length ? ["", ...section.flatMap(wrap).flatMap(indent)] : [],
-    ),
+      unread.length
+        ? [
+            `Some details could not be loaded: ${unread.join(", ")}. Try this target again.`,
+          ]
+        : [],
+    ]),
   ];
 }
 

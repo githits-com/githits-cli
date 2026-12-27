@@ -106,6 +106,10 @@ import {
   vulnerabilityBatchProjection,
 } from "./vulnerability-batch.js";
 import {
+  completeBatchPages,
+  isBatchPageError,
+} from "./vulnerability-batch-pages.js";
+import {
   VULNERABILITY_COVERAGE_GAP_GUIDANCE,
   VULNERABILITY_COVERAGE_GAPS_FIELDS,
   VULNERABILITY_OVERVIEW_TEXT,
@@ -4098,7 +4102,7 @@ export class PackageIntelligenceServiceImpl
         .nullish(),
       errors: z.array(graphQLErrorSchema).optional(),
     });
-    return this.requestPackageQuery(
+    const items = await this.requestPackageQuery(
       "pkg-intel.vulnerabilities-batch.request",
       query,
       { targets },
@@ -4137,6 +4141,8 @@ export class PackageIntelligenceServiceImpl
             finding.analysisError = analysisError;
             continue;
           }
+          // A failed page leaves its assessment intact and is marked below.
+          if (isBatchPageError(error.path, rows)) continue;
           const mapped = this.createGraphQLError([error]);
           if (
             isPackageAdmissionError(mapped) ||
@@ -4163,6 +4169,28 @@ export class PackageIntelligenceServiceImpl
         });
       },
     );
+    const complete: VulnerabilityBatchItem[] = [];
+    for (const [i, item] of items.entries())
+      complete.push(
+        item.assessment
+          ? {
+              assessment: await completeBatchPages(
+                item.assessment,
+                params.verbose,
+                (query, cursors) =>
+                  this.requestPackageQuery(
+                    "pkg-intel.vulnerabilities-batch.request",
+                    query,
+                    { targets: [targets[i]], ...cursors },
+                    options?.signal,
+                    (body) => body,
+                  ),
+                options?.signal,
+              ),
+            }
+          : { error: item.error },
+      );
+    return complete;
   }
 
   private async requestPackageQuery<T>(

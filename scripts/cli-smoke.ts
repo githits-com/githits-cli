@@ -4365,6 +4365,7 @@ async function runVulnerabilityCliSubset(
     );
     interface SmokeGap {
       advisoryId?: string;
+      message?: string;
       undecidedAdvisoryIds?: string[] | null;
       component?: string;
       componentVersion?: string;
@@ -4385,23 +4386,30 @@ async function runVulnerabilityCliSubset(
         `${context}: missing possibly affected components`,
       );
       // Text drops confirmed checks and lets a component row replace its own.
-      if (
-        assessment.coverageGaps.some(
-          (gap: SmokeGap) =>
-            gap.advisoryId &&
-            gap.undecidedAdvisoryIds?.length !== 0 &&
-            !rows.some(
-              (row) =>
-                row.component === gap.component &&
-                row.componentVersion === gap.componentVersion &&
-                row.platform === gap.platform,
+      const checks = assessment.coverageGaps.filter(
+        (gap: SmokeGap) =>
+          gap.advisoryId &&
+          gap.undecidedAdvisoryIds?.length !== 0 &&
+          !rows.some(
+            (row) =>
+              row.component === gap.component &&
+              row.componentVersion === gap.componentVersion &&
+              row.platform === gap.platform,
+          ),
+      );
+      const words = text.replace(/\s+/g, " ");
+      assert(
+        options.target.kind === "native"
+          ? !checks.length || /undecided advisor(?:y|ies)\b/i.test(text)
+          : // A related advisory has its check beside it, any other a section.
+            checks.every(
+              ({ advisoryId = "", message = "" }: SmokeGap) =>
+                words.includes(advisoryId) &&
+                // The entry names the advisory, so its reason does not.
+                words.includes(message.replace(`${advisoryId} — `, "")),
             ),
-        )
-      )
-        assert(
-          /undecided advisor(?:y|ies)\b/i.test(text),
-          `${context}: missing undecided check`,
-        );
+        `${context}: missing undecided check`,
+      );
       for (const finding of assessment.findings) {
         if (options.target.kind === "native") {
           assert(
@@ -6757,6 +6765,41 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
     filteredVulnsText.includes("Filter  severity >= high"),
     "pkg vulns filtered terminal missing filter echo",
   );
+
+  // Only the live GraphQL endpoint enforces the full batch complexity budget.
+  // PyPI and vcpkg each add fields, so a batch with both costs the most.
+  const targets = Array.from({ length: 30 }, (_, i) =>
+    i % 2 ? "vcpkg:zlib@1.3.1" : "pypi:lxml@5.3.0",
+  );
+  for (const verbose of [false, true]) {
+    const context = `pkg vulns maximum batch${verbose ? " verbose" : ""}`;
+    const text = assertTerminalOutput(
+      await runCli([
+        "pkg",
+        "vulns",
+        ...targets,
+        ...(verbose ? ["--verbose"] : []),
+      ]),
+      context,
+    );
+    assert(
+      targets.every((pin, i) => text.includes(`[${i + 1}] ${pin}`)),
+      `${context}: expected all 30 positions`,
+    );
+    assert(
+      !text.includes("could not be loaded"),
+      `${context}: advisory pages failed`,
+    );
+    assert(
+      /^ +matched +\S/m.test(text) && text.includes("Related vulnerabilities"),
+      `${context}: missing matched ranges or related advisories`,
+    );
+    // Verbose text titles each bundled advisory below its ID and severity.
+    assert(
+      /^ +CVE-\S+ \| [a-z]+ .*\n +\S/m.test(text) === verbose,
+      `${context}: bundled advisory titles`,
+    );
+  }
 
   const pins = ["npm:express@4.18.2", "npm:lodash@4.17.21"];
   const batchVulns = assertJsonOutput(

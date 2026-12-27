@@ -18,6 +18,8 @@ export interface BundledSeverity {
   id: string;
   severityBand?: string;
   severityScore?: number | null;
+  /** `SEVERITY_LABEL` marks a band that the publisher named. */
+  severityType?: string | null;
 }
 
 const BANDS = ["critical", "high", "medium", "low", "unrated"];
