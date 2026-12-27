@@ -17,6 +17,7 @@ import { mergePlatforms, platformNames } from "./platform-rows.js";
 
 /** Real records of releases that ship a wheel per platform, text selection. */
 type Name = keyof typeof captures.compact;
+type Change = (security: NonNullable<VulnerabilityReport["security"]>) => void;
 const X86 = "manylinux_2_28_x86_64";
 const X86_OLD = "manylinux_2_17_x86_64";
 const ARM = "manylinux_2_28_aarch64";
@@ -26,6 +27,7 @@ async function report(
   name: Name,
   /** Checks to add to the record. */
   gaps: VulnerabilityCoverageGap[] = [],
+  change?: Change,
 ): Promise<VulnerabilityReport> {
   const [packageName = "", version] = name.split("@");
   const service = new PackageIntelligenceServiceImpl(
@@ -44,6 +46,7 @@ async function report(
     compactEvidence: true,
   });
   value.security?.coverageGaps?.push(...gaps);
+  if (value.security) change?.(value.security);
   return value;
 }
 
@@ -53,9 +56,10 @@ async function single(
   name: Name,
   surface: "cli" | "mcp" = "cli",
   gaps?: VulnerabilityCoverageGap[],
+  change?: Change,
 ): Promise<string> {
   return flat(
-    formatPackageVulnerabilitiesTerminal(await report(name, gaps), {
+    formatPackageVulnerabilitiesTerminal(await report(name, gaps, change), {
       surface,
       terminalWidth: 100,
     }),
@@ -67,8 +71,9 @@ async function batch(
   name: Name,
   surface: "cli" | "mcp" = "cli",
   gaps?: VulnerabilityCoverageGap[],
+  change?: Change,
 ) {
-  const { package: pkg, security } = await report(name, gaps);
+  const { package: pkg, security } = await report(name, gaps, change);
   const service = {
     packageVulnerabilitiesBatch: async () => [
       {
@@ -224,6 +229,74 @@ describe("platform rows (real dev records)", () => {
     );
     expect(text).toContain("--to '2.9.13'");
   });
+
+  it.each([single, batch])(
+    "names the compared platform when one file covers several (%p)",
+    async (render) => {
+      const text = await render(
+        "psycopg2-binary@2.9.10",
+        "cli",
+        [],
+        (security) => {
+          const group = security.bundledAdvisoryGroups?.find(
+            (g) => g.component === "OpenSSL",
+          );
+          if (!group) throw new Error("No group in the fixture");
+          const candidate = security.bundledUpgradeGuidance?.candidates[0];
+          security.bundledAdvisoryGroups = [
+            {
+              ...group,
+              platform: "any",
+              replacementCheck: {
+                verifiedVersions: [candidate?.version ?? ""],
+                verifiedProfiles: ["linux-x64"],
+                unverifiedProfiles: ["linux-arm64"],
+                message: "Fixture: Arm not checked.",
+              },
+            },
+          ];
+        },
+      );
+      expect(text).toMatch(
+        / Linux x64: (?:(?!Fixture).)*Upgrade to 2\.9\.13 (?:(?!Fixture).)*Fixture: Arm not checked\./,
+      );
+    },
+  );
+
+  it.each([single, batch])(
+    "names the platform whose vendor patches are not checked when only the flag differs (%p)",
+    async (render) => {
+      for (const counted of [false, true])
+        expect(
+          await render("lxml@6.2.1", "cli", [], (security) => {
+            const group = security.bundledAdvisoryGroups?.find(
+              (g) => g.component === "libxslt" && g.platform === X86,
+            );
+            if (!group) throw new Error("No group in the fixture");
+            const flags = [["DOWNSTREAM_PATCH_STATE"], []];
+            security.bundledAdvisoryGroups = [X86, ARM].map((platform, i) => ({
+              ...group,
+              platform,
+              uncertaintyFlags: flags[i] ?? [],
+            }));
+            security.componentCoverage = counted
+              ? security.componentCoverage?.flatMap((row) =>
+                  row.component === "libxslt" && row.platform !== MUSL
+                    ? {
+                        ...row,
+                        memberCount: 1,
+                        uncheckedVendorPatchMemberCount:
+                          row.platform === X86 ? 1 : 0,
+                      }
+                    : [],
+                )
+              : [];
+          }),
+        ).toContain(
+          `Vendor patches not checked for libxslt 1.1.43 (${X86}). libxslt 1.1.43: 1 advisory`,
+        );
+    },
+  );
 
   it("pyodbc, complete on every wheel, names none", async () => {
     const text = await single("pyodbc@5.5.0");
@@ -390,7 +463,7 @@ describe("upgrade scope", () => {
     ).toBe("No upgrade is available: there is no newer stable pkg release.");
   });
 
-  it("says which platforms of one universal file have no proof", () => {
+  it("names the compared platform of one universal file, and which have no proof", () => {
     const any = group("any", {
       verifiedVersions: ["2"],
       verifiedProfiles: ["linux-x64"],
@@ -399,8 +472,16 @@ describe("upgrade scope", () => {
     });
     expect(outcome([any], offered)).toMatchObject({
       sentence:
-        "Upgrade to 2 fixes both bundled advisories (verified). Arm not checked.",
+        "Linux x64: Upgrade to 2 fixes both bundled advisories (verified). Arm not checked.",
       verified: false,
+      scoped: true,
+    });
+    // Nothing is open once its only profile is verified.
+    any.replacementCheck!.unverifiedProfiles = [];
+    any.replacementCheck!.message = null;
+    expect(outcome([any], offered)).toMatchObject({
+      sentence: "Upgrade to 2 fixes both bundled advisories (verified).",
+      verified: true,
     });
   });
 });

@@ -1361,10 +1361,15 @@ export function formatPackageVulnerabilitiesTerminal(
   );
   const confirmed = payload.summary.total > 0;
   const affectedRows = affectedPackageRows(payload);
+  // A severity filter also leaves out affected bundled advisories, and a list
+  // that changed while it was read can lack some.
+  const allAffectedKnown =
+    affectedRows.length === affectedPackageCount(payload) &&
+    !payload.filter?.minSeverity &&
+    payload.paginationComplete !== false;
   const statement = undecidedStatement(componentRows, {
-    confirmed: [...bundledIds, ...(affectedRows ?? []).flatMap(advisoryNames)],
-    // A severity filter also leaves out affected bundled advisories.
-    unknownConfirmed: !affectedRows || !!payload.filter?.minSeverity,
+    confirmed: [...bundledIds, ...affectedRows.flatMap(advisoryNames)],
+    unknownConfirmed: !allAffectedKnown,
     // With nothing confirmed the statement is in the opening, above the list.
     listed:
       verbose || !confirmed
@@ -2291,7 +2296,10 @@ function upstreamCounts(
     : summary;
 }
 
-/** What must agree before platforms share a compact row. */
+/**
+ * What must agree before platforms share a compact row. The vendor patch flag
+ * is not part of it: `vendorPatchCaveat` names the platforms it applies to.
+ */
 function compactResult<T extends { uncertaintyFlags: string[] }>(
   groups: readonly T[],
   severities: (group: T) => readonly BundledSeverity[],
@@ -2835,7 +2843,7 @@ function formatBundledGroups(
  * Where a component's vendor patches were not checked, from the backend's
  * member counts on its component rows; text does no arithmetic. Without a
  * counted row at any of the component's coordinates, `component` when the
- * backend flagged one of its groups. Otherwise each version with a platform
+ * backend flagged it at each of them. Otherwise each version with a platform
  * whose row counts unchecked members, or that has no counted row and a
  * flagged group. `details` names the platforms where they differ, and
  * `1 of 2 files` when the row counts other members as checked.
@@ -2854,7 +2862,9 @@ function uncheckedVendorPatches(
         row.memberCount !== undefined &&
         row.uncheckedVendorPatchMemberCount !== undefined,
     );
-  if (!countedAt(groups)) return flagged(groups) ? "component" : undefined;
+  const coordinates = groupBy(groups, (g) => [g.componentVersion, g.platform]);
+  if (!countedAt(groups) && [...coordinates.values()].every(flagged))
+    return "component";
   // The files not checked on one platform: undefined when none are.
   const files = (
     entries: readonly (OriginCoordinate & { uncertaintyFlags: string[] })[],
@@ -2998,15 +3008,12 @@ function affectedPackageCount({ summary }: LeanVulnerabilityReport): number {
 }
 
 /**
- * The rows behind `affectedPackageCount`, or none when the scope or a filter
- * left some out: a scope can also list advisories that do not affect it.
+ * The listed rows that `affectedPackageCount` counts. A scope, a filter or a
+ * partial list can leave some out.
  */
-function affectedPackageRows(
-  payload: LeanVulnerabilityReport,
-): LeanAdvisory[] | undefined {
+function affectedPackageRows(payload: LeanVulnerabilityReport): LeanAdvisory[] {
   // Only affected rows carry fix evidence.
-  const rows = (payload.advisories ?? []).filter((row) => row.fixEvidence);
-  return rows.length === affectedPackageCount(payload) ? rows : undefined;
+  return (payload.advisories ?? []).filter((row) => row.fixEvidence);
 }
 
 /** Every ID of an advisory, to compare it with another source's. */
@@ -3027,6 +3034,7 @@ function formatOpening(
 ): string {
   const { summary } = payload;
   const advisories = groups.flatMap((group) => group.advisories ?? []);
+  const affectedRows = affectedPackageRows(payload);
   const outcome =
     affectedOutcome({
       direct: affectedPackageCount(payload),
@@ -3036,10 +3044,12 @@ function formatOpening(
         // A severity filter counts only the package advisories it matches.
         !payload.filter?.minSeverity,
       directSpread: packageSpread(
-        (affectedPackageRows(payload) ?? []).map((row) => ({
-          isMalicious: row.isMalicious,
-          severityScore: row.severity,
-        })),
+        affectedRows.length === affectedPackageCount(payload)
+          ? affectedRows.map((row) => ({
+              isMalicious: row.isMalicious,
+              severityScore: row.severity,
+            }))
+          : [],
       ),
       bundledIds: advisories.map(({ id }) => id),
       bundledSpread: severitySpread(advisories),

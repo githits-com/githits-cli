@@ -48,6 +48,8 @@ const COMPARED_PROFILE = "linux-x64";
  * backend compares upgrades with the x86-64 glibc wheel alone; each PyPI
  * group's `replacementCheck` names the profiles its wheel covers and says why
  * the others have no result. Groups without one belong to the comparison.
+ * One file can cover the compared profile and others, whose names then say
+ * more than the file's platform.
  */
 export function upgradeScope<
   G extends { platform: string; replacementCheck?: BundledReplacementCheck },
@@ -87,11 +89,13 @@ export function upgradeScope<
         : candidate,
     ),
     notes: [...new Set(open.flatMap((g) => g.replacementCheck?.message ?? []))],
-    platforms: open.some((group) => !compared.includes(group))
-      ? [...new Set(compared.map((g) => bundledPlatform(g.platform)))].join(
-          ", ",
-        )
-      : "",
+    platforms: !open.length
+      ? ""
+      : compared.some((group) => open.includes(group))
+        ? bundledPlatform(COMPARED_PROFILE)
+        : [...new Set(compared.map((g) => bundledPlatform(g.platform)))].join(
+            ", ",
+          ),
   };
 }
 
@@ -343,12 +347,12 @@ export function scopedUpgradeOutcome<
     direct,
     !!scope.platforms,
   );
-  if (settled || !reasons) return outcome;
+  if (settled || (!reasons && !scope.platforms)) return outcome;
   const only =
     scope.platforms && scope.candidates.length ? `${scope.platforms}: ` : "";
   return {
     ...outcome,
-    sentence: `${only}${outcome.sentence} ${reasons}`,
+    sentence: `${only}${outcome.sentence} ${reasons}`.trimEnd(),
     verified: false,
     scoped: true,
   };
