@@ -59,64 +59,61 @@ const NOT_COMPARED: Omit<BundledUpgradeProfile, "profile"> = {
 };
 
 /**
+ * What a copy only the upgrade ships has. It has no installed advisories of its
+ * own, so all it has is evidence about the upgrade: an advisory installed in
+ * any library is then not fixed, and any other is new.
+ */
+function candidateOnlyRow(row: ProfileComponent): ProfileComponent {
+  if (row.installedVersions.length) return row;
+  const union = (...lists: string[][]) => [...new Set(lists.flat())];
+  return {
+    ...row,
+    remainingAdvisoryIds: [],
+    unresolvedAdvisoryIds: [],
+    introducedAdvisoryIds: union(
+      row.introducedAdvisoryIds,
+      row.remainingAdvisoryIds,
+    ),
+    unresolvedCandidateAdvisoryIds: union(
+      row.unresolvedCandidateAdvisoryIds,
+      row.unresolvedAdvisoryIds,
+    ),
+  };
+}
+
+/**
  * One row per library. The backend can send one row for the installed version
  * and others for copies only the upgrade ships; what those copies have is then
  * added to the installed version's result. Rows of several installed versions
  * give no result for the library as a whole: each counts the advisories its
- * own version cleared, and one advisory can be in both.
+ * own version cleared, and one advisory can be in both. Without an installed
+ * version there is none either.
  */
 function joinComponentRows(rows: readonly ProfileComponent[]): ViewComponent[] {
-  return [...groupBy(rows, (row) => row.component).values()].flatMap((own) => {
+  const byLibrary = groupBy(rows.map(candidateOnlyRow), (row) => row.component);
+  return [...byLibrary.values()].flatMap((own) => {
+    const installed = own.filter((row) => row.installedVersions.length);
     const [first] = own;
-    if (!first || own.length === 1) return own;
+    if (!first || (own.length === 1 && installed.length)) return own;
     const union = (list: (row: ProfileComponent) => readonly string[]) => [
       ...new Set(own.flatMap(list)),
     ];
-    const installed = own.filter((row) => row.installedVersions.length);
-    const [base] = installed;
-    const joined = {
+    const ambiguous = installed.length !== 1;
+    return {
       ...first,
+      ...(ambiguous && { ambiguous }),
       installedVersions: union((row) => row.installedVersions),
       candidateVersions: union((row) => row.candidateVersions),
-    };
-    if (!base || installed.length > 1)
-      return {
-        ...joined,
-        ambiguous: true,
-        clearedAdvisoryCount: 0,
-        remainingAdvisoryIds: union((row) => row.remainingAdvisoryIds),
-        unresolvedAdvisoryIds: union((row) => row.unresolvedAdvisoryIds),
-        introducedAdvisoryIds: union((row) => row.introducedAdvisoryIds),
-        unresolvedCandidateAdvisoryIds: union(
-          (row) => row.unresolvedCandidateAdvisoryIds,
-        ),
-      };
-    const copies = own.filter((row) => row !== base);
-    return {
-      ...joined,
-      clearedAdvisoryCount: base.clearedAdvisoryCount,
-      remainingAdvisoryIds: base.remainingAdvisoryIds,
-      unresolvedAdvisoryIds: base.unresolvedAdvisoryIds,
-      // A copy has no installed advisories; one it shares with the installed
-      // version keeps that from being cleared, as any introduced one does.
-      introducedAdvisoryIds: [
-        ...new Set([
-          ...base.introducedAdvisoryIds,
-          ...copies.flatMap((row) => [
-            ...row.introducedAdvisoryIds,
-            ...row.remainingAdvisoryIds,
-          ]),
-        ]),
-      ],
-      unresolvedCandidateAdvisoryIds: [
-        ...new Set([
-          ...base.unresolvedCandidateAdvisoryIds,
-          ...copies.flatMap((row) => [
-            ...row.unresolvedCandidateAdvisoryIds,
-            ...row.unresolvedAdvisoryIds,
-          ]),
-        ]),
-      ],
+      clearedAdvisoryCount: ambiguous
+        ? 0
+        : (installed[0]?.clearedAdvisoryCount ?? 0),
+      // Only installed versions have these.
+      remainingAdvisoryIds: union((row) => row.remainingAdvisoryIds),
+      unresolvedAdvisoryIds: union((row) => row.unresolvedAdvisoryIds),
+      introducedAdvisoryIds: union((row) => row.introducedAdvisoryIds),
+      unresolvedCandidateAdvisoryIds: union(
+        (row) => row.unresolvedCandidateAdvisoryIds,
+      ),
     };
   });
 }

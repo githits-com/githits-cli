@@ -1495,42 +1495,132 @@ function confirmedAdvisoryIds({ components }: CandidateCoverage): string[] {
   ]);
 }
 
-/**
- * Entries of several platforms, each once: under the names of its platforms
- * unless all have it.
- */
-export function foldPlatformEntries(
-  platforms: readonly { platform: string; entries: readonly string[][] }[],
-): string[] {
-  const entries = platforms.flatMap(({ platform, entries }) =>
-    entries
-      .filter((lines) => lines.length)
-      .map((lines) => ({ platform, lines })),
-  );
-  return [...groupBy(entries, ({ lines }) => lines).values()].flatMap((own) => {
-    const lines = own[0]?.lines ?? [];
-    const names = platformNames(own, checkedPlatforms(platforms));
-    if (!names) return lines;
-    return lines.length === 1
-      ? `${names}: ${lines[0]}`
-      : [`${names}:`, ...lines.map((line) => `  ${line}`)];
-  });
+/** One suggested upgrade's checks on each platform, under the report's names. */
+interface UpgradeCoverage {
+  version: string;
+  results: readonly (CandidateCoverage & { platform: string })[];
+}
+
+/** A check that no component row holds, on one platform of one upgrade. */
+interface UpgradeCheck {
+  gap: GapGuidance;
+  platform: string;
 }
 
 /**
- * Verbose coverage of one suggested upgrade compared on several platforms.
- * What they have in common prints once: component rows fold as they do for the
- * release itself, any other check when its text is identical. `platform` is
- * the name the report gives each, since the upgrade's wheels can have other
- * tags than the installed ones.
+ * Verbose coverage of the suggested upgrades compared per platform. What they
+ * have in common prints once: an upgrade's component rows fold over its
+ * platforms as they do for the release itself, and any other check over every
+ * platform and upgrade that has it. `own` has the lines of each upgrade and
+ * `shared` those of several. `platform` is the name the report gives each,
+ * since the upgrade's wheels can have other tags than the installed ones.
  */
-export function formatPlatformCoverage(
-  results: readonly (CandidateCoverage & { platform: string })[],
+export function formatUpgradeCoverage(
+  upgrades: readonly UpgradeCoverage[],
+  surface: "cli" | "mcp",
+): { own: string[][]; shared: { versions: string[]; lines: string[] }[] } {
+  const parts = upgrades.map(({ results }) => upgradeEvidence(results));
+  const own = parts.map(({ rows }) => rows);
+  const shared = new Map<string, { versions: string[]; lines: string[] }>();
+  // Every line of a check depends on these; its platform has a name here.
+  const checks = groupBy(
+    parts.flatMap(({ checks }, index) =>
+      checks.map((check) => ({ ...check, index })),
+    ),
+    ({ gap }) => [
+      gap.message,
+      gap.nextStep,
+      gap.progress ?? null,
+      gap.retryAt ?? null,
+      gap.advisoryId ?? null,
+      gap.advisoryCount ?? null,
+      gap.advisoryIds,
+      gap.undecidedAdvisoryIds,
+      gap.component ?? null,
+      gap.componentVersion ?? null,
+      gap.distributionOrigins,
+    ],
+  );
+  const scopes = groupBy([...checks.values()], (uses) => [
+    ...new Set(uses.map(({ index, platform }) => `${index} ${platform}`)),
+  ]);
+  for (const group of scopes.values()) {
+    const gaps = group.flatMap(([use]) => use?.gap ?? []);
+    const byUpgrade = [
+      ...groupBy(group[0] ?? [], ({ index }) => index).values(),
+    ].flatMap((uses) => {
+      const index = uses[0]?.index ?? 0;
+      const upgrade = upgrades[index];
+      if (!upgrade) return [];
+      return {
+        index,
+        version: upgrade.version,
+        names: platformNames(uses, checkedPlatforms(upgrade.results)),
+        platforms: [
+          ...new Set(uses.map(({ platform }) => bundledPlatform(platform))),
+        ].join(", "),
+      };
+    });
+    const [first] = byUpgrade;
+    if (!first) continue;
+    const label = byUpgrade.every(({ names }) => names === first.names)
+      ? first.names
+      : byUpgrade
+          .map(
+            ({ version, platforms }) =>
+              `${sanitizeTerminalText(version)} (${platforms})`,
+          )
+          .join("; ");
+    const lines = labelled(label, upgradeCheckText(gaps, surface));
+    if (byUpgrade.length === 1) {
+      own[first.index]?.push(...lines);
+      continue;
+    }
+    const key = byUpgrade.map(({ index }) => index).join();
+    const block = shared.get(key) ?? {
+      versions: byUpgrade.map(({ version }) => version),
+      lines: [],
+    };
+    block.lines.push(...lines);
+    shared.set(key, block);
+  }
+  return { own, shared: [...shared.values()] };
+}
+
+/** Lines under the name of what they are about; as they are without one. */
+function labelled(name: string, lines: readonly string[]): string[] {
+  if (!name) return [...lines];
+  return lines.length === 1
+    ? [`${name}: ${lines[0]}`]
+    : [`${name}:`, ...lines.map((line) => `  ${line}`)];
+}
+
+/** Checks of the comparison as a whole, then of advisories, then components. */
+function upgradeCheckText(
+  gaps: readonly GapGuidance[],
   surface: "cli" | "mcp",
 ): string[] {
-  const [first] = results;
-  if (!first) return [];
-  if (results.length === 1) return formatCandidateCoverage(first, surface);
+  return [
+    ...gaps
+      .filter((gap) => isReportWideGap(gap) && !gap.component)
+      .flatMap((gap) => formatVerboseCoverage([gap], [], surface)),
+    ...formatVerboseCoverage(
+      gaps.filter((gap) => !isReportWideGap(gap)),
+      [],
+      surface,
+    ),
+    ...formatReportChecks(
+      gaps.filter((gap) => isReportWideGap(gap) && gap.component),
+      true,
+    ),
+  ];
+}
+
+/** One upgrade's component rows, and the checks that belong to none. */
+function upgradeEvidence(results: UpgradeCoverage["results"]): {
+  rows: string[];
+  checks: UpgradeCheck[];
+} {
   const parts = results.map((candidate) => {
     const { platform } = candidate;
     const rows = undecidedComponentRows(candidate.componentCoverage ?? []).map(
@@ -1541,17 +1631,20 @@ export function formatPlatformCoverage(
     );
     const about = gaps.filter((gap) => gap.component && isReportWideGap(gap));
     const others = gaps.filter((gap) => !about.includes(gap));
-    const unlisted = unlistedAdvisoryIds(candidate.components, (component) =>
-      rows
-        .filter((row) => sameComponent(row, component))
-        .flatMap(rowAdvisoryIds),
-    );
+    const { undecided, rest } = placeComponentChecks(about, rows, [], true);
     return {
       platform,
       rows,
-      others,
-      unlisted,
-      ...placeComponentChecks(about, rows, [], true),
+      placed: [...undecided, ...others],
+      checks: [
+        ...others.filter((gap) => !rowsForGap(gap, rows).length),
+        ...rest.map((gap) => ({ ...gap, platform: null })),
+      ].map((gap) => ({ gap, platform })),
+      unlisted: unlistedAdvisoryIds(candidate.components, (component) =>
+        rows
+          .filter((row) => sameComponent(row, component))
+          .flatMap(rowAdvisoryIds),
+      ),
     };
   });
   const rows = parts.flatMap((part) => part.rows);
@@ -1566,47 +1659,31 @@ export function formatPlatformCoverage(
     own.slice(0, 1).map(({ component, ids }) => ({
       component,
       ids,
-      platforms: own
-        .map(({ platform }) => bundledPlatform(platform))
-        .join(", "),
+      // One platform needs no name, as in the rows.
+      ...(results.length > 1 && {
+        platforms: own
+          .map(({ platform }) => bundledPlatform(platform))
+          .join(", "),
+      }),
     })),
   );
   const statement = undecidedStatement(rows, {
     unlisted,
     confirmed: results.flatMap(confirmedAdvisoryIds),
-    unknownConfirmed: first.packageCheck === "AFFECTED",
+    unknownConfirmed: results[0]?.packageCheck === "AFFECTED",
     groups: results,
     verbose: true,
   });
-  return [
-    ...formatComponentCoverage(
+  return {
+    rows: formatComponentCoverage(
       rows,
       unlisted,
-      parts.flatMap((part) => [...part.undecided, ...part.others]),
+      parts.flatMap((part) => part.placed),
       statement,
       undefined,
       [],
       results,
     ),
-    ...foldPlatformEntries(
-      parts.map(({ platform, rows, others, rest }) => ({
-        platform,
-        entries: [
-          // Each check of the comparison as a whole folds by itself.
-          ...others
-            .filter(isReportWideGap)
-            .map((gap) => formatVerboseCoverage([gap], rows, surface)),
-          formatVerboseCoverage(
-            others.filter((gap) => !isReportWideGap(gap)),
-            rows,
-            surface,
-          ),
-          formatReportChecks(
-            rest.map((gap) => ({ ...gap, platform: null })),
-            true,
-          ),
-        ],
-      })),
-    ),
-  ];
+    checks: parts.flatMap((part) => part.checks),
+  };
 }

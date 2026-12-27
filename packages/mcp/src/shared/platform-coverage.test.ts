@@ -1,7 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { formatPlatformCoverage } from "./advisory-coverage.js";
+import { formatUpgradeCoverage } from "./advisory-coverage.js";
 
-type Result = Parameters<typeof formatPlatformCoverage>[0][number];
+type Result = Parameters<
+  typeof formatUpgradeCoverage
+>[0][number]["results"][number];
 
 const component = (unresolved: string[], remaining: string[] = []) => ({
   component: "liba",
@@ -44,7 +46,21 @@ const result = (platform: string, fields: Partial<Result> = {}): Result => ({
   ...fields,
 });
 const text = (...results: Result[]) =>
-  formatPlatformCoverage(results, "cli").join("\n");
+  formatUpgradeCoverage([{ version: "2", results }], "cli").own[0]?.join("\n");
+/** Two upgrades, then what they have in common. */
+const both = (first: Result[], second: Result[]) => {
+  const { own, shared } = formatUpgradeCoverage(
+    [
+      { version: "3", results: first },
+      { version: "2", results: second },
+    ],
+    "cli",
+  );
+  return {
+    own: own.map((lines) => lines.join("\n")),
+    shared: shared.map(({ versions, lines }) => [versions, lines.join("\n")]),
+  };
+};
 
 describe("coverage of an upgrade on several platforms", () => {
   it("lists equal component rows once, under the names of the installed wheels", () => {
@@ -143,5 +159,94 @@ describe("coverage of an upgrade on several platforms", () => {
     expect(lines).toContain(
       "arm:\n  Incomplete checks for bundled components\n    liba 2: The build is unconfirmed.",
     );
+  });
+
+  /** A check of one advisory that no component row holds. */
+  const about = (id: string, fields: object = {}) =>
+    check(`The range of ${id} has no end.`, {
+      advisoryId: id,
+      nextStep: "Ask the publisher.",
+      ...fields,
+    });
+  const line = (id: string) =>
+    `  The range of ${id} has no end. Ask the publisher.\n  Details: githits vulns ${id}`;
+
+  it("folds each advisory's check by itself, counted per set of platforms", () => {
+    expect(
+      text(
+        result("x64", { coverageGaps: [about("CVE-1"), about("CVE-2")] }),
+        result("arm", { coverageGaps: [about("CVE-1")] }),
+      ),
+    ).toBe(
+      [
+        "1 undecided advisory",
+        line("CVE-1"),
+        "x64:",
+        "  1 undecided advisory",
+        ...line("CVE-2")
+          .split("\n")
+          .map((part) => `  ${part}`),
+      ].join("\n"),
+    );
+  });
+
+  it("states a check of several upgrades once, for all of them", () => {
+    const shared = [
+      check("The inventory is incomplete."),
+      about("CVE-1"),
+      about("CVE-2"),
+    ];
+    const on = (platform: string, ...more: ReturnType<typeof check>[]) =>
+      result(platform, { coverageGaps: [...shared, ...more] });
+    expect(
+      both(
+        [on("x64", about("CVE-3")), on("arm", about("CVE-3"))],
+        [on("x64"), on("arm")],
+      ),
+    ).toEqual({
+      own: [`1 undecided advisory\n${line("CVE-3")}`, ""],
+      shared: [
+        [
+          ["3", "2"],
+          `The inventory is incomplete.\n2 undecided advisories\n${line("CVE-1")}\n${line("CVE-2")}`,
+        ],
+      ],
+    });
+  });
+
+  it("names the platforms of a shared check, per upgrade where they differ", () => {
+    const incomplete = result("x64", {
+      coverageGaps: [check("The inventory is incomplete.")],
+    });
+    const arm = { ...incomplete, platform: "arm" };
+    expect(
+      both([incomplete, result("arm")], [incomplete, result("arm")]).shared,
+    ).toEqual([[["3", "2"], "x64: The inventory is incomplete."]]);
+    expect(both([incomplete, arm], [incomplete, result("arm")]).shared).toEqual(
+      [[["3", "2"], "3 (x64, arm); 2 (x64): The inventory is incomplete."]],
+    );
+  });
+
+  it.each([
+    ["component", { component: "liba" }, { component: "libb" }],
+    [
+      "version",
+      { component: "liba", componentVersion: "1" },
+      { component: "liba", componentVersion: "2" },
+    ],
+    ["next step", { nextStep: "Wait." }, { nextStep: "Ask." }],
+    [
+      "retry",
+      { retryAt: "2030-01-01T00:00:00Z" },
+      { retryAt: "2030-01-02T00:00:00Z" },
+    ],
+    ["progress", { progress: "STOPPED" }, { progress: "CONTINUING" }],
+  ])("keeps checks apart that differ in their %s", (_, first, second) => {
+    const { own, shared } = both(
+      [result("x64", { coverageGaps: [about("CVE-1", first)] })],
+      [result("x64", { coverageGaps: [about("CVE-1", second)] })],
+    );
+    expect(shared).toEqual([]);
+    for (const lines of own) expect(lines).toContain("CVE-1");
   });
 });

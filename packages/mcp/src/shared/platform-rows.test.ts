@@ -673,6 +673,55 @@ describe("platform rows (real dev records)", () => {
       },
     );
 
+    // The backend copies one archive-wide message onto each component's group.
+    const withMessages =
+      (compared: boolean, messages: string[]): Change =>
+      (s) => {
+        perPlatform(s);
+        const [group] = s.bundledAdvisoryGroups ?? [];
+        const [candidate] = s.bundledUpgradeGuidance?.candidates ?? [];
+        if (!group || !candidate) throw new Error("Not a fixture");
+        const [x86] = candidate.profiles ?? [];
+        candidate.profiles = compared && x86 ? [x86] : [];
+        s.bundledAdvisoryGroups = [
+          group,
+          ...messages.map((message, index) => ({
+            ...group,
+            component: `lib${index}`,
+            platform: ARM,
+            replacementCheck: {
+              verifiedVersions: [],
+              verifiedProfiles: [],
+              unverifiedProfiles: ["linux-arm64"],
+              message,
+            },
+          })),
+        ];
+      };
+    it.each([
+      ["with a comparison", single, true],
+      ["with a comparison", batch, true],
+      ["without one", single, false],
+      ["without one", batch, false],
+    ] as const)(
+      "states each platform message once %s (%p)",
+      async (_, render, compared) => {
+        const times = async (messages: string[], message: string) =>
+          (
+            await render(
+              "psycopg2-binary@2.9.10",
+              "cli",
+              [],
+              withMessages(compared, messages),
+            )
+          ).split(message).length - 1;
+        const [one, other] = ["No check for arm yet.", "The arm wheel is new."];
+        expect(await times([one, one, one], one)).toBe(1);
+        expect(await times([one, other, one], one)).toBe(1);
+        expect(await times([one, other, one], other)).toBe(1);
+      },
+    );
+
     /** A target of a verbose batch, under the name `verboseSingle` has. */
     const verboseBatch = async (change: Change): Promise<string> =>
       (
@@ -811,6 +860,27 @@ describe("platform rows (real dev records)", () => {
       expect(block(await verboseBatch(crossing))).toBe(report!);
     });
 
+    it("lists a check of two upgrades once in both", async () => {
+      const twoUpgrades: Change = (s) => {
+        perPlatform(s);
+        const { candidates = [] } = s.bundledUpgradeGuidance ?? {};
+        const [candidate] = candidates;
+        if (!candidate) throw new Error("Not a fixture");
+        candidates.push({ ...candidate, version: "1.9" });
+      };
+      for (const text of [
+        verboseSingle(twoUpgrades),
+        await verboseBatch(twoUpgrades),
+      ]) {
+        expect(text).toContain(
+          `Upgrades to lxml 2, 1.9 ${MUSL}: The musl build is unknown. Check the build.`,
+        );
+        expect(
+          text.split("The musl build is unknown. Check the build."),
+        ).toHaveLength(2);
+      }
+    });
+
     it("counts a library's fix from its joined rows in verbose text too", async () => {
       const twoVersions: Change = (s) => {
         perPlatform(s);
@@ -852,6 +922,28 @@ describe("platform rows (real dev records)", () => {
       ])
         expect(text).toContain(part);
     });
+  });
+
+  it("wraps a report without a comparison per platform as before it", () => {
+    const value = structuredClone(
+      captures["lxml libxslt evidence"],
+    ) as unknown as VulnerabilityReport;
+    const advisory =
+      value.security?.bundledAdvisoryGroups?.[0]?.componentAdvisories[0];
+    if (!advisory) throw new Error("Not a fixture");
+    // Only component reasons continue under a hanging indent.
+    Object.assign(advisory, {
+      summary:
+        "Also: a crafted stylesheet makes the parser read past its buffer",
+    });
+    expect(
+      formatPackageVulnerabilitiesTerminal(value, {
+        verbose: true,
+        terminalWidth: 40,
+      }),
+    ).toContain(
+      "\n      Also: a crafted stylesheet makes\n      the parser read past its buffer\n",
+    );
   });
 
   it("verbose folds identical wheels and keeps each one's artifact and files", () => {

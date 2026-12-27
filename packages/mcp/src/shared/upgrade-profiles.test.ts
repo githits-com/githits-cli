@@ -481,6 +481,56 @@ describe("several rows for one library", () => {
     );
   });
 
+  // libb is installed with a and b, and the upgrade clears its own copy.
+  const libb = versions(["1"], row(2, "", "", "", "libb"));
+  const copy = (result: ReturnType<typeof row>) =>
+    versions([], { ...result, component: "liba" });
+  it.each([
+    ["one new row", [copy(row(0, "b"))], 1, ""],
+    ["several new rows", [copy(row(0)), copy(row(0, "b"))], 1, ""],
+    [
+      "one undecided new row",
+      [copy(row(0, "", "", "b"))],
+      1,
+      " (outcome unknown for 1 of the 2)",
+    ],
+    [
+      "several undecided new rows",
+      [copy(row(0, "", "", "b")), copy(row(0))],
+      1,
+      " (outcome unknown for 1 of the 2)",
+    ],
+    [
+      "rows of several versions and a new one",
+      [
+        versions(["1"], row(0, "", "", "", "liba")),
+        versions(["2"], row(0, "", "", "", "liba")),
+        copy(row(0, "b")),
+      ],
+      1,
+      "",
+    ],
+  ] as const)(
+    "does not call an advisory fixed that another library has in %s",
+    (_, rows, fixed, unknown) => {
+      expect(
+        outcome(
+          [{ ...group(X, "ab"), component: "libb" }],
+          [upgrade("2", [on(X, [libb, ...rows])])],
+        )?.sentence,
+      ).toBe(`Upgrade to 2 fixes ${fixed} of 2 bundled advisories${unknown}.`);
+    },
+  );
+
+  it("counts what a new library has as added", () => {
+    expect(
+      outcome(
+        [{ ...group(X, "ab"), component: "libb" }],
+        [upgrade("2", [on(X, [libb, copy(row(0, "x"))])])],
+      )?.sentence,
+    ).toBe("Upgrade to 2 fixes both bundled advisories and adds 1.");
+  });
+
   it("reads the first row of a report without profiles, as before them", () => {
     expect(
       outcome(

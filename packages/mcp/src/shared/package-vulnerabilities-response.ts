@@ -63,10 +63,11 @@ import {
   checksOf,
   compactCoverageIds,
   componentCheckLines,
+  formatCandidateCoverage,
   formatCompactCoverage,
   formatComponentCoverage,
-  formatPlatformCoverage,
   formatReportChecks,
+  formatUpgradeCoverage,
   formatVerboseCoverage,
   gapIsAbout,
   groupedGapIds,
@@ -2043,8 +2044,8 @@ export function batchBundledLines(
     );
   // Without a comparison per platform, each upgrade has one result.
   const wheels = upgradePlatforms(bundledAdvisoryGroups, candidates);
+  const compared: Parameters<typeof upgradeCheckBlocks>[1][number][] = [];
   for (const [index, candidate] of candidates.entries()) {
-    const target = `${sanitizeIdentity(name)} ${sanitizeIdentity(candidate.version)}`;
     const results: (ReturnType<typeof batchUpgradeResult> & {
       wheel?: (typeof wheels)[number];
     })[] = wheels.length
@@ -2074,17 +2075,29 @@ export function batchBundledLines(
         lines.push(first.line(names(own)));
     }
     if (!verbose) continue;
-    const checks = upgradeCheckLines(
-      `Upgrade to ${target}${!wheels.length && scope.platforms ? ` (${scope.platforms})` : ""}`,
-      results.map(({ wheel, view, added }) => ({
-        ...view,
-        platform: wheel ? upgradePlatformNames([wheel], wheels) : "",
-        added,
-      })),
-      surface,
-    );
-    if (checks.length) upgradeChecks.push(checks);
+    if (wheels.length) {
+      compared.push({
+        version: candidate.version,
+        results: results.map(({ wheel, view, added }) => ({
+          ...view,
+          platform: wheel ? upgradePlatformNames([wheel], wheels) : "",
+          added,
+        })),
+      });
+      continue;
+    }
+    for (const { view, added } of results) {
+      const checks = checkBlock(
+        `Upgrade to ${sanitizeIdentity(name)} ${sanitizeIdentity(candidate.version)}${scope.platforms ? ` (${scope.platforms})` : ""}`,
+        [
+          ...newAdvisoryLines([{ platform: "", added }]),
+          ...formatCandidateCoverage(view, surface),
+        ],
+      );
+      if (checks.length) upgradeChecks.push(checks);
+    }
   }
+  upgradeChecks.push(...upgradeCheckBlocks(name, compared, surface));
   return { findings: lines, upgradeChecks, upgrade };
 }
 
@@ -2120,25 +2133,44 @@ function newAdvisoryLines(
   );
 }
 
-/**
- * What a suggested upgrade adds and the checks behind its result, for verbose
- * reports and batches. Empty when there is nothing to say.
- */
-function upgradeCheckLines(
-  heading: string,
-  results: readonly (CandidateCoverage & {
-    platform: string;
-    added: readonly string[];
-  })[],
-  surface: VulnerabilitiesTextSurface,
-): string[] {
-  const checks = [
-    ...newAdvisoryLines(results),
-    ...formatPlatformCoverage(results, surface),
-  ];
-  return checks.length
-    ? [heading, ...checks.map((line) => line && `  ${line}`)]
+/** A heading with its lines under it; empty without any. */
+function checkBlock(heading: string, lines: readonly string[]): string[] {
+  return lines.length
+    ? [heading, ...lines.map((line) => line && `  ${line}`)]
     : [];
+}
+
+/**
+ * What each suggested upgrade adds on the platforms it was compared on and the
+ * checks behind its results, for verbose reports and batches: a block for each
+ * upgrade, then one for each set of upgrades with checks in common.
+ */
+function upgradeCheckBlocks(
+  name: string,
+  upgrades: readonly {
+    version: string;
+    results: readonly (CandidateCoverage & {
+      platform: string;
+      added: readonly string[];
+    })[];
+  }[],
+  surface: VulnerabilitiesTextSurface,
+): string[][] {
+  const { own, shared } = formatUpgradeCoverage(upgrades, surface);
+  return [
+    ...upgrades.map(({ version, results }, index) =>
+      checkBlock(
+        `Upgrade to ${sanitizeIdentity(name)} ${sanitizeIdentity(version)}`,
+        [...newAdvisoryLines(results), ...(own[index] ?? [])],
+      ),
+    ),
+    ...shared.map(({ versions, lines }) =>
+      checkBlock(
+        `Upgrades to ${sanitizeIdentity(name)} ${versions.map((v) => sanitizeIdentity(v)).join(", ")}`,
+        lines,
+      ),
+    ),
+  ].filter((block) => block.length);
 }
 
 /** One suggested upgrade's row, for the installed components it was compared with. */
@@ -3282,31 +3314,43 @@ function formatBundledGroups(
 
   lines.push(...verdicts);
   for (const gap of gapLines.get(undefined) ?? []) lines.push(`  ${gap}`);
-  if (verbose)
-    for (const [index, { version }] of scope.candidates.entries()) {
-      const checks = upgradeCheckLines(
-        `Upgrade to ${sanitizeIdentity(payload.name)} ${sanitizeIdentity(version)}`,
-        wheels.flatMap((wheel) => {
-          const view = wheel.candidates[index];
-          if (!view) return [];
-          return {
-            ...view,
-            platform: upgradePlatformNames([wheel], wheels),
-            added: compareUpgrade(payload.name, installedOn(wheel), view).added,
-          };
-        }),
+  const wrapped = lines.flatMap((line) =>
+    wrapCoverageLines(line, (part) => wrapTerminalProse(part, width)),
+  );
+  const blocks = verbose
+    ? upgradeCheckBlocks(
+        payload.name,
+        scope.candidates.map(({ version }, index) => ({
+          version,
+          results: wheels.flatMap((wheel) => {
+            const view = wheel.candidates[index];
+            if (!view) return [];
+            const { added } = compareUpgrade(
+              payload.name,
+              installedOn(wheel),
+              view,
+            );
+            return {
+              ...view,
+              platform: upgradePlatformNames([wheel], wheels),
+              added,
+            };
+          }),
+        })),
         surface,
-      );
-      if (checks.length)
-        lines.push("", ...checks.map((line) => line && `  ${line}`));
-    }
-  const text = lines
-    .flatMap((line) =>
-      wrapCoverageLines(line, (part, hang) =>
-        wrapTerminalProse(part, width, hang),
+      )
+    : [];
+  // These blocks hold component reasons, which hang as they do elsewhere.
+  for (const block of blocks)
+    wrapped.push(
+      "",
+      ...block.flatMap((line) =>
+        wrapCoverageLines(line && `  ${line}`, (part, hang) =>
+          wrapTerminalProse(part, width, hang),
+        ),
       ),
-    )
-    .join("\n");
+    );
+  const text = wrapped.join("\n");
   const sources = payload.bundledSourceDetails?.length
     ? formatPackageSourceDetails(
         payload.bundledSourceDetails.map((entry) => ({
