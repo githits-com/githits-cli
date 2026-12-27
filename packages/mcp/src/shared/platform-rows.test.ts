@@ -580,6 +580,152 @@ describe("platform rows (real dev records)", () => {
     },
   );
 
+  describe("with a comparison per platform", () => {
+    const perPlatform: Change = (s) => {
+      const guidance = s.bundledUpgradeGuidance;
+      const [candidate] = guidance?.candidates ?? [];
+      const [first] = s.bundledAdvisoryGroups ?? [];
+      if (!guidance || !candidate || !first) throw new Error("Not a fixture");
+      const wheel = (platform: string, profile: string) => ({
+        ...first,
+        component: "liba",
+        platform,
+        advisoryCount: 2,
+        componentAdvisories: ["CVE-2030-1", "CVE-2030-2"].map((advisoryId) => ({
+          advisoryId,
+          severityScore: 6,
+          severityBand: "MEDIUM",
+        })),
+        replacementCheck: {
+          verifiedVersions: [],
+          verifiedProfiles: [],
+          unverifiedProfiles: [profile],
+          message: "Consult the candidate checks for that profile.",
+        },
+      });
+      const result = {
+        component: "liba",
+        candidateVersions: ["9"],
+        clearedAdvisoryCount: 2,
+        remainingAdvisoryIds: [],
+        unresolvedAdvisoryIds: [],
+        introducedAdvisoryIds: ["CVE-2030-3"],
+        unresolvedCandidateAdvisoryIds: [],
+      };
+      const profile = {
+        status: "PARTIAL",
+        requiredGlibcVersion: null,
+        requiredMuslVersion: null,
+        coverageGaps: [],
+        components: [result],
+      };
+      s.componentCoverage = [];
+      s.bundledAdvisoryGroups = [
+        wheel(X86, "linux-x64"),
+        wheel(MUSL, "linuxmusl-x64"),
+      ];
+      guidance.upstreamReleases = [];
+      guidance.coverageGaps = [];
+      guidance.candidates = [
+        {
+          ...candidate,
+          version: "2",
+          status: "PARTIAL",
+          components: [result],
+          profiles: [
+            { ...profile, profile: "linux-x64" },
+            {
+              ...profile,
+              profile: "linuxmusl-x64",
+              status: "UNVERIFIED",
+              requiredMuslVersion: "1.3",
+              components: [],
+              coverageGaps: [
+                {
+                  reason: "fixture",
+                  message: "The musl build is unknown.",
+                  nextStep: "Check the build.",
+                  advisoryId: null,
+                  component: null,
+                },
+              ],
+            },
+          ],
+        },
+      ] as never;
+    };
+    const opening = `${X86}: Upgrade to 2 (liba 9) fixes both bundled advisories and adds 1. ${MUSL}: No upgrade is confirmed to fix the bundled advisories: 2 is unverified, requires musl 1.3+. The musl build is unknown.`;
+
+    it.each([single, batch])(
+      "opens with each platform's result (%p)",
+      async (render) => {
+        for (const surface of ["cli", "mcp"] as const) {
+          const text = await render(
+            "psycopg2-binary@2.9.10",
+            surface,
+            [],
+            perPlatform,
+          );
+          expect(text).toContain(opening);
+          expect(text).not.toContain("Consult the candidate checks");
+        }
+      },
+    );
+
+    it("gives a verbose report a line per platform and the checks behind it", () => {
+      const value = structuredClone(
+        captures["lxml libxslt evidence"],
+      ) as unknown as VulnerabilityReport;
+      if (!value.security) throw new Error("Not a fixture");
+      value.security.bundledUpgradeGuidance = {
+        status: "NO_VERIFIED_REPLACEMENT",
+        candidates: [
+          {
+            version: "2",
+            status: "PARTIAL",
+            requiredGlibcVersion: null,
+            packageCheck: "NON_AFFECTING",
+            components: [],
+          },
+        ],
+        upstreamReleases: [],
+        coverageGaps: [],
+      };
+      perPlatform(value.security);
+      const text = flat(
+        formatPackageVulnerabilitiesTerminal(value, {
+          verbose: true,
+          terminalWidth: 200,
+        }),
+      );
+      for (const part of [
+        opening,
+        `Upgrade (${X86}): lxml 2 bundles liba 9, fixes 2 of 2 (1 new advisory)`,
+        `Upgrade (${MUSL}): lxml 2 unverified, requires musl 1.3+`,
+        `Incomplete checks of lxml 2 (${MUSL}) The musl build is unknown. Check the build.`,
+      ])
+        expect(text).toContain(part);
+    });
+
+    it("gives verbose batches a row and checks per platform", async () => {
+      const text = await batch(
+        "psycopg2-binary@2.9.10",
+        "cli",
+        [],
+        perPlatform,
+        true,
+      );
+      for (const part of [
+        opening,
+        `Upgrade (${X86}): psycopg2-binary 2 (liba 9) fixes 2 of 2 (1 new)`,
+        `Upgrade (${MUSL}): psycopg2-binary 2 unverified, requires musl 1.3+`,
+        `Upgrade to psycopg2-binary 2 (${X86}) 1 new advisory IDs: CVE-2030-3`,
+        `Upgrade to psycopg2-binary 2 (${MUSL}) The musl build is unknown. Check the build.`,
+      ])
+        expect(text).toContain(part);
+    });
+  });
+
   it("verbose folds identical wheels and keeps each one's artifact and files", () => {
     const value = structuredClone(
       captures["lxml libxslt evidence"],

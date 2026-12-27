@@ -1,6 +1,12 @@
 import type { VulnerabilityReport } from "@githits/core-internal";
-import { bundledPlatform } from "./platform-rows.js";
+import { bundledPlatform, groupBy } from "./platform-rows.js";
 import { sanitizeProse, sanitizeTerminalText } from "./terminal-text.js";
+import {
+  platformBlockers,
+  type UpgradePlatform,
+  upgradePlatformNames,
+  upgradePlatforms,
+} from "./upgrade-profiles.js";
 import {
   compareVersionsAscending,
   isPrerelease,
@@ -10,6 +16,12 @@ import {
 type UpgradeCandidate = NonNullable<
   NonNullable<VulnerabilityReport["security"]>["bundledUpgradeGuidance"]
 >["candidates"][number];
+/** The parts of a suggested upgrade, or of one platform's view, to compare. */
+type ComparableUpgrade = Pick<
+  UpgradeCandidate,
+  "version" | "status" | "requiredGlibcVersion" | "packageCheck" | "components"
+> & { requiredMuslVersion?: string | null };
+type ComponentResult = UpgradeCandidate["components"][number];
 
 export const bundledUpgradeVerdicts = new Map([
   ["verified", "verified"],
@@ -23,8 +35,64 @@ export const bundledUpgradeBlockers = new Map([
   ["unverified", "unverified"],
 ]);
 
-export function bundledUpgradePlatform(glibc: string | null): string {
-  return glibc ? `requires glibc ${sanitizeTerminalText(glibc)}+` : "";
+/** The libc an upgrade's wheel needs; empty when it needs no newer one. */
+export function bundledUpgradePlatform(candidate: {
+  requiredGlibcVersion: string | null;
+  requiredMuslVersion?: string | null;
+}): string {
+  const floors = [
+    ["glibc", candidate.requiredGlibcVersion],
+    ["musl", candidate.requiredMuslVersion],
+  ].flatMap(([libc, version]) =>
+    version ? `${libc} ${sanitizeTerminalText(version)}+` : [],
+  );
+  return floors.length ? `requires ${floors.join(" and ")}` : "";
+}
+
+/**
+ * One result per component. The backend can send several rows for one, such
+ * as the version an upgrade replaces and a copy only the upgrade ships. An
+ * installed advisory is cleared only if no row leaves it open, so the rows'
+ * cleared counts are not added when they can overlap.
+ */
+export function componentResult(
+  rows: readonly ComponentResult[],
+  component: string,
+  installed: ReadonlySet<string>,
+): ComponentResult | undefined {
+  const own = rows.filter((row) => row.component === component);
+  const [first] = own;
+  if (!first || own.length === 1) return first;
+  const union = (list: (row: ComponentResult) => readonly string[]) => [
+    ...new Set(own.flatMap(list)),
+  ];
+  const remaining = union((row) => row.remainingAdvisoryIds);
+  const unresolved = union((row) => row.unresolvedAdvisoryIds).filter(
+    (id) => !remaining.includes(id),
+  );
+  const cleared = own.filter((row) => row.clearedAdvisoryCount);
+  const covered = own.reduce(
+    (total, row) =>
+      total +
+      row.clearedAdvisoryCount +
+      new Set([...row.remainingAdvisoryIds, ...row.unresolvedAdvisoryIds]).size,
+    0,
+  );
+  return {
+    ...first,
+    candidateVersions: union((row) => row.candidateVersions),
+    remainingAdvisoryIds: remaining,
+    unresolvedAdvisoryIds: unresolved,
+    introducedAdvisoryIds: union((row) => row.introducedAdvisoryIds),
+    unresolvedCandidateAdvisoryIds: union(
+      (row) => row.unresolvedCandidateAdvisoryIds ?? [],
+    ),
+    // Rows that together cover fewer advisories stay an incomplete comparison.
+    clearedAdvisoryCount:
+      cleared.length && covered >= installed.size
+        ? installed.size - remaining.length - unresolved.length
+        : (cleared[0]?.clearedAdvisoryCount ?? 0),
+  };
 }
 
 export function bundledUpgradeBlocker(status: string): string | undefined {
@@ -40,11 +108,12 @@ type BundledReplacementCheck = NonNullable<
   >[number]["replacementCheck"]
 >;
 
-/** The profile whose wheel the backend compares upgrades with. */
+/** The profile compared in a report without a comparison per platform. */
 const COMPARED_PROFILE = "linux-x64";
 
 /**
- * Which affected groups the suggested upgrades were compared with. The
+ * Which affected groups the suggested upgrades were compared with, for a
+ * report without a comparison per platform (see `upgradePlatforms`). There the
  * backend compares upgrades with the x86-64 glibc wheel alone; each PyPI
  * group's `replacementCheck` names the profiles its wheel covers and says why
  * the others have no result. Groups without one belong to the comparison.
@@ -120,18 +189,31 @@ export function upgradeLabel(platforms: string): string {
   return platforms ? `Upgrade (${platforms})` : "Upgrade";
 }
 
+interface PhraseOptions {
+  /** Replaces the libc the upgrade needs. */
+  platform?: string;
+  /** Give the count instead of `all`, where that would claim too much. */
+  counted?: boolean;
+  /** Advisories of every platform the phrase is about, when all are fixed. */
+  total?: number;
+}
+
 export interface UpgradeComparison {
   fixed: number;
+  /** Nothing of the comparison is confirmed either way. */
+  undecided: boolean;
+  /** Some installed advisory has no result. */
+  incomplete: boolean;
   verified: boolean;
   added: string[];
-  /** The verdict as a row of the evidence. */
-  line: string;
+  /** The verdict as a row of the evidence, naming the platforms it is for. */
+  line: (platforms?: string) => string;
   /** Advisories of the installed components, each once. */
   total: number;
   /** The upgrade is known to leave or add confirmed advisories and fix none. */
   worse: boolean;
   /** The verdict in the report's upgrade sentence; `noun` follows the count fixed. */
-  phrase: (noun?: string) => string;
+  phrase: (noun?: string, options?: PhraseOptions) => string;
 }
 
 const blockedPhrases = new Map([
@@ -149,16 +231,15 @@ const blockedPhrases = new Map([
 export function compareUpgrade(
   name: string,
   installed: ReadonlyMap<string, ReadonlySet<string>>,
-  candidate: UpgradeCandidate,
+  candidate: ComparableUpgrade,
   /** The package itself is affected, so say if the upgrade clears it. */
   direct = false,
-  /** The platforms compared, when other affected ones are not. */
-  platforms = "",
 ): UpgradeComparison {
   const version = sanitizeTerminalText(candidate.version);
-  const prefix = `  ${upgradeLabel(platforms)}: ${sanitizeTerminalText(name)} ${version}`;
-  const glibc = candidate.requiredGlibcVersion;
-  const platform = glibc ? `, ${bundledUpgradePlatform(glibc)}` : "";
+  const line = (platforms = "", verdict: string) =>
+    `  ${upgradeLabel(platforms)}: ${sanitizeTerminalText(name)} ${version}${verdict}`;
+  const floor = bundledUpgradePlatform(candidate);
+  const platform = floor && `, ${floor}`;
   const ids = new Set([...installed.values()].flatMap((set) => [...set]));
   const introduced = candidate.components.flatMap(
     (row) => row.introducedAdvisoryIds,
@@ -166,20 +247,22 @@ export function compareUpgrade(
   const added = new Set(introduced.filter((id) => !ids.has(id)));
   const blocked = (reason: string) => ({
     fixed: 0,
+    undecided: true,
+    incomplete: true,
     verified: false,
     added: [...added],
-    line: `${prefix} ${reason}${platform}`,
+    line: (platforms?: string) => line(platforms, ` ${reason}${platform}`),
     total: ids.size,
     worse: false,
-    phrase: () =>
-      `${version} ${blockedPhrases.get(reason) ?? reason}${platform}`,
+    phrase: (_noun?: string, options: PhraseOptions = {}) =>
+      `${version} ${blockedPhrases.get(reason) ?? reason}${options.platform ?? platform}`,
   });
   const blocker = bundledUpgradeBlocker(candidate.status);
   if (blocker) return blocked(blocker);
   const remaining = new Set<string>();
   const unresolved = new Set<string>();
   for (const [component, current] of installed) {
-    const row = candidate.components.find((r) => r.component === component);
+    const row = componentResult(candidate.components, component, current);
     if (
       !row ||
       row.clearedAdvisoryCount +
@@ -262,22 +345,31 @@ export function compareUpgrade(
     ...(verified ? ["verified"] : []),
     ...notes,
   ];
-  const result = (noun: string): string => {
+  const result = (noun: string, options: PhraseOptions): string => {
     if (!fixed) return outcome.join(" and ") || "has no confirmed fixes";
-    const every = fixed === 2 ? "both" : `all ${fixed}`;
-    const all = fixed === 1 ? (noun ? "the" : "it") : every;
-    const count = fixed === ids.size ? all : `${fixed} of ${ids.size}`;
+    const total = options.total ?? fixed;
+    const every = total === 2 ? "both" : `all ${total}`;
+    const all = total === 1 ? (noun ? "the" : "it") : every;
+    const count =
+      fixed !== ids.size
+        ? `${fixed} of ${ids.size}`
+        : options.counted
+          ? `${total} of ${total}`
+          : all;
     return `fixes ${count}${noun}${added.size ? ` and adds ${added.size}` : ""}`;
   };
   return {
     fixed,
+    undecided: !fixed && !remaining.size && !added.size,
+    incomplete: unresolved.size > 0,
     verified,
     added: [...added],
-    line: `${prefix}${bundle} ${verdict}${note(details)}${platform}`,
+    line: (platforms) =>
+      line(platforms, `${bundle} ${verdict}${note(details)}${platform}`),
     total: ids.size,
     worse,
-    phrase: (noun = "") =>
-      `${version}${bundle} ${result(noun)}${note(remarks)}${platform}`,
+    phrase: (noun = "", options = {}) =>
+      `${version}${bundle} ${result(noun, options)}${note(remarks)}${options.platform ?? platform}`,
   };
 }
 
@@ -304,7 +396,7 @@ interface UpgradeGuidance {
 }
 
 export interface UpgradeOutcome {
-  /** One sentence for the opening. */
+  /** For the opening; one line for each set of platforms with its own result. */
   sentence: string;
   /** Some upgrade is verified to fix every bundled advisory. */
   verified: boolean;
@@ -332,8 +424,21 @@ export function scopedUpgradeOutcome<
   idsOf: (group: G) => readonly string[],
   guidance: UpgradeGuidance | undefined,
   direct: boolean,
+  /** The backend's `upgradePaths`, proven on every platform. */
+  paths: readonly string[] = [],
 ): UpgradeOutcome | undefined {
   if (!groups.length) return undefined;
+  const platforms = upgradePlatforms(groups, guidance?.candidates ?? []);
+  if (guidance && platforms.length)
+    return platformUpgradeOutcome(
+      name,
+      groups,
+      platforms,
+      idsOf,
+      guidance,
+      direct,
+      paths,
+    );
   const scope = upgradeScope(groups, guidance);
   const reasons = sanitizeProse(scope.notes.join(" "));
   // A package without a newer release has none for any platform.
@@ -355,6 +460,166 @@ export function scopedUpgradeOutcome<
     sentence: `${only}${outcome.sentence} ${reasons}`.trimEnd(),
     verified: false,
     scoped: true,
+  };
+}
+
+/**
+ * The outcome from the comparison per platform. Platforms on which every
+ * upgrade has the same result share a line, which names them unless they are
+ * all the affected ones. The libc an upgrade needs is part of no result: it
+ * follows it, for the platforms it is about. Lines with the most helpful
+ * upgrade come first.
+ */
+function platformUpgradeOutcome<
+  G extends {
+    component: string;
+    platform: string;
+    replacementCheck?: BundledReplacementCheck;
+  },
+>(
+  name: string,
+  groups: readonly G[],
+  platforms: readonly UpgradePlatform<G, UpgradeCandidate>[],
+  idsOf: (group: G) => readonly string[],
+  guidance: UpgradeGuidance,
+  direct: boolean,
+  paths: readonly string[],
+): UpgradeOutcome {
+  const { candidates } = guidance;
+  const results = platforms.map((platform) => {
+    const installed = advisoriesByComponent(platform.groups, idsOf);
+    return {
+      platform,
+      installed,
+      choices: platform.candidates.map((view) => {
+        const choice = compareUpgrade(name, installed, view, direct);
+        // The backend puts the reason for the whole comparison first.
+        const reason = choice.undecided ? platformBlockers(view)[0] : undefined;
+        return {
+          ...choice,
+          floor: bundledUpgradePlatform(view),
+          reason: reason ? sanitizeProse(reason.message) : "",
+        };
+      }),
+    };
+  });
+  const share = (total?: number) => [
+    ...groupBy(results, ({ choices }) =>
+      choices.map((choice) => [
+        choice.phrase("", { platform: "", total }),
+        choice.reason,
+        total ?? choice.total,
+      ]),
+    ).values(),
+  ];
+  // Upgrades verified on every platform fix the distinct advisories of all.
+  const every = results.every(({ choices }) =>
+    choices.every((choice) => choice.verified),
+  )
+    ? new Set(
+        results.flatMap(({ installed }) =>
+          [...installed.values()].flatMap((ids) => [...ids]),
+        ),
+      ).size
+    : undefined;
+  const total = every && share(every).length === 1 ? every : undefined;
+  const shared = share(total);
+  // A platform outside the comparison has only the backend's reason.
+  const compared = new Set(platforms.map(({ profile }) => profile));
+  const notes = new Set(
+    groups.flatMap(({ replacementCheck: check }) =>
+      check?.unverifiedProfiles.some((profile) => !compared.has(profile))
+        ? (check.message ?? [])
+        : [],
+    ),
+  );
+  const scoped = shared.length > 1 || notes.size > 0;
+  const rank = ([first]: typeof results): number =>
+    Math.max(
+      ...(first?.choices ?? []).map((choice) =>
+        choice.fixed
+          ? choice.fixed === choice.total && !choice.added.length
+            ? 3
+            : 2
+          : choice.undecided
+            ? 0
+            : 1,
+      ),
+    );
+  const lines = [...shared]
+    .sort((a, b) => rank(b) - rank(a))
+    .map((members) => {
+      const names = (own: typeof results) =>
+        upgradePlatformNames(
+          own.map(({ platform }) => platform),
+          platforms,
+        );
+      const choices = (members[0]?.choices ?? []).map((choice, index) => {
+        const floors = [
+          ...groupBy(members, ({ choices }) => choices[index]?.floor).values(),
+        ].flatMap((own) => {
+          const floor = own[0]?.choices[index]?.floor;
+          if (!floor) return [];
+          return own.length === members.length
+            ? floor
+            : `${floor} on ${names(own)}`;
+        });
+        const options: PhraseOptions = {
+          platform: floors.map((floor) => `, ${floor}`).join(""),
+          // Without a platform, `all` is the backend's call.
+          counted: !scoped && !paths.includes(candidates[index]?.version ?? ""),
+          total,
+        };
+        return {
+          ...choice,
+          ...(total !== undefined && { total }),
+          phrase: (noun?: string) => choice.phrase(noun, options),
+        };
+      });
+      const reasons = groupBy(
+        choices.flatMap(({ reason }, index) =>
+          reason ? { reason, version: candidates[index]?.version ?? "" } : [],
+        ),
+        ({ reason }) => reason,
+      );
+      return [
+        `${scoped ? `${names(members)}: ` : ""}${upgradeSentence(name, guidance.status, choices, direct || scoped)}`,
+        ...[...reasons.values()].map((own) =>
+          choices.length === 1 || own.length === choices.length
+            ? own[0]?.reason
+            : `${own.map(({ version }) => sanitizeTerminalText(version)).join(", ")}: ${own[0]?.reason}`,
+        ),
+      ].join(" ");
+    });
+  const pending = pendingCheck(guidance, [
+    ...candidates,
+    ...platforms.flatMap((platform) => platform.candidates),
+  ]);
+  const reviewable = candidates.filter(
+    ({ packageCheck }, index) =>
+      packageCheck === "NON_AFFECTING" &&
+      results.some(({ choices, platform }) => {
+        const [choice, view] = [choices[index], platform.candidates[index]];
+        return (
+          !!choice?.fixed &&
+          !choice.floor &&
+          (view?.status === "VERIFIED" || view?.status === "PARTIAL")
+        );
+      }),
+  );
+  return {
+    sentence: [
+      ...lines,
+      ...(pending ? [pending] : []),
+      ...[...notes].map((note) => sanitizeProse(note)),
+    ].join("\n"),
+    verified: candidates.some(
+      ({ version }, index) =>
+        paths.includes(version) &&
+        results.every(({ choices }) => choices[index]?.verified),
+    ),
+    ...(scoped && { scoped }),
+    ...(reviewable.length === 1 && { reviewTarget: reviewable[0]?.version }),
   };
 }
 
@@ -392,29 +657,46 @@ export function upgradeOutcome(
       !candidate.requiredGlibcVersion,
   );
   return {
-    sentence: upgradeSentence(name, guidance, choices, direct || partial),
+    sentence: upgradeSentence(
+      name,
+      guidance.status,
+      choices,
+      direct || partial,
+      pendingCheck(guidance, guidance.candidates),
+    ),
     verified: choices.some((choice) => choice.verified),
     ...(reviewable.length === 1 && { reviewTarget: reviewable[0]?.version }),
   };
 }
 
-/** Upgrades that fix something come first. */
-function upgradeSentence(
-  name: string,
-  guidance: UpgradeGuidance,
-  choices: readonly UpgradeComparison[],
-  direct: boolean,
-): string {
-  const status = guidance.status.toLowerCase();
-  const [check] = (guidance.coverageGaps ?? []).flatMap(
+/** Why GitHits can offer no upgrade yet, or not every one. */
+function pendingCheck(
+  { status, coverageGaps = [] }: UpgradeGuidance,
+  candidates: readonly { status: string }[],
+): string | undefined {
+  const [check] = coverageGaps.flatMap(
     ({ reason = "" }) => packageChecks.get(reason) ?? [],
   );
   const running =
-    status === "checks_in_progress" &&
-    !guidance.candidates.some(
+    status.toLowerCase() === "checks_in_progress" &&
+    !candidates.some(
       (candidate) => candidate.status.toLowerCase() === "checks_in_progress",
     );
-  const pending = check ?? (running ? bundledChecksPending : undefined);
+  return check ?? (running ? bundledChecksPending : undefined);
+}
+
+/** Upgrades that fix something come first. */
+function upgradeSentence(
+  name: string,
+  guidanceStatus: string,
+  choices: readonly Pick<
+    UpgradeComparison,
+    "fixed" | "total" | "worse" | "phrase"
+  >[],
+  direct: boolean,
+  pending?: string,
+): string {
+  const status = guidanceStatus.toLowerCase();
   // "Them" would be ambiguous after the package's own advisories.
   const them = direct ? "the bundled advisories" : "them";
   if (!choices.length) {

@@ -1378,9 +1378,12 @@ function separated(checks: string[], bundled: string[]): string[] {
     : [...checks, ...bundled];
 }
 
-type CandidateComponent = NonNullable<
-  VulnerabilityBatchAssessment["bundledUpgradeGuidance"]
->["candidates"][number]["components"][number];
+type CandidateComponent = Omit<
+  NonNullable<
+    VulnerabilityBatchAssessment["bundledUpgradeGuidance"]
+  >["candidates"][number]["components"][number],
+  "fixesComponent"
+>;
 
 /** Unresolved advisories of a suggested upgrade's component that nothing names. */
 interface UnlistedAdvisories {

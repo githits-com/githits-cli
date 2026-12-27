@@ -1,0 +1,388 @@
+import { describe, expect, it } from "bun:test";
+import type { BundledUpgradeProfile } from "@githits/core-internal";
+import {
+  bundledUpgradePlatform,
+  componentResult,
+  scopedUpgradeOutcome,
+} from "./bundled-upgrades.js";
+import { upgradePlatforms } from "./upgrade-profiles.js";
+
+const TAGS = {
+  "linux-x64": "manylinux_2_17_x86_64",
+  "linux-arm64": "manylinux_2_17_aarch64",
+  "linuxmusl-x64": "musllinux_1_1_x86_64",
+} as const;
+type Profile = keyof typeof TAGS;
+const X64 = TAGS["linux-x64"];
+const ARM = TAGS["linux-arm64"];
+const MUSL = TAGS["linuxmusl-x64"];
+
+const group = (
+  profile: Profile,
+  ids: string,
+  platform: string = TAGS[profile],
+) => ({
+  component: "OpenSSL",
+  platform,
+  ids: [...ids],
+  replacementCheck: {
+    verifiedVersions: [],
+    verifiedProfiles: [],
+    unverifiedProfiles: [profile] as string[],
+    message: `No replacement was verified for the ${profile} wheel. Consult the candidate checks for that profile.`,
+  },
+});
+const row = (
+  cleared: number,
+  remaining = "",
+  added = "",
+  unresolved = "",
+  component = "OpenSSL",
+): BundledUpgradeProfile["components"][number] => ({
+  component,
+  candidateVersions: [],
+  clearedAdvisoryCount: cleared,
+  remainingAdvisoryIds: [...remaining],
+  introducedAdvisoryIds: [...added],
+  unresolvedAdvisoryIds: [...unresolved],
+  unresolvedCandidateAdvisoryIds: [],
+});
+const gap = (
+  message: string,
+  fields: Partial<BundledUpgradeProfile["coverageGaps"][number]> = {},
+) => ({
+  reason: "fixture",
+  message,
+  nextStep: "",
+  advisoryId: null,
+  component: null,
+  ...fields,
+});
+const on = (
+  profile: Profile,
+  components: BundledUpgradeProfile["components"],
+  fields: Partial<BundledUpgradeProfile> = {},
+): BundledUpgradeProfile => ({
+  profile,
+  status: "PARTIAL",
+  requiredGlibcVersion: null,
+  requiredMuslVersion: null,
+  coverageGaps: [],
+  components,
+  ...fields,
+});
+const upgrade = (
+  version: string,
+  profiles: BundledUpgradeProfile[],
+  status = "PARTIAL",
+) => ({
+  version,
+  status,
+  requiredGlibcVersion: null,
+  packageCheck: "NON_AFFECTING",
+  components: profiles[0]?.components ?? [],
+  profiles,
+});
+const outcome = (
+  groups: ReturnType<typeof group>[],
+  candidates: ReturnType<typeof upgrade>[],
+  paths: string[] = [],
+  status = "NO_VERIFIED_REPLACEMENT",
+) =>
+  scopedUpgradeOutcome(
+    "pkg",
+    groups,
+    ({ ids }) => ids,
+    { status, candidates: candidates as never },
+    false,
+    paths,
+  );
+
+describe("upgrade outcome per platform", () => {
+  const verified = { status: "VERIFIED" };
+
+  it("gives each set of platforms with its own result a line, the most helpful first", () => {
+    expect(
+      outcome(
+        [
+          group("linux-x64", "abc"),
+          group("linux-arm64", "abc"),
+          group("linuxmusl-x64", "ab"),
+        ],
+        [
+          upgrade("2", [
+            on("linux-x64", [row(1, "bc", "x")]),
+            on("linux-arm64", [row(1, "bc", "x")]),
+            on("linuxmusl-x64", [row(2)], verified),
+          ]),
+        ],
+      ),
+    ).toEqual({
+      sentence: [
+        `${MUSL}: Upgrade to 2 fixes both bundled advisories (verified).`,
+        `${X64}, ${ARM}: Upgrade to 2 fixes 1 of 3 bundled advisories and adds 1.`,
+      ].join("\n"),
+      verified: false,
+      scoped: true,
+      reviewTarget: "2",
+    });
+  });
+
+  it("names no platform where the results are the same", () => {
+    const result = outcome(
+      [group("linux-arm64", "ab"), group("linuxmusl-x64", "ab")],
+      [
+        upgrade("2", [
+          on("linux-arm64", [row(0, "ab")]),
+          on("linuxmusl-x64", [row(0, "ab")]),
+        ]),
+      ],
+    );
+    expect(result?.sentence).toBe("No upgrade fixes them: 2 leaves 2.");
+    expect(result?.scoped).toBeUndefined();
+  });
+
+  it("says `all` without a platform only for a proven upgrade path", () => {
+    const groups = [group("linux-x64", "abc"), group("linux-arm64", "abcd")];
+    const both = [
+      upgrade(
+        "2",
+        [
+          on("linux-x64", [row(3)], verified),
+          on("linux-arm64", [row(4)], verified),
+        ],
+        "VERIFIED",
+      ),
+    ];
+    // Distinct advisories of both platforms, not their sum.
+    expect(outcome(groups, both, ["2"])).toMatchObject({
+      sentence: "Upgrade to 2 fixes all 4 bundled advisories (verified).",
+      verified: true,
+    });
+    expect(outcome(groups, both)).toMatchObject({
+      sentence: "Upgrade to 2 fixes 4 of 4 bundled advisories (verified).",
+      verified: false,
+    });
+  });
+
+  it("keeps platforms apart whose verified upgrade ships other versions", () => {
+    const ships = (version: string, cleared: number) => [
+      { ...row(cleared), candidateVersions: [version] },
+    ];
+    expect(
+      outcome(
+        [group("linux-x64", "abc"), group("linux-arm64", "abcd")],
+        [
+          upgrade(
+            "2",
+            [
+              on("linux-x64", ships("3.5", 3), verified),
+              on("linux-arm64", ships("3.6", 4), verified),
+            ],
+            "VERIFIED",
+          ),
+        ],
+        ["2"],
+      ),
+    ).toMatchObject({
+      sentence: [
+        `${X64}: Upgrade to 2 (OpenSSL 3.5) fixes all 3 bundled advisories (verified).`,
+        `${ARM}: Upgrade to 2 (OpenSSL 3.6) fixes all 4 bundled advisories (verified).`,
+      ].join("\n"),
+      verified: true,
+      scoped: true,
+    });
+  });
+
+  it("states a libc floor for the platforms that have it", () => {
+    const groups = [group("linux-x64", "ab"), group("linuxmusl-x64", "ab")];
+    const floor = { requiredMuslVersion: "1.2" };
+    const partial = [row(1, "b")];
+    expect(
+      outcome(groups, [
+        upgrade("2", [
+          on("linux-x64", partial),
+          on("linuxmusl-x64", partial, floor),
+        ]),
+      ]),
+    ).toMatchObject({
+      sentence: `Upgrade to 2 fixes 1 of 2 bundled advisories, requires musl 1.2+ on ${MUSL}.`,
+      reviewTarget: "2",
+    });
+    expect(
+      outcome(groups.slice(1), [
+        upgrade("2", [on("linuxmusl-x64", partial, floor)]),
+      ]),
+    ).toEqual({
+      sentence:
+        "Upgrade to 2 fixes 1 of 2 bundled advisories, requires musl 1.2+.",
+      verified: false,
+    });
+    expect(
+      bundledUpgradePlatform({
+        requiredGlibcVersion: "2.28",
+        requiredMuslVersion: "1.2",
+      }),
+    ).toBe("requires glibc 2.28+ and musl 1.2+");
+  });
+
+  it("gives a blocked platform the backend's own reason", () => {
+    const groups = [group("linux-x64", "ab"), group("linux-arm64", "ab")];
+    const blocked = on("linux-arm64", [], {
+      status: "UNVERIFIED",
+      requiredGlibcVersion: "2.27",
+      coverageGaps: [
+        gap("About one advisory.", { advisoryId: "CVE-1" }),
+        gap("About OpenSSL.", { component: "OpenSSL" }),
+        gap("Requires glibc 2.27.", {
+          reason: "upgrade_platform_floor_required",
+        }),
+        gap("GitHits could not identify all components."),
+      ],
+    });
+    const text = outcome(groups, [
+      upgrade("3", [on("linux-x64", [row(1, "b")]), blocked]),
+      upgrade("2", [
+        on("linux-x64", [row(0, "ab")]),
+        on("linux-arm64", [row(0, "ab")]),
+      ]),
+    ])?.sentence;
+    expect(text).toBe(
+      [
+        `${X64}: Upgrade to 3 fixes 1 of 2 bundled advisories; 2 leaves 2.`,
+        `${ARM}: No upgrade is confirmed to fix the bundled advisories: 3 is unverified, requires glibc 2.27+; 2 leaves 2. 3: GitHits could not identify all components.`,
+      ].join("\n"),
+    );
+    expect(text).not.toContain("Consult the candidate checks");
+  });
+
+  it("explains a platform where every outcome is unknown", () => {
+    expect(
+      outcome(
+        [group("linux-arm64", "ab")],
+        [
+          upgrade("2", [
+            on("linux-arm64", [row(0, "", "", "ab")], {
+              coverageGaps: [gap("The build is unknown.")],
+            }),
+          ]),
+        ],
+      )?.sentence,
+    ).toBe(
+      "No upgrade is confirmed to fix them: 2 has no confirmed fixes (outcome unknown for all 2). The build is unknown.",
+    );
+  });
+
+  it("keeps the backend's message only for a platform nothing was compared on", () => {
+    const arm = group("linux-arm64", "ab");
+    arm.replacementCheck.message = "Arm was not selected.";
+    expect(
+      outcome(
+        [group("linux-x64", "ab"), arm],
+        [upgrade("2", [on("linux-x64", [row(1, "b")])])],
+      )?.sentence,
+    ).toBe(
+      `${X64}: Upgrade to 2 fixes 1 of 2 bundled advisories.\nArm was not selected.`,
+    );
+  });
+
+  it("states pending checks once", () => {
+    const result = outcome(
+      [group("linux-x64", "ab"), group("linux-arm64", "ab")],
+      [
+        upgrade("2", [
+          on("linux-x64", [row(1, "b")]),
+          on("linux-arm64", [row(0, "ab")]),
+        ]),
+      ],
+      [],
+      "CHECKS_IN_PROGRESS",
+    );
+    expect(result?.sentence.split("has not finished checking")).toHaveLength(2);
+  });
+
+  it("tells the platforms of one universal wheel apart by profile", () => {
+    const any = group("linux-x64", "ab", "any");
+    any.replacementCheck.unverifiedProfiles.push("linux-arm64");
+    expect(
+      outcome(
+        [any],
+        [
+          upgrade("2", [
+            on("linux-x64", [row(1, "b")]),
+            on("linux-arm64", [row(0, "ab")]),
+          ]),
+        ],
+      )?.sentence.split("\n"),
+    ).toEqual([
+      "Linux x64: Upgrade to 2 fixes 1 of 2 bundled advisories.",
+      "linux-arm64: No upgrade fixes the bundled advisories: 2 leaves 2.",
+    ]);
+  });
+
+  it("keeps the single comparison of a report without profiles", () => {
+    expect(
+      outcome(
+        [group("linux-x64", "ab"), group("linux-arm64", "ab")],
+        [{ ...upgrade("2", []), components: [row(1, "b")] }],
+      )?.sentence,
+    ).toStartWith(
+      `${X64}: Upgrade to 2 fixes 1 of 2 bundled advisories. No replacement was verified for the linux-arm64 wheel.`,
+    );
+  });
+});
+
+describe("upgrade platforms", () => {
+  it("marks a platform one upgrade leaves out as unverified for it", () => {
+    const [, arm] = upgradePlatforms(
+      [group("linux-x64", "a"), group("linux-arm64", "a")],
+      [
+        upgrade("3", [on("linux-x64", []), on("linux-arm64", [])]),
+        upgrade("2", [on("linux-x64", [])]),
+      ],
+    );
+    expect(arm?.candidates.map(({ status }) => status)).toEqual([
+      "PARTIAL",
+      "UNVERIFIED",
+    ]);
+  });
+
+  it("leaves out platforms without an affected wheel", () => {
+    expect(
+      upgradePlatforms(
+        [group("linux-x64", "a")],
+        [upgrade("2", [on("linux-x64", []), on("linuxmusl-x64", [])])],
+      ).map(({ profile }) => profile),
+    ).toEqual(["linux-x64"]);
+  });
+});
+
+describe("component result", () => {
+  const ids = new Set("abcd");
+
+  it("joins the row of a replaced version with one only the upgrade ships", () => {
+    expect(
+      componentResult(
+        [row(0), row(0, "ab", "x", "cd"), row(9, "", "", "", "other")],
+        "OpenSSL",
+        ids,
+      ),
+    ).toMatchObject({
+      clearedAdvisoryCount: 0,
+      remainingAdvisoryIds: ["a", "b"],
+      unresolvedAdvisoryIds: ["c", "d"],
+      introducedAdvisoryIds: ["x"],
+    });
+  });
+
+  it("clears only what no copy leaves open, without adding overlapping counts", () => {
+    // One copy had a, b and c; the other b, c and d.
+    expect(
+      componentResult([row(2, "c"), row(2, "", "", "d")], "OpenSSL", ids),
+    ).toMatchObject({ clearedAdvisoryCount: 2 });
+    // Two advisories are in neither row.
+    expect(
+      componentResult([row(1), row(1)], "OpenSSL", ids)?.clearedAdvisoryCount,
+    ).toBe(1);
+  });
+});
