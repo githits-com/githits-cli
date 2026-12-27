@@ -30,6 +30,7 @@ type GapGuidance = Omit<
   | "component"
   | "componentVersion"
   | "platform"
+  | "divergedFixBoundary"
 > & {
   advisoryId?: string | null;
   retryAt?: string | null;
@@ -1148,13 +1149,13 @@ export function platformCheckLines(
 /** Names a coverage row, with its platforms in a report that has several. */
 export function rowIdentity(
   row: readonly VulnerabilityComponentCoverage[],
-  rows: readonly VulnerabilityComponentCoverage[],
+  checked: readonly { platform: string }[],
 ): string {
   const [first] = row;
   if (!first) return "";
   const names = row.map((entry) => bundledPlatform(entry.platform)).join(", ");
   return sanitizeTerminalText(
-    `${first.component} ${first.componentVersion}${checkedPlatforms(rows).size > 1 ? ` (${names})` : ""}`,
+    `${first.component} ${first.componentVersion}${checkedPlatforms(checked).size > 1 ? ` (${names})` : ""}`,
   );
 }
 
@@ -1224,6 +1225,8 @@ export function formatComponentCoverage(
     uncertaintyFlags: readonly string[];
     memberPaths?: readonly string[];
   })[] = [],
+  /** Every platform with a result, also those without a row. */
+  checked: readonly { platform: string }[] = all,
 ): string[] {
   // A row counts every file of its coordinate and groups list only matching
   // ones, so the flagged groups say it for all only with as many paths.
@@ -1255,7 +1258,7 @@ export function formatComponentCoverage(
   ).flatMap((merged) => {
     const [row] = merged;
     if (!row) return [];
-    const identity = rowIdentity(merged, all);
+    const identity = rowIdentity(merged, checked);
     const facts = [
       ...perPlatformLines(
         merged,
@@ -1282,7 +1285,7 @@ export function formatComponentCoverage(
   for (const [index, merged] of mergedRows.entries()) {
     const [row] = merged;
     if (!row) continue;
-    const identity = rowIdentity(merged, all);
+    const identity = rowIdentity(merged, checked);
     const total = row.unresolvedAdvisoryCount;
     const continuing = row.continuingAdvisoryCount
       ? `, ${row.continuingAdvisoryCount} still being checked`
@@ -1328,17 +1331,19 @@ export function formatComponentCoverage(
         .some(([next]) => next && sameComponent(next, row))
     )
       continue;
-    for (const { ids } of unlisted.filter((rest) => sameComponent(rest, row)))
+    for (const { ids } of unlisted.filter(
+      (rest) => !rest.platforms && sameComponent(rest, row),
+    ))
       lines.push(
         `    ${ids.length} more without a per-advisory check`,
         ...advisoryIdLines(ids, "      "),
       );
   }
-  for (const { component, ids } of unlisted.filter(
-    (rest) => !rows.some((row) => sameComponent(rest, row)),
+  for (const { component, platforms, ids } of unlisted.filter(
+    (rest) => rest.platforms || !rows.some((row) => sameComponent(rest, row)),
   ))
     lines.push(
-      `  ${sanitizeTerminalText(component)}: ${advisoryCount(ids.length)} without a per-advisory check`,
+      `  ${sanitizeTerminalText(component)}${platforms ? ` (${platforms})` : ""}: ${advisoryCount(ids.length)} without a per-advisory check`,
       ...advisoryIdLines(ids, "    "),
     );
   return [...lines, ...settledLines];
@@ -1389,6 +1394,8 @@ type CandidateComponent = Omit<
 interface UnlistedAdvisories {
   component: string;
   ids: string[];
+  /** Given when several platforms were compared; it then has a line of its own. */
+  platforms?: string;
 }
 
 /** A candidate's component list and its coverage rows can differ in name case. */
@@ -1414,6 +1421,14 @@ function unlistedAdvisoryIds(
   });
 }
 
+/** The checks behind one comparison of a suggested upgrade. */
+export interface CandidateCoverage {
+  coverageGaps: readonly GapGuidance[];
+  componentCoverage?: readonly VulnerabilityComponentCoverage[];
+  components: readonly CandidateComponent[];
+  packageCheck?: string;
+}
+
 /**
  * Verbose coverage of one suggested upgrade, as for a package report. Without
  * the backend's component rows the unresolved IDs no gap names follow the
@@ -1421,12 +1436,7 @@ function unlistedAdvisoryIds(
  * narrows a gap.
  */
 export function formatCandidateCoverage(
-  candidate: {
-    coverageGaps: readonly GapGuidance[];
-    componentCoverage?: readonly VulnerabilityComponentCoverage[];
-    components: readonly CandidateComponent[];
-    packageCheck?: string;
-  },
+  candidate: CandidateCoverage,
   surface: "cli" | "mcp",
 ): string[] {
   const { coverageGaps: gaps, componentCoverage } = candidate;
@@ -1461,10 +1471,7 @@ export function formatCandidateCoverage(
   const others = gaps.filter((gap) => !about.includes(gap));
   const statement = undecidedStatement(rows, {
     unlisted,
-    confirmed: candidate.components.flatMap((component) => [
-      ...(component.remainingAdvisoryIds ?? []),
-      ...(component.introducedAdvisoryIds ?? []),
-    ]),
+    confirmed: confirmedAdvisoryIds(candidate),
     // The advisories of the upgrade's own package are not selected.
     unknownConfirmed: candidate.packageCheck === "AFFECTED",
     verbose: true,
@@ -1478,5 +1485,128 @@ export function formatCandidateCoverage(
     ),
     ...formatVerboseCoverage(others, rows, surface),
     ...formatReportChecks(rest, true),
+  ];
+}
+
+function confirmedAdvisoryIds({ components }: CandidateCoverage): string[] {
+  return components.flatMap((component) => [
+    ...(component.remainingAdvisoryIds ?? []),
+    ...(component.introducedAdvisoryIds ?? []),
+  ]);
+}
+
+/**
+ * Entries of several platforms, each once: under the names of its platforms
+ * unless all have it.
+ */
+export function foldPlatformEntries(
+  platforms: readonly { platform: string; entries: readonly string[][] }[],
+): string[] {
+  const entries = platforms.flatMap(({ platform, entries }) =>
+    entries
+      .filter((lines) => lines.length)
+      .map((lines) => ({ platform, lines })),
+  );
+  return [...groupBy(entries, ({ lines }) => lines).values()].flatMap((own) => {
+    const lines = own[0]?.lines ?? [];
+    const names = platformNames(own, checkedPlatforms(platforms));
+    if (!names) return lines;
+    return lines.length === 1
+      ? `${names}: ${lines[0]}`
+      : [`${names}:`, ...lines.map((line) => `  ${line}`)];
+  });
+}
+
+/**
+ * Verbose coverage of one suggested upgrade compared on several platforms.
+ * What they have in common prints once: component rows fold as they do for the
+ * release itself, any other check when its text is identical. `platform` is
+ * the name the report gives each, since the upgrade's wheels can have other
+ * tags than the installed ones.
+ */
+export function formatPlatformCoverage(
+  results: readonly (CandidateCoverage & { platform: string })[],
+  surface: "cli" | "mcp",
+): string[] {
+  const [first] = results;
+  if (!first) return [];
+  if (results.length === 1) return formatCandidateCoverage(first, surface);
+  const parts = results.map((candidate) => {
+    const { platform } = candidate;
+    const rows = undecidedComponentRows(candidate.componentCoverage ?? []).map(
+      (row) => ({ ...row, platform }),
+    );
+    const gaps = candidate.coverageGaps.map((gap) =>
+      gap.component ? { ...gap, platform } : gap,
+    );
+    const about = gaps.filter((gap) => gap.component && isReportWideGap(gap));
+    const others = gaps.filter((gap) => !about.includes(gap));
+    const unlisted = unlistedAdvisoryIds(candidate.components, (component) =>
+      rows
+        .filter((row) => sameComponent(row, component))
+        .flatMap(rowAdvisoryIds),
+    );
+    return {
+      platform,
+      rows,
+      others,
+      unlisted,
+      ...placeComponentChecks(about, rows, [], true),
+    };
+  });
+  const rows = parts.flatMap((part) => part.rows);
+  const unlisted = [
+    ...groupBy(
+      parts.flatMap((part) =>
+        part.unlisted.map((rest) => ({ ...rest, platform: part.platform })),
+      ),
+      ({ component, ids }) => [component, ids],
+    ).values(),
+  ].flatMap((own) =>
+    own.slice(0, 1).map(({ component, ids }) => ({
+      component,
+      ids,
+      platforms: own
+        .map(({ platform }) => bundledPlatform(platform))
+        .join(", "),
+    })),
+  );
+  const statement = undecidedStatement(rows, {
+    unlisted,
+    confirmed: results.flatMap(confirmedAdvisoryIds),
+    unknownConfirmed: first.packageCheck === "AFFECTED",
+    groups: results,
+    verbose: true,
+  });
+  return [
+    ...formatComponentCoverage(
+      rows,
+      unlisted,
+      parts.flatMap((part) => [...part.undecided, ...part.others]),
+      statement,
+      undefined,
+      [],
+      results,
+    ),
+    ...foldPlatformEntries(
+      parts.map(({ platform, rows, others, rest }) => ({
+        platform,
+        entries: [
+          // Each check of the comparison as a whole folds by itself.
+          ...others
+            .filter(isReportWideGap)
+            .map((gap) => formatVerboseCoverage([gap], rows, surface)),
+          formatVerboseCoverage(
+            others.filter((gap) => !isReportWideGap(gap)),
+            rows,
+            surface,
+          ),
+          formatReportChecks(
+            rest.map((gap) => ({ ...gap, platform: null })),
+            true,
+          ),
+        ],
+      })),
+    ),
   ];
 }

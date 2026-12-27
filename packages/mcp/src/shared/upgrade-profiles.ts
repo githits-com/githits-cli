@@ -99,7 +99,8 @@ const PLATFORM_FLOOR = "upgrade_platform_floor_required";
 
 /**
  * The checks that kept a platform from a result, leaving out those of single
- * advisories. Checks of the comparison as a whole come first.
+ * advisories. Checks of the comparison as a whole come first. None in compact
+ * text, which does not select them.
  */
 export function platformBlockers(
   view: Pick<BundledUpgradeProfile, "coverageGaps">,
@@ -111,4 +112,15 @@ export function platformBlockers(
     ...gaps.filter((gap) => !gap.component),
     ...gaps.filter((gap) => gap.component),
   ];
+}
+
+/**
+ * The backend's one reason why a platform has no result, for the opening;
+ * empty where the view does not select it. The only place that decides where
+ * this reason comes from.
+ */
+export function platformReason(
+  view: Pick<BundledUpgradeProfile, "coverageGaps">,
+): string {
+  return platformBlockers(view)[0]?.message ?? "";
 }

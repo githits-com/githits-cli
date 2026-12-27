@@ -58,13 +58,14 @@ import {
   advisoryLookupCommand,
   affectedOutcome,
   affectedVersion,
+  type CandidateCoverage,
   checkIdLines,
   checksOf,
   compactCoverageIds,
   componentCheckLines,
-  formatCandidateCoverage,
   formatCompactCoverage,
   formatComponentCoverage,
+  formatPlatformCoverage,
   formatReportChecks,
   formatVerboseCoverage,
   gapIsAbout,
@@ -2053,11 +2054,9 @@ export function batchBundledLines(
             name,
             advisoriesByComponent(wheel.groups, idsOf),
             wheel.candidates[index] ?? candidate,
-            verbose,
-            surface,
           ),
         }))
-      : [batchUpgradeResult(name, installedIds, candidate, verbose, surface)];
+      : [batchUpgradeResult(name, installedIds, candidate)];
     /** Empty where the text holds for every affected platform. */
     const names = (own: typeof results) =>
       own.length === results.length
@@ -2073,15 +2072,21 @@ export function batchBundledLines(
       if (first && (!first.compared || (verdictLines && first.installed)))
         lines.push(first.line(names(own)));
     }
-    for (const own of groupBy(results, ({ checks }) => checks).values()) {
-      const checks = own[0]?.checks ?? [];
-      const platforms = names(own);
-      if (verbose && checks.length)
-        upgradeChecks.push([
-          `Upgrade to ${target}${platforms && ` (${platforms})`}`,
-          ...checks.map((line) => line && `  ${line}`),
-        ]);
-    }
+    if (!verbose) continue;
+    const compared = results.map(({ wheel, view, added }) => ({
+      ...view,
+      platform: wheel ? upgradePlatformNames([wheel], wheels) : "",
+      added,
+    }));
+    const checks = [
+      ...newAdvisoryLines(compared),
+      ...formatPlatformCoverage(compared, surface),
+    ];
+    if (checks.length)
+      upgradeChecks.push([
+        `Upgrade to ${target}${!wheels.length && scope.platforms ? ` (${scope.platforms})` : ""}`,
+        ...checks.map((line) => line && `  ${line}`),
+      ]);
   }
   return { findings: lines, upgradeChecks, upgrade };
 }
@@ -2090,25 +2095,47 @@ type BatchCandidate = NonNullable<
   VulnerabilityBatchAssessment["bundledUpgradeGuidance"]
 >["candidates"][number];
 type BatchUpgrade = Omit<BatchCandidate, "coverageGaps" | "components"> &
-  Pick<Parameters<typeof formatCandidateCoverage>[0], "coverageGaps"> & {
+  Pick<CandidateCoverage, "coverageGaps"> & {
     requiredMuslVersion?: string | null;
     components: (Omit<BatchCandidate["components"][number], "fixesComponent"> &
       Partial<Pick<BatchCandidate["components"][number], "fixesComponent">>)[];
   };
 
-/** One suggested upgrade's row and verbose checks, for the installed components it was compared with. */
+/** The advisories an upgrade adds, each once with the platforms it is new on. */
+function newAdvisoryLines(
+  results: readonly { platform: string; added: readonly string[] }[],
+): string[] {
+  const added = results.flatMap(({ platform, added }) =>
+    added.map((id) => ({ platform, id })),
+  );
+  const platforms = [...groupBy(added, ({ id }) => id).values()].map((own) => ({
+    id: own[0]?.id ?? "",
+    names: platformNames(own, checkedPlatforms(results)),
+  }));
+  return [...groupBy(platforms, ({ names }) => names).values()].flatMap(
+    (own) => [
+      `${own.length} new ${own.length === 1 ? "advisory" : "advisories"}${own[0]?.names ? ` (${own[0].names})` : ""}`,
+      ...advisoryIdLines(
+        own.map(({ id }) => id),
+        "  ",
+      ),
+    ],
+  );
+}
+
+/** One suggested upgrade's row, for the installed components it was compared with. */
 function batchUpgradeResult(
   name: string,
   installedIds: ReadonlyMap<string, ReadonlySet<string>>,
   candidate: BatchUpgrade,
-  verbose: boolean,
-  surface: VulnerabilitiesTextSurface,
 ): {
+  view: BatchUpgrade;
   line: (platforms?: string) => string;
   /** The backend gave a comparison, not only a status. */
   compared: boolean;
   installed: number;
-  checks: string[];
+  /** Confirmed advisories that no installed component has. */
+  added: string[];
 } {
   const installed = [...installedIds.keys()];
   const candidateStatus = candidate.status.toLowerCase();
@@ -2133,7 +2160,6 @@ function batchUpgradeResult(
     else if (fixed.length && remaining.length)
       fixes += `: ${fixed.map(sanitizeProse).join(", ")}`;
   }
-  const coverage = verbose ? formatCandidateCoverage(candidate, surface) : [];
   if (isComparedUpgrade(candidate)) {
     const { line, verified, added } = compareUpgrade(
       name,
@@ -2143,19 +2169,12 @@ function batchUpgradeResult(
     // The comparison counts advisories; the batch also names fixed components.
     const facts = [fixed.length && fixes, verified && "verified"];
     return {
+      view: candidate,
       line: (platforms) =>
         [line(platforms), ...facts].filter(Boolean).join(" | "),
       compared: true,
       installed: installed.length,
-      checks: [
-        ...(added.length
-          ? [
-              `${added.length} new ${added.length === 1 ? "advisory" : "advisories"}`,
-              ...advisoryIdLines(added, "  "),
-            ]
-          : []),
-        ...coverage,
-      ],
+      added,
     };
   }
   let qualification = verdict ?? "verdict unknown";
@@ -2173,10 +2192,11 @@ function batchUpgradeResult(
       : [qualification, platform].filter(Boolean).join(", ");
   const text = `  Upgrade: ${sanitizeIdentity(name)} ${sanitizeIdentity(candidate.version)} ${[fixes, status].filter(Boolean).join(" | ")}`;
   return {
+    view: candidate,
     line: () => text,
     compared: false,
     installed: installed.length,
-    checks: coverage,
+    added: [],
   };
 }
 

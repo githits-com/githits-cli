@@ -142,7 +142,7 @@ describe("upgrade outcome per platform", () => {
     expect(result?.scoped).toBeUndefined();
   });
 
-  it("says `all` without a platform only for a proven upgrade path", () => {
+  it("claims an unqualified full fix only for a proven upgrade path", () => {
     const groups = [group("linux-x64", "abc"), group("linux-arm64", "abcd")];
     const both = [
       upgrade(
@@ -160,9 +160,28 @@ describe("upgrade outcome per platform", () => {
       verified: true,
     });
     expect(outcome(groups, both)).toMatchObject({
-      sentence: "Upgrade to 2 fixes 4 of 4 bundled advisories (verified).",
+      sentence: `Upgrade to 2 fixes all 4 bundled advisories on ${X64}, ${ARM} (verified).`,
       verified: false,
     });
+    // What else applies already qualifies the claim.
+    const floor = { requiredMuslVersion: "1.2" };
+    for (const [profile, claim] of [
+      [
+        on("linux-x64", [row(3, "", "xy")]),
+        "fixes all 3 bundled advisories and adds 2.",
+      ],
+      [
+        on("linux-x64", [row(3)], floor),
+        "fixes all 3 bundled advisories (other checks failed or incomplete), requires musl 1.2+.",
+      ],
+      [
+        on("linux-x64", [row(3)]),
+        "fixes all 3 bundled advisories (other checks failed or incomplete).",
+      ],
+    ] as const)
+      expect(
+        outcome(groups.slice(0, 1), [upgrade("2", [profile])])?.sentence,
+      ).toBe(`Upgrade to 2 ${claim}`);
   });
 
   it("keeps platforms apart whose verified upgrade ships other versions", () => {
@@ -250,10 +269,24 @@ describe("upgrade outcome per platform", () => {
     expect(text).toBe(
       [
         `${X64}: Upgrade to 3 fixes 1 of 2 bundled advisories; 2 leaves 2.`,
-        `${ARM}: No upgrade is confirmed to fix the bundled advisories: 3 is unverified, requires glibc 2.27+; 2 leaves 2. 3: GitHits could not identify all components.`,
+        `${ARM}: No upgrade is confirmed to fix the bundled advisories: 3 could not be compared, requires glibc 2.27+; 2 leaves 2. 3: GitHits could not identify all components.`,
       ].join("\n"),
     );
     expect(text).not.toContain("Consult the candidate checks");
+    // Compact text does not select the checks.
+    expect(
+      outcome(groups, [
+        upgrade("3", [
+          on("linux-x64", [row(1, "b")]),
+          { ...blocked, coverageGaps: [] },
+        ]),
+      ])?.sentence,
+    ).toBe(
+      [
+        `${X64}: Upgrade to 3 fixes 1 of 2 bundled advisories.`,
+        `${ARM}: No upgrade is confirmed to fix the bundled advisories: 3 could not be compared, requires glibc 2.27+.`,
+      ].join("\n"),
+    );
   });
 
   it("explains a platform where every outcome is unknown", () => {

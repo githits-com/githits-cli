@@ -2,7 +2,7 @@ import type { VulnerabilityReport } from "@githits/core-internal";
 import { bundledPlatform, groupBy } from "./platform-rows.js";
 import { sanitizeProse, sanitizeTerminalText } from "./terminal-text.js";
 import {
-  platformBlockers,
+  platformReason,
   type UpgradePlatform,
   upgradePlatformNames,
   upgradePlatforms,
@@ -192,8 +192,10 @@ export function upgradeLabel(platforms: string): string {
 interface PhraseOptions {
   /** Replaces the libc the upgrade needs. */
   platform?: string;
-  /** Give the count instead of `all`, where that would claim too much. */
-  counted?: boolean;
+  /** Says that an unverified upgrade has no comparison on these platforms. */
+  perPlatform?: boolean;
+  /** Named where the phrase would otherwise claim an unqualified full fix. */
+  platforms?: string;
   /** Advisories of every platform the phrase is about, when all are fixed. */
   total?: number;
 }
@@ -255,7 +257,7 @@ export function compareUpgrade(
     total: ids.size,
     worse: false,
     phrase: (_noun?: string, options: PhraseOptions = {}) =>
-      `${version} ${blockedPhrases.get(reason) ?? reason}${options.platform ?? platform}`,
+      `${version} ${blockedPhrases.get(options.perPlatform && reason === "unverified" ? "comparison incomplete" : reason) ?? reason}${options.platform ?? platform}`,
   });
   const blocker = bundledUpgradeBlocker(candidate.status);
   if (blocker) return blocked(blocker);
@@ -350,13 +352,13 @@ export function compareUpgrade(
     const total = options.total ?? fixed;
     const every = total === 2 ? "both" : `all ${total}`;
     const all = total === 1 ? (noun ? "the" : "it") : every;
-    const count =
-      fixed !== ids.size
-        ? `${fixed} of ${ids.size}`
-        : options.counted
-          ? `${total} of ${total}`
-          : all;
-    return `fixes ${count}${noun}${added.size ? ` and adds ${added.size}` : ""}`;
+    const count = fixed === ids.size ? all : `${fixed} of ${ids.size}`;
+    const complete = fixed === ids.size && !added.size && !notes.length;
+    const on =
+      complete && !(options.platform ?? platform) && options.platforms
+        ? ` on ${options.platforms}`
+        : "";
+    return `fixes ${count}${noun}${on}${added.size ? ` and adds ${added.size}` : ""}`;
   };
   return {
     fixed,
@@ -493,12 +495,10 @@ function platformUpgradeOutcome<
       installed,
       choices: platform.candidates.map((view) => {
         const choice = compareUpgrade(name, installed, view, direct);
-        // The backend puts the reason for the whole comparison first.
-        const reason = choice.undecided ? platformBlockers(view)[0] : undefined;
         return {
           ...choice,
           floor: bundledUpgradePlatform(view),
-          reason: reason ? sanitizeProse(reason.message) : "",
+          reason: choice.undecided ? sanitizeProse(platformReason(view)) : "",
         };
       }),
     };
@@ -565,9 +565,13 @@ function platformUpgradeOutcome<
             : `${floor} on ${names(own)}`;
         });
         const options: PhraseOptions = {
+          perPlatform: true,
           platform: floors.map((floor) => `, ${floor}`).join(""),
-          // Without a platform, `all` is the backend's call.
-          counted: !scoped && !paths.includes(candidates[index]?.version ?? ""),
+          // Only the backend can say that an upgrade fixes everything.
+          ...(!scoped &&
+            !paths.includes(candidates[index]?.version ?? "") && {
+              platforms: names(members),
+            }),
           total,
         };
         return {

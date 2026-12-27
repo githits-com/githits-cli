@@ -654,7 +654,7 @@ describe("platform rows (real dev records)", () => {
         },
       ] as never;
     };
-    const opening = `${X86}: Upgrade to 2 (liba 9) fixes both bundled advisories and adds 1. ${MUSL}: No upgrade is confirmed to fix the bundled advisories: 2 is unverified, requires musl 1.3+. The musl build is unknown.`;
+    const opening = `${X86}: Upgrade to 2 (liba 9) fixes both bundled advisories and adds 1. ${MUSL}: No upgrade is confirmed to fix the bundled advisories: 2 could not be compared, requires musl 1.3+. The musl build is unknown.`;
 
     it.each([single, batch])(
       "opens with each platform's result (%p)",
@@ -719,8 +719,7 @@ describe("platform rows (real dev records)", () => {
         opening,
         `Upgrade (${X86}): psycopg2-binary 2 (liba 9) fixes 2 of 2 (1 new)`,
         `Upgrade (${MUSL}): psycopg2-binary 2 unverified, requires musl 1.3+`,
-        `Upgrade to psycopg2-binary 2 (${X86}) 1 new advisory IDs: CVE-2030-3`,
-        `Upgrade to psycopg2-binary 2 (${MUSL}) The musl build is unknown. Check the build.`,
+        `Upgrade to psycopg2-binary 2 1 new advisory (${X86}) IDs: CVE-2030-3 ${MUSL}: The musl build is unknown. Check the build.`,
       ])
         expect(text).toContain(part);
     });
