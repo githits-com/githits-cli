@@ -954,6 +954,11 @@ function sentences(text: string): string[] {
     .filter(Boolean);
 }
 
+/** Whole sentences compare by their words; a summary can end without a period. */
+function sentenceKey(sentence: string): string {
+  return sentence.replace(/\.$/, "");
+}
+
 /** What a gap adds to the row it belongs to. */
 interface RowNote {
   /** The reason it follows, or undefined when no reason has all its IDs. */
@@ -1001,17 +1006,19 @@ function rowNote(
   const stated = ids.map(
     (id) =>
       new Set(
-        covering(id).flatMap((reason) => [
-          ...sentences(reason.summary),
-          ...sentences(reason.nextStep),
-        ]),
+        covering(id).flatMap((reason) =>
+          [...sentences(reason.summary), ...sentences(reason.nextStep)].map(
+            sentenceKey,
+          ),
+        ),
       ),
   );
   const missing = [
     ...sentences(compactGapMessage(gap)),
     ...sentences(gap.nextStep),
   ].filter(
-    (sentence) => !partial || !stated.every((text) => text.has(sentence)),
+    (sentence) =>
+      !partial || !stated.every((text) => text.has(sentenceKey(sentence))),
   );
   const note = partial ? "" : verboseRetryNote(gap);
   if (note) missing.push(note);

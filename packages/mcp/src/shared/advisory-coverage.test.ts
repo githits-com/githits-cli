@@ -1355,6 +1355,27 @@ describe("gaps a component row states", () => {
     expect(added({ nextStep })).toBe(`        Also: ${nextStep}`);
   });
 
+  it("matches a sentence that ends the row's summary without a period", () => {
+    const notice = "Distribution notice: https://example.test/notice.html";
+    const [reason] = row.reasons;
+    const cited = {
+      ...row,
+      reasons: [{ ...reason!, summary: `${gap.message} ${notice}` }],
+    };
+    const also = (message: string) =>
+      lines([{ ...gap, message }], [cited]).filter((line) =>
+        line.includes("Also: "),
+      );
+    expect(also(`${gap.message} ${notice}.`)).toEqual([]);
+    expect(also(`${gap.message} ${notice}. Another build matches.`)).toEqual([
+      "        Also: Another build matches.",
+    ]);
+    // Only whole sentences match, not the start of a longer one.
+    expect(also("The distribution publishes a fix.")).toEqual([
+      "        Also: The distribution publishes a fix.",
+    ]);
+  });
+
   it("prints only the sentences the row lacks, under their reason", () => {
     const message = `${gap.message} GitHits needs that release to verify this fix.`;
     expect(added({ message })).toBe(
