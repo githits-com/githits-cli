@@ -157,9 +157,40 @@ describe("platform rows (real dev records)", () => {
       expect(text).toContain(row);
   });
 
+  it("still names an upgrade for every platform after one compared on a single wheel", async () => {
+    const { security, ...rest } = await report("psycopg2-binary@2.9.10");
+    const guidance = security?.bundledUpgradeGuidance;
+    if (!security || !guidance) throw new Error("No upgrade in the fixture");
+    const text = flat(
+      formatPackageVulnerabilitiesTerminal(
+        {
+          ...rest,
+          security: {
+            ...security,
+            upgradePaths: ["2.9.13"],
+            bundledUpgradeGuidance: {
+              ...guidance,
+              candidates: guidance.candidates.map((candidate) => ({
+                ...candidate,
+                status: "VERIFIED",
+              })),
+            },
+          },
+        },
+        { terminalWidth: 100 },
+      ),
+    );
+    expect(text).toMatch(
+      new RegExp(
+        `${X86_OLD}: Upgrade to 2\\.9\\.13 .*Upgrade to 2\\.9\\.13 fixes all of these advisories\\.`,
+      ),
+    );
+    expect(text).toContain("--to '2.9.13'");
+  });
+
   it("pyodbc, complete on every wheel, names none", async () => {
     const text = await single("pyodbc@5.5.0");
-    expect(text).toContain("No known direct vulnerabilities found.");
+    expect(text).toContain("No known advisories affect this version.");
     expect(text).not.toContain("linux");
   });
 

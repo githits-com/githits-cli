@@ -206,7 +206,7 @@ describe("ordinary package and Related output", () => {
       const r = fixture();
       const text = formatPackageVulnerabilitiesTerminal(r, { surface });
       for (const word of [
-        "1 vulnerability affects this version",
+        "1 advisory affects this version",
         "GHSA-package",
         "Canonical package severity",
         "Related vulnerabilities",
@@ -1473,14 +1473,8 @@ describe("ordinary package and Related output", () => {
     const mcp = formatPackageVulnerabilitiesTerminal(report, {
       surface: "mcp",
     });
-    expect(cli).toContain("githits vulns --verbose --json -- 'CVE-related'");
-    expect(cli).toContain("add --details");
-    expect(mcp).toContain("use details=true");
-    for (const text of [cli, mcp]) {
-      expect(text.replace(/\s+/g, " ")).toContain(
-        "for selected package and Related advisories.",
-      );
-    }
+    expect(cli).toContain("Use --details for full advisory texts.");
+    expect(mcp).toContain("Use details=true for full advisory texts.");
   });
   it("keeps backend canonical identity/severity and evidence relationships lossless without client alias union", () => {
     const r = fixture();
@@ -1715,7 +1709,7 @@ describe("ordinary package and Related output", () => {
     });
     r.paginationComplete = false;
     const text = formatPackageVulnerabilitiesTerminal(r);
-    expect(text).toContain("No confirmed");
+    expect(text).toContain("No advisories are confirmed");
     expect(text).toContain("pagination");
     expect(text).toContain("Related vulnerabilities");
     expect(text).not.toContain("No known direct vulnerabilities");
@@ -1736,7 +1730,9 @@ it.each(["affected", "unknown"] as const)(
     const text = formatPackageVulnerabilitiesTerminal(report, {
       filter: { advisoryScope: scope },
     });
-    expect(text).toContain("No confirmed vulnerabilities affect this version.");
+    expect(text).toContain(
+      "No advisories are confirmed to affect this version.",
+    );
     expect(text).toContain(
       "Related vulnerabilities (package applicability unproved)",
     );
@@ -1794,7 +1790,7 @@ it.each(["cli", "mcp"] as const)(
         verbose,
         filter: { advisoryScope: "all" },
       });
-      expect(text).toContain("No known direct vulnerabilities found");
+      expect(text).toContain("No known advisories affect this version");
       expect(text).toContain("GHSA-fixed");
       expect(text).not.toMatch(
         /Coverage|Review|package applicability|--scope all --verbose|Some advisory/,

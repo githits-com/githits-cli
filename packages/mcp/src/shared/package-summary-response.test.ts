@@ -329,7 +329,7 @@ describe("formatPackageSummaryTerminal", () => {
       "Repository       https://github.com/expressjs/express (63k stars, 14k forks, 123 issues)",
     );
     expect(vulnerabilityText(output)).toBe(
-      "Latest: 5 affected Native history: 5 known advisories across all versions",
+      "5 affect this version All versions: 5 known advisories for the package itself",
     );
     expect(output).not.toContain("Versions");
     expect(output).not.toContain("refreshed 2024-06-15");
@@ -368,11 +368,11 @@ describe("formatPackageSummaryTerminal", () => {
     expect(lines.length).toBe(2);
     expect(lines[1]?.startsWith(continuationPrefix)).toBe(true);
     expect(lines[1]?.slice(continuationPrefix.length)).toBe(
-      "Native history: 5 known advisories across all versions",
+      "All versions: 5 known advisories for the package itself",
     );
     expect(lines.every((line) => displayWidth(line) <= 80)).toBe(true);
     expect(vulnerabilityText(output)).toBe(
-      "Latest: 5 affected Native history: 5 known advisories across all versions",
+      "5 affect this version All versions: 5 known advisories for the package itself",
     );
   });
 
@@ -432,7 +432,7 @@ describe("formatPackageSummaryTerminal", () => {
       now: FIXED_NOW,
     });
     expect(vulnerabilityText(output)).toBe(
-      "Latest: 1 affected Native history: 1 known advisory across all versions",
+      "1 affects this version All versions: 1 known advisory for the package itself",
     );
   });
 
@@ -449,7 +449,7 @@ describe("formatPackageSummaryTerminal", () => {
       now: FIXED_NOW,
     });
     expect(vulnerabilityText(output)).toBe(
-      "Latest: none affected Native history: none known across all versions",
+      "None known to affect this version All versions: no known advisories for the package itself",
     );
   });
 
@@ -470,7 +470,7 @@ describe("formatPackageSummaryTerminal", () => {
       now: FIXED_NOW,
     });
     expect(vulnerabilityText(output)).toBe(
-      "Latest: unavailable Native history: 5 known advisories across all versions",
+      "Not available All versions: 5 known advisories for the package itself",
     );
   });
 
@@ -489,7 +489,7 @@ describe("formatPackageSummaryTerminal", () => {
       now: FIXED_NOW,
     });
     expect(vulnerabilityText(output)).toBe(
-      "Latest: 2 affected Native history: 2 known advisories across all versions",
+      "2 affect this version All versions: 2 known advisories for the package itself",
     );
   });
 
@@ -508,7 +508,7 @@ describe("formatPackageSummaryTerminal", () => {
     });
     const lines = getVulnerabilityLines(output);
     expect(vulnerabilityText(output)).toBe(
-      "Latest: 5 affected Native history: 3 known advisories across all versions",
+      "5 affect this version All versions: 3 known advisories for the package itself",
     );
     expect(lines.every((line) => displayWidth(line) <= 80)).toBe(true);
     expect(
@@ -530,7 +530,7 @@ describe("formatPackageSummaryTerminal", () => {
       now: FIXED_NOW,
     });
     expect(vulnerabilityText(output)).toBe(
-      "Latest: 1 affected Native history: none known across all versions",
+      "1 affects this version All versions: no known advisories for the package itself",
     );
   });
 
@@ -547,7 +547,7 @@ describe("formatPackageSummaryTerminal", () => {
       lines.slice(1).every((line) => line.startsWith(" ".repeat(17))),
     ).toBe(true);
     expect(vulnerabilityText(output)).toBe(
-      "Latest: 5 affected Native history: 5 known advisories across all versions",
+      "5 affect this version All versions: 5 known advisories for the package itself",
     );
   });
 
@@ -565,7 +565,7 @@ describe("formatPackageSummaryTerminal", () => {
       now: FIXED_NOW,
     });
     expect(vulnerabilityText(output)).toBe(
-      "Latest: none affected Native history: 5 known advisories across all versions",
+      "None known to affect this version All versions: 5 known advisories for the package itself",
     );
     expect(output).not.toContain("Inspect history");
   });
@@ -1098,8 +1098,8 @@ describe("selected release and registry pointer", () => {
           version ? `@ ${version}` : "no selected version",
         );
         expect(text.split("\n\n")[1]!.replace(/\s+/g, " ")).toBe(explanation);
-        expect(text).toContain("Selected:");
-        expect(text).not.toContain("Latest:");
+        expect(text).toContain("this version");
+        expect(text).not.toMatch(/Selected:|Latest:/);
         expect(text).not.toContain("undefined");
         if (registry !== "NPM")
           expect(text).not.toContain("(what npm installs)");
@@ -1163,7 +1163,7 @@ describe("selected release and registry pointer", () => {
     ).toBeUndefined();
     const output = formatPackageSummaryTerminal(fixture, { now: FIXED_NOW });
     expect(output).toStartWith("express @ 4.18.2 | MIT\n");
-    expect(output).toContain("Latest:");
+    expect(output).toContain("5 affect this version");
     expect(output).not.toContain("showing");
     expect(output).not.toContain("default release");
   });
@@ -1241,7 +1241,7 @@ describe("combined overview uncertainty", () => {
     const text = formatPackageSummaryTerminal(fixture);
     expect(text).not.toContain("none affected");
     expect(text).not.toContain("\u001b");
-    expect(text).toContain("Native history: unavailable");
+    expect(text).toContain("All versions: not available");
   });
   it.each([0, 1])(
     "preserves %s confirmed positives with incomplete coverage",
@@ -1258,7 +1258,9 @@ describe("combined overview uncertainty", () => {
       };
       const text = formatPackageSummaryTerminal(fixture);
       expect(text).toContain(
-        count ? "1 affected" : "0 known to affect this release",
+        count
+          ? "1 affects this version"
+          : "None confirmed to affect this version",
       );
       expect(text.replace(/\s+/g, " ")).toContain(
         "Related findings are not established as affecting this package",
@@ -1280,7 +1282,7 @@ describe("combined overview uncertainty", () => {
     expect(payload.vulnerabilities).toBeUndefined();
     expect(payload.advisoryHistory?.recent).toHaveLength(2);
     const text = formatPackageSummaryTerminal(fixture, { verbose: true });
-    expect(text).toContain("Latest: unavailable");
+    expect(text).toContain("Not available");
     expect(text.split("GHSA-xxxx-xxxx-xxxx")).toHaveLength(2);
   });
 });
@@ -1346,7 +1348,7 @@ describe("effective overview assessment facts", () => {
       const text = formatPackageSummaryTerminal(fixture, { terminalWidth: 38 });
       expect(text.replace(/\s+/g, " ")).toContain(explanation);
       expect(text.replace(/\s+/g, " ")).toContain(
-        "Latest: 0 known to affect this release",
+        "None confirmed to affect this version",
       );
       expect(text).not.toMatch(
         /Coverage:|coverage incomplete|checks not assessed|none affected|pkg_vulns|githits pkg vulns|Review|report below/,
@@ -1368,9 +1370,9 @@ describe("effective overview assessment facts", () => {
       assessmentReasons: ["RELATED_APPLICABILITY_UNPROVED"],
     };
     const text = formatPackageSummaryTerminal(fixture).replace(/\s+/g, " ");
-    expect(text).toContain("Latest: 1 affected");
+    expect(text).toContain("1 affects this version");
     expect(text).toContain(
-      "2 advisories could not be evaluated for this release.",
+      "2 advisories could not be evaluated for this version.",
     );
     expect(text).toContain(
       "Related findings are not established as affecting this package",
@@ -1392,7 +1394,7 @@ describe("effective overview assessment facts", () => {
     };
     const text = formatPackageSummaryTerminal(fixture).replace(/\s+/g, " ");
     expect(text).toContain(
-      "1 advisory could not be evaluated for this release.",
+      "1 advisory could not be evaluated for this version.",
     );
     expect(text).not.toContain("Inspect undecided advisories:");
   });
@@ -1408,7 +1410,7 @@ describe("effective overview assessment facts", () => {
     });
     for (const verbose of [false, true]) {
       const text = formatPackageSummaryTerminal(fixture, { verbose });
-      expect(text).toContain("Latest: none affected");
+      expect(text).toContain("None known to affect this version");
       expect(text).not.toMatch(
         /Coverage|report below|pkg vulns|pkg_vulns|running|Start|Review|could not/,
       );
@@ -1444,9 +1446,7 @@ it.each([
     };
     const before = buildPackageSummarySuccessPayload(fixture);
     const text = formatPackageSummaryTerminal(fixture).replace(/\s+/g, " ");
-    expect(
-      text.match(/data (?:is )?unavailable for this registry/g),
-    ).toHaveLength(1);
+    expect(text.match(/not supported for this registry/g)).toHaveLength(1);
     expect(text).not.toContain("Some advisory results could not be determined");
     expect(text.includes("Related findings are not established")).toBe(
       assessmentReasons.includes("RELATED_APPLICABILITY_UNPROVED"),
@@ -1525,7 +1525,7 @@ it("retains positives and groups repeated release limitations in overviews", () 
       .vulnerabilities?.corpusChecks,
   ).toEqual(corpusChecks);
   const text = formatPackageSummaryTerminal(fixture);
-  expect(text).toContain("2 affected");
+  expect(text).toContain("2 affect this version");
   expect(text).toContain(
     "Advisory sources: only partly read: GitHub project advisories",
   );
@@ -1868,7 +1868,7 @@ describe("undecided advisory counts in overviews", () => {
         // The call keeps a row of its own, so it can be copied whole.
         expect(lines).toContain(pointer[surface]);
         expect(lines.join(" ")).toStartWith(
-          ["Latest: 2 affected", ...expected, pointer[surface]].join(" "),
+          ["2 affect this version", ...expected, pointer[surface]].join(" "),
         );
       }
     },

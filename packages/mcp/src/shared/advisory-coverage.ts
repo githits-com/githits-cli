@@ -698,16 +698,33 @@ export function wrapCoverageLines(
   });
 }
 
+/** The shared verdicts of an opening without a confirmed advisory to count. */
+export const affectedVersion = "This version is affected.";
+export const noneKnown = "No known advisories affect this version.";
+export const noneConfirmed =
+  "No advisories are confirmed to affect this version.";
+
+/** Why the package itself has no verdict; `bundled` components can have one. */
+export function uncheckedPackage(
+  unsupported: boolean,
+  bundled = false,
+): string {
+  if (unsupported)
+    return `Advisory checks${bundled ? " of the package itself" : ""} are not supported for this registry.`;
+  return `GitHits could not check ${bundled ? "the package itself" : "this version"} for advisories.`;
+}
+
 /**
- * The first sentence of a report or batch target that has bundled findings or
- * undecided bundled advisories, or none without them. The counts of the
- * package and of its components can overlap, so each stands alone. A `direct`
- * count of zero counts only when `directChecked`, so that nothing claims a
- * package that was not assessed, or only partly selected, has no advisories.
- * The undecided advisories are part of the verdict only when nothing is
- * confirmed; otherwise they follow the findings.
+ * The first sentence of a report or batch target with affected advisories or
+ * undecided bundled ones, or none without them. It separates the package
+ * itself from its bundled components only when those are involved. Their
+ * counts can overlap, so each stands alone. A `direct` count of zero counts
+ * only when `directChecked`, so that nothing claims a package that was not
+ * assessed, or only partly selected, has no advisories. The undecided
+ * advisories are part of the verdict only when nothing is confirmed;
+ * otherwise they follow the findings.
  */
-export function bundledOutcome(counts: {
+export function affectedOutcome(counts: {
   direct: number;
   directChecked: boolean;
   /** Severity counts of the `direct` advisories, such as `1 high`. */
@@ -719,7 +736,6 @@ export function bundledOutcome(counts: {
 }): string | undefined {
   const { undecided } = counts;
   const bundled = new Set(counts.bundledIds).size;
-  if (!bundled && !undecided) return undefined;
   const direct = counts.direct || (counts.directChecked ? 0 : undefined);
   const affect = (n: number, noun = true): string =>
     `${n}${noun ? (n === 1 ? " advisory" : " advisories") : ""} ${n === 1 ? "affects" : "affect"}`;
@@ -728,7 +744,7 @@ export function bundledOutcome(counts: {
   const affected: string[] = [];
   if (direct)
     affected.push(
-      `${affect(direct)} the package itself${spread(counts.directSpread)}`,
+      `${affect(direct)} ${bundled || undecided ? "the package itself" : "this version"}${spread(counts.directSpread)}`,
     );
   if (bundled)
     affected.push(
@@ -737,11 +753,8 @@ export function bundledOutcome(counts: {
   if (bundled && direct === 0)
     affected.push("none are known to affect the package itself");
   if (affected.length) return `${affected.join("; ")}.`;
-  return direct === 0
-    ? withUndecided(
-        "No confirmed vulnerabilities affect this version.",
-        undecided,
-      )
+  return undecided && direct === 0
+    ? withUndecided(noneConfirmed, undecided)
     : undecided;
 }
 

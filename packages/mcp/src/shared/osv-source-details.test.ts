@@ -156,13 +156,13 @@ describe("full package source evidence", () => {
     delete item.sourceDetails;
     expect(
       formatPackageVulnerabilitiesTerminal(item, { surface: "cli" }),
-    ).toContain("githits vulns --verbose --json -- 'OSV-example'");
+    ).toContain("Use --details for full advisory texts.");
     const mcp = formatPackageVulnerabilitiesTerminal(item, { surface: "mcp" });
     expect(mcp).toContain("details=true");
     expect(mcp).not.toContain("--details");
     item.security!.vulnerabilities = [];
     expect(formatPackageVulnerabilitiesTerminal(item)).not.toContain(
-      "Full advisory report:",
+      "full advisory texts",
     );
   });
 });
@@ -194,20 +194,13 @@ it("normalizes zero-column terminal widths for full source metadata and default 
   );
 });
 
-it("offers a real advisory command and the details option in native text", () => {
+it("offers the details option in native text", () => {
   const item = report();
   delete item.sourceDetails;
-  const first = buildPackageVulnerabilitiesSuccessPayload(
-    item,
-  ).advisories!.find((a) => a.id)!.id!;
   const cli = formatPackageVulnerabilitiesTerminal(item, {
     surface: "cli",
   }).replace(/\s+/g, " ");
-  expect(cli).toContain(
-    `Full advisory report: githits vulns --verbose --json -- '${first}'`,
-  );
-  expect(cli).toContain("--details");
-  expect(cli).not.toContain("<id>");
+  expect(cli).toContain("Use --details for full advisory texts.");
   const mcp = formatPackageVulnerabilitiesTerminal(item, { surface: "mcp" });
   expect(mcp).toContain("details=true");
   expect(mcp).not.toContain("githits vulns");
@@ -298,10 +291,40 @@ it.each([
   "$(touch /tmp/unwanted)",
   "-GHSA-leading",
   "GHSA-quote'and;semicolon",
-])("quotes the real advisory ID in runnable commands: %s", (id) => {
+])("quotes a dependency advisory ID in its runnable command: %s", (id) => {
   const item = report();
   delete item.sourceDetails;
-  item.security!.vulnerabilities = [{ osvId: id }];
+  item.security!.vulnerabilities = [];
+  item.security!.affectedVulnerabilityCount = 0;
+  const counts = {
+    affectedCount: 1,
+    nonAffectingCount: 0,
+    unknownCount: 0,
+    totalCount: 1,
+    occurrenceCount: 1,
+  };
+  item.transitive = {
+    ...counts,
+    advisoryScope: "AFFECTED",
+    totalPackagesAnalyzed: 1,
+    packageCount: 1,
+    packages: [
+      {
+        ...counts,
+        registry: "NPM",
+        name: "dependency",
+        occurrences: [
+          {
+            version: "1.0.0",
+            affectsResolvedVersion: true,
+            matchedAffectedVersionRanges: [],
+            fixVersionsAboveResolved: [],
+            advisory: { osvId: id },
+          },
+        ],
+      },
+    ],
+  };
   const output = formatPackageVulnerabilitiesTerminal(item, {
     terminalWidth: 160,
   });

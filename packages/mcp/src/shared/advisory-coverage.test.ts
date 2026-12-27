@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   advisoryGapMessage,
-  bundledOutcome,
+  affectedOutcome,
   componentCheckLines,
   formatCompactCoverage,
   formatCompactCoverageGaps,
@@ -1010,7 +1010,7 @@ describe("bundled outcome", () => {
     rows: ReturnType<typeof row>[] = [],
     spreads: { directSpread?: string; bundledSpread?: string } = {},
   ) =>
-    bundledOutcome({
+    affectedOutcome({
       direct: direct ?? 0,
       directChecked: direct !== undefined,
       bundledIds,
@@ -1055,13 +1055,17 @@ describe("bundled outcome", () => {
         ],
       ),
     ).toBe(
-      "No confirmed vulnerabilities affect this version; GitHits could not determine whether 2 bundled advisories apply.",
+      "No advisories are confirmed to affect this version; GitHits could not determine whether 2 bundled advisories apply.",
     );
   });
 
-  it("leaves packages without bundled findings to their own wording", () => {
-    expect(outcome(3, [])).toBeUndefined();
-    expect(outcome(3, [], [row("liba", [])])).toBeUndefined();
+  it("names the version, not the package itself, without bundled components", () => {
+    const text = "3 advisories affect this version (3 high).";
+    const spread = { directSpread: "3 high" };
+    expect(outcome(3, [], [], spread)).toBe(text);
+    expect(outcome(3, [], [row("liba", [])], spread)).toBe(text);
+    expect(outcome(1, [])).toBe("1 advisory affects this version.");
+    expect(outcome(0, [])).toBeUndefined();
   });
 });
 

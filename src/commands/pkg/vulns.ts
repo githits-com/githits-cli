@@ -183,7 +183,7 @@ const PKG_VULNS_DESCRIPTION = `Show known vulnerabilities for a package, with se
 Pass 2 to 30 exact versions for direct findings and bundled component summaries
 in one request. Only --verbose and --json apply to batches. Each position costs
 one lookup, including duplicates.
-Each finding includes its title and source-reported fixes when known. Fixes can span branches. Verified upgrades apply to the package.
+Each finding includes its title and source-reported fixes when known. Fixes can span branches. The opening names versions verified to fix all of them.
 Failed lookups set exit status 1 and keep other results in order.
 Example: githits pkg vulns npm:express@4.18.2 npm:lodash@4.17.21
 

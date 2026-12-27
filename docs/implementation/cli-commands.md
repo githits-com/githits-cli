@@ -739,8 +739,11 @@ no claim about support or about which runtime a project uses.
 Compact output covers the selected release's publication date, license evidence,
 lifecycle and vulnerability assessment, and package-wide description, adoption,
 repository popularity and native advisory history. A historical selection
-shows the observed registry latest separately. When relevant, `Selected:` labels assessed
-release risk and `Native history:` labels the package-wide advisory count.
+shows the observed registry latest separately. The Vulnerabilities
+field says how many advisories affect that release (`4 affect this version`,
+`None known to affect this version`, or `None confirmed ...` when the check is
+incomplete), and `All versions:` counts those of the package itself, without
+bundled components.
 The full package-wide advisory report is available through
 `githits pkg vulns <registry>:<name> --scope all`.
 
@@ -971,17 +974,17 @@ For vcpkg, quote exact port revisions such as `githits pkg vulns 'vcpkg:openssl@
 
 **Version validation.** `pkg vulns` accepts exact Go versions with or without their canonical lowercase `v` and sends the backend the `v`-prefixed form. Tag-style inputs such as npm `@v4.18.0` remain rejected client-side with `INVALID_ARGUMENT` for other registries except Swift.
 
-**Malware marker.** Advisories with `isMalicious: true` render with a red/bold `MALWARE` column (optionally combined as `MALWARE | crit` when both flags exist). Count surfaces in the summary breakdown line as `N MALWARE | N crit | ...`. Buckets partition every returned advisory: `MALWARE + crit + high + medium + low + unrated = advisories.length`, which equals `summary.total` when the upstream count and list stay consistent. Non-malicious advisories without a CVSS score bucket under `unrated` so the breakdown reconciles with the header total (common for PyPI / Rust advisories where CVSS may be absent).
+**Malware marker.** Advisories with `isMalicious: true` render with a red/bold `MALWARE` column (optionally combined as `MALWARE | critical` when both flags exist). The opening counts them first, as `1 malware, 2 critical, ...`. Buckets partition every returned advisory: `malware + critical + high + medium + low + unrated = advisories.length`, which equals `summary.total` when the upstream count and list stay consistent. Non-malicious advisories without a CVSS score bucket under `unrated` so the counts add up to the total (common for PyPI / Rust advisories where CVSS may be absent).
 
 **Affected-range truncation (terminal-width aware).** The `affected` detail row under each advisory caps at 4 ranges on narrow terminals (≤119 cols), 6 on standard-wide (120–159 cols), and 8 on ultrawide (≥160 cols). The remainder collapses into a dim `... (+N more; use -v)` hint. Verbose mode (`-v`) shows every range. Verbose JSON retains all ranges supplied by the backend.
 
 **Matched ranges.** Default version checks lead with the matched ranges. In expanded text, affecting direct rows show backend-provided `matchedAffectedVersionRanges` as `matched` when it differs from the complete advisory-wide affected list or that list is truncated. Identical full lists are not repeated. The client does not evaluate versions or ranges.
 
-**Unrated severity column.** Advisories with no CVSS score (common on RUSTSEC / PYSEC upstreams) render with a dim `unrated` label in the severity column rather than an empty gutter, matching the header-breakdown vocabulary. They sort below banded advisories within the active bucket.
+**Unrated severity column.** Advisories with no CVSS score (common on RUSTSEC / PYSEC upstreams) render with a dim `unrated` label in the severity column rather than an empty gutter, matching the severity counts of the opening. They sort below banded advisories within the active bucket.
 
 **Placeholder summary stripping.** When the upstream advisory feed returns the literal string `No summary available` (an OSV convention), both the JSON envelope and the terminal row drop the field entirely — absence of `summary` is the signal, and the advisory row is shorter as a result.
 
-**Upgrade-path ordering.** `upgradePaths` are de-duplicated and sorted ascending by semver-ish comparison (pre-release suffixes rank below the matching base release), for predictable display as `Candidate fix versions: 3.11.0, 4.0.0-rc1, 4.5.0, 4.19.2, ...`. The backend filters these candidates against merged affected ranges across selected advisories, excluding uncertain candidates. It does not verify release existence in package catalogs. Display order does not establish upgrade suitability or minimum churn; per-advisory `fixed in` remains source-reported evidence.
+**Upgrade-path ordering.** `upgradePaths` are de-duplicated and sorted ascending by semver-ish comparison (pre-release suffixes rank below the matching base release), for predictable display as `Upgrade to 4.5.0 or 4.19.2 fixes all 4 advisories.` The backend verified each one as not affected; see "Fix evidence" in `package-vulnerability-assessments.md` for what that covers and its caveat. Display order does not establish upgrade suitability or minimum churn; per-advisory `fixed in` remains source-reported evidence.
 
 **Output envelope.** `{registry, name, version, requestedVersion?, filter?, summary: {scope, total, affected?, bySeverity?, samplePublishers?, nonAffectingExamples?, latestAdvisoryModifiedAt?, corpusChecks?, coverageGapCounts?, coverageNextSteps?, sourceCoverage?, feedFreshness?}, advisories?, upgradePaths?, upgradePathsStatus?}`. `filter` echoes only explicit caller filters and non-default advisory scope. Compact exclusions use `matchingFix` only for an exact match to the inspected version. Each direct advisory: `{id?, advisoryUrl?, sourcePublisher?, sourceId?, aliases?, summary?, severity?, severityLabel?, affectedRanges?, affectsInspectedVersion?, matchedAffectedVersionRanges?, fixedIn?, fixEvidence?, publishedAt?, modifiedAt?, withdrawnAt?, isMalicious?}`. Transitive occurrences additionally use optional advisory-wide `affectedRanges` and `fixedIn`, while required `matchedAffectedVersionRanges` and `fixVersionsAboveResolved` remain occurrence-specific evidence. `modifiedAt` included only when it differs from `publishedAt`. `isMalicious` included only when `true`.
 

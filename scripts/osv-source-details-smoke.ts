@@ -58,35 +58,75 @@ function check(
     assert(entry.source.modifiedAt);
   }
 }
-const base: LeanVulnerabilityReport = JSON.parse(
-  await cli(["pkg", "vulns", target, "--scope", "all", "--json"]),
-);
-assert.equal(base.sourceDetails, undefined);
-const full: LeanVulnerabilityReport = JSON.parse(
-  await cli(["pkg", "vulns", target, "--scope", "all", "--details", "--json"]),
-);
+const advisoryIds = (report: LeanVulnerabilityReport): string[] =>
+  (report.advisories ?? []).map(({ id }) => {
+    assert(id, "Every advisory needs an ID");
+    return id;
+  });
+const packageReport = async (
+  ...flags: string[]
+): Promise<LeanVulnerabilityReport> =>
+  JSON.parse(
+    await cli(["pkg", "vulns", target, "--scope", "all", ...flags, "--json"]),
+  );
+const compact = await packageReport();
+const verbose = await packageReport("--verbose");
+const full = await packageReport("--details");
 check(full);
+assert.deepEqual(
+  full.sourceDetails.map((entry) => entry.advisoryId).sort(),
+  advisoryIds(full).sort(),
+  "Every package advisory needs one source report",
+);
 const { sourceDetails: _, related, ...assessment } = full;
 assert(related, "Related connection must be present");
 assert.equal(related.sourceDetails?.length, related.advisories.length);
 const { sourceDetails: _relatedSources, ...relatedAssessment } = related;
 assert.deepEqual(
   { ...assessment, related: relatedAssessment },
-  base,
-  "Current source must not change imported assessment",
+  verbose,
+  "Source reports must be the only difference from --verbose",
 );
+// Default JSON leaves provenance out, so only its findings must agree.
+assert.equal(compact.sourceDetails, undefined);
+assert.deepEqual(advisoryIds(compact), advisoryIds(full));
+assert.equal(compact.summary.total, full.summary.total);
+assert.deepEqual(compact.summary.bySeverity, full.summary.bySeverity);
+assert.deepEqual(compact.upgradePaths, full.upgradePaths);
 const text = await cli(["pkg", "vulns", target, "--scope", "all", "--details"]);
+let osvRecords = 0;
 for (const entry of full.sourceDetails) {
   const source = entry.source;
   const direct: VulnsResponse = JSON.parse(
     await cli(["vulns", source.osvId, "--verbose", "--json"]),
   );
   const result = direct.results[0];
-  assert(result?.advisory);
-  assert.equal(result.status, "success");
-  assert.equal(result.advisory.explanation, source.details);
-  assert.equal(result.advisory.schemaVersion, source.schemaVersion);
-  assert.equal(result.advisory.modifiedAt, source.modifiedAt);
+  assert.equal(result?.status, "success");
+  if (result.advisory) {
+    osvRecords++;
+    assert.equal(result.advisory.explanation, source.details);
+    assert.equal(result.advisory.schemaVersion, source.schemaVersion);
+    assert.equal(result.advisory.modifiedAt, source.modifiedAt);
+  } else {
+    // Published by the project only: the lookup says OSV has no record and
+    // returns the publisher's text, cut and flagged when it is long.
+    assert(
+      result.diagnostics?.some(
+        ({ code, section }) => code === "NOT_FOUND" && section === "ADVISORY",
+      ),
+      `${source.osvId} has no OSV record and no reason`,
+    );
+    const published = result.advisoryResult?.advisory;
+    assert(published?.explanation, `No publisher text for ${source.osvId}`);
+    assert.equal(published.modifiedAt, source.modifiedAt);
+    if (published.detailsTruncated)
+      assert(
+        source.details?.startsWith(published.explanation) &&
+          source.details.length > published.explanation.length,
+        `The source report of ${source.osvId} must go on past the cut text`,
+      );
+    else assert.equal(published.explanation, source.details);
+  }
   if (source.details) {
     const normalizedLines = source.details
       .split(/\r\n|\r|\n/)
@@ -96,6 +136,9 @@ for (const entry of full.sourceDetails) {
         assert(text.includes(line), `Missing body line for ${source.osvId}`);
   }
 }
+assert(osvRecords > 0, "Need at least one advisory with an OSV record");
+const projectOnly = full.sourceDetails.length - osvRecords;
+assert(projectOnly > 0, "Need at least one project-only advisory");
 const env = Object.fromEntries(
   Object.entries(process.env).filter(
     (pair): pair is [string, string] => pair[1] !== undefined,
@@ -157,10 +200,10 @@ try {
   assert(
     compactBlock?.type === "text" && typeof compactBlock.text === "string",
   );
-  const footer = compactBlock.text.split("Full advisory report:")[1];
-  assert(footer);
-  assert(footer.includes("details=true"));
-  assert(!footer.includes("githits vulns"));
+  assert(
+    compactBlock.text.includes("Use details=true for full advisory texts"),
+  );
+  assert(!compactBlock.text.includes("githits vulns"));
 } finally {
   await client.close();
 }
@@ -170,6 +213,8 @@ console.log(
     target,
     affected: full.summary.total,
     sources: full.sourceDetails.length,
+    osvRecords,
+    projectOnly,
     markdownLengths: full.sourceDetails.map(
       (entry) => entry.source.details?.length ?? 0,
     ),
