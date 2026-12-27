@@ -42,8 +42,6 @@ import {
   type CorpusCheck,
   corpusChecksSchema,
   postAdvisoryQuery,
-  RELEASE_COUNT_FIELDS,
-  RELEASE_COUNT_TEXT_FIELDS,
 } from "./advisory-evidence.js";
 import {
   ADVISORY_PUBLICATIONS_FIELDS,
@@ -117,6 +115,8 @@ import {
 import {
   VULNERABILITY_COVERAGE_GAP_GUIDANCE,
   VULNERABILITY_COVERAGE_GAPS_FIELDS,
+  VULNERABILITY_OVERVIEW_COUNTS_JSON,
+  VULNERABILITY_OVERVIEW_COUNTS_TEXT,
   VULNERABILITY_OVERVIEW_TEXT,
   type VulnerabilityComponentCoverage,
   type VulnerabilityCoverageGap,
@@ -324,8 +324,7 @@ export interface PackageSecurityOverview {
   /**
    * Distinct advisories undecided for a bundled component and not confirmed
    * for the release or any platform. Never overlaps
-   * `undecidedOutsideComponentsCount`. Absent from older backends, as are the
-   * two affected counts below.
+   * `undecidedOutsideComponentsCount`.
    */
   undecidedBundledAdvisoryCount?: number;
   /** Bands of the affected advisories other than malware. Text selects no score. */
@@ -1589,18 +1588,16 @@ const packageInfoSecuritySchema = z.object({
   // A backend without the counts omits them; text then keeps every gap.
   componentCoverage: z.array(vulnerabilityComponentCoverageSchema).optional(),
   undecidedOutsideComponentsCount: z.number().int().nonnegative().optional(),
-  undecidedBundledAdvisoryCount: z.number().int().nonnegative().optional(),
-  affectedSeveritySummary: z
-    .object({
-      highestScore: z.number().nullable().optional(),
-      critical: z.number().int().nonnegative(),
-      high: z.number().int().nonnegative(),
-      medium: z.number().int().nonnegative(),
-      low: z.number().int().nonnegative(),
-      unscored: z.number().int().nonnegative(),
-    })
-    .optional(),
-  affectedMalwareCount: z.number().int().nonnegative().optional(),
+  undecidedBundledAdvisoryCount: z.number().int().nonnegative(),
+  affectedSeveritySummary: z.object({
+    highestScore: z.number().nullable().optional(),
+    critical: z.number().int().nonnegative(),
+    high: z.number().int().nonnegative(),
+    medium: z.number().int().nonnegative(),
+    low: z.number().int().nonnegative(),
+    unscored: z.number().int().nonnegative(),
+  }),
+  affectedMalwareCount: z.number().int().nonnegative(),
   affectedVulnerabilityCount: z.number().int().nonnegative(),
   unknownVulnerabilityCount: z.number().int().nonnegative(),
 });
@@ -1850,7 +1847,7 @@ query PackageInfoOverview(
       selectedVersionAffected assessmentStatus assessmentComplete assessmentReasons
       ${overviewCorpusFields(params)} ${params.view === "text" ? VULNERABILITY_OVERVIEW_TEXT : VULNERABILITY_COVERAGE_GAP_GUIDANCE}
       affectedVulnerabilityCount unknownVulnerabilityCount
-      ${params.view === "text" ? RELEASE_COUNT_TEXT_FIELDS : RELEASE_COUNT_FIELDS}
+      ${params.view === "text" ? VULNERABILITY_OVERVIEW_COUNTS_TEXT : VULNERABILITY_OVERVIEW_COUNTS_JSON}
     }
     advisoryHistory: nativeAdvisoryHistory {
       total
@@ -1964,7 +1961,7 @@ query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFiel
         ${params.view === "text" ? VULNERABILITY_OVERVIEW_TEXT : params.includeVerboseFields === false ? VULNERABILITY_COVERAGE_GAP_GUIDANCE : VULNERABILITY_COVERAGE_GAPS_FIELDS}
         affectedVulnerabilityCount
         unknownVulnerabilityCount
-        ${params.view === "text" ? RELEASE_COUNT_TEXT_FIELDS : RELEASE_COUNT_FIELDS}
+        ${params.view === "text" ? VULNERABILITY_OVERVIEW_COUNTS_TEXT : VULNERABILITY_OVERVIEW_COUNTS_JSON}
       }
       advisoryHistory: nativeAdvisoryHistory {
         total
@@ -4496,18 +4493,10 @@ export class PackageIntelligenceServiceImpl
                       undecidedOutsideComponentsCount:
                         assessment.undecidedOutsideComponentsCount,
                     }),
-                    ...(assessment.undecidedBundledAdvisoryCount !==
-                      undefined && {
-                      undecidedBundledAdvisoryCount:
-                        assessment.undecidedBundledAdvisoryCount,
-                    }),
-                    ...(assessment.affectedSeveritySummary && {
-                      affectedSeveritySummary:
-                        assessment.affectedSeveritySummary,
-                    }),
-                    ...(assessment.affectedMalwareCount !== undefined && {
-                      affectedMalwareCount: assessment.affectedMalwareCount,
-                    }),
+                    undecidedBundledAdvisoryCount:
+                      assessment.undecidedBundledAdvisoryCount,
+                    affectedSeveritySummary: assessment.affectedSeveritySummary,
+                    affectedMalwareCount: assessment.affectedMalwareCount,
                     unknownVulnerabilityCount:
                       assessment.unknownVulnerabilityCount,
                   }

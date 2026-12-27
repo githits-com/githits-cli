@@ -320,6 +320,15 @@ function bodyFor(testCase: (typeof cases)[number]): LifecycleOverviewFixture {
           assessmentComplete: true,
           assessmentReasons: [],
           affectedVulnerabilityCount: 0,
+          affectedSeveritySummary: {
+            critical: 0,
+            high: 0,
+            medium: 0,
+            low: 0,
+            unscored: 0,
+          },
+          affectedMalwareCount: 0,
+          undecidedBundledAdvisoryCount: 0,
           unknownVulnerabilityCount: 0,
         },
         selectedVersion: {

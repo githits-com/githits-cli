@@ -1008,6 +1008,15 @@ describe("undecided overview counts on both surfaces", () => {
       },
     ],
     undecidedOutsideComponentsCount: 1,
+    undecidedBundledAdvisoryCount: 2,
+    affectedSeveritySummary: {
+      critical: 0,
+      high: 0,
+      medium: 0,
+      low: 0,
+      unscored: 0,
+    },
+    affectedMalwareCount: 1,
   };
   function summaryWithCounts(): PackageSummary {
     const summary = structuredClone(defaultPackageSummary);
@@ -1057,7 +1066,7 @@ describe("undecided overview counts on both surfaces", () => {
       const mcp = result.content[0]?.text ?? "";
       expect(sameReport(cli)).toBe(sameReport(mcp));
       expect(cli).toMatch(
-        /GitHits could not determine whether 3 bundled advisories\s+apply\s+\(1 still being checked; read again later\)\.[\s\S]*whether 1 advisory\s+applies to the\s+package itself\.\n\s+Reasons and IDs: githits pkg vulns 'npm:express@4\.18\.2' --verbose\n/,
+        /1 affects this version \(1 malware\)[\s\S]*GitHits could not determine whether 2 more bundled advisories\s+apply\s+\(some\s+still being checked; read again later\)\.[\s\S]*whether 1 advisory\s+applies to the\s+package itself\.\n\s+Reasons and IDs: githits pkg vulns 'npm:express@4\.18\.2' --verbose\n/,
       );
       expect(mcp).toContain(
         'Reasons and IDs: pkg_vulns target="npm:express@4.18.2" verbose=true',
@@ -1094,7 +1103,9 @@ describe("undecided overview counts on both surfaces", () => {
     const mcp = result.content[0]?.text ?? "";
     expect(sameReport(cli)).toBe(sameReport(mcp));
     expect(
-      cli.match(/could not determine whether 3 bundled advisories\s+apply/g),
+      cli.match(
+        /could not determine whether 2 more bundled advisories\s+apply/g,
+      ),
     ).toHaveLength(2);
     expect(cli.match(/Reasons and IDs: /g)).toHaveLength(2);
     expect(packageSummaryBatch.mock.calls.map(([params]) => params)).toEqual([

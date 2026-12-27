@@ -46,13 +46,9 @@ import {
   formatReportChecks,
   isCommandRow,
   isReportWideGap,
-  mergeCoverageRows,
   placeComponentChecks,
   reasonsRow,
-  rowIdentity,
-  undecidedComponentRows,
   undecidedCountStatement,
-  undecidedStatement,
   verboseRetryNote,
 } from "./advisory-coverage.js";
 import { severityCounts } from "./bundled-severity.js";
@@ -727,9 +723,9 @@ function formatAdvisoryCoverage(
       : placeComponentChecks(
           reportWide,
           // Without that count, the check is only here.
-          security?.undecidedBundledAdvisoryCount === 0
-            ? []
-            : (undecidedCounts(security)?.componentCoverage ?? []),
+          security?.undecidedBundledAdvisoryCount
+            ? (undecidedCounts(security)?.componentCoverage ?? [])
+            : [],
           [],
           false,
         ).rest,
@@ -907,7 +903,7 @@ function buildFieldList(
     value: formatVulnerabilityStatus(
       lean.vulnerabilities,
       lean.advisoryHistory,
-      undecidedLines(lean, summary.security, surface, verbose),
+      undecidedLines(lean, summary.security, surface),
       target && vulnerabilityReportCall(target, surface),
       !!undecidedCounts(summary.security)?.undecidedOutsideComponentsCount,
     ),
@@ -1028,39 +1024,24 @@ function undecidedCounts(
  * What GitHits could not determine, with the call that lists the advisories
  * and reasons unless the text already has it. The package's own count stays
  * apart from the bundled one. The backend's bundled count leaves out affected
- * advisories, as the report does. An older backend serves only rows, without
- * affected IDs: that count can hold affected advisories and the package's own,
- * so it does not say "more". Row counts can hold them too, so they are printed
- * only with that older count.
+ * advisories, as the report does. The component rows can hold affected ones and
+ * come without affected IDs, so their counts are left to the verbose report.
  */
 function undecidedLines(
   lean: LeanPackageSummary,
   security: PackageSecurityOverview | undefined,
   surface: "cli" | "mcp",
-  verbose: boolean,
 ): string[] {
   const counts = undecidedCounts(security);
   if (!counts) return [];
   const outside = counts.undecidedOutsideComponentsCount;
-  const bundled = security?.undecidedBundledAdvisoryCount;
-  const rows =
-    bundled === undefined
-      ? undecidedComponentRows(counts.componentCoverage)
-      : [];
+  const bundled = security?.undecidedBundledAdvisoryCount ?? 0;
   const lines = [
-    bundled === undefined
-      ? undecidedStatement(counts.componentCoverage)
-      : undecidedCountStatement(
-          bundled,
-          counts.componentCoverage,
-          !!lean.vulnerabilities?.total,
-        ),
-    ...(verbose
-      ? mergeCoverageRows(rows).map(
-          (row) =>
-            `  ${rowIdentity(row, counts.componentCoverage)}: ${row[0]?.unresolvedAdvisoryCount} undecided`,
-        )
-      : []),
+    undecidedCountStatement(
+      bundled,
+      counts.componentCoverage,
+      !!lean.vulnerabilities?.total,
+    ),
     outside
       ? `GitHits could not determine whether ${outside} ${outside === 1 ? "advisory applies" : "advisories apply"} to the package itself.`
       : undefined,
@@ -1069,14 +1050,13 @@ function undecidedLines(
   if (!lines.length || !target) return lines;
   // The default report gives the reasons of the package's own advisories, and
   // its call is already there when advisories affect the release.
-  if (rows.length || bundled)
-    lines.push(reasonsRow(verboseReportCall(target, surface)));
+  if (bundled) lines.push(reasonsRow(verboseReportCall(target, surface)));
   else if (!lean.vulnerabilities?.total)
     lines.push(reasonsRow(vulnerabilityReportCall(target, surface)));
   return lines;
 }
 
-/** ` (1 malware, 2 high)`, as the report counts them, or empty when not served. */
+/** ` (1 malware, 2 high)`, as the report counts them. */
 function affectedSplit(vulns: LeanVulnerabilities): string {
   const bands = vulns.affectedSeveritySummary;
   if (!bands) return "";

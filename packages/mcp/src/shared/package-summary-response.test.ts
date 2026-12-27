@@ -1868,34 +1868,8 @@ describe("undecided advisory counts in overviews", () => {
     cli: "Advisories and fixes: githits pkg vulns 'npm:express@4.18.2'",
     mcp: 'Advisories and fixes: pkg_vulns target="npm:express@4.18.2"',
   } as const;
-  const statement = (n: number, note = "") =>
-    `GitHits could not determine whether ${n} bundled ${n === 1 ? "advisory applies" : "advisories apply"}${note}.`;
-
-  it("counts an advisory of several rows once, and lists the rows with verbose", () => {
-    const summary = fixture({
-      componentCoverage: [
-        row("libfoo", "linux_x86_64", 7),
-        row("libfoo", "win_amd64", 6, 2),
-        row("libbar", "linux_x86_64", 3),
-      ],
-      undecidedOutsideComponentsCount: 0,
-    });
-    for (const verbose of [false, true]) {
-      const text = vulnerabilityText(render(summary, { verbose }));
-      // The 6 are among the 7 of the other platform.
-      expect(text.replace(/\s+/g, " ")).toContain(
-        statement(
-          10,
-          " (2 still being checked; read again later): 10 on linux_x86_64; 6 on win_amd64",
-        ),
-      );
-      expect(
-        text.includes(
-          "libfoo 2.1.0 (linux_x86_64): 7 undecided libfoo 2.1.0 (win_amd64): 6 undecided libbar 2.1.0 (linux_x86_64): 3 undecided",
-        ),
-      ).toBe(verbose);
-    }
-  });
+  const statement = (n: number) =>
+    `GitHits could not determine whether ${n} more bundled ${n === 1 ? "advisory applies" : "advisories apply"}.`;
 
   it.each([
     [
@@ -1908,6 +1882,7 @@ describe("undecided advisory counts in overviews", () => {
       {
         componentCoverage: [row("libfoo", "any", 8)],
         undecidedOutsideComponentsCount: 2,
+        undecidedBundledAdvisoryCount: 8,
       },
       [
         statement(8),
@@ -1922,6 +1897,7 @@ describe("undecided advisory counts in overviews", () => {
           row("libbar", "any", 0),
         ],
         undecidedOutsideComponentsCount: 0,
+        undecidedBundledAdvisoryCount: 1,
       },
       [statement(1)],
     ],
@@ -1979,6 +1955,7 @@ describe("undecided advisory counts in overviews", () => {
     const counts = {
       componentCoverage: [row("libfoo", "any", 8)],
       undecidedOutsideComponentsCount: 1,
+      undecidedBundledAdvisoryCount: 8,
     };
     for (const verbose of [false, true]) {
       const text = render(fixture(counts), { verbose });
@@ -2008,6 +1985,7 @@ describe("undecided advisory counts in overviews", () => {
           {
             componentCoverage: [row("libfoo", "any", 8)],
             undecidedOutsideComponentsCount: 0,
+            undecidedBundledAdvisoryCount: 8,
           },
           [{ ...check, component, componentVersion } as typeof reportWide],
         ),
@@ -2062,6 +2040,7 @@ describe("undecided advisory counts in overviews", () => {
     const summary = fixture({
       componentCoverage: [row("libfoo", "any", 8)],
       undecidedOutsideComponentsCount: 0,
+      undecidedBundledAdvisoryCount: 8,
     });
     for (const surface of ["cli", "mcp"] as const) {
       const lines = render(summary, { surface, width: 40 }).split("\n");
@@ -2189,7 +2168,7 @@ describe("undecided advisory counts in overviews", () => {
     });
   });
 
-  it("renders every gap as before when the backend omits the counts", () => {
+  it("renders every gap when the view selects no undecided counts", () => {
     const old = fixture({});
     for (const verbose of [false, true]) {
       const text = render(old, { verbose });

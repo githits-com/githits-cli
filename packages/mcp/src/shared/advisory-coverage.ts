@@ -498,9 +498,9 @@ export function undecidedCoverageGaps<T extends GapGuidance>(
  * The component rows undecided views list. The backend can also send a row
  * with nothing unresolved, for the component's other facts; JSON keeps it.
  */
-export function undecidedComponentRows<
-  T extends { unresolvedAdvisoryCount: number },
->(rows: readonly T[]): T[] {
+function undecidedComponentRows<T extends { unresolvedAdvisoryCount: number }>(
+  rows: readonly T[],
+): T[] {
   return rows.filter((row) => row.unresolvedAdvisoryCount > 0);
 }
 
@@ -1422,7 +1422,7 @@ function reasonsById(row: VulnerabilityComponentCoverage): Map<string, string> {
  * for the same reasons together. Origins, unchecked files and checks can
  * differ within a row.
  */
-export function mergeCoverageRows(
+function mergeCoverageRows(
   rows: readonly VulnerabilityComponentCoverage[],
 ): VulnerabilityComponentCoverage[][] {
   return mergePlatforms(rows, (entries) =>
@@ -1435,7 +1435,7 @@ export function mergeCoverageRows(
 }
 
 /** Names a coverage row, with its platforms in a report that has several. */
-export function rowIdentity(
+function rowIdentity(
   row: readonly VulnerabilityComponentCoverage[],
   checked: readonly { platform: string }[],
 ): string {

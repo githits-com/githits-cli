@@ -133,6 +133,15 @@ const HAPPY_BODY = {
       security: {
         selectedVersionAffected: true,
         affectedVulnerabilityCount: 5,
+        affectedSeveritySummary: {
+          critical: 0,
+          high: 5,
+          medium: 0,
+          low: 0,
+          unscored: 0,
+        },
+        affectedMalwareCount: 0,
+        undecidedBundledAdvisoryCount: 0,
         unknownVulnerabilityCount: 0,
         assessmentStatus: "AFFECTED",
         assessmentComplete: true,
@@ -5106,7 +5115,7 @@ describe("package overview undecided counts", () => {
     },
   );
 
-  it("decodes the counts, and a backend without them leaves them absent", async () => {
+  it("decodes the counts, and JSON views without them leave them absent", async () => {
     const served = capture(body(counts));
     const result = await served.service.packageSummary({
       registry: "NPM",
@@ -5114,14 +5123,13 @@ describe("package overview undecided counts", () => {
       view: "text",
     });
     expect(result.security).toMatchObject(counts);
-    const older = capture(body({}));
-    const fallback = await older.service.packageSummary({
+    const json = await capture(body({})).service.packageSummary({
       registry: "NPM",
       packageName: "express",
-      view: "text",
+      view: "json",
     });
-    expect(fallback.security?.componentCoverage).toBeUndefined();
-    expect(fallback.security?.undecidedOutsideComponentsCount).toBeUndefined();
+    expect(json.security?.componentCoverage).toBeUndefined();
+    expect(json.security?.undecidedOutsideComponentsCount).toBeUndefined();
   });
 
   const bands = "critical high medium low unscored";
@@ -5190,47 +5198,6 @@ describe("package overview undecided counts", () => {
     });
     expect(result.security).toMatchObject(served);
   });
-
-  it.each(["text", "json"] as const)(
-    "asks an older backend again without the release counts (%s)",
-    async (view) => {
-      const queries: string[] = [];
-      const service = new PackageIntelligenceServiceImpl(
-        ENDPOINT,
-        createMockTokenProvider(),
-        asFetchFn(async (_url: string, init?: RequestInit) => {
-          queries.push(JSON.parse(String(init?.body)).query);
-          return jsonResponse(
-            queries.length > 1
-              ? body(counts)
-              : {
-                  errors: [
-                    "affectedSeveritySummary",
-                    "affectedMalwareCount",
-                    "undecidedBundledAdvisoryCount",
-                  ].map((field) => ({
-                    message: `Cannot query field "${field}" on type "PackageInfoSecurity"`,
-                    locations: [{ line: 1, column: 1 }],
-                  })),
-                },
-          );
-        }),
-      );
-      const result = await service.packageSummary({
-        registry: "NPM",
-        packageName: "express",
-        view,
-      });
-      expect(queries).toHaveLength(2);
-      expect(queries[1]).toBe(queries[0]?.replace(releaseCounts(view), ""));
-      expect(result.security).toMatchObject(counts);
-      expect(result.security).not.toHaveProperty("affectedSeveritySummary");
-      expect(result.security).not.toHaveProperty("affectedMalwareCount");
-      expect(result.security).not.toHaveProperty(
-        "undecidedBundledAdvisoryCount",
-      );
-    },
-  );
 });
 
 describe("advisory schema rollout", () => {
