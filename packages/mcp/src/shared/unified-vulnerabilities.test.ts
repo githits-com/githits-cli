@@ -138,10 +138,12 @@ describe("ordinary package and Related output", () => {
       expect(compact).not.toMatch(
         /2 undecided|Assessment incomplete|not established as affecting/,
       );
-      // Verbose text keeps every check in one section.
-      expect(text(true)).toMatch(
-        /Advisory coverage gaps\n[^\n]*Fixture check\.\n[\s\S]*Other check\./,
+      // Verbose text places them the same way.
+      const verbose = text(true);
+      expect(verbose).toMatch(
+        /CVE-related[\s\S]*reason +Fixture check\. Check the fixing commit\.[\s\S]*1 undecided advisory[\s\S]*Other check\./,
       );
+      expect(verbose.split("Fixture check.")).toHaveLength(2);
     }
   });
 
@@ -615,7 +617,7 @@ describe("ordinary package and Related output", () => {
       expect(text).not.toContain("File:");
       expect(text).not.toContain("lib/one.so");
       expect(text).not.toContain("optional feature");
-      expect(text).toContain("1 advisory, 1 unscored");
+      expect(text).toContain("1 advisory, 1 unrated");
     }
     report.security!.bundledUpgradeGuidance = {
       candidates: [],
@@ -642,7 +644,7 @@ describe("ordinary package and Related output", () => {
     ];
     const merged = formatPackageVulnerabilitiesTerminal(report);
     // Identical on every platform, so none is named.
-    expect(merged).toContain("  SQLite 3.46.1: 1 advisory, 1 unscored\n");
+    expect(merged).toContain("  SQLite 3.46.1: 1 advisory, 1 unrated\n");
     expect(merged).not.toContain("File:");
     expect(merged.match(/No fix yet:/g)).toHaveLength(1);
     report.security!.bundledAdvisoryGroups = [other];
@@ -735,12 +737,12 @@ describe("ordinary package and Related output", () => {
 
     const text = formatPackageVulnerabilitiesTerminal(report);
     expect(text).toContain(
-      "1 advisory affects the package itself (1 high); 1 affects bundled components (1\nunscored).",
+      "1 advisory affects the package itself (1 high); 1 affects bundled components (1\nunrated).",
     );
     expect(text).toContain("GHSA-package");
     expect(text).toContain("Go standard library 1.22.10:");
     expect(text).toContain("Go standard library 1.23.5:");
-    expect(text.match(/1 advisory, 1 unscored/g)).toHaveLength(2);
+    expect(text.match(/1 advisory, 1 unrated/g)).toHaveLength(2);
     expect(text).not.toContain("2 vulnerabilities");
 
     // Zero package findings say so only when the package was assessed.
@@ -761,7 +763,7 @@ describe("ordinary package and Related output", () => {
         { filter },
       ).replace(/\s+/g, " ");
     expect(bundledOnly({})).toContain(
-      `1 advisory affects bundled components (1 unscored); ${claim}.`,
+      `1 advisory affects bundled components (1 unrated); ${claim}.`,
     );
     for (const [status, limitation] of [
       ["UNSUPPORTED", "Vulnerability data unavailable for this package"],
@@ -769,7 +771,7 @@ describe("ordinary package and Related output", () => {
     ] as const) {
       const output = bundledOnly({ assessmentStatus: status });
       expect(output).toContain(
-        "1 advisory affects bundled components (1 unscored).",
+        "1 advisory affects bundled components (1 unrated).",
       );
       expect(output).not.toContain(claim);
       expect(output).toContain(limitation);
@@ -787,11 +789,12 @@ describe("ordinary package and Related output", () => {
       terminalWidth: 40,
     });
     // Bundled advisory titles take their own row, like direct findings.
+    // Its files are those of the group, which lists them once.
     expect(verbose).toContain(
-      "    GHSA-package | unscored\n      Canonical package severity and\n      summary\n      File: package/bin/second",
+      "    File: package/bin/second (1 matching symbol)\n    GHSA-package | unrated\n      Canonical package severity and\n      summary\n",
     );
     expect(verbose).toContain(
-      "      File: package/native libraries/first\\\\build\\\\bin\\\\app\\tfile (1 matching symbol)",
+      "\n    File: package/native libraries/first\\\\build\\\\bin\\\\app\\tfile (1 matching symbol)",
     );
     const payload = buildPackageVulnerabilitiesSuccessPayload(report);
     expect(
@@ -1317,7 +1320,7 @@ describe("ordinary package and Related output", () => {
     security.bundledAdvisoryGroups = [first, scored];
     const distinct = render(80);
     expect(distinct).toContain("SQLite 3.51.0: 6 advisories");
-    expect(distinct).toContain("1 high, 5 unscored");
+    expect(distinct).toContain("1 high, 5 unrated");
     expect(distinct).toContain(
       "IDs: CVE-f, CVE-a, CVE-c, CVE-d, CVE-e, CVE-other",
     );

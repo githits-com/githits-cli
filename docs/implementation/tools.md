@@ -528,7 +528,9 @@ deduplicated and withdrawn-excluded. It can remain available without a
 selected-release assessment. Its canonical JSON paths are `advisoryHistory.total`
 and `advisoryHistory.recent`. Unpinned JSON retains `vulnerabilities.recent` as
 the deprecated identical alias when the selected-security container is present.
-Text renders native rows once under `Native advisory history (all versions)`.
+Text renders native rows once, under `Advisories for the package itself (all
+versions)`, or `Recent advisories for the package itself (5 of 7, all
+versions)` when the package has more than the overview returns.
 
 **Compact and detailed modes.** Compact text includes the native history total
 and selected-release security, license and lifecycle evidence. It uses the
@@ -552,8 +554,9 @@ entry. Each position keeps its submitted target. Read `info` for a resolved
 release, with any optional evidence errors beside it in `fieldErrors`. Batch
 text shows a numbered heading and the observed registry latest. Incomplete
 security checks include the backend's explanation, next step and retry time
-when available. For unresolved advisories, follow the suggested `pkg_vulns`
-call for the exact selected release and `advisory_scope: "unknown"`.
+when available. The `Advisories and fixes:` row gives the `pkg_vulns`
+call for the exact selected release, and `Reasons and IDs:` the verbose one for
+undecided advisories.
 
 ### `pkg_vulns` response shape
 

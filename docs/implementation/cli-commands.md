@@ -768,8 +768,9 @@ Use one to 30 `--package` flags for a batch. Each entry selects its own
 release. Batch text shows a numbered, registry-qualified release heading and
 the registry latest when available. Batch text and JSON preserve duplicates.
 When advisory checks are incomplete, the overview includes their reported
-coverage gaps and next steps. Text points to `pkg vulns` with the exact
-resolved release and `--scope unknown` when unresolved advisories exist.
+coverage gaps and next steps. Text gives one `pkg vulns` command for the exact
+resolved release when advisories affect it (`Advisories and fixes:`), and the
+`--verbose` one when some are undecided (`Reasons and IDs:`).
 
 Results stay on stdout. The CLI exits 1 if any target fails or any evidence
 source is throttled. Other nullable evidence errors leave the resolved release

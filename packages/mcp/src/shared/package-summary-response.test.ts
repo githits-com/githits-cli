@@ -329,7 +329,7 @@ describe("formatPackageSummaryTerminal", () => {
       "Repository       https://github.com/expressjs/express (63k stars, 14k forks, 123 issues)",
     );
     expect(vulnerabilityText(output)).toBe(
-      "5 affect this version All versions: 5 known advisories for the package itself",
+      "5 affect this version Advisories and fixes: githits pkg vulns 'npm:express@4.18.2' All versions: 5 known advisories for the package itself",
     );
     expect(output).not.toContain("Versions");
     expect(output).not.toContain("refreshed 2024-06-15");
@@ -349,7 +349,9 @@ describe("formatPackageSummaryTerminal", () => {
     expect(output).toContain(
       "  Topics       framework, http, middleware, nodejs, web",
     );
-    expect(output).toContain("Native advisory history (all versions)");
+    expect(output).toContain(
+      "Recent advisories for the package itself (2 of 5, all versions)",
+    );
     expect(output).toContain("GHSA-xxxx-xxxx-xxxx");
     expect(output).toContain("Recent changes");
     expect(output).toContain("Versions");
@@ -365,14 +367,14 @@ describe("formatPackageSummaryTerminal", () => {
     });
     const lines = getVulnerabilityLines(output);
     const continuationPrefix = " ".repeat("Vulnerabilities".length + 2);
-    expect(lines.length).toBe(2);
+    expect(lines.length).toBe(3);
     expect(lines[1]?.startsWith(continuationPrefix)).toBe(true);
-    expect(lines[1]?.slice(continuationPrefix.length)).toBe(
+    expect(lines[2]?.slice(continuationPrefix.length)).toBe(
       "All versions: 5 known advisories for the package itself",
     );
     expect(lines.every((line) => displayWidth(line) <= 80)).toBe(true);
     expect(vulnerabilityText(output)).toBe(
-      "5 affect this version All versions: 5 known advisories for the package itself",
+      "5 affect this version Advisories and fixes: githits pkg vulns 'npm:express@4.18.2' All versions: 5 known advisories for the package itself",
     );
   });
 
@@ -432,7 +434,7 @@ describe("formatPackageSummaryTerminal", () => {
       now: FIXED_NOW,
     });
     expect(vulnerabilityText(output)).toBe(
-      "1 affects this version All versions: 1 known advisory for the package itself",
+      "1 affects this version Advisories and fixes: githits pkg vulns 'npm:express@4.18.2' All versions: 1 known advisory for the package itself",
     );
   });
 
@@ -489,7 +491,7 @@ describe("formatPackageSummaryTerminal", () => {
       now: FIXED_NOW,
     });
     expect(vulnerabilityText(output)).toBe(
-      "2 affect this version All versions: 2 known advisories for the package itself",
+      "2 affect this version Advisories and fixes: githits pkg vulns 'npm:express@4.18.2' All versions: 2 known advisories for the package itself",
     );
   });
 
@@ -508,7 +510,7 @@ describe("formatPackageSummaryTerminal", () => {
     });
     const lines = getVulnerabilityLines(output);
     expect(vulnerabilityText(output)).toBe(
-      "5 affect this version All versions: 3 known advisories for the package itself",
+      "5 affect this version Advisories and fixes: githits pkg vulns 'npm:express@4.18.2' All versions: 3 known advisories for the package itself",
     );
     expect(lines.every((line) => displayWidth(line) <= 80)).toBe(true);
     expect(
@@ -530,7 +532,7 @@ describe("formatPackageSummaryTerminal", () => {
       now: FIXED_NOW,
     });
     expect(vulnerabilityText(output)).toBe(
-      "1 affects this version All versions: no known advisories for the package itself",
+      "1 affects this version Advisories and fixes: githits pkg vulns 'npm:express@4.18.2' All versions: no known advisories for the package itself",
     );
   });
 
@@ -542,12 +544,17 @@ describe("formatPackageSummaryTerminal", () => {
     });
     const lines = getVulnerabilityLines(output);
     expect(lines.length).toBeGreaterThan(2);
-    expect(lines.every((line) => displayWidth(line) <= 40)).toBe(true);
+    // The command stays whole, so it pastes as one line.
+    expect(
+      lines
+        .filter((line) => !line.includes("Advisories and fixes: "))
+        .every((line) => displayWidth(line) <= 40),
+    ).toBe(true);
     expect(
       lines.slice(1).every((line) => line.startsWith(" ".repeat(17))),
     ).toBe(true);
     expect(vulnerabilityText(output)).toBe(
-      "5 affect this version All versions: 5 known advisories for the package itself",
+      "5 affect this version Advisories and fixes: githits pkg vulns 'npm:express@4.18.2' All versions: 5 known advisories for the package itself",
     );
   });
 
@@ -1281,9 +1288,14 @@ describe("combined overview uncertainty", () => {
       undefined,
       "None confirmed to affect this version; GitHits is still checking",
     ],
-    [2, "STOPPED", undefined, "2 affect this version All versions"],
+    [2, "STOPPED", undefined, "2 affect this version Advisories and fixes:"],
     // One advisory's own check does not leave the whole count open.
-    [2, "CONTINUING", "CVE-2026-1", "2 affect this version All versions"],
+    [
+      2,
+      "CONTINUING",
+      "CVE-2026-1",
+      "2 affect this version Advisories and fixes:",
+    ],
   ])(
     "marks a count that a running check can raise: %s, %s, %s",
     (count, progress, advisoryId, expected) => {
@@ -1578,7 +1590,7 @@ it("retains positives and groups repeated release limitations in overviews", () 
     "Advisory sources: only partly read: GitHub project advisories",
   );
   expect(formatPackageSummaryTerminal(fixture, { verbose: true })).toContain(
-    "GitHub project poll: partial, refresh failed, success 2026-12-12 10:00Z",
+    "GitHub project advisories: only partly read (last update failed); last updated",
   );
   // Both advisories share the backend's reason, stated once.
   expect(
@@ -1848,6 +1860,10 @@ describe("undecided advisory counts in overviews", () => {
     cli: "Reasons and IDs: githits pkg vulns 'npm:express@4.18.2' --verbose",
     mcp: 'Reasons and IDs: pkg_vulns target="npm:express@4.18.2" verbose=true',
   } as const;
+  const findings = {
+    cli: "Advisories and fixes: githits pkg vulns 'npm:express@4.18.2'",
+    mcp: 'Advisories and fixes: pkg_vulns target="npm:express@4.18.2"',
+  } as const;
   const statement = (n: number, note = "") =>
     `GitHits could not determine whether ${n} bundled ${n === 1 ? "advisory applies" : "advisories apply"}${note}.`;
 
@@ -1871,7 +1887,7 @@ describe("undecided advisory counts in overviews", () => {
       );
       expect(
         text.includes(
-          "By component: 7 in libfoo 2.1.0 (linux_x86_64), 6 in libfoo 2.1.0 (win_amd64), 3 in libbar 2.1.0 (linux_x86_64)",
+          "libfoo 2.1.0 (linux_x86_64): 7 undecided libfoo 2.1.0 (win_amd64): 6 undecided libbar 2.1.0 (linux_x86_64): 3 undecided",
         ),
       ).toBe(verbose);
     }
@@ -1916,7 +1932,16 @@ describe("undecided advisory counts in overviews", () => {
         // The call keeps a row of its own, so it can be copied whole.
         expect(lines).toContain(pointer[surface]);
         expect(lines.join(" ")).toStartWith(
-          ["2 affect this version", ...expected, pointer[surface]].join(" "),
+          [
+            "2 affect this version",
+            findings[surface],
+            ...expected,
+            pointer[surface],
+          ].join(" "),
+        );
+        // One sentence and one call for the package's own advisories.
+        expect(output).not.toMatch(
+          /could not be evaluated for this version|Inspect undecided/,
         );
       }
     },

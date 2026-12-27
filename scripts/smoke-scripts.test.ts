@@ -565,7 +565,7 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
     { verbose: true },
   );
   expect(bundledWithSource).toContain(
-    "    GO-2025-0001 [1] | unscored\n      Summary",
+    "    GO-2025-0001 [1] | unrated\n      Summary",
   );
   expect(compareVulnerabilityText(bundled, bundledWithSource)).toEqual({
     known: [],
@@ -2264,7 +2264,7 @@ it("requires inline publisher links and exact ranges", () => {
 it("requires compact and detailed source checks in both reports", () => {
   for (const checks of [
     "Advisory sources: records found in OSV, CVE List and OSV repository data; no\n  records in GitHub project advisories (project not tracked).",
-    "OSV registry: no records, success 2026-12-01 10:15Z",
+    "OSV: no records; last updated 2026-12-01 10:15Z",
   ]) {
     expect(
       comparePkgInfoText("Overview", `Overview\n\n${checks}`).unexpected,

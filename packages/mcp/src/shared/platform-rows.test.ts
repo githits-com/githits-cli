@@ -355,10 +355,46 @@ describe("platform rows (real dev records)", () => {
         );
     });
 
-    it("keeps rows apart when flags differ", async () => {
+    it("keeps rows apart when flags the text does not place differ", async () => {
       expect(
-        await rows({ [ARM]: [a, b, c], [X86]: [b, c] }, [], X86),
+        await rows({ [ARM]: [a, b, c], [X86]: [b, c] }, [], undefined, (s) => {
+          for (const group of s.bundledAdvisoryGroups ?? [])
+            if (group.platform === X86)
+              group.uncertaintyFlags = ["FUTURE_FLAG"];
+        }),
       ).toContain(`libxslt 1.1.43 (${X86}): 2 advisories`);
+    });
+
+    it("lists the advisories once when only one platform needs an optional feature", async () => {
+      const text = await rows({ [ARM]: [a, b, c], [X86]: [a, b, c] }, [], X86);
+      expect(text).toContain("libxslt 1.1.43: 3 advisories");
+      expect(text.split("CVE-2030-2")).toHaveLength(2);
+      expect(text).toContain(
+        `On ${X86}: requires an optional feature that may be disabled.`,
+      );
+    });
+
+    it("names the fewer advisories where only some need an optional feature", async () => {
+      const split = (optional: string[], always: string[]) =>
+        rows(
+          { [ARM]: optional as never, [X86]: always as never },
+          [],
+          ARM,
+          (s) => {
+            for (const group of s.bundledAdvisoryGroups ?? [])
+              group.platform = X86;
+          },
+        );
+      expect(await split([a] as never, [b, c] as never)).toContain(
+        "CVE-2030-1 requires an optional feature that may be disabled.",
+      );
+      expect(await split([a, b] as never, [c] as never)).toContain(
+        "All but CVE-2030-3 require an optional feature that may be disabled.",
+      );
+      // An advisory another group lists without the flag needs no feature.
+      expect(await split([a] as never, [a, b, c] as never)).not.toContain(
+        "optional feature",
+      );
     });
 
     it("gives a folded row its own optional-feature caveat", async () => {
@@ -369,7 +405,7 @@ describe("platform rows (real dev records)", () => {
           s.bundledAdvisoryGroups = [arm, { ...x86, platform: ARM }, x86];
       });
       expect(text).toContain(
-        `IDs: CVE-2030-1, CVE-2030-2, CVE-2030-3 ${X86}: 2 of these advisories (highest 6), all but CVE-2030-1 Requires an optional feature that may be disabled.`,
+        `IDs: CVE-2030-1, CVE-2030-2, CVE-2030-3 All but CVE-2030-1 require an optional feature that may be disabled. ${X86}: 2 of these advisories (highest 6), all but CVE-2030-1 Requires an optional feature that may be disabled.`,
       );
     });
 
@@ -570,10 +606,9 @@ describe("platform rows (real dev records)", () => {
     expect(joined).toContain(
       `File: lxml/etree.cpython-311-aarch64-linux-gnu.so (${ARM}) File: lxml/etree.cpython-311-x86_64-linux-musl.so (${MUSL})`,
     );
-    // The coverage rows are alike on all three wheels.
-    expect(joined).toContain(
-      `libxslt 1.1.43 (${ARM}, ${X86}, ${MUSL}) Vendor patches not checked for libxslt 1.1.43.`,
-    );
+    // Each group says so for its own files, so no section repeats it.
+    expect(joined).not.toContain("Vendor patches not checked for libxslt");
+    expect(joined).not.toContain("Bundled components without undecided");
     // Another basis is another result.
     value.security!.bundledAdvisoryGroups![0]!.matchBasis = "LINKED_CODE";
     expect(render()).toContain(`  libxslt 1.1.43 (${ARM}) | 3 advisories`);

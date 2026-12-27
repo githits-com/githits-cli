@@ -72,7 +72,7 @@ describe("severitySpread", () => {
         row("D", null),
         row("E", 1, "FUTURE_BAND"),
       ]),
-    ).toBe("1 critical, 2 high, 1 unscored, 1 future_band");
+    ).toBe("1 critical, 2 high, 1 unrated, 1 future_band");
     expect(severitySpread([])).toBe("");
   });
 });
