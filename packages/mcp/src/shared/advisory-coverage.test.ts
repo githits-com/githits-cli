@@ -1355,25 +1355,18 @@ describe("gaps a component row states", () => {
     expect(added({ nextStep })).toBe(`        Also: ${nextStep}`);
   });
 
-  it("matches a sentence that ends the row's summary without a period", () => {
-    const notice = "Distribution notice: https://example.test/notice.html";
+  it("keeps a sentence whose link differs from the row's by a final period", () => {
+    // The period can belong to the link, so only the same text is a match.
+    const notice = "Distribution notice: https://example.test/notice";
     const [reason] = row.reasons;
-    const cited = {
-      ...row,
-      reasons: [{ ...reason!, summary: `${gap.message} ${notice}` }],
-    };
-    const also = (message: string) =>
-      lines([{ ...gap, message }], [cited]).filter((line) =>
-        line.includes("Also: "),
-      );
-    expect(also(`${gap.message} ${notice}.`)).toEqual([]);
-    expect(also(`${gap.message} ${notice}. Another build matches.`)).toEqual([
-      "        Also: Another build matches.",
-    ]);
-    // Only whole sentences match, not the start of a longer one.
-    expect(also("The distribution publishes a fix.")).toEqual([
-      "        Also: The distribution publishes a fix.",
-    ]);
+    const also = (summary: string, message: string) =>
+      lines(
+        [{ ...gap, message }],
+        [{ ...row, reasons: [{ ...reason!, summary }] }],
+      ).filter((line) => line.includes("Also: "));
+    expect(also(notice, notice)).toEqual([]);
+    expect(also(notice, `${notice}.`)).toEqual([`        Also: ${notice}.`]);
+    expect(also(`${notice}.`, notice)).toEqual([`        Also: ${notice}`]);
   });
 
   it("prints only the sentences the row lacks, under their reason", () => {
