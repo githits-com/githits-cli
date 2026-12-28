@@ -5,6 +5,7 @@ import type {
 } from "@githits/core-internal";
 import advisoryRecordUrls from "../../../../crates/githits-api/tests/fixtures/advisory-record-urls.json";
 import bundledRanking from "../../../../crates/githits-api/tests/fixtures/bundled-component-ranking.json";
+import { verifiedPaths } from "../../../core-internal/src/services/upgrade-path-test-helpers.js";
 import { createMockPackageIntelligenceService } from "../services/test-helpers.js";
 import {
   prepareVulnerabilityBatch,
@@ -46,7 +47,7 @@ function fixture(): VulnerabilityReport {
       unknownVulnerabilityCount: 0,
       allVulnerabilityCount: 1,
       currentVersionAffected: true,
-      upgradePaths: ["2"],
+      ...verifiedPaths("2"),
       vulnerabilities: [
         {
           osvId: "GHSA-package",
@@ -414,6 +415,26 @@ describe("ordinary package and Related output", () => {
         if (!verbose) expect(text).not.toContain("Upstream:");
         expect(text.includes("upstream commit 0123456789ab")).toBe(verbose);
         expect(text).not.toContain("once this package ships");
+        // The bundled sentence does not say what the backend doubts.
+        expect(text).not.toContain("2 fixes all of these advisories");
+        for (const [evidence, qualified] of [
+          [
+            { sourceNamedVersion: "2.b" },
+            "Upgrade to 2 fixes all of these advisories; an advisory names 2.b, another build of the same release.",
+          ],
+          [
+            { prerelease: null },
+            "Newer version 2 fixes all of these advisories; GitHits could not tell whether 2 is a prerelease.",
+          ],
+          [
+            { prerelease: true },
+            "Prerelease 2 fixes all of these advisories; no stable release is verified.",
+          ],
+        ] as const) {
+          Object.assign(security, verifiedPaths({ version: "2", ...evidence }));
+          expect(render(verbose, surface)).toContain(qualified);
+        }
+        Object.assign(security, verifiedPaths("2"));
         expect(text).not.toContain("Candidate fix version:");
         expect(text).toContain(
           surface === "cli" ? "pkg upgrade-review" : "pkg_upgrade_review",

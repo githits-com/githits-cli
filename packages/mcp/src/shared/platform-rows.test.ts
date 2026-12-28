@@ -6,6 +6,7 @@ import {
   type VulnerabilityCoverageGap,
   type VulnerabilityReport,
 } from "@githits/core-internal";
+import { verifiedPaths } from "../../../core-internal/src/services/upgrade-path-test-helpers.js";
 import { scopedUpgradeOutcome } from "./bundled-upgrades.js";
 import captures from "./fixtures/platform-rows.json" with { type: "json" };
 import {
@@ -211,7 +212,7 @@ describe("platform rows (real dev records)", () => {
           ...rest,
           security: {
             ...security,
-            upgradePaths: ["2.9.13"],
+            ...verifiedPaths("2.9.13"),
             bundledUpgradeGuidance: {
               ...guidance,
               candidates: guidance.candidates.map((candidate) => ({

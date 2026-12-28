@@ -3664,6 +3664,24 @@ export function compareCodeDiffJson(
   return compareJsonFields(actual, expected, () => false);
 }
 
+/** The evidence lists the versions of `upgradePaths` in the same order. */
+function assertUpgradePathDetails(
+  report: Record<string, unknown>,
+  context: string,
+): void {
+  const { upgradePaths, upgradePathDetails } = report;
+  assert(
+    Array.isArray(upgradePaths) &&
+      Array.isArray(upgradePathDetails) &&
+      JSON.stringify(upgradePathDetails.map(({ version }) => version)) ===
+        JSON.stringify(upgradePaths) &&
+      upgradePathDetails.every(({ direction }) =>
+        ["UPGRADE", "DOWNGRADE"].includes(direction),
+      ),
+    `${context}: missing upgrade path evidence`,
+  );
+}
+
 export function compareVulnerabilityJson(
   actual: unknown,
   expected: unknown,
@@ -6825,6 +6843,7 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
       row.assessment.nonAffectingDisagreementCount,
       "batch assessment",
     );
+    assertUpgradePathDetails(row.assessment, "batch assessment");
     for (const finding of row.assessment.findings) {
       assertRecord(finding, "batch finding");
       assert(
@@ -6858,6 +6877,12 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
   );
   assertRecord(vulnsJson, "pkg vulns json");
   assertFindingAnalysis(vulnsJson.advisories);
+  const lodash = assertJsonOutput(
+    await runCli(["pkg", "vulns", "npm:lodash@4.17.21", "--json"]),
+    "pkg vulns pinned json",
+  );
+  assertRecord(lodash, "pkg vulns pinned json");
+  assertUpgradePathDetails(lodash, "pkg vulns pinned json");
   assertRecord(vulnsJson.summary, "vulnerability summary");
   assert(
     typeof vulnsJson.summary.assessmentComplete === "boolean",

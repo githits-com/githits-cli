@@ -1,6 +1,7 @@
 import { describe, expect, it, mock } from "bun:test";
 import type { VulnerabilityReport } from "@githits/core-internal";
 import { PackageIntelligenceTargetNotFoundError } from "@githits/core-internal";
+import { verifiedPaths } from "../../../core-internal/src/services/upgrade-path-test-helpers.js";
 import {
   createMockPackageIntelligenceService,
   defaultVulnerabilityReport,
@@ -937,7 +938,7 @@ describe("direct vulnerability batches", () => {
                   advisoryId: "GHSA-1",
                 },
               ],
-              upgradePaths: ["2.0"],
+              ...verifiedPaths("2.0"),
             },
           },
         ],

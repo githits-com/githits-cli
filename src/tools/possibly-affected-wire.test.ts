@@ -168,6 +168,7 @@ function respond({ query, variables }: Request): unknown {
           allVulnerabilityCount: filtered ? 0 : 1,
           currentVersionAffected: !filtered,
           upgradePaths: [],
+          upgradePathDetails: [],
           corpusChecks: [],
           coverageGaps: [],
           componentCoverage: [

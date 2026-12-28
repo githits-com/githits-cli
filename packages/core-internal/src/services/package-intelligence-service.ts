@@ -94,6 +94,7 @@ import {
 } from "./runtime-diagnostics.js";
 import type { ServiceRequestOptions } from "./service-request-options.js";
 import type { TokenProvider } from "./token-provider.js";
+import type { UpgradePathDetail } from "./upgrade-path-detail.js";
 import type { UpstreamAdvisories } from "./upstream-advisories.js";
 import type { VerifiedSourceFix } from "./verified-source-fix.js";
 import {
@@ -498,6 +499,8 @@ export interface VulnerabilitySecurityDetails {
   bundledAdvisoryGroups?: BundledAdvisoryGroup[];
   bundledUpgradeGuidance?: BundledUpgradeGuidance;
   upgradePaths?: string[];
+  /** The same versions with their evidence. Older injected services may omit it. */
+  upgradePathDetails?: UpgradePathDetail[];
 }
 
 export interface VulnerabilityReport {

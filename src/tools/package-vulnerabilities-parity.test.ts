@@ -31,6 +31,7 @@ import {
   PackageIntelligenceVersionNotFoundError,
 } from "@githits/core-internal";
 import unsupportedZig from "../../crates/githits-api/tests/fixtures/unsupported-zig-vulnerability.json";
+import { verifiedPaths } from "../../packages/core-internal/src/services/upgrade-path-test-helpers.js";
 import {
   type PkgVulnsCommandDependencies,
   pkgVulnsAction,
@@ -813,7 +814,7 @@ describe("package_vulnerabilities parity", () => {
         nonAffectingVulnerabilityCount: 0,
         allVulnerabilityCount: 2,
         currentVersionAffected: true,
-        upgradePaths: ["4.18.2"],
+        ...verifiedPaths("4.18.2"),
         vulnerabilities: [critAdvisory, highAdvisory],
       },
     };
@@ -832,6 +833,45 @@ describe("package_vulnerabilities parity", () => {
       fn as never,
     );
     expect(cli).toEqual(json);
+  });
+
+  it("gives the release an advisory names for another build of it in text and JSON on both surfaces", async () => {
+    const target = "npm:express@4.18.0";
+    const paths = verifiedPaths(
+      { version: "4.18.2.a", sourceNamedVersion: "4.18.2.b" },
+      { version: "5.0.0.a", sourceNamedVersion: "5.0.0.b" },
+    );
+    const report = structuredClone(defaultVulnerabilityReport);
+    Object.assign(report.security ?? {}, paths);
+    const service = createMockPackageIntelligenceService({
+      packageVulnerabilities: async () => report,
+    });
+    const deps = cliDeps({ packageIntelligenceService: service });
+    const cli = await cliJson(target, {}, deps);
+    const { json } = await mcpJson({ target }, async () => report);
+    expect(cli).toEqual(json);
+    expect(cli).toMatchObject(paths);
+    for (const verbose of [false, true]) {
+      const writes: string[] = [];
+      const previousExitCode = process.exitCode;
+      const spy = spyOn(process.stdout, "write").mockImplementation((chunk) => {
+        writes.push(String(chunk));
+        return true;
+      });
+      try {
+        await pkgVulnsAction(target, { verbose }, deps);
+      } finally {
+        spy.mockRestore();
+        process.exitCode = previousExitCode;
+      }
+      const mcp = await createParityMcpTool("pkg_vulns", {
+        packageIntelligenceService: service,
+      }).handler({ target, verbose }, {});
+      for (const output of [writes.join(""), mcp.content[0]?.text ?? ""])
+        expect(stripVTControlCharacters(output).replace(/\s+/g, " ")).toMatch(
+          /Upgrade to 4\.18\.2\.a or 5\.0\.0\.a fixes [^;]*; 4\.18\.2\.b and 5\.0\.0\.b, other builds of the same releases, are each named by an advisory\./,
+        );
+    }
   });
 
   it("PARITY-JSON-KEYS: versioned success (caller and backend match) CLI === MCP", async () => {
