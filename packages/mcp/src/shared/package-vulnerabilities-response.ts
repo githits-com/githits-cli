@@ -80,6 +80,7 @@ import {
   placeListedChecks,
   platformCheckLines,
   replacedByComponentRow,
+  rowAdvisoryIds,
   splitReportChecks,
   uncheckedPackage,
   undecidedComponentsNote,
@@ -1386,10 +1387,7 @@ export function formatPackageVulnerabilitiesTerminal(
     const names = advisoryNames(row);
     return row.assessmentStatus === "UNKNOWN" &&
       !names.some((id) => outsideIds.has(id))
-      ? undecidedComponentsNote(names, componentRows, [
-          ...affectedGroups,
-          ...componentRows,
-        ])
+      ? undecidedComponentsNote(names, componentRows)
       : undefined;
   });
   const directBlock = payload.advisories?.length
@@ -1448,16 +1446,20 @@ export function formatPackageVulnerabilitiesTerminal(
     listing,
   });
   // With nothing confirmed the statement opens the report and counts these.
-  const listedBundled = confirmed
-    ? (payload.advisories ?? []).filter((_, index) => bundledNotes[index])
+  const listedNames = confirmed
+    ? directRows.flatMap((row) =>
+        row.assessmentStatus === "UNKNOWN" ? advisoryNames(row) : [],
+      )
     : [];
+  const rowIds = new Set(componentRows.flatMap(rowAdvisoryIds));
+  const listedBundled = listedNames.some((id) => rowIds.has(id));
   const statement = undecidedStatement(componentRows, {
     confirmed: confirmedIds,
     unknownConfirmed: !allAffectedKnown,
     // With nothing confirmed the statement is in the opening, above the list.
     listed: [
       ...possibleIds,
-      ...listedBundled.flatMap(advisoryNames),
+      ...listedNames,
       ...(verbose || !confirmed
         ? []
         : compactCoverageIds(advisoryGaps, componentRows)),
@@ -1471,7 +1473,7 @@ export function formatPackageVulnerabilitiesTerminal(
     advisoryGaps.filter((gap) => replacedByComponentRow(gap, componentRows)),
     surface,
     possiblyAffectedListed(possible, listing) ??
-      (listedBundled.length ? "all" : undefined),
+      (listedBundled ? "all" : undefined),
   );
   const undecidedTotals: UndecidedTotals = {
     outsideListed: outsideIds.size,
@@ -1593,7 +1595,7 @@ export function formatPackageVulnerabilitiesTerminal(
               [...checks.undecided, ...advisoryGaps],
               [
                 possiblyAffectedReasons(statement, possible),
-                listedBundled.length
+                listedBundled
                   ? "The reasons below include those of the undecided advisories listed above."
                   : undefined,
               ]
@@ -1636,10 +1638,11 @@ export function formatPackageVulnerabilitiesTerminal(
       ) &&
       !notice &&
       !notices.length &&
-      !payload.summary.undecidedOutsideComponentsCount &&
+      !(
+        payload.summary.undecidedOutsideComponentsCount ??
+        payload.summary.unknownVulnerabilityCount
+      ) &&
       !undecidedTotals.listed &&
-      (tellsBundledApart(payload.summary) ||
-        !payload.summary.unknownVulnerabilityCount) &&
       !directRows.some((row) => row.assessmentComplete === false) &&
       !statement &&
       !possible &&
@@ -3831,18 +3834,6 @@ function formatAssessmentLines(
   ];
 }
 
-/**
- * Whether the report has the checks or component rows that tell undecided
- * bundled advisories from the others. Without them the combined count stands.
- */
-function tellsBundledApart(summary: LeanVulnerabilitySummary): boolean {
-  return !!(
-    summary.coverageGaps?.length ||
-    summary.coverageGapCounts?.length ||
-    summary.componentCoverage?.length
-  );
-}
-
 /** Keep scope totals and uncertainty visible without repeating advisory detail. */
 function formatScopeTotals(
   payload: LeanVulnerabilityReport,
@@ -3853,8 +3844,8 @@ function formatScopeTotals(
 ): string[] {
   const summary = payload.summary;
   const unknown = summary.unknownVulnerabilityCount ?? 0;
-  const outside = summary.undecidedOutsideComponentsCount ?? 0;
-  if (tellsBundledApart(summary) && (unknown > 0 || outside > 0)) {
+  const outside = summary.undecidedOutsideComponentsCount;
+  if (outside !== undefined && (unknown > 0 || outside > 0)) {
     const width = normaliseTerminalWidth(terminalWidth);
     const selected = payload.filter?.advisoryScope === "unknown";
     const lines =
@@ -3914,8 +3905,8 @@ function listedUndecidedLine({
 }: UndecidedTotals): string {
   const count = `Showing ${listed} undecided ${listed === 1 ? "advisory" : "advisories"}`;
   if (!listedBundled) return `${count}.`;
-  if (listed === 1) return `${count}, for a bundled component.`;
-  return `${count}, ${listedBundled === listed ? "all" : `${listedBundled} of them`} for bundled components.`;
+  if (listed === 1) return `${count}, only for a bundled component.`;
+  return `${count}, ${listedBundled === listed ? "" : `${listedBundled} of them `}only for bundled components.`;
 }
 
 /** Totals outside the listed findings, the undecided and how to list them. */

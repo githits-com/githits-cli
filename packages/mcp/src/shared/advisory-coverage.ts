@@ -885,14 +885,15 @@ export function undecidedOutsideStatement(count: number): string {
 export function undecidedComponentsNote(
   names: readonly string[],
   rows: readonly VulnerabilityComponentCoverage[],
-  checked: readonly { platform: string }[],
 ): string | undefined {
   const own = rows.filter((row) =>
     rowAdvisoryIds(row).some((id) => names.includes(id)),
   );
   if (!own.length) return undefined;
-  const components = mergePlatforms(own, () => null).map((row) =>
-    rowIdentity(row, checked),
+  // Always with the platforms: no other line of a compact list names them.
+  const components = mergePlatforms(own, () => null).map(
+    (row) =>
+      `${sanitizeTerminalText(`${row[0]?.component} ${row[0]?.componentVersion}`)} (${row.map(({ platform }) => bundledPlatform(platform)).join(", ")})`,
   );
   return `Undecided for bundled ${components.join("; ")}.`;
 }

@@ -32,6 +32,8 @@ interface Release {
   /** Undecided findings, each with its aliases. */
   undecided: { id: string; aliases?: string[] }[];
   outside: number;
+  /** What the backend counts at each severity filter. */
+  outsideAt?: Record<number, number>;
 }
 
 const curl = (platform: string): Row => ({
@@ -179,6 +181,9 @@ function respond(release: Release) {
     }));
     const lists = variables.scope === "UNKNOWN" || variables.scope === "ALL";
     const total = affected ? 1 : 0;
+    // Every finding here is rated 7.5.
+    const undecided =
+      (variables.minSeverity ?? 0) > 7.5 ? [] : release.undecided;
     return {
       data: {
         packageVulnerabilities: {
@@ -191,13 +196,15 @@ function respond(release: Release) {
             assessmentStatus: affected ? "AFFECTED" : "UNKNOWN",
             assessmentReasons: [],
             assessmentComplete: false,
-            unknownVulnerabilityCount: release.undecided.length,
+            unknownVulnerabilityCount: undecided.length,
             ...(query.includes("undecidedOutsideComponentsCount") && {
-              undecidedOutsideComponentsCount: release.outside,
+              undecidedOutsideComponentsCount:
+                release.outsideAt?.[variables.minSeverity ?? 0] ??
+                release.outside,
             }),
             affectedVulnerabilityCount: total,
             nonAffectingVulnerabilityCount: 0,
-            allVulnerabilityCount: total + release.undecided.length,
+            allVulnerabilityCount: total + undecided.length,
             currentVersionAffected: !!affected,
             upgradePaths: [],
             upgradePathDetails: [],
@@ -263,7 +270,7 @@ function respond(release: Release) {
             regularAffected: { pageInfo: { totalCount: 0 } },
             advisories: page(
               lists
-                ? release.undecided.map(({ id, aliases = [] }) =>
+                ? undecided.map(({ id, aliases = [] }) =>
                     finding(id, aliases, "UNKNOWN"),
                   )
                 : [],
@@ -328,7 +335,7 @@ it("labels the bundled rows of --scope unknown and counts them once", async () =
   for (const verbose of [false, true]) {
     for (const text of Object.values(await both(MEMRAY, "unknown", verbose))) {
       expect(text).toContain(
-        "Showing 3 undecided advisories, all for bundled components.",
+        "Showing 3 undecided advisories, only for bundled components.",
       );
       expect(
         text.split(
@@ -346,7 +353,7 @@ it("labels the bundled rows of --scope unknown and counts them once", async () =
     }
     for (const text of Object.values(await both(PSYCOPG, "unknown", verbose))) {
       expect(text).toContain(
-        "Showing 5 undecided advisories, all for bundled components.",
+        "Showing 5 undecided advisories, only for bundled components.",
       );
       expect(text).toContain(
         "Title of CVE-2018-5709 Undecided for bundled MIT Kerberos 1.15.1 (manylinux_2_17_x86_64).",
@@ -383,7 +390,7 @@ it("names every component of a row, and finds a row by an alias", async () => {
       `Undecided for bundled MIT Kerberos 1.15.1 (manylinux_2_17_x86_64); MIT Kerberos 1.21.3 (${MUSL.join(", ")}).`,
     );
     expect(output).toContain(
-      "Showing 1 undecided advisory, for a bundled component.",
+      "Showing 1 undecided advisory, only for a bundled component.",
     );
   }
 });
@@ -403,14 +410,19 @@ it("keeps the form of the package's own rows beside bundled ones", async () => {
     undecided: [...MEMRAY.undecided, { id: "GHSA-own" }],
     outside: 2,
   };
-  for (const text of Object.values(await both(own, "unknown"))) {
-    expect(text).toContain(
-      "Showing 4 undecided advisories, 2 of them for bundled components.",
-    );
-    expect(text.split("Undecided for bundled curl")).toHaveLength(3);
-    expect(text).not.toContain("Title of GHSA-own Undecided for");
-    expect(text).not.toContain("Title of CVE-2025-0725 Undecided for");
-  }
+  for (const scope of ["unknown", "all"] as const)
+    for (const verbose of [false, true])
+      for (const text of Object.values(await both(own, scope, verbose))) {
+        if (scope === "unknown")
+          expect(text).toContain(
+            "Showing 4 undecided advisories, 2 of them only for bundled components.",
+          );
+        expect(text.split("Undecided for bundled curl")).toHaveLength(3);
+        expect(text).not.toContain("Title of GHSA-own Undecided for");
+        expect(text).not.toContain("Title of CVE-2025-0725 Undecided for");
+        // The list has every bundled one, also the one with both.
+        expect(text).not.toMatch(/bundled advisor(y|ies) appl/);
+      }
   // By default the CLI lists both with their reason and lookup; MCP adds the
   // scope that has their details.
   const text = await both(own);
@@ -463,6 +475,81 @@ it("states a check of files it could not identify, which no scope lists", async 
   )) {
     expect(text).toContain("1 undecided advisory");
     expect(text).not.toContain("to the package or to");
+  }
+});
+
+it("states the count without any check or component row, beside confirmed findings", async () => {
+  for (const affected of [undefined, MEMRAY.affected])
+    for (const undecided of [[], [{ id: "GHSA-own" }]]) {
+      const release: Release = {
+        ...MEMRAY,
+        affected,
+        rows: [],
+        gaps: [],
+        undecided,
+        outside: 1,
+      };
+      const { cli, mcp } = await both(release);
+      const hint = (scope: string): string =>
+        undecided.length ? ` Use ${scope} to list.` : "";
+      expect(cli).toContain(
+        `${outside("1 advisory applies")}${hint("--scope unknown")}`,
+      );
+      expect(mcp).toContain(
+        `${outside("1 advisory applies")}${hint('advisory_scope="unknown"')}`,
+      );
+      for (const text of [cli, mcp]) {
+        expect(text).not.toContain("1 undecided");
+        expect(text).not.toContain("advisory undecided");
+        expect(text.includes("to list")).toBe(undecided.length > 0);
+      }
+    }
+});
+
+it("names the platform of a bundled row when the release has only one", async () => {
+  const platform = MANYLINUX[1]!;
+  const release: Release = {
+    ...MEMRAY,
+    affected: { ...MEMRAY.affected!, platform },
+    rows: [curl(platform)],
+    gaps: MEMRAY.gaps.filter((gap) => gap.platform === platform),
+  };
+  for (const verbose of [false, true])
+    for (const text of Object.values(await both(release, "unknown", verbose)))
+      expect(
+        text.split(`Undecided for bundled curl 8.23.0 (${platform}).`),
+      ).toHaveLength(4);
+});
+
+it("prints the backend's count under a severity filter as it is", async () => {
+  // The backend leaves out the package's own advisory, rated 7.5, at critical.
+  // A check known only from a gap has no rating and counts at any severity.
+  const release: Release = {
+    ...MEMRAY,
+    gaps: [...MEMRAY.gaps, {}],
+    undecided: [...MEMRAY.undecided, { id: "GHSA-own" }],
+    outside: 2,
+    outsideAt: { 7: 2, 9: 1 },
+  };
+  for (const [severity, count, sentence, listable] of [
+    ["high", 2, outside("2 advisories apply"), true],
+    ["critical", 1, outside("1 advisory applies"), false],
+  ] as const) {
+    const h = run(release);
+    const cli = flat(await h.cli({ severity }));
+    const mcp = flat(await h.mcp({ min_severity: severity }));
+    expect(cli).toContain(sentence);
+    expect(mcp).toContain(sentence);
+    // The scope lists findings, which the filter applies to as well.
+    expect(cli.includes("Use --scope unknown to list.")).toBe(listable);
+    expect(mcp.includes('Use advisory_scope="unknown" to list.')).toBe(
+      listable,
+    );
+    expect(cli + mcp).not.toContain("of any severity");
+    expect(
+      JSON.parse(await h.cli({ severity, json: true })).summary
+        .undecidedOutsideComponentsCount,
+    ).toBe(count);
   }
 });
 
