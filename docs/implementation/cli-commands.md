@@ -791,7 +791,7 @@ githits vulns CVE-2026-26996 --json
 Looks up advisory IDs across publishers and packages with source-attributed affected ranges and
 source-reported fixes. Exact source records and imported local associations remain
 separate; related CVE/GHSA records can contain different evidence. Package identity,
-alias membership, grouping and range derivation belong to PkgSeer. The CLI never
+alias membership, grouping and range derivation belong to the GitHits backend. The CLI never
 parses descriptions to guess packages. Unsupported ecosystems retain their names
 and a null registry. Withdrawn evidence remains visible and marked.
 

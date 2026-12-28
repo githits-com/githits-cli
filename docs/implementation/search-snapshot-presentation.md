@@ -734,8 +734,7 @@ schema for grep; its optional raw schema and normalizer remain private. The same
 strict parsing behavior is retained. The MCP package build passed under Bun
 1.4.4, and 137 focused navigation/grep tests plus typecheck passed after the fix.
 
-Backend prerequisite [PR #3648](https://github.com/githits-com/pkgseer-backend/pull/3648)
-was reported fully green and externally reviewed at `e2350f691`, with the runtime
+The backend prerequisite was reported fully green and externally reviewed at `e2350f691`, with the runtime
 contract unchanged from `ab1ca8fb6` and additive schema hash `21c66e6fb268`. At
 client review completion it was **not merged or deployed**. This is not a
 production-compatibility receipt: publication remains held for actual production

@@ -317,7 +317,6 @@ page from a directory.
 | `packages/mcp/src/tools/list.ts` | Stable MCP descriptor, schema, and adapter |
 | `packages/mcp/src/client.ts` | Public service types and concrete client export |
 | `packages/mcp/src/internal.ts` | Workspace-only exports for shared helpers |
-| `pkgseer-backend/priv/graphql/schema.graphql` | Backend `Query.list` schema source |
 
 ## Dated provenance rollout prerequisite
 

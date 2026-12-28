@@ -4,7 +4,7 @@
 `pkg vulns` and MCP are separate surfaces. In TypeScript, private core owns transport, schemas,
 authentication and backend decoding. Root CLI owns admission, page drains,
 `vulns-response.ts` (the public CLI projection) and `vulns-format.ts` (text).
-PkgSeer owns package identity, alias relationships, grouping and range derivation.
+The GitHits backend owns package identity, alias relationships, grouping and range derivation.
 The CLI never evaluates version ranges, guesses parent modules or joins other APIs.
 
 ## Canonical publisher outcome

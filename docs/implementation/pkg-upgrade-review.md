@@ -411,7 +411,7 @@ advisory remains still present. A package can have both introduced and retained
 advisories. Security pages retain `totalCount` and `truncated` metadata.
 Security page bounds are independent of statement selection.
 
-Verbose review text and JSON select PkgSeer's `advisoryPublications` on
+Verbose review text and JSON select the backend's `advisoryPublications` on
 findings they expose. Direct pointers belong to the comparison-side advisory
 row. Transitive pointers are associated with the IDs in the package row's
 `advisoryIds`. Text gives each visible finding a reference to its original
