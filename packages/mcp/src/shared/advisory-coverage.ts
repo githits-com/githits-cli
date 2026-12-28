@@ -1079,14 +1079,19 @@ function rowsForGap(
   return new Set(own.map((row) => row.componentVersion)).size > 1 ? [] : own;
 }
 
+function sentences(text: string): string[] {
+  return coverageProse(text)
+    .split(/(?<=[.!?])\s+/)
+    .filter(Boolean);
+}
+
 /** What a gap adds to the row it belongs to. */
 interface RowNote {
   /** The reason it follows, or undefined when no reason has all its IDs. */
   reason: VulnerabilityComponentReason | undefined;
-  /** The message and next step, without one the reasons have. */
-  fields: string[];
+  sentences: string[];
   ids: readonly string[];
-  /** The advisory of a gap about one, which its text can name. */
+  /** The advisory of a gap about one, which its sentences can name. */
   advisoryId?: string;
   /** In words, with the time of a retry. */
   progress: string;
@@ -1097,8 +1102,8 @@ interface RowNote {
 }
 
 /** What makes a check of two releases the same fact. */
-function noteKey({ fields, ids, progress, scope }: RowNote): string {
-  return JSON.stringify([fields, [...ids].sort(), progress, scope]);
+function noteKey({ sentences, ids, progress, scope }: RowNote): string {
+  return JSON.stringify([sentences, [...ids].sort(), progress, scope]);
 }
 
 /** A note with the index of its reason and the platforms it is about. */
@@ -1121,13 +1126,12 @@ function noteProgress(gap: GapGuidance): string {
 }
 
 /**
- * What a gap says that its row does not. Its message and next step are each
- * compared whole with the summary and next step of the reasons, never by
- * sentence: the backend's prose is not parsed. A field is left out only when
- * the row has the same text for every advisory of the gap. Only reasons with the gap's progress count, since
+ * The sentences of a gap that its row does not have verbatim for every
+ * advisory of the gap. A reworded sentence can hold another action or cause,
+ * so it counts as missing. Only reasons with the gap's progress count, since
  * the same words can be about a check that stopped and one that runs. A gap
  * whose progress or retry time the row lacks, or that is about other origins
- * than the row's, keeps both, because these qualify them.
+ * than the row's, keeps all of its text, because these qualify every sentence.
  */
 function rowNote(
   gap: GapGuidance,
@@ -1155,22 +1159,22 @@ function rowNote(
   const stated = ids.map(
     (id) =>
       new Set(
-        covering(id).flatMap(({ summary, nextStep }) => [
-          coverageProse(summary),
-          coverageProse(nextStep),
+        covering(id).flatMap((reason) => [
+          ...sentences(reason.summary),
+          ...sentences(reason.nextStep),
         ]),
       ),
   );
-  const fields = [compactGapMessage(gap), gap.nextStep]
-    .map(coverageProse)
-    .filter(
-      (field) =>
-        field && !(partial && stated.every((texts) => texts.has(field))),
-    );
-  if (!fields.length) return undefined;
+  const missing = [
+    ...sentences(compactGapMessage(gap)),
+    ...sentences(gap.nextStep),
+  ].filter(
+    (sentence) => !partial || !stated.every((text) => text.has(sentence)),
+  );
+  if (!missing.length) return undefined;
   return {
     reason,
-    fields,
+    sentences: missing,
     ids,
     ...(gap.advisoryId && { advisoryId: gap.advisoryId }),
     progress: noteProgress(gap),
@@ -1187,9 +1191,8 @@ function rowNote(
 
 /**
  * `Also:` lines with what the gaps of a merged row add to it, for each reason
- * they follow. Gaps with the same text share a line, which says what each is
- * about. The text is the backend's own: one that names its advisory has a line
- * for each.
+ * they follow. Gaps that differ only in the advisory they name, their platforms
+ * or their progress share a line, which says what each is about.
  */
 function rowNoteLines(
   gaps: readonly GapGuidance[],
@@ -1219,7 +1222,7 @@ function rowNoteLines(
         merged[0]?.reasons.findIndex((printed) => sameReason(printed, reason));
       const key = JSON.stringify([
         at,
-        note.fields,
+        note.sentences,
         note.ids,
         note.progress,
         note.origins,
@@ -1232,18 +1235,27 @@ function rowNoteLines(
   }
   // The same text about advisories of several reasons follows all of them.
   for (const same of groupBy([...notes.values()], (note) => [
-    note.fields,
+    note.sentences,
     note.origins,
   ]).values())
     if (new Set(same.map(({ at }) => at)).size > 1)
       for (const note of same) note.at = undefined;
   return (reasons, indent, idLines, running = false) => {
     const own = [...notes.values()].filter(({ at }) => reasons.includes(at));
-    const groups = groupBy(own, (note) => [note.fields, note.origins]);
+    const groups = groupBy(own, (note) => [
+      note.sentences.map((sentence) =>
+        note.advisoryId ? sentence.replaceAll(note.advisoryId, "\0") : sentence,
+      ),
+      note.origins,
+    ]);
     return [...groups.values()].flatMap((group) => {
       const [first] = group;
       if (!first) return [];
-      const text = first.fields.join(" ");
+      const text = first.sentences
+        .flatMap((_, index) => [
+          ...new Set(group.map((note) => note.sentences[index] ?? "")),
+        ])
+        .join(" ");
       const scopes = noteScopes(group, merged.length, running);
       const [scope, ...others] = scopes;
       const sameIds = others.every(

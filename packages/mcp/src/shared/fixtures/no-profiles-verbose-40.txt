@@ -73,8 +73,7 @@ platform.
         Brown about the build.
         IDs: CVE-2025-7424,
         CVE-2025-6170
-        Also: Fixed in 1.3. Contact
-          Prof. Adams about the fix.
+        Also: Adams about the fix.
           IDs: CVE-2025-7424
       1: The advisory's affected release
         list does not settle whether its

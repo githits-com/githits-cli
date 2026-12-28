@@ -2019,8 +2019,8 @@ it("leaves what an upgrade adds or leaves undecided to verbose text", async () =
       "          3: GitHits cannot check the repository named in the advisory.",
       "            IDs: CVE-2019-12730, CVE-2022-2566, CVE-2022-3109",
       "            Also: GitHits could not tell whether the bundled code is affected.",
-      "              GitHits cannot check the repository named in the advisory. Check",
-      "              the publisher's affected releases for this component version.",
+      "              Check the publisher's affected releases for this component",
+      "              version.",
       "        Check whether this release contains the fix, for example in its source",
       "        or release notes.",
       "          2: The advisory's fix commits are on another branch, and the release",
@@ -2028,20 +2028,10 @@ it("leaves what an upgrade adds or leaves undecided to verbose text", async () =
       "            this check cannot compare. GitHits cannot tell whether this release",
       "            has an equivalent fix.",
       "            IDs: CVE-2020-14212, CVE-2023-49502",
-      "            Also: A Git scope for CVE-2020-14212 remains unresolved. The",
-      "              advisory's fix commits are on another branch, and the release",
-      "              interval uses a version with fewer than three numeric parts, which",
-      "              this check cannot compare. GitHits cannot tell whether this",
-      "              release has an equivalent fix. Check the publisher's affected",
-      "              releases or confirm whether an equivalent fix reached this Git",
-      "              path.",
-      "            Also: A Git scope for CVE-2023-49502 remains unresolved. The",
-      "              advisory's fix commits are on another branch, and the release",
-      "              interval uses a version with fewer than three numeric parts, which",
-      "              this check cannot compare. GitHits cannot tell whether this",
-      "              release has an equivalent fix. Check the publisher's affected",
-      "              releases or confirm whether an equivalent fix reached this Git",
-      "              path.",
+      "            Also: A Git scope for CVE-2020-14212 remains unresolved. A Git scope",
+      "              for CVE-2023-49502 remains unresolved. Check the publisher's",
+      "              affected releases or confirm whether an equivalent fix reached",
+      "              this Git path.",
     ].join("\n"),
   );
 });
@@ -2517,14 +2507,17 @@ it("lists a candidate's rows in verbose batch text, with only the gaps they do n
   expect(text).toContain(
     "GitHits could not determine whether 5 bundled advisories apply. FFmpeg 9.0.2",
   );
-  for (const { coverageGaps } of candidates)
+  for (const { coverageGaps, componentCoverage } of candidates)
     for (const gap of coverageGaps) {
-      // The statement and rows have the IDs that this check only counts. No
-      // row has the text of another one.
-      const stated = gap.reason === "upgrade_candidate_advisories_unresolved";
-      // The ID list names the advisory that starts a message.
-      const message = gap.message.replace(`${gap.advisoryId} — `, "");
-      expect(text.includes(`${message} ${gap.nextStep}`)).toBe(!stated);
+      // The statement and rows have the IDs that this check only counts.
+      const stated =
+        gap.reason === "upgrade_candidate_advisories_unresolved" ||
+        componentCoverage.some(({ reasons }) =>
+          reasons.some(({ advisoryIds }) =>
+            (advisoryIds as string[]).includes(gap.advisoryId ?? ""),
+          ),
+        );
+      expect(text.includes(`${gap.message} ${gap.nextStep}`)).toBe(!stated);
       if (gap.advisoryId) expect(text).toContain(gap.advisoryId);
     }
 });
