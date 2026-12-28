@@ -598,6 +598,11 @@ describe("bundled component rows", () => {
     expect(undecidedStatement([pending, mac])).toContain(
       "(some still being checked;",
     );
+    // Every advisory still being checked is listed above the statement.
+    const listed = libbar.reasons.flatMap((reason) => reason.advisoryIds);
+    expect(undecidedStatement([libfoo, other], { listed })).toBe(
+      "GitHits could not determine whether 6 other bundled advisories apply.",
+    );
   });
 
   it("follows the statement with the call for reasons and IDs", () => {
@@ -608,14 +613,33 @@ describe("bundled component rows", () => {
         [{ ...libbarGap, progress }],
         surface,
       );
-    expect(lines("STOPPED", "cli")).toEqual([
-      "Statement.",
-      "Reasons and IDs: CALL",
-    ]);
-    expect(lines("REQUEST_AGAIN", "mcp")[0]).toBe(
+    expect(lines("STOPPED", "cli")).toEqual({
+      sentence: "Statement.",
+      command: "Reasons and IDs: CALL",
+    });
+    expect(lines("REQUEST_AGAIN", "mcp").sentence).toBe(
       "Statement. Some checks can be requested again; verbose=true shows when.",
     );
-    expect(undecidedStatementLines(undefined, "CALL", [], "cli")).toEqual([]);
+    expect(undecidedStatementLines(undefined, "CALL", [], "cli")).toEqual({});
+  });
+
+  it("keeps the call for reasons when every undecided advisory is listed", () => {
+    const lines = (progress: string, listed: "all" | "some") =>
+      undecidedStatementLines(
+        undefined,
+        "CALL",
+        [{ ...libbarGap, progress }],
+        "cli",
+        listed,
+      );
+    expect(lines("STOPPED", "all")).toEqual({
+      sentence: undefined,
+      command: "Reasons: CALL",
+    });
+    expect(lines("STOPPED", "some").command).toBe("Reasons and IDs: CALL");
+    expect(lines("REQUEST_AGAIN", "all").sentence).toBe(
+      "Some checks can be requested again; --verbose shows when.",
+    );
   });
 
   it("folds identical platforms into one row and names them where the report has several", () => {
@@ -810,7 +834,9 @@ describe("bundled component rows", () => {
     );
     const call = `githits pkg vulns 'npm:${"long-name-".repeat(8)}@1.0.0' --verbose`;
     expect(
-      wrap(undecidedStatementLines("Statement.", call, [], "cli")).at(-1),
+      wrap([
+        undecidedStatementLines("Statement.", call, [], "cli").command ?? "",
+      ]).at(-1),
     ).toBe(`Reasons and IDs: ${call}`);
   });
 

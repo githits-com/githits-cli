@@ -145,6 +145,8 @@ export function advisoryLookupCommand(ids: readonly string[]): string {
 }
 
 const REASONS_LABEL = "Reasons and IDs: ";
+/** When the text already lists every ID. */
+const ONLY_REASONS_LABEL = "Reasons: ";
 const FINDINGS_LABEL = "Advisories and fixes: ";
 
 /** Callers never wrap a command row, as with `File:` rows, so it pastes whole. */
@@ -153,6 +155,7 @@ export function isCommandRow(line: string): boolean {
   return (
     row.startsWith("Details: githits vulns ") ||
     row.startsWith(REASONS_LABEL) ||
+    row.startsWith(ONLY_REASONS_LABEL) ||
     row.startsWith(FINDINGS_LABEL)
   );
 }
@@ -777,7 +780,7 @@ export function uncheckedPackage(
  * only when `directChecked`, so that nothing claims a package that was not
  * assessed, or only partly selected, has no advisories. The undecided
  * advisories are part of the verdict only when nothing is confirmed;
- * otherwise they follow the findings.
+ * otherwise they follow the findings. The same goes for the possibly affected.
  */
 export function affectedOutcome(counts: {
   direct: number;
@@ -788,8 +791,10 @@ export function affectedOutcome(counts: {
   bundledSpread?: string;
   /** From `undecidedStatement`. */
   undecided?: string;
+  /** The bundled advisories listed as possibly affecting. */
+  possible?: number;
 }): string | undefined {
-  const { undecided } = counts;
+  const { undecided, possible = 0 } = counts;
   const bundled = new Set(counts.bundledIds).size;
   const direct = counts.direct || (counts.directChecked ? 0 : undefined);
   const affect = (n: number, noun = true): string =>
@@ -799,7 +804,7 @@ export function affectedOutcome(counts: {
   const affected: string[] = [];
   if (direct)
     affected.push(
-      `${affect(direct)} ${bundled || undecided ? "the package itself" : "this version"}${spread(counts.directSpread)}`,
+      `${affect(direct)} ${bundled || undecided || possible ? "the package itself" : "this version"}${spread(counts.directSpread)}`,
     );
   if (bundled)
     affected.push(
@@ -808,20 +813,47 @@ export function affectedOutcome(counts: {
   if (bundled && direct === 0)
     affected.push("none are known to affect the package itself");
   if (affected.length) return `${affected.join("; ")}.`;
-  return undecided && direct === 0
-    ? withUndecided(noneConfirmed, undecided)
-    : undecided;
+  if (!undecided && !possible) return undefined;
+  return withUndecided(direct === 0 ? noneConfirmed : "", undecided, {
+    possible,
+  });
 }
 
-/** One verdict with what GitHits could not determine, as one sentence if short. */
+/**
+ * One verdict, empty without one, with how many bundled advisories are listed
+ * as possibly affecting and what GitHits could not determine, as one sentence
+ * if short.
+ */
 export function withUndecided(
   verdict: string,
   undecided: string | undefined,
+  options: {
+    possible?: number;
+    /** A severity filter applies to the verdict and not to `possible`. */
+    severityFiltered?: boolean;
+  } = {},
 ): string {
-  if (!undecided) return verdict;
+  const { possible, severityFiltered } = options;
+  const scope = severityFiltered ? " of any severity" : "";
+  // Only that verdict counts the same advisories.
+  const noun =
+    verdict === noneConfirmed && !scope
+      ? ""
+      : possible === 1
+        ? " advisory"
+        : " advisories";
+  const open = [
+    possible
+      ? `${possible}${noun}${scope} possibly ${possible === 1 ? "affects" : "affect"} bundled components.`
+      : "",
+    undecided,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  if (!open || !verdict) return open || verdict;
   return /^[^.;]*\.$/.test(verdict)
-    ? `${verdict.slice(0, -1)}; ${undecided}`
-    : `${verdict} ${undecided}`;
+    ? `${verdict.slice(0, -1)}; ${open}`
+    : `${verdict} ${open}`;
 }
 
 /** Whether a release of the package itself was assessed, for a zero count. */
@@ -833,7 +865,7 @@ export function packageAssessed(
 }
 
 /** Every unresolved ID of a row, however the view selected them. */
-function rowAdvisoryIds(row: VulnerabilityComponentCoverage): string[] {
+export function rowAdvisoryIds(row: VulnerabilityComponentCoverage): string[] {
   return row.advisoryIds ?? row.reasons.flatMap((reason) => reason.advisoryIds);
 }
 
@@ -879,7 +911,12 @@ export function undecidedStatement(
       : confirmed.size && !options.unknownConfirmed
         ? " more"
         : "";
-    const pending = rows.filter((row) => row.continuingAdvisoryCount);
+    // A row without a counted advisory is not what this sentence is about.
+    const pending = rows.filter(
+      (row) =>
+        row.continuingAdvisoryCount &&
+        rowAdvisoryIds(row).some((id) => counted.has(id)),
+    );
     const pendingIds = pending.flatMap((row) => [
       ...new Set(rowAdvisoryIds(row)),
     ]);
@@ -1208,8 +1245,10 @@ export function reasonsRow(call: string): string {
 
 /**
  * Compact text: the undecided statement and where its reasons and IDs are.
- * Verbose text gives each check its own progress and time. Choosing one time
- * for several checks is the backend's judgment, so compact text names none.
+ * With every advisory listed above there is no statement, only the call for
+ * the reasons. Verbose text gives each check its own progress and time.
+ * Choosing one time for several checks is the backend's judgment, so compact
+ * text names none.
  */
 export function undecidedStatementLines(
   statement: string | undefined,
@@ -1217,14 +1256,22 @@ export function undecidedStatementLines(
   /** The checks the statement stands for. */
   replaced: readonly GapGuidance[],
   surface: "cli" | "mcp",
-): string[] {
-  if (!statement) return [];
+  /** Undecided advisories listed above, with all of their IDs or some. */
+  listed?: "all" | "some",
+): { sentence?: string; command?: string } {
+  if (!statement && !listed) return {};
   const again = replaced.some(
     (gap) => coverageProgress(gap.progress) === "REQUEST_AGAIN",
   )
-    ? ` Some checks can be requested again; ${surface === "mcp" ? "verbose=true" : "--verbose"} shows when.`
-    : "";
-  return [`${statement}${again}`, reasonsRow(call)];
+    ? `Some checks can be requested again; ${surface === "mcp" ? "verbose=true" : "--verbose"} shows when.`
+    : undefined;
+  return {
+    sentence: [statement, again].filter(Boolean).join(" ") || undefined,
+    command:
+      statement || listed === "some"
+        ? reasonsRow(call)
+        : `${ONLY_REASONS_LABEL}${call}`,
+  };
 }
 
 /**
