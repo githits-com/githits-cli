@@ -656,8 +656,15 @@ describe("bundled component rows", () => {
       named,
       "  libbar 1.0.4 (manylinux_2_28_x86_64, macosx_11_0_arm64): 1 advisory",
     ]);
-    // Another member count is another result.
-    expect(heads([libfoo, libbar, { ...mac, memberCount: 9 }])).toEqual([
+    // Another reason is another result.
+    const [reason] = mac.reasons;
+    expect(
+      heads([
+        libfoo,
+        libbar,
+        { ...mac, reasons: [{ ...reason!, summary: "Another cause." }] },
+      ]),
+    ).toEqual([
       named,
       "  libbar 1.0.4 (manylinux_2_28_x86_64): 1 advisory",
       "  libbar 1.0.4 (macosx_11_0_arm64): 1 advisory",
@@ -720,20 +727,15 @@ describe("bundled component rows", () => {
     ]);
     // An origin a group or gap already lists is not repeated.
     expect(
-      formatComponentCoverage(
-        [settled],
-        [],
-        [],
-        undefined,
-        detailedOrigins([settled]),
-      ),
+      formatComponentCoverage([settled], {
+        gapOrigins: detailedOrigins([settled]),
+      }),
     ).toEqual([facts[0]!, facts[1]!, facts[4]!]);
     // Unresolved IDs of such a component still stand on their own.
     expect(
-      formatComponentCoverage(
-        [settled],
-        [{ component: "libbaz", ids: ["CVE-2030-3001"] }],
-      ).slice(1),
+      formatComponentCoverage([settled], {
+        unlisted: [{ component: "libbaz", ids: ["CVE-2030-3001"] }],
+      }).slice(1),
     ).toEqual([
       "  libbaz: 1 advisory without a per-advisory check",
       "    IDs: CVE-2030-3001",
@@ -853,7 +855,7 @@ describe("bundled component rows", () => {
         retryAt: "2026-12-25T08:00:00Z",
       },
     ];
-    const lines = formatComponentCoverage([libfoo, libbar], [], gaps);
+    const lines = formatComponentCoverage([libfoo, libbar], { gaps });
     expect(formatVerboseCoverage(gaps, [libfoo, libbar], "cli")).toEqual([]);
     expect(lines.join("\n")).toContain(
       `${libfooGroupGap.nextStep} Read again after 2026-12-24T10:00:00Z.`,
@@ -1219,7 +1221,9 @@ describe("checks that name no advisory", () => {
   it("print once, verbatim, under the row in verbose text", () => {
     const twin = { ...libfoo, platform: "win_amd64" };
     const untied = { ...check, platform: null };
-    const lines = formatComponentCoverage([libfoo, twin], [], [untied, untied]);
+    const lines = formatComponentCoverage([libfoo, twin], {
+      gaps: [untied, untied],
+    });
     expect(lines[2]).toBe(`    Check incomplete: ${text}`);
     expect(lines.filter((line) => line.includes(text))).toHaveLength(1);
   });
@@ -1347,7 +1351,7 @@ describe("gaps a component row states", () => {
   };
   // Each sentence is in the row, word for word.
   const gap = {
-    reason: "distribution_fix_unresolved",
+    reason: "another_check",
     component: "krb5",
     componentVersion: "1.15.1",
     platform: "linux_x86_64",
@@ -1360,7 +1364,7 @@ describe("gaps a component row states", () => {
     distributionOrigins: [origin],
   };
   const lines = (gaps: object[], rows: object[] = [row]): string[] => [
-    ...formatComponentCoverage(rows as never, [], gaps as never),
+    ...formatComponentCoverage(rows as never, { gaps: gaps as never }),
     ...formatVerboseCoverage(gaps as never, rows as never, "cli"),
   ];
   /** What the gap adds to the text of the row alone. */
@@ -1481,6 +1485,45 @@ describe("gaps a component row states", () => {
       "      IDs: CVE-2030-1, CVE-2030-3",
     ]);
   });
+
+  it.each([
+    ["bundled_git_scope_unresolved", 1, true],
+    ["diverged_git_fix_boundary", 2, true],
+    ["OPENSSL_LINE_UNASSESSED", 0, true],
+    // Its text names the build it checked, which one release makes plain.
+    ["distribution_fix_unresolved", 1, true],
+    ["distribution_fix_unresolved", 2, false],
+    ["distribution_fix_unresolved", 0, false],
+    ["another_check", 1, false],
+  ])(
+    "leaves out the longer text of a reason's own check (%s, %i releases)",
+    (reason, releases, restated) => {
+      const builds = Array.from({ length: releases }, (_, index) => ({
+        ...(origin as object),
+        release: `1.15.1-5${index}.el7`,
+      }));
+      const longer = {
+        ...gap,
+        reason,
+        message: "2 krb5 advisories (CVE-2030-1, CVE-2030-2). No record.",
+        distributionOrigins: undefined,
+      };
+      const text = (change: object = {}) =>
+        lines(
+          [{ ...longer, ...change }],
+          [{ ...row, distributionOrigins: builds }],
+        ).join("\n");
+      expect(text().includes("No record.")).toBe(!restated);
+      // Another step, time or advisory is a fact of its own.
+      expect(text({ nextStep: "Ask the maintainer." })).toContain(
+        "Ask the maintainer.",
+      );
+      expect(
+        text({ progress: "REQUEST_AGAIN", retryAt: "2030-01-02T03:04:05Z" }),
+      ).toContain("Request again after 2030-01-02T03:04:05Z.");
+      expect(text({ advisoryIds: ["CVE-2030-9"] })).toContain("CVE-2030-9");
+    },
+  );
 
   it("groups gaps that differ only in the advisory they name", () => {
     const scoped = ["CVE-2030-1", "CVE-2030-2"].map((advisoryId) => ({
@@ -1603,8 +1646,8 @@ describe("vendor patch caveat of an undecided row", () => {
     memberPaths: ["a.so", "b.so", "c.so", "d.so"] as string[] | undefined,
   };
   const caveats = (rows: (typeof row)[], groups: (typeof group)[]): string[] =>
-    formatComponentCoverage(rows, [], [], undefined, undefined, groups).filter(
-      (line) => line.includes("Vendor patches"),
+    formatComponentCoverage(rows, { groups }).filter((line) =>
+      line.includes("Vendor patches"),
     );
   const whole = "    Vendor patches not checked for libfoo 2.1.0.";
 
@@ -1644,8 +1687,12 @@ describe("vendor patch caveat of an undecided row", () => {
     expect(caveats([row], [{ ...group, uncertaintyFlags: [] }])).toEqual([
       whole,
     ]);
-    expect(caveats([row, { ...row, platform: "win_amd64" }], [group])).toEqual([
-      whole,
-    ]);
+    expect(
+      formatComponentCoverage([row, { ...row, platform: "win_amd64" }], {
+        groups: [group],
+      }),
+    ).toEqual(
+      expect.arrayContaining(["    win_amd64:", `  ${whole}`]) as never,
+    );
   });
 });

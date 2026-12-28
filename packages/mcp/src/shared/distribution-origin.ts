@@ -1,5 +1,5 @@
 import type { DistributionOrigin } from "@githits/core-internal";
-import { checkedPlatforms, platformNames } from "./platform-rows.js";
+import { checkedPlatforms, groupBy, platformNames } from "./platform-rows.js";
 import { escapeLineValue, sanitizeTerminalText } from "./terminal-text.js";
 
 /**
@@ -41,8 +41,11 @@ export function assessedWithVerifiedBuild(
 export function originLabel(
   origin: DistributionOrigin,
   reference = false,
+  /** Those of every origin the label stands for. */
+  architectures: readonly (string | null | undefined)[] = [origin.architecture],
 ): string {
-  const architecture = origin.architecture ? ` (${origin.architecture})` : "";
+  const names = [...new Set(architectures.filter((name) => !!name))];
+  const architecture = names.length ? ` (${names.join(", ")})` : "";
   let label: string;
   switch (kind(origin)) {
     case "VERIFIED_BUILD":
@@ -76,8 +79,10 @@ export function compactOriginLabels(
 
 /**
  * Compact origin lines for one component row: the origins of the coverage
- * rows at its groups' coordinates. A label names its platforms unless it
- * holds on every platform of the row, even where another has no coverage row.
+ * rows at its groups' coordinates. The same release on several platforms is
+ * one label with all of its architectures. A label names its platforms unless
+ * it holds on every platform of the row, even where another has no coverage
+ * row.
  */
 export function rowOriginLabels(
   groups: readonly OriginCoordinate[],
@@ -87,14 +92,140 @@ export function rowOriginLabels(
       })[]
     | undefined,
 ): string[] {
-  const labels = new Map<string, OriginCoordinate[]>();
-  for (const row of rowsAt(groups, rows))
-    for (const label of compactOriginLabels(row.distributionOrigins))
-      labels.set(label, [...(labels.get(label) ?? []), row]);
   const platforms = checkedPlatforms(groups);
-  return [...labels].map(([label, entries]) => {
-    const names = platformNames(entries, platforms);
-    return names ? `${names}: ${label}` : label;
+  return [...releasesOf(placedOrigins(rowsAt(groups, rows))).values()].map(
+    (same) => releaseLabel(same, platforms),
+  );
+}
+
+interface PlacedOrigin {
+  platform: string;
+  origin: DistributionOrigin;
+}
+
+function placedOrigins(
+  entries: readonly {
+    platform: string;
+    distributionOrigins?: DistributionOrigin[];
+  }[],
+): PlacedOrigin[] {
+  return entries.flatMap(({ platform, distributionOrigins }) =>
+    (distributionOrigins ?? []).map((origin) => ({ platform, origin })),
+  );
+}
+
+const packageKey = ({ origin }: PlacedOrigin): unknown => [
+  kind(origin),
+  origin.stream ?? origin.distribution,
+  origin.packageName,
+  origin.sourcePackage,
+];
+
+/** The files of these origins that only one package has. */
+export function filesOfOnePackage(
+  entries: Parameters<typeof placedOrigins>[0],
+): Set<string> {
+  const owners = new Map<string, Set<string>>();
+  for (const placed of placedOrigins(entries))
+    for (const path of placed.origin.memberPaths ?? [])
+      owners.set(
+        path,
+        (owners.get(path) ?? new Set()).add(JSON.stringify(packageKey(placed))),
+      );
+  return new Set(
+    [...owners].flatMap(([path, { size }]) => (size === 1 ? path : [])),
+  );
+}
+
+/** Origins that read the same but for the architecture. */
+function releasesOf(
+  origins: readonly PlacedOrigin[],
+): Map<string, PlacedOrigin[]> {
+  return groupBy(origins, ({ origin }) => originLabel(origin, false, []));
+}
+
+function releaseLabel(
+  same: readonly PlacedOrigin[],
+  platforms: ReadonlySet<string>,
+): string {
+  const [first] = same;
+  if (!first) return "";
+  const names = platformNames(same, platforms);
+  const label = originLabel(
+    first.origin,
+    false,
+    same.map(({ origin }) => origin.architecture),
+  );
+  return names ? `${names}: ${label}` : label;
+}
+
+/**
+ * The origins of a row's platforms in full, each fact once: the releases of a
+ * package, then its files and declaration details. A file or detail names its
+ * platforms or releases only when it is not in all of them. `notes` holds what
+ * else the text says about the files it lists, by path. A file that several
+ * packages have is left to that list.
+ */
+export function mergedOriginLines(
+  entries: readonly {
+    platform: string;
+    distributionOrigins?: DistributionOrigin[];
+  }[],
+  indent: string,
+  notes?: ReadonlyMap<string, readonly string[]>,
+): string[] {
+  const platforms = checkedPlatforms(entries);
+  const packages = groupBy(placedOrigins(entries), packageKey);
+  const single = filesOfOnePackage(entries);
+  return [...packages.values()].flatMap((own) => {
+    const checked = checkedPlatforms(own);
+    // What only some of these builds have says which.
+    const only = (having: readonly PlacedOrigin[]): string[] => {
+      const names = platformNames(having, checked);
+      const on = checkedPlatforms(having);
+      const releases = new Set(having.map(({ origin }) => origin.release));
+      const partial = own.some(
+        ({ platform, origin }) =>
+          on.has(platform) && !releases.has(origin.release),
+      );
+      return [names, partial ? [...releases].join(", ") : ""].filter(Boolean);
+    };
+    const files = groupBy(
+      own.flatMap((placed) =>
+        (placed.origin.memberPaths ?? []).map((path) => ({ ...placed, path })),
+      ),
+      ({ path }) => path,
+    );
+    const details = groupBy(
+      own.flatMap((placed) =>
+        originFacts(placed.origin).map(([label, value]) => ({
+          ...placed,
+          text: `${label}: ${value}`,
+        })),
+      ),
+      ({ text }) => text,
+    );
+    const note = (
+      having: readonly PlacedOrigin[],
+      more: readonly string[] = [],
+    ): string => {
+      const all = [...only(having), ...more];
+      return all.length ? ` (${sanitizeTerminalText(all.join("; "))})` : "";
+    };
+    return [
+      ...[...releasesOf(own).values()].map(
+        (same) => `${indent}${releaseLabel(same, platforms)}`,
+      ),
+      ...[...files.values()].flatMap((having) => {
+        const path = having[0]?.path ?? "";
+        if (notes?.has(escapeLineValue(path)) && !single.has(path)) return [];
+        return `${indent}  File: ${escapeLineValue(path)}${note(having, notes?.get(escapeLineValue(path)))}`;
+      }),
+      ...[...details.values()].map(
+        (having) =>
+          `${indent}  ${sanitizeTerminalText(having[0]?.text ?? "")}${note(having)}`,
+      ),
+    ];
   });
 }
 
@@ -155,16 +286,21 @@ function originDetails(
     if (!repeats)
       for (const path of paths)
         lines.push(`${inner}File: ${escapeLineValue(path)}`);
-    const rows: [string, string | null | undefined][] = [
-      ["Source package", origin.sourcePackage],
-      ["Package URL", origin.purl],
-      ["Declared in", origin.declarationPath],
-      ["Original path", origin.originalPath],
-    ];
-    for (const [label, value] of rows)
-      if (value) lines.push(`${inner}${label}: ${sanitizeTerminalText(value)}`);
+    for (const [label, value] of originFacts(origin))
+      lines.push(`${inner}${label}: ${sanitizeTerminalText(value)}`);
   }
   return lines;
+}
+
+/** What an origin says besides its release and files. */
+function originFacts(origin: DistributionOrigin): [string, string][] {
+  const facts: [string, string | null | undefined][] = [
+    ["Source package", origin.sourcePackage],
+    ["Package URL", origin.purl],
+    ["Declared in", origin.declarationPath],
+    ["Original path", origin.originalPath],
+  ];
+  return facts.flatMap(([label, value]) => (value ? [[label, value]] : []));
 }
 
 /** Keys of the origins these groups, rows or gaps list in verbose text. */
@@ -209,6 +345,32 @@ export function coordinateKey(coordinate: OriginCoordinate): string {
     coordinate.componentVersion,
     coordinate.platform,
   ]);
+}
+
+/**
+ * Groups with the origins of their coordinate's coverage row, which has those
+ * of every file. A group has only the origins of its matching files.
+ */
+export function withRowOrigins<
+  T extends OriginCoordinate & { distributionOrigins?: DistributionOrigin[] },
+>(
+  groups: readonly T[],
+  rows:
+    | readonly (OriginCoordinate & {
+        distributionOrigins?: DistributionOrigin[];
+      })[]
+    | undefined,
+): (OriginCoordinate & { distributionOrigins?: DistributionOrigin[] })[] {
+  return groups.map(({ component, componentVersion, platform, ...group }) => {
+    const at = { component, componentVersion, platform };
+    const own = rowsAt([at], rows).flatMap(
+      (row) => row.distributionOrigins ?? [],
+    );
+    return {
+      ...at,
+      distributionOrigins: own.length ? own : group.distributionOrigins,
+    };
+  });
 }
 
 /**

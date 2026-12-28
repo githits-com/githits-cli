@@ -500,8 +500,8 @@ describe("bundled origins in package vulnerability text (real dev records)", () 
     const flat = (verbose: boolean) =>
       render(value, { verbose }).replace(/\s+/g, " ");
     expect(count(flat(false), DECLARED_KERBEROS)).toBe(1);
-    // Verbose lists the group's own origins and the row's full list.
-    expect(count(flat(true), DECLARED_KERBEROS)).toBe(2);
+    // Verbose lists them with the affected group and not again with its row.
+    expect(count(flat(true), DECLARED_KERBEROS)).toBe(1);
   });
 
   it("keeps a row origin no group carries in verbose text", () => {
@@ -518,10 +518,11 @@ describe("bundled origins in package vulnerability text (real dev records)", () 
     expect(count(compact, VERIFIED_KERBEROS)).toBe(1);
     const verbose = render(value, { verbose: true });
     const lines = verbose.split("\n");
-    const row = lines.indexOf(
-      "  MIT Kerberos 1.15.1: 14 advisories, some with several reasons",
+    // The affected group takes those of the row.
+    const row = lines.findIndex((line) =>
+      line.startsWith("  MIT Kerberos 1.15.1 (manylinux_2_17_x86_64) | 12"),
     );
-    expect(lines[row + 1]).toBe(`    ${VERIFIED_KERBEROS}`);
+    expect(lines.slice(row, row + 4)).toContain(`    ${VERIFIED_KERBEROS}`);
     expect(count(verbose.replace(/\s+/g, " "), VERIFIED_KERBEROS)).toBe(1);
   });
 
@@ -646,10 +647,10 @@ describe("verbose distribution evidence (real dev records)", () => {
     const text = render(value, { verbose: true });
     const flat = text.replace(/\s+/g, " ");
     expect(flat).toContain(
-      "MIT Kerberos 1.15.1 (manylinux_2_17_x86_64) | 12 advisories: 12 medium (highest 5), 1 matching file | identified from the binary, vendor patches not checked | artifact",
+      "MIT Kerberos 1.15.1 (manylinux_2_17_x86_64) | 12 advisories: 12 medium (highest 5), 1 matching file | identified from the binary, vendor patches not checked",
     );
     expect(flat).toContain(
-      "OpenSSL 3.5.8 (manylinux_2_17_x86_64) | 27 advisories: 27 medium (highest 5), 1 matching file | identified from the binary, vendor patches not checked | artifact",
+      "OpenSSL 3.5.8 (manylinux_2_17_x86_64) | 27 advisories: 27 medium (highest 5), 1 matching file | identified from the binary, vendor patches not checked",
     );
     // The group's one file is listed once, after the origins that cover it.
     const lines = text.split("\n");
@@ -996,10 +997,12 @@ describe("vendor patch counts", () => {
       async (name, expected) => {
         const value = kerberos(cases[name]);
         expect(rowCaveat(value, surface)).toEqual([...expected]);
-        // The section's opening caveat names every component.
-        expect(batchRowCaveat(await batch(value, surface, true))).toEqual([
-          ...expected,
-        ]);
+        // In a batch the section's opening caveat has the count, so the row
+        // does not repeat it.
+        const text = await batch(value, surface, true);
+        expect(batchRowCaveat(text)).toEqual([]);
+        for (const line of expected)
+          expect(text).toContain(line.replace("for ", "for OpenSSL, "));
       },
     );
 
@@ -1009,10 +1012,7 @@ describe("vendor patch counts", () => {
       expect(flat(render(value, { surface, verbose: true }))).toMatch(
         /MIT Kerberos 1\.15\.1 \([^|]*\| 12 advisories[^|]*\|[^|]*vendor patches not checked/,
       );
-      // Batch groups list no files.
-      expect(batchRowCaveat(await batch(value, surface, true))).toEqual([
-        "Vendor patches not checked for MIT Kerberos 1.15.1.",
-      ]);
+      expect(batchRowCaveat(await batch(value, surface, true))).toEqual([]);
     });
 
     it(`${surface}: names a row's origins once per batch mode`, async () => {

@@ -403,7 +403,7 @@ describe("coverage of an upgrade on several platforms", () => {
       }),
       nextStep: "Check the releases.",
     };
-    const release = formatComponentCoverage([own], [], [gap]);
+    const release = formatComponentCoverage([own], { gaps: [gap] });
     expect(release.join("\n")).toContain("Also: ");
     expect(
       text(

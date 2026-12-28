@@ -1067,13 +1067,15 @@ describe("ordinary package and Related output", () => {
       verbose: true,
       terminalWidth: 40,
     });
-    // Bundled advisory titles take their own row, like direct findings.
     // Its files are those of the group, which lists them once.
     expect(verbose).toContain(
-      "    File: package/bin/second (1 matching symbol)\n    GHSA-package | unrated\n      Canonical package severity and\n      summary\n",
+      "\n    File: package/native libraries/first\\\\build\\\\bin\\\\app\\tfile (1 matching symbol)\n    GHSA-package | unrated\n  ",
     );
+    // The package's own row above has its title.
+    expect(verbose.match(/Canonical package/g)).toHaveLength(1);
+    // The next version of the library points back to the same text.
     expect(verbose).toContain(
-      "\n    File: package/native libraries/first\\\\build\\\\bin\\\\app\\tfile (1 matching symbol)",
+      "    File: package/bin/second (1 matching symbol)\n    Described above:\n      IDs: GHSA-package\n",
     );
     const payload = buildPackageVulnerabilitiesSuccessPayload(report);
     expect(
@@ -1308,8 +1310,8 @@ describe("ordinary package and Related output", () => {
           /Check incomplete: Go advisories need release evidence\. Check the Go release notes\./g,
         ),
         surface,
-      ).toHaveLength(2);
-      expect(grouped.match(/need release evidence/g), surface).toHaveLength(2);
+      ).toHaveLength(1);
+      expect(grouped.match(/need release evidence/g), surface).toHaveLength(1);
       expect(grouped, surface).not.toContain("      Check incomplete.\n");
     }
   });
@@ -1924,20 +1926,22 @@ describe("ordinary package and Related output", () => {
     });
     const lines = verbose.split("\n");
     const head = lines.indexOf("Repository check referenced below:");
-    expect(lines.slice(head + 1, head + 3)).toEqual([
+    expect(lines.slice(head + 1, head + 4)).toEqual([
       "  Repository: https://github.com/example/mono @aaaaaaaaaaaa (release)",
       "  Checked: 2026-12-23 12:18Z; source current.",
+      "  Evaluated: 2026-12-22 14:33Z",
     ]);
     expect(head).toBeLessThan(
       lines.findIndex((l) => l.includes("GHSA-package")),
     );
     expect(verbose.split("github.com/example/mono")).toHaveLength(2);
-    expect(verbose).toContain(
-      "      Evaluated: 2026-12-22 14:33Z (repository check above)",
-    );
-    expect(verbose).toContain(
-      "      Evaluated: 2026-12-16 19:33Z (repository check above)",
-    );
+    // A row names its time only when it is not the one above.
+    const at = (id: string) =>
+      lines.findIndex((line) => line.includes(`| ${id} |`));
+    expect(lines[at("CVE-one")]).toEndWith("| repository check above");
+    expect(lines[at("CVE-one") + 1]).toBe(lines[at("CVE-two")]);
+    expect(lines[at("CVE-two")]).toEndWith("| repository check above");
+    expect(lines[at("CVE-two") + 1]).toBe("      Evaluated: 2026-12-16 19:33Z");
     // A finding with another repository keeps its own context.
     expect(verbose).toContain(
       "      Repository: https://github.com/example/other @aaaaaaaaaaaa (release)",
@@ -1978,8 +1982,8 @@ describe("ordinary package and Related output", () => {
     );
     expect(rows).toHaveLength(2);
     // Only the row that shares the check points back to it.
-    expect(lines[rows[0]! + 1]).toBe("      Repository check above.");
-    expect(lines[rows[1]! + 1] ?? "").not.toContain("check above");
+    expect(lines[rows[0]!]).toEndWith("| repository check above");
+    expect(lines[rows[1]!]).not.toContain("check above");
   });
   it("does not claim a completed clean result when coverage is incomplete or paging churned", () => {
     const r = fixture();

@@ -157,7 +157,6 @@ export function possiblyAffectedLines(
       advisories: new Map(
         row[0]?.versionMatchedAdvisoryIds.map((id) => [id, ""]),
       ),
-      checks: [],
     }))) {
       const [first] = row;
       if (!first) continue;
