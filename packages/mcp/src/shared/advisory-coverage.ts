@@ -499,9 +499,9 @@ export function undecidedCoverageGaps<T extends GapGuidance>(
  * The component rows undecided views list. The backend can also send a row
  * with nothing unresolved, for the component's other facts; JSON keeps it.
  */
-function undecidedComponentRows<T extends { unresolvedAdvisoryCount: number }>(
-  rows: readonly T[],
-): T[] {
+export function undecidedComponentRows<
+  T extends { unresolvedAdvisoryCount: number },
+>(rows: readonly T[]): T[] {
   return rows.filter((row) => row.unresolvedAdvisoryCount > 0);
 }
 
