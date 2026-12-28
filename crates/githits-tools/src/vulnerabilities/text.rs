@@ -578,16 +578,30 @@ impl VulnerabilityOutcome {
         let summary = &self.summary;
         let unknown = summary.unknown_vulnerability_count;
         if !summary.coverage_gaps.is_empty() && unknown > 0 {
-            let advisory = plural(unknown, "advisory", "advisories");
+            let advisory = plural(unknown, "advisory remains", "advisories remain");
             let action = match (scope, options.syntax) {
                 (VulnerabilityScope::Unknown, _) => "",
                 (_, VulnerabilitySyntax::Cli) => " Use --scope unknown to list.",
                 (_, VulnerabilitySyntax::Mcp) => " Use advisory_scope=\"unknown\" to list.",
             };
             lines.push(wrap_indented(
-                &format!("{unknown} package {advisory} unresolved.{action}"),
+                &format!("{unknown} {advisory} undecided.{action}"),
                 options.width,
             ));
+            if let Some(count) = self.undecided_bundled {
+                let subject = if unknown == 1 {
+                    "The undecided advisory".to_owned()
+                } else if count as u64 == unknown {
+                    format!("All {unknown} undecided advisories")
+                } else {
+                    format!("{count} of the {unknown} undecided advisories")
+                };
+                let verb = if count == 1 { "concerns" } else { "concern" };
+                lines.push(wrap_indented(
+                    &format!("{subject} {verb} bundled components."),
+                    options.width,
+                ));
+            }
             return;
         }
         let uncertainty = match summary.assessment_status.as_str() {
@@ -1878,7 +1892,13 @@ pub(crate) fn compact_coverage_gaps(
     }
 
     let mut lines = Vec::new();
-    if advisory_checks > 0 {
+    let distinct = by_advisory.len() as u64;
+    if advisory_checks > distinct {
+        lines.push(format!(
+            "{advisory_checks} unresolved checks for {distinct} distinct {}",
+            plural(distinct, "advisory", "advisories")
+        ));
+    } else if advisory_checks > 0 {
         lines.push(format!(
             "{advisory_checks} unresolved advisory {}",
             plural(advisory_checks, "check", "checks")

@@ -1393,6 +1393,16 @@ export function formatPackageVulnerabilitiesTerminal(
     !payload.filter?.minSeverity &&
     payload.paginationComplete !== false;
   const statement = undecidedStatement(componentRows, {
+    undecided: payload.summary.unknownVulnerabilityCount
+      ? {
+          total: payload.summary.unknownVulnerabilityCount,
+          ids:
+            report.security?.undecidedIds ??
+            (payload.advisories ?? []).flatMap((row) =>
+              row.assessmentStatus === "UNKNOWN" && row.id ? [row.id] : [],
+            ),
+        }
+      : undefined,
     confirmed: [...bundledIds, ...affectedRows.flatMap(advisoryNames)],
     unknownConfirmed: !allAffectedKnown,
     // With nothing confirmed the statement is in the opening, above the list.
@@ -3390,7 +3400,7 @@ function formatScopeTotals(
     // The list gives each ID, its reason and, in the CLI, its lookup.
     const below = !selected && listed >= unknown;
     if (below && surface === "cli") return [];
-    const count = `${unknown} package ${unknown === 1 ? "advisory" : "advisories"} undecided${below ? ", listed below" : ""}.`;
+    const count = `${unknown} ${unknown === 1 ? "advisory remains" : "advisories remain"} undecided${below ? ", listed below" : ""}.`;
     const actionHint = selected
       ? ""
       : `Use ${action} ${below ? "for severity and affected ranges" : "to list"}.`;

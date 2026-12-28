@@ -802,6 +802,37 @@ function rowAdvisoryIds(row: VulnerabilityComponentCoverage): string[] {
   return row.advisoryIds ?? row.reasons.flatMap((reason) => reason.advisoryIds);
 }
 
+/** A gap can also describe an affected advisory on another platform. */
+function bundledOverlap(
+  rows: readonly VulnerabilityComponentCoverage[],
+  counted: ReadonlySet<string>,
+  { total, ids }: { total: number; ids: readonly string[] },
+): string | undefined {
+  const unknown = new Set(ids);
+  if (
+    ids.length !== total ||
+    unknown.size !== total ||
+    !ids.every(Boolean) ||
+    ![...counted].every((id) => unknown.has(id))
+  )
+    return undefined;
+  const components = new Set(
+    rows
+      .filter((row) => rowAdvisoryIds(row).some((id) => counted.has(id)))
+      .map((row) =>
+        sanitizeTerminalText(`${row.component} ${row.componentVersion}`),
+      ),
+  );
+  const component = components.size === 1 ? [...components][0] : "components";
+  const subject =
+    total === 1
+      ? "The undecided advisory"
+      : counted.size === total
+        ? `All ${total} undecided advisories`
+        : `${counted.size} of the ${total} undecided advisories`;
+  return `${subject} ${counted.size === 1 ? "concerns" : "concern"} bundled ${component}`;
+}
+
 /**
  * The one statement about bundled advisories GitHits could not decide. It
  * counts each advisory once: rows for several platforms can share them. An
@@ -815,6 +846,8 @@ export function undecidedStatement(
   options: {
     /** The IDs of every reported affected advisory. */
     confirmed?: Iterable<string>;
+    /** Overall count and the IDs available from the unknown scope. */
+    undecided?: { total: number; ids: readonly string[] };
     /** Some confirmed advisory is not in `confirmed`, so the count can hold it. */
     unknownConfirmed?: boolean;
     /** Undecided advisories listed above the statement. */
@@ -839,11 +872,15 @@ export function undecidedStatement(
   const both = [...all].filter((id) => confirmed.has(id)).length;
   const sentences: string[] = [];
   if (counted.size) {
-    const kind = listed.size
-      ? " other"
-      : confirmed.size && !options.unknownConfirmed
-        ? " more"
-        : "";
+    const overlap =
+      options.undecided && bundledOverlap(rows, counted, options.undecided);
+    const kind = options.undecided
+      ? ""
+      : listed.size
+        ? " other"
+        : confirmed.size && !options.unknownConfirmed
+          ? " more"
+          : "";
     const pending = rows.filter((row) => row.continuingAdvisoryCount);
     const pendingIds = pending.flatMap((row) => [
       ...new Set(rowAdvisoryIds(row)),
@@ -855,8 +892,11 @@ export function undecidedStatement(
       pendingIds.every((id) => counted.has(id))
         ? pending.reduce((sum, row) => sum + row.continuingAdvisoryCount, 0)
         : "some";
+    const statement =
+      overlap ??
+      `GitHits could not determine whether ${counted.size}${kind} bundled ${counted.size === 1 ? "advisory applies" : "advisories apply"}`;
     sentences.push(
-      `GitHits could not determine whether ${counted.size}${kind} bundled ${counted.size === 1 ? "advisory applies" : "advisories apply"}${continuing ? ` (${continuing} still being checked; read again later)` : ""}${options.unlisted?.length ? "" : undecidedByPlatform(rows, options.groups, counted)}.`,
+      `${statement}${continuing ? ` (${continuing} still being checked; read again later)` : ""}${options.unlisted?.length ? "" : undecidedByPlatform(rows, options.groups, counted)}.`,
     );
   }
   if (options.verbose && both)

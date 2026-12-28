@@ -146,6 +146,32 @@ describe("platform rows (real dev records)", () => {
     },
   );
 
+  it("relates bundled checks to the undecided total only by matching IDs", async () => {
+    const ids = ["CVE-2023-38545", "CVE-2025-0725", "CVE-2023-38546"];
+    for (const surface of ["cli", "mcp"] as const) {
+      for (const [total, unknown, expected] of [
+        [3, ids, "All 3 undecided advisories concern bundled curl 8.23.0"],
+        [
+          4,
+          [...ids, "D"],
+          "3 of the 4 undecided advisories concern bundled curl 8.23.0",
+        ],
+        [3, ["A", "B", "C"], "whether 3 bundled advisories apply"],
+        [4, ids, "whether 3 bundled advisories apply"],
+      ] as const) {
+        const text = await single("memray@1.21.0", surface, [], (security) => {
+          security.unknownVulnerabilityCount = total;
+          security.undecidedIds = [...unknown];
+        });
+        expect(text).toContain(
+          `${total} advisories remain undecided. Use ${surface === "cli" ? "--scope unknown" : 'advisory_scope="unknown"'} to list.`,
+        );
+        expect(text).toContain(`${expected} on ${X86}.`);
+        expect(text).not.toContain("more bundled");
+      }
+    }
+  });
+
   it("memray names platforms only for the library that differs", async () => {
     const text = await single("memray@1.21.0");
     for (const row of [

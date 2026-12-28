@@ -480,6 +480,8 @@ export interface VulnerabilitySecurityDetails {
   coverageNextSteps?: VulnerabilityRecoveryStep[];
   coverageGapCounts?: VulnerabilityCoverageGapCount[];
   unknownVulnerabilityCount?: number;
+  /** Bounded first page for matching bundled checks in text reports only. */
+  undecidedIds?: string[];
   assessmentStatus?: string;
   affectedVulnerabilityCount: number;
   /** Count from the affected page excluding findings supported only by bundled evidence. */

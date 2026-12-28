@@ -137,6 +137,123 @@ fn summary(value: &mut Value, regular: u64, bundled: &[&str]) {
 }
 
 #[tokio::test]
+async fn bundled_overlap_requires_matching_unknown_ids_and_counts_platforms_once() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let mut regular = page(&[row("A")], 1, None, false);
+    summary(&mut regular, 1, &[]);
+    let status = &mut regular["vulnerabilities"]["summary"];
+    let gap = |id| json!({"check":"shipped_components","reason":"pending","message":"Pending.","next_step":"Try again.","retry_at":null,"advisory_id":id});
+    status["coverage_gaps"] = json!([gap("B"), gap("C"), gap("B"), gap("C")]);
+    for (ids, total, expected) in [
+        (
+            vec!["B", "C"],
+            2,
+            Some("All 2 undecided advisories concern bundled components."),
+        ),
+        (
+            vec!["B", "C", "D"],
+            3,
+            Some("2 of the 3 undecided advisories concern bundled components."),
+        ),
+        (vec!["B", "D"], 2, None),
+        (vec!["B", "C"], 3, None),
+    ] {
+        let mut first = regular.clone();
+        first["vulnerabilities"]["summary"]["unknown_vulnerability_count"] = json!(total);
+        let entries = ids
+            .iter()
+            .map(|id| {
+                let mut advisory = row(id);
+                advisory["assessment_status"] = json!("unknown");
+                advisory
+            })
+            .collect::<Vec<_>>();
+        let mut unknown = page(&entries, total, None, false);
+        unknown["filters"]["advisory_scope"] = json!("unknown");
+        let api = Fixture::new([Ok(first.clone()), Ok(unknown)]);
+        let report = input("npm:fixture@2.0.0", Format::Text)
+            .prepare()
+            .unwrap()
+            .run(&api)
+            .await
+            .unwrap();
+        for syntax in [VulnerabilitySyntax::Cli, VulnerabilitySyntax::Mcp] {
+            let text = report.text(VulnerabilityTextOptions {
+                syntax,
+                verbose: false,
+                width: 100,
+                color: false,
+            });
+            assert!(
+                text.contains(&format!("{total} advisories remain undecided.")),
+                "{text}"
+            );
+            assert!(
+                text.contains("4 unresolved checks for 2 distinct advisories"),
+                "{text}"
+            );
+            match expected {
+                Some(statement) => assert!(text.contains(statement), "{text}"),
+                None => assert!(!text.contains("concern bundled")),
+            }
+        }
+        let calls = api.calls.into_inner().unwrap();
+        assert_eq!(calls[1].scope, Some(VulnerabilityScope::Unknown));
+        assert_eq!(calls[1].fields, [Advisories]);
+        assert_eq!(calls[1].version.as_deref(), Some("2.0.0"));
+        let json_api = Fixture::new([Ok(first)]);
+        input("npm:fixture@2.0.0", Format::Json)
+            .prepare()
+            .unwrap()
+            .run(&json_api)
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn unknown_scope_reuses_its_rows_and_optional_lookup_failure_keeps_the_report() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let mut regular = page(&[row("A")], 1, None, false);
+    summary(&mut regular, 1, &[]);
+    let status = &mut regular["vulnerabilities"]["summary"];
+    status["unknown_vulnerability_count"] = json!(1);
+    status["coverage_gaps"] = json!([{"check":"shipped_components","reason":"pending","message":"Pending.","next_step":"Try again.","retry_at":null,"advisory_id":"B"}]);
+    let mut unknown = regular.clone();
+    unknown["filters"]["advisory_scope"] = json!("unknown");
+    let entry = &mut unknown["vulnerabilities"]["advisories"]["entries"][0];
+    entry["osv_id"] = json!("B");
+    entry["assessment_status"] = json!("unknown");
+    let unavailable = Fixture::new([
+        Ok(regular),
+        Err(ApiError::InvalidRequest {
+            code: None,
+            detail: None,
+        }),
+    ]);
+    for (scope, api) in [
+        (Some("unknown"), Fixture::new([Ok(unknown)])),
+        (None, unavailable),
+    ] {
+        let mut args = input("npm:fixture@2.0.0", Format::Text);
+        args.advisory_scope = scope.map(str::to_owned);
+        let report = args.prepare().unwrap().run(&api).await.unwrap();
+        let text = report.text(VulnerabilityTextOptions {
+            syntax: VulnerabilitySyntax::Cli,
+            verbose: false,
+            width: 100,
+            color: false,
+        });
+        assert!(text.contains("1 advisory remains undecided."), "{text}");
+        assert_eq!(
+            text.contains("The undecided advisory concerns bundled components."),
+            scope.is_some(),
+            "{text}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn direct_text_sources_follow_ranked_findings() {
     use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
     let mut regular = page(&[row("B"), row("A")], 2, None, false);

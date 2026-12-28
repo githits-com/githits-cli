@@ -63,6 +63,7 @@ pub struct VulnerabilityOutcome {
     lifecycle: Option<githits_api::Lifecycle>,
     package: VulnerabilityPackage,
     summary: VulnerabilitySummary,
+    undecided_bundled: Option<usize>,
     advisories: Vec<VulnerabilityAdvisory>,
     transitive: Option<githits_api::VulnerabilityTransitive>,
     related: Option<RelatedAdvisories>,
@@ -244,6 +245,9 @@ impl VulnerabilityQuery {
             None
         };
 
+        let undecided_bundled = self
+            .bundled_overlap(api, &request, &package, &summary, &advisories)
+            .await;
         let bundled_advisories = if (self.verbose || self.details)
             && matches!(filters.advisory_scope, Affected | All)
             && !bundled.is_empty()
@@ -288,6 +292,7 @@ impl VulnerabilityQuery {
             lifecycle,
             package,
             summary,
+            undecided_bundled,
             advisories,
             related,
             transitive: vulnerabilities.transitive,
@@ -299,6 +304,69 @@ impl VulnerabilityQuery {
             guidance: vulnerabilities.upgrade_guidance,
             upgrade_paths: vulnerabilities.upgrade_paths.unwrap_or_default(),
         })
+    }
+
+    /// A shipped-component check may also concern an advisory confirmed elsewhere.
+    /// Match IDs against the unknown scope before relating its count to these checks.
+    async fn bundled_overlap(
+        &self,
+        api: &impl VulnerabilityApi,
+        request: &VulnerabilityRequest<'_>,
+        package: &VulnerabilityPackage,
+        summary: &VulnerabilitySummary,
+        advisories: &[VulnerabilityAdvisory],
+    ) -> Option<usize> {
+        let total = summary.unknown_vulnerability_count;
+        if self.json_output || total == 0 {
+            return None;
+        }
+        let bundled: HashSet<_> = summary
+            .coverage_gaps
+            .iter()
+            .filter(|gap| gap.check == "shipped_components")
+            .filter_map(|gap| gap.advisory_id.as_deref())
+            .collect();
+        if bundled.is_empty() || bundled.len() as u64 > total {
+            return None;
+        }
+
+        // Reuse a selected list, otherwise try one bounded page for this release.
+        // A missing or incomplete page only disables the overlap sentence.
+        let page;
+        let rows = if matches!(request.scope, Some(Unknown | All)) {
+            advisories
+        } else {
+            if total > 20 || request.version.is_none() {
+                return None;
+            }
+            let report = self
+                .fetch(
+                    api,
+                    &VulnerabilityRequest {
+                        fields: &[Advisories],
+                        scope: Some(Unknown),
+                        limit: Some(20),
+                        ..*request
+                    },
+                )
+                .await
+                .ok()?;
+            page = report.vulnerabilities.advisories?;
+            if report.package != *package
+                || page.page_info.has_next_page
+                || page.page_info.total_count != total
+            {
+                return None;
+            }
+            &page.entries
+        };
+        let unknown: HashSet<_> = rows
+            .iter()
+            .filter(|row| row.assessment_status == "unknown")
+            .map(|row| row.osv_id.as_str())
+            .collect();
+        (unknown.len() as u64 == total && !unknown.contains("") && bundled.is_subset(&unknown))
+            .then_some(bundled.len())
     }
 
     async fn fetch(
