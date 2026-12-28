@@ -402,6 +402,23 @@ it("groups the bundled rows of --scope unknown and counts them once", async () =
   }
 });
 
+it("counts one check for several platforms with its component", async () => {
+  // The backend leaves out the platform of a check that is the same on several.
+  const shared: Release = {
+    ...MEMRAY,
+    gaps: curl("").ids.map((advisoryId) => ({
+      component: "curl",
+      componentVersion: "8.23.0",
+      advisoryId,
+      undecidedAdvisoryIds: [advisoryId],
+    })),
+  };
+  for (const scope of [undefined, "unknown", "all"] as const) {
+    const text = await both(shared, scope);
+    expect(text).toEqual(await both(MEMRAY, scope));
+  }
+});
+
 it("orders groups by their most severe row, after the package's own", async () => {
   const release: Release = {
     ...PSYCOPG,

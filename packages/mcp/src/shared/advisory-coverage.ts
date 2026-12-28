@@ -442,7 +442,11 @@ function compactGapIds(
   return gap.advisoryId ? [gap.advisoryId] : groupedGapIds(gap, rows);
 }
 
-/** Whether a component gap is about this bundled component, version and platform. */
+/**
+ * Whether a component gap is about this bundled component, version and
+ * platform. The backend gives one gap without a platform for a check that is
+ * the same on several, and its message names them.
+ */
 export function gapIsAbout(
   gap: Pick<GapGuidance, "component" | "componentVersion" | "platform">,
   component: { component: string; componentVersion: string; platform: string },
@@ -450,7 +454,7 @@ export function gapIsAbout(
   return (
     gap.component === component.component &&
     gap.componentVersion === component.componentVersion &&
-    gap.platform === component.platform
+    (gap.platform == null || gap.platform === component.platform)
   );
 }
 
@@ -1041,7 +1045,7 @@ function rowsForGap(
     const about = {
       component,
       componentVersion: gap.componentVersion ?? row.componentVersion,
-      platform: gap.platform ?? row.platform,
+      platform: gap.platform,
     };
     const named = new Set(rowAdvisoryIds(row));
     return gapIsAbout(about, row) && ids.every((id) => named.has(id));

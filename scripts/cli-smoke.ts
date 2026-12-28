@@ -4412,7 +4412,8 @@ async function runVulnerabilityCliSubset(
             (row) =>
               row.component === gap.component &&
               row.componentVersion === gap.componentVersion &&
-              row.platform === gap.platform,
+              // A check that is the same on several platforms names none.
+              (!gap.platform || row.platform === gap.platform),
           ),
       );
       const words = text.replace(/\s+/g, " ");
