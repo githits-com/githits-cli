@@ -49,6 +49,7 @@ import {
   placeComponentChecks,
   reasonsRow,
   undecidedCountStatement,
+  undecidedOutsideStatement,
   verboseRetryNote,
 } from "./advisory-coverage.js";
 import { severityCounts } from "./bundled-severity.js";
@@ -1064,9 +1065,7 @@ function undecidedLines(
       counts.componentCoverage,
       possible ? " other" : " more",
     ),
-    outside
-      ? `GitHits could not determine whether ${outside} ${outside === 1 ? "advisory applies" : "advisories apply"} to the package or to bundled files it could not identify.`
-      : undefined,
+    outside ? undecidedOutsideStatement(outside) : undefined,
   ].filter((line) => line !== undefined);
   const target = reportTarget(lean);
   if (!target || !(bundled || lines.length)) return lines;
