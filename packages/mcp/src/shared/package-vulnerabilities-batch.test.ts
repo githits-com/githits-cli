@@ -2570,11 +2570,14 @@ it("lists a candidate's rows in verbose batch text, with only the gaps they do n
   );
   for (const { coverageGaps, componentCoverage } of candidates)
     for (const gap of coverageGaps) {
-      const stated = componentCoverage.some(({ reasons }) =>
-        reasons.some(({ advisoryIds }) =>
-          (advisoryIds as string[]).includes(gap.advisoryId ?? ""),
-        ),
-      );
+      // The statement and rows have the IDs that this check only counts.
+      const stated =
+        gap.reason === "upgrade_candidate_advisories_unresolved" ||
+        componentCoverage.some(({ reasons }) =>
+          reasons.some(({ advisoryIds }) =>
+            (advisoryIds as string[]).includes(gap.advisoryId ?? ""),
+          ),
+        );
       expect(text.includes(`${gap.message} ${gap.nextStep}`)).toBe(!stated);
       if (gap.advisoryId) expect(text).toContain(gap.advisoryId);
     }

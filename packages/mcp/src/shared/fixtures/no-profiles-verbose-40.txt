@@ -14,14 +14,19 @@ GitHub project advisories: records
 OSV repository data: records found
 
 Affected bundled components
+  Artifact (manylinux_2_28_aarch64):
+  /packages/bb/97/4b36ddc15686356497726a817f1113dd525690bc1ad247aaa3abd841936e/lxml-6.2.1-cp311-cp311-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl
+  Artifact (manylinux_2_28_x86_64):
+  /packages/94/6b/20d8187a249cbda48d7b63b74496fd7322f004476b03b30874753bad3131/lxml-6.2.1-cp311-cp311-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl
+  Artifact (musllinux_1_2_x86_64):
+  /packages/0c/97/ac05988a28d8e4e14a75a62e05004ec123d041edfecf70aad30331fd46b7/lxml-6.2.1-cp311-cp311-musllinux_1_2_x86_64.whl
   libxslt 1.1.43
   (manylinux_2_28_aarch64) | 3
   advisories: 1 high, 1 medium, 1 low
   (highest 7.5), 1 matching file |
   identified from the binary, upstream
   commit 71be7a326377, vendor patches
-  not checked | artifact
-  /packages/bb/97/4b36ddc15686356497726a817f1113dd525690bc1ad247aaa3abd841936e/lxml-6.2.1-cp311-cp311-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl
+  not checked
     File: lxml/etree.cpython-311-aarch64-linux-gnu.so
     CVE-2025-7424 [1] | high 7.5
       Libxslt: type confusion in
@@ -38,8 +43,7 @@ Affected bundled components
   | 1 advisory: 1 medium (highest 5.5),
   1 matching file | identified from the
   binary, upstream commit 71be7a326377,
-  vendor patches not checked | artifact
-  /packages/94/6b/20d8187a249cbda48d7b63b74496fd7322f004476b03b30874753bad3131/lxml-6.2.1-cp311-cp311-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl
+  vendor patches not checked
     File: lxml/etree.cpython-311-x86_64-linux-gnu.so
     CVE-2025-10911 [2] | medium 5.5
       Libxslt: use-after-free with key
@@ -49,22 +53,10 @@ Affected bundled components
   low (highest 7.5), 1 matching file |
   identified from the binary, upstream
   commit 71be7a326377, vendor patches
-  not checked | artifact
-  /packages/0c/97/ac05988a28d8e4e14a75a62e05004ec123d041edfecf70aad30331fd46b7/lxml-6.2.1-cp311-cp311-musllinux_1_2_x86_64.whl
+  not checked
     File: lxml/etree.cpython-311-x86_64-linux-musl.so
-    CVE-2025-7424 [1] | high 7.5
-      Libxslt: type confusion in
-      xmlnode.psvi between stylesheet
-      and source nodes
-    CVE-2025-10911 [2] | medium 5.5
-      Libxslt: use-after-free with key
-      data stored cross-rvt
-    CVE-2025-11731 [3] | low 3.1
-      Libxslt: type confusion in
-      exsltfuncresultcompfunction of
-      libxslt
-    Upgrade: no newer stable lxml
-    release
+    Described above: all 3 in the first
+    row of libxslt 1.1.43.
 
 GitHits could not determine whether 3
 more bundled advisories apply. 1 of the

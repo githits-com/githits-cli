@@ -1952,7 +1952,7 @@ describe("unified findings parity and exit status", () => {
           expect(text.includes("high 8.5")).toBe(verbose);
           expect(text).not.toContain("unrated");
           expect(text).toContain(`${fixture.component} ${componentVersion}`);
-          expect(text.includes(`artifact ${fixture.path}`)).toBe(verbose);
+          expect(text.includes(`Artifact: ${fixture.path}`)).toBe(verbose);
           expect(text).toContain(
             verbose
               ? "1 advisory: 1 high (highest 8.5)"

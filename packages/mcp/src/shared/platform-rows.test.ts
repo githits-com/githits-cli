@@ -14,7 +14,12 @@ import {
   renderVulnerabilityBatch,
 } from "./package-vulnerabilities-batch.js";
 import { formatPackageVulnerabilitiesTerminal } from "./package-vulnerabilities-response.js";
-import { foldRows, mergePlatforms, platformNames } from "./platform-rows.js";
+import {
+  everyPlatformLines,
+  foldRows,
+  mergePlatforms,
+  platformNames,
+} from "./platform-rows.js";
 
 /** Real records of releases that ship a wheel per platform, text selection. */
 type Name = keyof typeof captures.compact;
@@ -113,6 +118,32 @@ async function batch(
   );
   return flat(output);
 }
+
+describe("rows that name no platform", () => {
+  const line = "A row without platforms covers every checked platform.";
+
+  it("are explained where other rows name theirs", async () => {
+    expect(everyPlatformLines(["", ARM])).toEqual([`  ${line}`]);
+    expect(everyPlatformLines(["", ""])).toEqual([]);
+    expect(everyPlatformLines([X86, ARM])).toEqual([]);
+    for (const text of [
+      await single("memray@1.21.0"),
+      await batch("memray@1.21.0"),
+      await batch("memray@1.21.0", "mcp", [], undefined, true),
+    ])
+      expect(text.split(line)).toHaveLength(2);
+  });
+
+  it("are explained once per report, however the text wraps", () => {
+    expect(everyPlatformLines(["", ARM], `  ${line}`)).toEqual([]);
+    expect(
+      everyPlatformLines(
+        ["", ARM],
+        `  ${line.replace("covers ", "covers\n  ")}`,
+      ),
+    ).toEqual([]);
+  });
+});
 
 describe("platform rows (real dev records)", () => {
   it.each(["cli", "mcp"] as const)(
@@ -483,15 +514,17 @@ describe("platform rows (real dev records)", () => {
       });
       const platforms = { [ARM]: [a, b, c], [X86]: [b, c] };
       expect(await rows(platforms, [check(ARM)])).toContain(
-        `Check incomplete: Fixture check. Fixture step. ${X86}: 2 of these advisories`,
+        `Check incomplete (${ARM}): Fixture check. Fixture step. ${X86}: 2 of these advisories`,
       );
       expect(await rows(platforms, [check(X86)])).toContain(
-        `libxslt 1.1.43 (${X86}): 2 advisories, 2 medium (highest 6) IDs: CVE-2030-2, CVE-2030-3 Check incomplete:`,
+        `Check incomplete (${X86}): Fixture check. Fixture step. ${X86}: 2 of these advisories`,
       );
-      // The same text on both: each platform keeps its own.
+      // The same text on both is about the row and the one under it.
       const both = await rows(platforms, [check(ARM), check(X86)]);
-      expect(both).not.toContain("of these advisories");
-      expect(both.match(/Check incomplete: Fixture check/g)).toHaveLength(2);
+      expect(both.match(/Check incomplete/g)).toHaveLength(1);
+      expect(both).toContain(
+        `Check incomplete: Fixture check. Fixture step. ${X86}: 2 of these advisories`,
+      );
     });
   });
 
@@ -538,11 +571,10 @@ describe("platform rows (real dev records)", () => {
   });
 
   it("folds under the larger row with the fewest others to name", () => {
-    const row = (name: string, ids: string, version = "1", checks = [""]) => ({
+    const row = (name: string, ids: string, version = "1") => ({
       name,
       version,
       advisories: new Map([...ids].map((id) => [id, ""])),
-      checks: checks.filter(Boolean),
     });
     const fold = (rows: ReturnType<typeof row>[]) =>
       foldRows(rows, (r) => r).map(({ row: r, folded }) => [
@@ -561,9 +593,6 @@ describe("platform rows (real dev records)", () => {
       ["x"],
       ["z"],
     ]);
-    expect(
-      fold([row("x", "abc", "1", ["same"]), row("z", "ab", "1", ["same"])]),
-    ).toEqual([["x"], ["z"]]);
   });
 
   it("pyodbc, complete on every wheel, names none", async () => {
@@ -932,7 +961,7 @@ describe("platform rows (real dev records)", () => {
     });
   });
 
-  it("prints a report without a comparison per platform exactly as before it", async () => {
+  it("prints a report without a comparison per platform as recorded", async () => {
     const value = structuredClone(
       captures["lxml libxslt evidence"],
     ) as unknown as VulnerabilityReport;
@@ -968,7 +997,6 @@ describe("platform rows (real dev records)", () => {
         terminalWidth: 40,
       }),
     ).toBe(
-      // What this case printed before upgrades were compared per platform.
       await Bun.file(
         `${import.meta.dir}/fixtures/no-profiles-verbose-40.txt`,
       ).text(),

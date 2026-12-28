@@ -44,6 +44,23 @@ export function platformNames(
     : [...own].map(bundledPlatform).join(", ");
 }
 
+const EVERY_PLATFORM = "A row without platforms covers every checked platform.";
+
+/**
+ * Explains the rows without platforms in a section where others name theirs.
+ * A report says it once: `above` is the text it already has.
+ */
+export function everyPlatformLines(
+  names: readonly string[],
+  above = "",
+): string[] {
+  return names.some(Boolean) &&
+    !names.every(Boolean) &&
+    !above.replace(/\s+/g, " ").includes(EVERY_PLATFORM)
+    ? [`  ${EVERY_PLATFORM}`]
+    : [];
+}
+
 /** A section's heading, with the platform when all of its rows have one. */
 export function bundledHeading(
   label: string,
@@ -132,17 +149,14 @@ interface RowResult {
   version: string;
   /** Each advisory with the flags it has in this row. */
   advisories: ReadonlyMap<string, string>;
-  /** The checks that name the row's own platforms. */
-  checks: readonly string[];
 }
 
 /**
  * Put a row under a larger one of the same version that lists all of its
  * advisories with the same flags, when naming the ones it lacks is shorter
- * than repeating the rest. A row with a check of its own stays apart; the
- * larger row can have one, which prints before the rows under it. Of several
- * larger rows, the one with the fewest others to name is used. Rows keep their
- * order, also under a larger one.
+ * than repeating the rest. A check of either row names its platforms, so it
+ * keeps no row apart. Of several larger rows, the one with the fewest others
+ * to name is used. Rows keep their order, also under a larger one.
  */
 export function foldRows<T>(
   rows: readonly T[],
@@ -151,21 +165,19 @@ export function foldRows<T>(
   const results = rows.map((row, index) => ({ index, ...resultOf(row) }));
   /** The row each one prints under; itself when it stands alone. */
   const under = new Map<number, number>();
-  for (const { index, version, advisories: own, checks } of [...results].sort(
+  for (const { index, version, advisories: own } of [...results].sort(
     (a, b) => b.advisories.size - a.advisories.size,
   )) {
-    const [whole] = checks.length
-      ? []
-      : results
-          .filter(
-            ({ index: other, version: same, advisories }) =>
-              under.get(other) === other &&
-              same === version &&
-              advisories.size > own.size &&
-              advisories.size - own.size < own.size &&
-              [...own].every(([id, flags]) => advisories.get(id) === flags),
-          )
-          .sort((a, b) => a.advisories.size - b.advisories.size);
+    const [whole] = results
+      .filter(
+        ({ index: other, version: same, advisories }) =>
+          under.get(other) === other &&
+          same === version &&
+          advisories.size > own.size &&
+          advisories.size - own.size < own.size &&
+          [...own].every(([id, flags]) => advisories.get(id) === flags),
+      )
+      .sort((a, b) => a.advisories.size - b.advisories.size);
     under.set(index, whole?.index ?? index);
   }
   return rows.flatMap((row, index) =>

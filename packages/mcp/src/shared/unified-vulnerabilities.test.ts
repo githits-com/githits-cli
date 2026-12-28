@@ -910,6 +910,134 @@ describe("ordinary package and Related output", () => {
       ]);
     });
 
+    it("keeps each platform's own match of a file that its build has on every platform", () => {
+      const report = reportOf({ "CVE-2030-1": { OSV: [paths[0]!] } });
+      const [group] = report.security!.bundledAdvisoryGroups!;
+      const [row] = report.bundled!.vulnerabilities;
+      const arm = {
+        platform: "linux-arm64",
+        artifactDigest: "sha256:arm",
+        artifactPath: "/arm.whl",
+      };
+      group!.memberPaths = [paths[0]!];
+      report.security!.bundledAdvisoryGroups!.push({
+        ...group!,
+        ...arm,
+        memberPaths: [paths[1]!],
+      });
+      const [entry] = row!.evidence!;
+      const [member] = entry!.bundledArtifact!.members;
+      row!.evidence!.push({
+        ...entry!,
+        bundledArtifact: {
+          ...entry!.bundledArtifact!,
+          platform: arm.platform,
+          artifactDigest: arm.artifactDigest,
+          path: arm.artifactPath,
+          members: [{ ...member!, path: paths[1]! }],
+        },
+      });
+      report.security!.componentCoverage = [group!, arm].map(
+        ({ platform }) => ({
+          component: group!.component,
+          componentVersion: group!.componentVersion,
+          platform,
+          unresolvedAdvisoryCount: 0,
+          continuingAdvisoryCount: 0,
+          reasons: [],
+          distributionOrigins: [
+            {
+              evidenceKind: "VERIFIED_BUILD",
+              distribution: "alpine",
+              stream: "alpine:3.22",
+              packageName: "libssl3",
+              release: "3.5.7-r0",
+              memberPaths: paths,
+            },
+          ],
+        }),
+      ) as never;
+      expect(rows(report, "cli")).toEqual([
+        "      File: lib/libcrypto.so.3 (Linux x64; matched from OSV)",
+        "      File: lib/libssl.so.3 (Linux x64)",
+        "      File: lib/libcrypto.so.3 (linux-arm64)",
+        "      File: lib/libssl.so.3 (linux-arm64; matched from OSV)",
+        "    CVE-2030-1 | unrated",
+      ]);
+    });
+
+    it("describes an advisory once and points to it from other versions", () => {
+      const ids = ["CVE-2030-1", "CVE-2030-2", "CVE-2030-3"];
+      const report = reportOf(
+        Object.fromEntries(
+          [...ids, "CVE-2030-4"].map((id) => [id, { OSV: paths }]),
+        ),
+      );
+      const [group] = report.security!.bundledAdvisoryGroups!;
+      const advisories = report.bundled!.vulnerabilities;
+      for (const row of advisories) row.summary = `What ${row.osvId} does`;
+      const older = (version: string, platform: string, own: string[]) => {
+        const at = { platform, artifactPath: `/${platform}.whl` };
+        report.security!.bundledAdvisoryGroups!.push({
+          ...group!,
+          ...at,
+          componentVersion: version,
+          advisoryCount: own.length,
+          componentAdvisories: group!.componentAdvisories.filter((row) =>
+            own.includes(row.advisoryId),
+          ),
+          componentSeveritySummary: {
+            ...group!.componentSeveritySummary!,
+            unscored: own.length,
+          },
+        });
+        for (const row of advisories.filter(({ osvId }) =>
+          own.includes(osvId!),
+        )) {
+          const [entry] = row.evidence!;
+          row.evidence!.push({
+            ...entry!,
+            bundledArtifact: {
+              ...entry!.bundledArtifact!,
+              platform,
+              path: at.artifactPath,
+              members: entry!.bundledArtifact!.members.map((member) => ({
+                ...member,
+                version,
+              })),
+            },
+          });
+        }
+      };
+      older("3.1.0", "linux-arm64", ids);
+      older("3.0.0", "windows-x64", [...ids, "CVE-2030-4"]);
+      const text = formatPackageVulnerabilitiesTerminal(report, {
+        verbose: true,
+        terminalWidth: 200,
+      });
+      for (const id of [...ids, "CVE-2030-4"])
+        expect(text.split(`What ${id} does`)).toHaveLength(2);
+      const section = (version: string) =>
+        text
+          .split("\n  OpenSSL ")
+          .find((block) => block.startsWith(`${version} (`))
+          ?.split("\n")
+          .filter((line) => /^ {4,6}(Described|IDs|CVE-|What)/.test(line));
+      expect(section("3.1.1")).toEqual(
+        [...ids, "CVE-2030-4"].flatMap((id) => [
+          `    ${id} | unrated`,
+          `      What ${id} does`,
+        ]),
+      );
+      expect(section("3.1.0")).toEqual([
+        "    Described above:",
+        "      IDs: CVE-2030-1, CVE-2030-2, CVE-2030-3",
+      ]);
+      expect(section("3.0.0")).toEqual([
+        "    Described above: all 4 in the first row of OpenSSL 3.1.1.",
+      ]);
+    });
+
     it("names no publisher when the response has none", () => {
       expect(rows(reportOf({ "CVE-2030-1": { "": paths } }), "cli")).toEqual([
         "    File: lib/libcrypto.so.3",
@@ -1067,13 +1195,15 @@ describe("ordinary package and Related output", () => {
       verbose: true,
       terminalWidth: 40,
     });
-    // Bundled advisory titles take their own row, like direct findings.
     // Its files are those of the group, which lists them once.
     expect(verbose).toContain(
-      "    File: package/bin/second (1 matching symbol)\n    GHSA-package | unrated\n      Canonical package severity and\n      summary\n",
+      "\n    File: package/native libraries/first\\\\build\\\\bin\\\\app\\tfile (1 matching symbol)\n    GHSA-package | unrated\n  ",
     );
+    // The package's own row above has its title.
+    expect(verbose.match(/Canonical package/g)).toHaveLength(1);
+    // The next version of the library points back to the same text.
     expect(verbose).toContain(
-      "\n    File: package/native libraries/first\\\\build\\\\bin\\\\app\\tfile (1 matching symbol)",
+      "    File: package/bin/second (1 matching symbol)\n    Described above:\n      IDs: GHSA-package\n",
     );
     const payload = buildPackageVulnerabilitiesSuccessPayload(report);
     expect(
@@ -1308,8 +1438,8 @@ describe("ordinary package and Related output", () => {
           /Check incomplete: Go advisories need release evidence\. Check the Go release notes\./g,
         ),
         surface,
-      ).toHaveLength(2);
-      expect(grouped.match(/need release evidence/g), surface).toHaveLength(2);
+      ).toHaveLength(1);
+      expect(grouped.match(/need release evidence/g), surface).toHaveLength(1);
       expect(grouped, surface).not.toContain("      Check incomplete.\n");
     }
   });
@@ -1924,20 +2054,22 @@ describe("ordinary package and Related output", () => {
     });
     const lines = verbose.split("\n");
     const head = lines.indexOf("Repository check referenced below:");
-    expect(lines.slice(head + 1, head + 3)).toEqual([
+    expect(lines.slice(head + 1, head + 4)).toEqual([
       "  Repository: https://github.com/example/mono @aaaaaaaaaaaa (release)",
       "  Checked: 2026-12-23 12:18Z; source current.",
+      "  Evaluated: 2026-12-22 14:33Z",
     ]);
     expect(head).toBeLessThan(
       lines.findIndex((l) => l.includes("GHSA-package")),
     );
     expect(verbose.split("github.com/example/mono")).toHaveLength(2);
-    expect(verbose).toContain(
-      "      Evaluated: 2026-12-22 14:33Z (repository check above)",
-    );
-    expect(verbose).toContain(
-      "      Evaluated: 2026-12-16 19:33Z (repository check above)",
-    );
+    // A row names its time only when it is not the one above.
+    const at = (id: string) =>
+      lines.findIndex((line) => line.includes(`| ${id} |`));
+    expect(lines[at("CVE-one")]).toEndWith("| repository check above");
+    expect(lines[at("CVE-one") + 1]).toBe(lines[at("CVE-two")]);
+    expect(lines[at("CVE-two")]).toEndWith("| repository check above");
+    expect(lines[at("CVE-two") + 1]).toBe("      Evaluated: 2026-12-16 19:33Z");
     // A finding with another repository keeps its own context.
     expect(verbose).toContain(
       "      Repository: https://github.com/example/other @aaaaaaaaaaaa (release)",
@@ -1978,8 +2110,8 @@ describe("ordinary package and Related output", () => {
     );
     expect(rows).toHaveLength(2);
     // Only the row that shares the check points back to it.
-    expect(lines[rows[0]! + 1]).toBe("      Repository check above.");
-    expect(lines[rows[1]! + 1] ?? "").not.toContain("check above");
+    expect(lines[rows[0]!]).toEndWith("| repository check above");
+    expect(lines[rows[1]!]).not.toContain("check above");
   });
   it("does not claim a completed clean result when coverage is incomplete or paging churned", () => {
     const r = fixture();

@@ -148,20 +148,19 @@ affect the package itself.
 No upgrade is available: there is no newer stable demo release.
 
 Affected bundled components
+  Artifact: demo.node
   OpenSSL 3.0 (any platform) | 1 advisory: 1 critical (highest 9.8) | identified
-  from the binary | artifact demo.node
+  from the binary
     CVE-2030-0002 | critical 9.8
       Title of CVE-2030-0002
   Upstream OpenSSL releases (checked 2026-12-15)
     No fix yet: CVE-2030-0002 (newest release 9.0)
-    Upgrade: no newer stable demo release
   zlib 1.2 (any platform) | 1 advisory: 1 medium (highest 5.3) | identified from
-  the binary | artifact demo.node
+  the binary
     CVE-2030-0001 | medium 5.3
       Title of CVE-2030-0001
   Upstream zlib releases (checked 2026-12-15)
     No fix yet: CVE-2030-0001 (newest release 9.0)
-    Upgrade: no newer stable demo release
 
 Related vulnerabilities (package applicability unproved)
   The scope is unproved. Check the release.
@@ -228,20 +227,19 @@ affect the package itself.
 No upgrade is available: there is no newer stable demo release.
 
 Affected bundled components
+  Artifact: demo.node
   OpenSSL 3.0 (any platform) | 1 advisory: 1 critical (highest 9.8) | identified
-  from the binary | artifact demo.node
+  from the binary
     CVE-2030-0002 | critical 9.8
       Title of CVE-2030-0002
   Upstream OpenSSL releases (checked 2026-12-15)
     No fix yet: CVE-2030-0002 (newest release 9.0)
-    Upgrade: no newer stable demo release
   zlib 1.2 (any platform) | 1 advisory: 1 medium (highest 5.3) | identified from
-  the binary | artifact demo.node
+  the binary
     CVE-2030-0001 | medium 5.3
       Title of CVE-2030-0001
   Upstream zlib releases (checked 2026-12-15)
     Fixed in 1.3: CVE-2030-0001
-    Upgrade: no newer stable demo release
 
 Related vulnerabilities (package applicability unproved)
   The scope is unproved. Check the release.

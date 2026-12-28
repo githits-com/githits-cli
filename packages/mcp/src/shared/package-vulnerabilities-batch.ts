@@ -359,6 +359,7 @@ function assessmentLines(
     verbose,
     surface,
     checks.affected,
+    advisoryGaps,
   );
   if (outcome) lines.push(outcome);
   if (bundledText.upgrade)
@@ -435,14 +436,14 @@ function assessmentLines(
     !!finding.fixedInVersions?.includes(a.version);
   const undecided = verbose
     ? [
-        ...formatComponentCoverage(
-          rows,
-          [],
-          [...checks.undecided, ...advisoryGaps],
-          possiblyAffectedReasons(statement, possible),
-          detailedOrigins(gaps),
-          a.bundledAdvisoryGroups,
-        ),
+        ...formatComponentCoverage(rows, {
+          gaps: [...checks.undecided, ...advisoryGaps],
+          statement: possiblyAffectedReasons(statement, possible),
+          gapOrigins: detailedOrigins(gaps),
+          groups: a.bundledAdvisoryGroups,
+          patchCaveat: true,
+          possibleListed: listing === "all",
+        }),
       ]
     : formatCompactCoverage(advisoryGaps, rows, surface);
   const verboseGaps = verbose
@@ -573,6 +574,7 @@ function assessmentLines(
         groups: a.bundledAdvisoryGroups ?? [],
         confirmed: confirmedIds,
         listing,
+        above: bundledText.findings.join("\n"),
         command: possibleCommand,
       }),
     ]),
