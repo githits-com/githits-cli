@@ -3312,6 +3312,84 @@ describe("reviewed assessment presentation", () => {
     expect(text).toContain(`\n${line}\n`);
     expect(text).not.toContain("filter");
   });
+  it.each([1, undefined])(
+    "does not say that none are undecided with %p outside bundled components",
+    (undecidedOutsideComponentsCount) => {
+      const report = zeroVulnsFixture();
+      Object.assign(report.security!, {
+        assessmentStatus: "NON_AFFECTING",
+        assessmentComplete: true,
+        unknownVulnerabilityCount: 0,
+        undecidedOutsideComponentsCount,
+      });
+      const text = formatPackageVulnerabilitiesTerminal(report, {
+        filter: { advisoryScope: "unknown" },
+        terminalWidth: 200,
+      });
+      expect(text).toContain(
+        "\nNo advisories are confirmed to affect this version.\n",
+      );
+      expect(text).not.toContain("undecided.");
+    },
+  );
+  it("says under a severity filter only that no undecided advisory matches it", () => {
+    // The filter also applies to the counts: one undecided bundled advisory
+    // below the threshold is only in its component row.
+    const report = (affected: boolean) => {
+      const value = affected ? cloneFixture() : zeroVulnsFixture();
+      Object.assign(value.security!, {
+        assessmentStatus: affected ? "AFFECTED" : "NON_AFFECTING",
+        assessmentComplete: false,
+        unknownVulnerabilityCount: 0,
+        undecidedOutsideComponentsCount: 0,
+        componentCoverage: [
+          {
+            component: "libfoo",
+            componentVersion: "1.0",
+            platform: "manylinux_2_28_x86_64",
+            unresolvedAdvisoryCount: 1,
+            continuingAdvisoryCount: 0,
+            reasons: [
+              {
+                reasonCode: "range",
+                summary: "The range is open.",
+                nextStep: "Check the releases.",
+                progress: "STOPPED",
+                advisoryCount: 1,
+                advisoryIds: ["CVE-HIDDEN"],
+              },
+            ],
+          },
+        ],
+      });
+      return value;
+    };
+    const text = (affected: boolean, complete = false) => {
+      const value = report(affected);
+      if (complete)
+        Object.assign(value.security!, {
+          assessmentComplete: true,
+          componentCoverage: [],
+        });
+      return formatPackageVulnerabilitiesTerminal(value, {
+        filter: { advisoryScope: "unknown", minSeverity: "high" },
+        terminalWidth: 200,
+      });
+    };
+    for (const complete of [false, true]) {
+      expect(text(true, complete)).toContain(
+        "\nNo undecided advisories match the severity filter.\n",
+      );
+      expect(text(false, complete)).toContain(
+        "No finding matches the severity filter",
+      );
+      for (const affected of [false, true])
+        expect(text(affected, complete)).not.toMatch(
+          /none are undecided|No advisories are undecided/,
+        );
+    }
+    expect(text(true)).toContain("whether 1 bundled advisory applies");
+  });
   it("says that none are undecided for an affected release only when that is known", () => {
     const text = (
       advisoryScope: "unknown" | "all",
@@ -3337,6 +3415,7 @@ describe("reviewed assessment presentation", () => {
       { assessmentComplete: false },
       { unknownVulnerabilityCount: 1 },
       { undecidedOutsideComponentsCount: 1 },
+      { undecidedOutsideComponentsCount: undefined },
     ])
       expect(text("unknown", open)).not.toContain(line);
   });
