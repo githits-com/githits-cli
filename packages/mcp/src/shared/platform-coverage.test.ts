@@ -423,7 +423,11 @@ describe("coverage of an upgrade on several platforms", () => {
   });
 
   it.each([
-    ["retry time", { retryAt: "2026-12-28T10:00:00Z" }, "2026-12-28T10:00:00Z"],
+    [
+      "retry time",
+      { retryAt: "2026-12-28T10:00:00Z" },
+      "Also (scheduled retry: 2026-12-28T10:00:00Z): Tags are missing.",
+    ],
     [
       "origin",
       {
@@ -437,7 +441,7 @@ describe("coverage of an upgrade on several platforms", () => {
           },
         ],
       },
-      "Declared in: demo.dist-info/sboms/a.json",
+      "Also: Tags are missing.\n          Origin: centos liba 2-1.el7\n            Declared in: demo.dist-info/sboms/a.json",
     ],
   ])(
     "keeps a check equal to the reason that has its own %s",
@@ -462,7 +466,6 @@ describe("coverage of an upgrade on several platforms", () => {
           },
         }),
       );
-      expect(lines).toContain("Also: Tags are missing.");
       expect(lines).toContain(shown);
     },
   );
@@ -585,7 +588,7 @@ describe("coverage of an upgrade on several platforms", () => {
         pointer,
         "    Also (x64): See https://example.test/notice.",
         "      IDs: CVE-1, CVE-2, CVE-3",
-        "    Also (arm): Ask the vendor. Request again after 2030-01-02T03:04:05Z.",
+        "    Also (arm, request again after 2030-01-02T03:04:05Z): Ask the vendor.",
         "      IDs: CVE-2",
       ]);
     });
@@ -637,9 +640,11 @@ describe("coverage of an upgrade on several platforms", () => {
       };
       const running = about({ progress: "CONTINUING" });
       expect(upgrade([running], [running], mixed).join()).not.toContain("Also");
-      expect(upgrade([running], [about()], mixed).join("\n")).toContain(
-        "Also (x64): See https://example.test/notice.",
-      );
+      expect(upgrade([running], [about()], mixed).slice(2)).toEqual([
+        pointer,
+        "    Also (x64, still being checked): See https://example.test/notice.",
+        "      IDs: CVE-1, CVE-2, CVE-3",
+      ]);
     });
 
     it("points to the part of the advisories that it shares", () => {

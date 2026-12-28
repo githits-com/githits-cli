@@ -49,6 +49,12 @@ type RetryGuidance = Pick<GapGuidance, "progress" | "retryAt"> & {
 
 type Progress = "CONTINUING" | "REQUEST_AGAIN" | "STOPPED";
 
+const PROGRESS_LABELS: Record<Progress, string> = {
+  CONTINUING: "still being checked",
+  REQUEST_AGAIN: "can be requested again",
+  STOPPED: "stopped",
+};
+
 /**
  * The backend's check state. Any unknown value means STOPPED; undefined means
  * the view did not select it, and a scheduled retry keeps its plain wording.
@@ -1087,6 +1093,7 @@ interface RowNote {
   ids: readonly string[];
   /** The advisory of a gap about one, which its sentences can name. */
   advisoryId?: string;
+  /** In words, with the time of a retry. */
   progress: string;
   /** Identities of the gap's origins, whether or not text names them here. */
   scope: string[];
@@ -1103,6 +1110,19 @@ function noteKey({ sentences, ids, progress, scope }: RowNote): string {
 interface PlacedNote extends RowNote {
   at: number | undefined;
   platforms: string[];
+}
+
+/** The progress of a check in the words that its reason would have. */
+function noteProgress(gap: GapGuidance): string {
+  const progress = coverageProgress(gap.progress);
+  const time = gap.retryAt && progress !== "STOPPED" && verboseRetryNote(gap);
+  return [
+    (progress === "CONTINUING" || !time) &&
+      PROGRESS_LABELS[progress ?? "STOPPED"],
+    time && time.charAt(0).toLowerCase() + time.slice(1).replace(/\.$/, ""),
+  ]
+    .filter(Boolean)
+    .join(", ");
 }
 
 /**
@@ -1124,11 +1144,9 @@ function rowNote(
   );
   const covering = (id: string): VulnerabilityComponentReason[] =>
     matching.filter((reason) => reason.advisoryIds.includes(id));
-  const [reason] = [matching, row.reasons].flatMap((reasons) =>
-    reasons
-      .filter(({ advisoryIds }) => ids.every((id) => advisoryIds.includes(id)))
-      .sort((a, b) => a.advisoryIds.length - b.advisoryIds.length),
-  );
+  const [reason] = row.reasons
+    .filter(({ advisoryIds }) => ids.every((id) => advisoryIds.includes(id)))
+    .sort((a, b) => a.advisoryIds.length - b.advisoryIds.length);
   const scope = [
     ...new Set((gap.distributionOrigins ?? []).map(originKey)),
   ].sort();
@@ -1137,12 +1155,7 @@ function rowNote(
     !scope.length ||
     (scope.length === listed.size && scope.every((key) => listed.has(key)));
   const partial =
-    !gap.retryAt &&
-    wholeRow &&
-    ids.every((id) => covering(id).length > 0) &&
-    // Its place in the row shows the progress.
-    (matching.length === row.reasons.length ||
-      (!!reason && matching.includes(reason)));
+    !gap.retryAt && wholeRow && ids.every((id) => covering(id).length > 0);
   const stated = ids.map(
     (id) =>
       new Set(
@@ -1158,15 +1171,13 @@ function rowNote(
   ].filter(
     (sentence) => !partial || !stated.every((text) => text.has(sentence)),
   );
-  const note = partial ? "" : verboseRetryNote(gap);
-  if (note) missing.push(note);
   if (!missing.length) return undefined;
   return {
     reason,
     sentences: missing,
     ids,
     ...(gap.advisoryId && { advisoryId: gap.advisoryId }),
-    progress,
+    progress: noteProgress(gap),
     scope,
     origins: wholeRow
       ? []
@@ -1180,8 +1191,8 @@ function rowNote(
 
 /**
  * `Also:` lines with what the gaps of a merged row add to it, for each reason
- * they follow. Gaps that differ only in the advisory they name share a line,
- * and one that is not about every platform of the row names its own.
+ * they follow. Gaps that differ only in the advisory they name, their platforms
+ * or their progress share a line, which says what each is about.
  */
 function rowNoteLines(
   gaps: readonly GapGuidance[],
@@ -1196,6 +1207,8 @@ function rowNoteLines(
   indent: string,
   /** The rows that give a note its IDs, unless its text does. */
   idLines: (ids: readonly string[], indent: string) => string[],
+  /** The line above says that its reason is still being checked. */
+  running?: boolean,
 ) => string[] {
   const notes = new Map<string, PlacedNote>();
   for (const gap of gaps) {
@@ -1220,26 +1233,19 @@ function rowNoteLines(
       notes.set(key, known);
     }
   }
-  // The same text about advisories of several reasons follows all of them,
-  // unless their place shows which of them still run.
-  const oneProgress =
-    new Set(merged[0]?.reasons.map((r) => coverageProgress(r.progress))).size <
-    2;
+  // The same text about advisories of several reasons follows all of them.
   for (const same of groupBy([...notes.values()], (note) => [
-    [...note.platforms].sort(),
     note.sentences,
     note.origins,
   ]).values())
-    if (oneProgress && new Set(same.map(({ at }) => at)).size > 1)
+    if (new Set(same.map(({ at }) => at)).size > 1)
       for (const note of same) note.at = undefined;
-  return (reasons, indent, idLines) => {
+  return (reasons, indent, idLines, running = false) => {
     const own = [...notes.values()].filter(({ at }) => reasons.includes(at));
     const groups = groupBy(own, (note) => [
-      [...note.platforms].sort(),
       note.sentences.map((sentence) =>
         note.advisoryId ? sentence.replaceAll(note.advisoryId, "\0") : sentence,
       ),
-      note.progress,
       note.origins,
     ]);
     return [...groups.values()].flatMap((group) => {
@@ -1250,21 +1256,80 @@ function rowNoteLines(
           ...new Set(group.map((note) => note.sentences[index] ?? "")),
         ])
         .join(" ");
-      const names =
-        first.platforms.length < merged.length
-          ? ` (${first.platforms.map(bundledPlatform).join(", ")})`
-          : "";
-      const ids = [...new Set(group.flatMap((note) => note.ids))];
+      const scopes = noteScopes(group, merged.length, running);
+      const [scope, ...others] = scopes;
+      const sameIds = others.every(
+        ({ ids }) =>
+          ids.length === scope?.ids.length &&
+          ids.every((id) => scope.ids.includes(id)),
+      );
+      const label = sameIds
+        ? scopes
+            .map(({ label }) => label)
+            .filter(Boolean)
+            .join("; ")
+        : "";
       const named = group.every(
         ({ advisoryId }) => advisoryId && mentionsAdvisoryId(text, advisoryId),
       );
+      // Under its reason, a list that says nothing means all of its IDs.
+      const ownIds = (ids: readonly string[], indent: string): string[] => {
+        const listed = idLines(ids, indent);
+        return listed.length ? listed : advisoryIdLines(ids, indent);
+      };
       return [
-        `${indent}Also${sanitizeTerminalText(names)}: ${text}`,
-        ...(named ? [] : idLines(ids, `${indent}  `)),
+        `${indent}Also${label && ` (${label})`}: ${text}`,
+        ...(sameIds
+          ? named
+            ? []
+            : idLines(scope?.ids ?? [], `${indent}  `)
+          : scopes.flatMap(({ label, ids }) => [
+              `${indent}  ${label}:`,
+              ...ownIds(ids, `${indent}    `),
+            ])),
         ...first.origins.map((line) => `${indent}${line}`),
       ];
     });
   };
+}
+
+/**
+ * What the checks with one text are about: their advisories for each set of
+ * platforms and progress. A label has what differs from the row, or from the
+ * other checks.
+ */
+function noteScopes(
+  notes: readonly PlacedNote[],
+  /** How many platforms the row has. */
+  platforms: number,
+  /** The reason above says that it is still being checked. */
+  running: boolean,
+): { label: string; ids: string[] }[] {
+  const scopes = [
+    ...groupBy(notes, (note) => [
+      [...note.platforms].sort(),
+      note.progress,
+    ]).values(),
+  ];
+  const usual = PROGRESS_LABELS[running ? "CONTINUING" : "STOPPED"];
+  const sameProgress = notes.every(
+    ({ progress }) => progress === notes[0]?.progress,
+  );
+  const everywhere = notes.every((note) => note.platforms.length === platforms);
+  return scopes.flatMap((own) => {
+    const [first] = own;
+    if (!first) return [];
+    const names =
+      first.platforms.length < platforms
+        ? first.platforms.map(bundledPlatform).join(", ")
+        : !everywhere && "all platforms";
+    const progress =
+      !(sameProgress && first.progress === usual) && first.progress;
+    return {
+      label: sanitizeTerminalText([names, progress].filter(Boolean).join(", ")),
+      ids: [...new Set(own.flatMap(({ ids }) => ids))],
+    };
+  });
 }
 
 /**
@@ -1763,20 +1828,22 @@ export function formatComponentCoverage(
       const step = coverageProse(own[0]?.nextStep ?? "");
       if (step) lines.push(`    ${step}`);
       for (const reason of own) {
-        const still =
-          coverageProgress(reason.progress) === "CONTINUING"
-            ? ", still being checked"
-            : "";
+        const running = coverageProgress(reason.progress) === "CONTINUING";
+        const still = running ? `, ${PROGRESS_LABELS.CONTINUING}` : "";
         lines.push(
           `      ${reason.count}${still}: ${coverageProse(reason.summary)}`,
           ...idLines(reason.advisoryIds, "        "),
-          ...notes([reason.at], "        ", (ids, indent) =>
-            noteIdLines(
-              ids,
-              reason.advisoryIds,
-              () => idLines(ids, indent),
-              indent,
-            ),
+          ...notes(
+            [reason.at],
+            "        ",
+            (ids, indent) =>
+              noteIdLines(
+                ids,
+                reason.advisoryIds,
+                () => idLines(ids, indent),
+                indent,
+              ),
+            running,
           ),
         );
       }

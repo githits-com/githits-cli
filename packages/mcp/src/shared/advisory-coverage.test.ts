@@ -858,10 +858,10 @@ describe("bundled component rows", () => {
     const lines = formatComponentCoverage([libfoo, libbar], { gaps });
     expect(formatVerboseCoverage(gaps, [libfoo, libbar], "cli")).toEqual([]);
     expect(lines.join("\n")).toContain(
-      `${libfooGroupGap.nextStep} Read again after 2026-12-24T10:00:00Z.`,
+      `Also (still being checked, read again after 2026-12-24T10:00:00Z): 3 libfoo advisories (CVE-2030-1001 +2 more). Branches diverge. ${libfooGroupGap.nextStep}`,
     );
     expect(lines.join("\n")).toContain(
-      `${libbarGap.nextStep} Request again after 2026-12-25T08:00:00Z.`,
+      `Also (request again after 2026-12-25T08:00:00Z): A Git scope for CVE-2030-2001 remains unresolved. ${libbarGap.nextStep}`,
     );
   });
 });
@@ -1423,12 +1423,12 @@ describe("gaps a component row states", () => {
     [
       "retry time",
       { progress: "REQUEST_AGAIN", retryAt: "2030-01-02T03:04:05Z" },
-      `Also: ${gap.message} ${gap.nextStep} Request again after 2030-01-02T03:04:05Z.`,
+      `Also (request again after 2030-01-02T03:04:05Z): ${gap.message} ${gap.nextStep}`,
     ],
     [
       "progress",
       { progress: "CONTINUING", nextStep: "The check continues." },
-      `Also: ${gap.message} The check continues.`,
+      `Also (still being checked): ${gap.message} The check continues.`,
     ],
     [
       "fixed release",
@@ -1476,28 +1476,152 @@ describe("gaps a component row states", () => {
       nextStep: "Read again later.",
       progress: "CONTINUING",
     };
-    const text = lines([running], [mixed]);
-    const at = text.findIndex((line) => line.includes("checkout is pending"));
-    expect(text.slice(at + 1)).toEqual([
+    // It is under a reason that has its advisories, which says nothing of its
+    // progress.
+    expect(lines([running], [mixed]).slice(3)).toEqual([
+      "      2: The fix boundary is unknown.",
       "        IDs: CVE-2030-1, CVE-2030-2",
-      "        Also: The fix boundary is unknown.",
+      "        Also (still being checked): The fix boundary is unknown.",
+      "    Read again later.",
+      "      2, still being checked: The source checkout is pending.",
+      "        IDs: CVE-2030-1, CVE-2030-2",
     ]);
     // The stopped reason has all of the same check once it stopped.
-    const alone = lines([], [mixed]);
-    const stop = { ...running, nextStep: "", progress: "STOPPED" };
-    expect(lines([stop], [mixed])).toEqual(alone);
-    // Both reasons keep the check of their own progress.
-    const both = lines(
-      [running, { ...running, progress: "STOPPED" }].map((check) => ({
-        ...check,
-        message: "The branches diverge.",
-        nextStep: "",
-      })),
-      [mixed],
-    );
     expect(
-      both.filter((line) => line.startsWith("        Also: ")),
-    ).toHaveLength(2);
+      lines([{ ...running, nextStep: "", progress: "STOPPED" }], [mixed]),
+    ).toEqual(lines([], [mixed]));
+  });
+
+  describe("checks with the same text", () => {
+    const [stopped] = row.reasons;
+    const reason = (
+      summary: string,
+      advisoryIds: string[],
+      progress: string,
+    ) => ({
+      ...stopped!,
+      summary,
+      nextStep: "",
+      progress,
+      advisoryIds,
+      advisoryCount: advisoryIds.length,
+    });
+    const about = (advisoryIds: string[], progress: string, fields = {}) => ({
+      ...gap,
+      message: "The branches diverge.",
+      nextStep: "",
+      advisoryIds,
+      progress,
+      ...fields,
+    });
+    const [one, two, three] = ["CVE-2030-1", "CVE-2030-2", "CVE-2030-3"];
+    const reasons = [
+      reason("No tag.", [one!, two!], "STOPPED"),
+      reason("A check runs.", [three!], "CONTINUING"),
+    ];
+    const text = (gaps: object[], own: object[] = reasons, platforms = 1) =>
+      lines(
+        gaps,
+        ["linux_x86_64", "linux_aarch64"]
+          .slice(0, platforms)
+          .map((platform) => ({
+            ...row,
+            platform,
+            unresolvedAdvisoryCount: 3,
+            reasons: own,
+          })),
+      ).slice(3);
+    const reasonLines = [
+      "      2: No tag.",
+      "        IDs: CVE-2030-1, CVE-2030-2",
+      "      1, still being checked: A check runs.",
+      "        IDs: CVE-2030-3",
+    ];
+
+    it("print once with the advisories of each progress", () => {
+      expect(
+        text([about([one!, two!], "STOPPED"), about([three!], "CONTINUING")]),
+      ).toEqual([
+        ...reasonLines,
+        "    Also: The branches diverge.",
+        "      stopped:",
+        "        IDs: CVE-2030-1, CVE-2030-2",
+        "      still being checked:",
+        "        IDs: CVE-2030-3",
+      ]);
+    });
+
+    it("print once with every progress of the same advisories", () => {
+      expect(
+        text([
+          about([one!, two!], "STOPPED"),
+          about([one!, two!], "CONTINUING"),
+          about([one!, two!], "REQUEST_AGAIN"),
+        ]).slice(0, 3),
+      ).toEqual([
+        "      2: No tag.",
+        "        IDs: CVE-2030-1, CVE-2030-2",
+        "        Also (stopped; still being checked; can be requested again): The branches diverge.",
+      ]);
+    });
+
+    it("are combined whatever runs elsewhere in the row", () => {
+      const own = [
+        reason("No tag.", [one!], "STOPPED"),
+        reason("No range.", [two!], "STOPPED"),
+        reasons[1]!,
+      ];
+      expect(
+        text([about([one!], "STOPPED"), about([two!], "STOPPED")], own).slice(
+          -2,
+        ),
+      ).toEqual([
+        "    Also: The branches diverge.",
+        "      IDs: CVE-2030-1, CVE-2030-2",
+      ]);
+    });
+
+    it("name a progress that the line above does not have", () => {
+      expect(text([about([three!], "CONTINUING")]).at(-1)).toBe(
+        "        Also: The branches diverge.",
+      );
+      expect(text([about([three!], "STOPPED")]).at(-1)).toBe(
+        "        Also (stopped): The branches diverge.",
+      );
+      expect(text([about([three!], "REQUEST_AGAIN")]).at(-1)).toBe(
+        "        Also (can be requested again): The branches diverge.",
+      );
+      const retryAt = "2030-01-02T03:04:05Z";
+      expect(text([about([one!, two!], "CONTINUING", { retryAt })])[2]).toBe(
+        `        Also (still being checked, read again after ${retryAt}): The branches diverge.`,
+      );
+    });
+
+    it("print once with the platforms of each", () => {
+      const arm = { platform: "linux_aarch64" };
+      expect(
+        text(
+          [
+            about([one!, two!], "STOPPED"),
+            about([one!, two!], "CONTINUING", arm),
+          ],
+          reasons,
+          2,
+        )[2],
+      ).toBe(
+        "        Also (linux_x86_64, stopped; linux_aarch64, still being checked): The branches diverge.",
+      );
+      const both = [one!, two!].map((id) => about([id], "STOPPED"));
+      expect(
+        text([...both, about([one!], "STOPPED", arm)], reasons, 2).slice(2, 7),
+      ).toEqual([
+        "        Also: The branches diverge.",
+        "          all platforms:",
+        "            IDs: CVE-2030-1",
+        "          linux_x86_64:",
+        "            IDs: CVE-2030-2",
+      ]);
+    });
   });
 
   it("names the build of a check that is about one of the row's", () => {
