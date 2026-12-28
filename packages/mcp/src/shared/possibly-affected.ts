@@ -125,6 +125,8 @@ export function possiblyAffectedLines(
     listing: IdListing;
     /** The affected section, which can explain rows without platforms. */
     above?: string;
+    /** The row with the call for the reasons, when only this section needs it. */
+    command?: string;
   },
 ): string[] {
   const { groups, severityFiltered, listing } = options;
@@ -199,6 +201,7 @@ export function possiblyAffectedLines(
       );
     }
   }
+  if (options.command) lines.push(`  ${options.command}`);
   return lines.map((line) => sanitizeTerminalText(line));
 }
 

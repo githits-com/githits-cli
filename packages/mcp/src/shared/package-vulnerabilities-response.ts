@@ -1484,6 +1484,11 @@ export function formatPackageVulnerabilitiesTerminal(
       .length,
     listedBundled: bundledNotes.filter(Boolean).length,
   };
+  // Without a statement the call is only about the possibly affected ones.
+  const possibleCommand =
+    possible && confirmed && !verbose && !undecidedText.sentence
+      ? undecidedText.command
+      : undefined;
   const upgrade = packageUpgrades(
     payload,
     affectedGroups,
@@ -1516,6 +1521,7 @@ export function formatPackageVulnerabilitiesTerminal(
       severityFiltered,
       listing,
       above: bundledBlock,
+      command: possibleCommand,
     }),
   );
   const hasRelatedRows = Boolean(payload.related?.advisories.length);
@@ -1632,9 +1638,10 @@ export function formatPackageVulnerabilitiesTerminal(
     verbose || !confirmed
       ? ""
       : wrapCoverage(
-          [undecidedText.sentence, undecidedText.command].flatMap(
-            (line) => line ?? [],
-          ),
+          [
+            undecidedText.sentence,
+            possibleCommand ? undefined : undecidedText.command,
+          ].flatMap((line) => line ?? []),
         ),
     wrapCoverage(formatReportChecks(checks.rest, verbose)),
   ]
@@ -4107,7 +4114,13 @@ function formatScopeTotals(
       : summary.assessmentStatus,
     summary.total > 0,
   );
-  if (unknown === 0 && uncertainty === undefined) return [];
+  if (unknown === 0 && uncertainty === undefined)
+    // The affected opening does not answer what this scope asked for.
+    return payload.filter?.advisoryScope === "unknown" &&
+      summary.total > 0 &&
+      summary.assessmentComplete
+      ? ["No advisories are undecided for this version."]
+      : [];
   return totalsLines({
     nonAffecting,
     unknown,
@@ -4260,14 +4273,19 @@ function formatNoAffectedVulnerabilitiesLine(
     if (selectedAdvisoryCount > 0) {
       return "No known advisories affect this version; non-affecting advisories are listed below.";
     }
-    return "No known advisories affect this version; no non-affecting advisories match the current filter.";
+    return payload.filter?.advisoryScope === "disputed"
+      ? "No known advisories affect this version; no non-affecting advisory is disputed."
+      : "No known advisories affect this version; the package has no non-affecting advisories.";
   }
   if (payload.filter?.advisoryScope === "all") {
     if (selectedAdvisoryCount > 0) {
       return "No known advisories affect this version; package advisories are listed below.";
     }
-    return "No known advisories affect this version; no package advisories match the current filter.";
+    return "No known advisories affect this version; the package has no known advisories.";
   }
+  // An undecided advisory makes the check incomplete, which returned above.
+  if (payload.filter?.advisoryScope === "unknown")
+    return "No known advisories affect this version, and none are undecided.";
   if (payload.filter !== undefined) {
     return "No advisories matching the filter affect this version.";
   }
