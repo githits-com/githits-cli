@@ -30,7 +30,7 @@ interface Release {
   rows: Row[];
   gaps: Gap[];
   /** Undecided findings, each with its aliases. */
-  undecided: { id: string; aliases?: string[] }[];
+  undecided: { id: string; aliases?: string[]; score?: number }[];
   outside: number;
   nonAffecting?: number;
   /** Those the non-affecting scope lists; all of them by default. */
@@ -140,6 +140,7 @@ function respond(release: Release) {
       osvId: string,
       aliases: string[],
       assessmentStatus: string,
+      severityScore = 7.5,
     ) => ({
       osvId,
       relationship: "PACKAGE",
@@ -147,7 +148,7 @@ function respond(release: Release) {
       summary: `Title of ${osvId}`,
       aliases,
       duplicateIds: [],
-      severityScore: 7.5,
+      severityScore,
       severityType: "CVSS_V3",
       affectedVersionRanges: [],
       affectedVersionRangesCount: 0,
@@ -184,9 +185,9 @@ function respond(release: Release) {
     }));
     const lists = variables.scope === "UNKNOWN" || variables.scope === "ALL";
     const total = affected ? 1 : 0;
-    // Every finding here is rated 7.5.
-    const undecided =
-      (variables.minSeverity ?? 0) > 7.5 ? [] : release.undecided;
+    const undecided = release.undecided.filter(
+      ({ score = 7.5 }) => score >= (variables.minSeverity ?? 0),
+    );
     return {
       data: {
         packageVulnerabilities: {
@@ -274,8 +275,8 @@ function respond(release: Release) {
             regularAffected: { pageInfo: { totalCount: 0 } },
             advisories: page(
               lists
-                ? undecided.map(({ id, aliases = [] }) =>
-                    finding(id, aliases, "UNKNOWN"),
+                ? undecided.map(({ id, aliases = [], score }) =>
+                    finding(id, aliases, "UNKNOWN", score),
                   )
                 : variables.scope === "NON_AFFECTING"
                   ? Array.from(
@@ -346,17 +347,30 @@ it("leaves advisories undecided only for bundled components to their own stateme
       }
 });
 
-it("labels the bundled rows of --scope unknown and counts them once", async () => {
+/** The headings of a list and the IDs of the rows under each. */
+function groups(text: string): [heading: string, ids: string[]][] {
+  const result: [string, string[]][] = [["", []]];
+  // Titles tell the rows of the list from other mentions of an ID.
+  const [list = ""] = text.split("Affected bundled components");
+  for (const [, heading, id] of list.matchAll(
+    /(Undecided for bundled [^:]+:)|Title of (\S+)/g,
+  ))
+    if (heading) result.push([heading, []]);
+    else result.at(-1)?.[1].push(id!);
+  return result.filter(([heading, ids]) => heading || ids.length);
+}
+const CURL = `Undecided for bundled curl 8.23.0 (${MANYLINUX.join(", ")}):`;
+
+it("groups the bundled rows of --scope unknown and counts them once", async () => {
   for (const verbose of [false, true]) {
     for (const text of Object.values(await both(MEMRAY, "unknown", verbose))) {
       expect(text).toContain(
         "Showing 3 undecided advisories, only for bundled components.",
       );
-      expect(
-        text.split(
-          `Undecided for bundled curl 8.23.0 (${MANYLINUX.join(", ")}).`,
-        ),
-      ).toHaveLength(4);
+      expect(groups(text)).toEqual([
+        [CURL, ["CVE-2023-38545", "CVE-2023-38546", "CVE-2025-0725"]],
+      ]);
+      expect(text).not.toContain("could not complete");
       // The rows above are all of them.
       expect(text).not.toContain("could not determine");
       expect(text).not.toContain("could not be determined");
@@ -370,18 +384,54 @@ it("labels the bundled rows of --scope unknown and counts them once", async () =
       expect(text).toContain(
         "Showing 5 undecided advisories, only for bundled components.",
       );
-      expect(text).toContain(
-        "Title of CVE-2018-5709 Undecided for bundled MIT Kerberos 1.15.1 (manylinux_2_17_x86_64).",
-      );
-      expect(text).toContain(
-        `Title of CVE-2016-3119 Undecided for bundled MIT Kerberos 1.21.3 (${MUSL.join(", ")}).`,
-      );
+      expect(groups(text)).toEqual([
+        [
+          `Undecided for bundled MIT Kerberos 1.21.3 (${MUSL.join(", ")}):`,
+          ["CVE-2016-3119", "CVE-2017-11368"],
+        ],
+        [
+          "Undecided for bundled MIT Kerberos 1.15.1 (manylinux_2_17_x86_64):",
+          ["CVE-2018-5709", "CVE-2018-5710", "CVE-2021-37750"],
+        ],
+      ]);
       // The sixth is not in the list.
       expect(text).toContain(
         "GitHits could not determine whether 1 other bundled advisory applies",
       );
     }
   }
+});
+
+it("orders groups by their most severe row, after the package's own", async () => {
+  const release: Release = {
+    ...PSYCOPG,
+    gaps: [
+      ...PSYCOPG.gaps,
+      { advisoryId: "GHSA-own", undecidedAdvisoryIds: ["GHSA-own"] },
+    ],
+    undecided: [
+      { id: "CVE-2018-5709", score: 5 },
+      { id: "CVE-2018-5710", score: 8 },
+      { id: "CVE-2017-11368", score: 4 },
+      { id: "CVE-2016-3119", score: 9.5 },
+      { id: "GHSA-own", score: 2 },
+    ],
+    outside: 1,
+  };
+  for (const scope of ["unknown", "all"] as const)
+    for (const verbose of [false, true])
+      for (const text of Object.values(await both(release, scope, verbose)))
+        expect(groups(text)).toEqual([
+          ["", ["GHSA-own"]],
+          [
+            `Undecided for bundled MIT Kerberos 1.21.3 (${MUSL.join(", ")}):`,
+            ["CVE-2016-3119", "CVE-2017-11368"],
+          ],
+          [
+            "Undecided for bundled MIT Kerberos 1.15.1 (manylinux_2_17_x86_64):",
+            ["CVE-2018-5710", "CVE-2018-5709"],
+          ],
+        ]);
 });
 
 it("names every component of a row, and finds a row by an alias", async () => {
@@ -401,9 +451,12 @@ it("names every component of a row, and finds a row by an alias", async () => {
     "unknown",
   );
   for (const output of Object.values(text)) {
-    expect(output).toContain(
-      `Undecided for bundled MIT Kerberos 1.15.1 (manylinux_2_17_x86_64); MIT Kerberos 1.21.3 (${MUSL.join(", ")}).`,
-    );
+    expect(groups(output)).toEqual([
+      [
+        `Undecided for bundled MIT Kerberos 1.15.1 (manylinux_2_17_x86_64); MIT Kerberos 1.21.3 (${MUSL.join(", ")}):`,
+        ["GHSA-alias"],
+      ],
+    ]);
     expect(output).toContain(
       "Showing 1 undecided advisory, only for a bundled component.",
     );
@@ -432,9 +485,11 @@ it("keeps the form of the package's own rows beside bundled ones", async () => {
           expect(text).toContain(
             "Showing 4 undecided advisories, 2 of them only for bundled components.",
           );
-        expect(text.split("Undecided for bundled curl")).toHaveLength(3);
-        expect(text).not.toContain("Title of GHSA-own Undecided for");
-        expect(text).not.toContain("Title of CVE-2025-0725 Undecided for");
+        // Before the first heading, so not part of a group.
+        expect(groups(text)).toEqual([
+          ["", ["CVE-2025-0725", "GHSA-own"]],
+          [CURL, ["CVE-2023-38545", "CVE-2023-38546"]],
+        ]);
         // The list has every bundled one, also the one with both.
         expect(text).not.toMatch(/bundled advisor(y|ies) appl/);
       }
@@ -588,9 +643,9 @@ it("names the platform of a bundled row when the release has only one", async ()
   };
   for (const verbose of [false, true])
     for (const text of Object.values(await both(release, "unknown", verbose)))
-      expect(
-        text.split(`Undecided for bundled curl 8.23.0 (${platform}).`),
-      ).toHaveLength(4);
+      expect(groups(text).map(([heading]) => heading)).toEqual([
+        `Undecided for bundled curl 8.23.0 (${platform}):`,
+      ]);
 });
 
 it("prints the backend's count under a severity filter as it is", async () => {
@@ -629,7 +684,8 @@ it("does not call the rows of --scope all the package's", async () => {
   for (const text of Object.values(await both(MEMRAY, "all"))) {
     expect(text).toContain("Scope all advisories");
     expect(text).toContain("showing 3 advisories across");
-    expect(text.split("Undecided for bundled curl 8.23.0")).toHaveLength(4);
+    expect(groups(text).map(([heading]) => heading)).toContain(CURL);
+    expect(text.split("Undecided for bundled")).toHaveLength(2);
     expect(text).not.toContain("package advisor");
   }
 });

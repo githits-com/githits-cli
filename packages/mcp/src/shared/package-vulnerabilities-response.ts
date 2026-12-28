@@ -83,7 +83,7 @@ import {
   rowAdvisoryIds,
   splitReportChecks,
   uncheckedPackage,
-  undecidedComponentsNote,
+  undecidedComponentsHeading,
   undecidedCoverageGaps,
   undecidedOutsideStatement,
   undecidedStatement,
@@ -1381,20 +1381,21 @@ export function formatPackageVulnerabilitiesTerminal(
   const outsideIds = new Set(
     compactCoverageIds(split.advisoryGaps, componentRows),
   );
-  // An undecided finding can be only about bundled components. One with a
-  // check outside them stays the package's own.
+  // An undecided finding can be only about bundled components, which the list
+  // then has a heading for. One with a check outside them stays the package's own.
   const bundledNotes = (payload.advisories ?? []).map((row) => {
     const names = advisoryNames(row);
     return row.assessmentStatus === "UNKNOWN" &&
       !names.some((id) => outsideIds.has(id))
-      ? undecidedComponentsNote(names, componentRows)
+      ? undecidedComponentsHeading(names, componentRows)
       : undefined;
   });
   const directBlock = payload.advisories?.length
     ? formatAdvisoryList(
         payload.advisories.map((row, index) => ({
           ...row,
-          check: directChecks?.reasons[index] ?? bundledNotes[index],
+          check: directChecks?.reasons[index],
+          heading: bundledNotes[index],
         })),
         verbose,
         useColors,
@@ -4146,8 +4147,11 @@ export const FULL_FINDING_LIMIT = 3;
 export interface ListedAdvisory extends LeanAdvisory {
   /** Why GitHits could not decide it, in place of the assessment reasons. */
   check?: string;
+  /** What it shares with others, printed once above them. */
+  heading?: string;
 }
 
+/** Rows without a heading come first, so that none reads as part of a group. */
 function formatAdvisoryList(
   advisories: ListedAdvisory[],
   verbose: boolean,
@@ -4178,7 +4182,23 @@ function formatAdvisoryList(
       ),
       "",
     );
-  for (const advisory of advisories) {
+  // Groups keep the order of the list, so the most severe leads.
+  const groups = [
+    ...groupBy(advisories, ({ heading }) => heading ?? "").values(),
+  ].sort(([a], [b]) => Number(!!a?.heading) - Number(!!b?.heading));
+  const headings = new Map(groups.map(([first]) => [first, first?.heading]));
+  for (const advisory of groups.flat()) {
+    const heading = headings.get(advisory);
+    if (heading) {
+      if (rows && lines.length) lines.push("");
+      lines.push(
+        ...wrapTerminalProse(
+          heading,
+          normaliseTerminalWidth(terminalWidth),
+          "  ",
+        ),
+      );
+    }
     const concise =
       releaseCheck &&
       !!advisory.fixEvidence &&
@@ -4516,9 +4536,12 @@ function formatAdvisoryLines(
     );
   const reasons =
     advisory.check ??
-    assessmentExplanations(advisory.assessmentReasons).join("; ");
+    (advisory.heading
+      ? ""
+      : assessmentExplanations(advisory.assessmentReasons).join("; "));
   if (
     advisory.relationship !== "RELATED" &&
+    (advisory.check || !advisory.heading) &&
     (advisory.assessmentComplete === false ||
       (assessment === "unknown" &&
         advisory.assessmentReasons?.length &&

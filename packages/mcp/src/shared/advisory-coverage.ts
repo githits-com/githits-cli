@@ -878,11 +878,11 @@ export function undecidedOutsideStatement(count: number): string {
 }
 
 /**
- * The bundled components, versions and platforms an advisory is undecided
- * for, or nothing when no component row holds it. `names` has its ID and
- * aliases.
+ * The heading for advisories that are undecided for the same bundled
+ * components, versions and platforms, or nothing when no component row holds
+ * the advisory. `names` has its ID and aliases.
  */
-export function undecidedComponentsNote(
+export function undecidedComponentsHeading(
   names: readonly string[],
   rows: readonly VulnerabilityComponentCoverage[],
 ): string | undefined {
@@ -895,7 +895,7 @@ export function undecidedComponentsNote(
     (row) =>
       `${sanitizeTerminalText(`${row[0]?.component} ${row[0]?.componentVersion}`)} (${row.map(({ platform }) => bundledPlatform(platform)).join(", ")})`,
   );
-  return `Undecided for bundled ${components.join("; ")}.`;
+  return `Undecided for bundled ${components.join("; ")}:`;
 }
 
 /**
