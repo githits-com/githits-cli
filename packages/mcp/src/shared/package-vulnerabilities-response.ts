@@ -1440,12 +1440,6 @@ export function formatPackageVulnerabilitiesTerminal(
   const severityFiltered = !!payload.filter?.minSeverity;
   const listing = possiblyAffectedListing(verbose, options.possiblyAffectedIds);
   const confirmedIds = [...bundledIds, ...affectedRows.flatMap(advisoryNames)];
-  const possibleLines = possiblyAffectedLines(componentRows, {
-    groups: affectedGroups,
-    confirmed: confirmedIds,
-    severityFiltered,
-    listing,
-  });
   // With nothing confirmed the statement opens the report and counts these.
   const listedNames = confirmed
     ? directRows.flatMap((row) =>
@@ -1482,6 +1476,11 @@ export function formatPackageVulnerabilitiesTerminal(
       .length,
     listedBundled: bundledNotes.filter(Boolean).length,
   };
+  // Without a statement the call is only about the possibly affected ones.
+  const possibleCommand =
+    possible && confirmed && !verbose && !undecidedText.sentence
+      ? undecidedText.command
+      : undefined;
   const upgrade = packageUpgrades(
     payload,
     affectedGroups,
@@ -1506,7 +1505,15 @@ export function formatPackageVulnerabilitiesTerminal(
     publicationLinks,
     surface,
   );
-  const possibleBlock = wrapCoverage(possibleLines);
+  const possibleBlock = wrapCoverage(
+    possiblyAffectedLines(componentRows, {
+      groups: affectedGroups,
+      confirmed: confirmedIds,
+      severityFiltered,
+      listing,
+      command: possibleCommand,
+    }),
+  );
   const hasRelatedRows = Boolean(payload.related?.advisories.length);
   const dependencyId = payload.transitive
     ? flattenTransitiveRows(payload.transitive).find((row) => row.occurrence.id)
@@ -1617,9 +1624,10 @@ export function formatPackageVulnerabilitiesTerminal(
     verbose || !confirmed
       ? ""
       : wrapCoverage(
-          [undecidedText.sentence, undecidedText.command].flatMap(
-            (line) => line ?? [],
-          ),
+          [
+            undecidedText.sentence,
+            possibleCommand ? undefined : undecidedText.command,
+          ].flatMap((line) => line ?? []),
         ),
     wrapCoverage(formatReportChecks(checks.rest, verbose)),
   ]

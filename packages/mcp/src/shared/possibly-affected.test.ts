@@ -293,6 +293,28 @@ describe("the possibly affected section of reports and batches", () => {
     }
   });
 
+  it("puts that call in the section it is about, above related advisories", () => {
+    const value = report([MATCHED], AFFECTED);
+    value.related = {
+      totalCount: 1,
+      vulnerabilities: [
+        {
+          osvId: "CVE-RELATED",
+          relationship: "RELATED",
+          assessmentStatus: "NOT_ASSESSED",
+          affectsInspectedVersion: false,
+        },
+      ],
+    } as unknown as VulnerabilityReport["related"];
+    const text = formatPackageVulnerabilitiesTerminal(value, {
+      terminalWidth: 200,
+    });
+    expect(text).toContain(
+      "  liba 1.0: 2 advisories, 1 critical, 1 high (highest 9.1)\n  Reasons and IDs: githits pkg vulns 'pypi:example@1.0.0' --verbose\n\nRelated vulnerabilities",
+    );
+    expect(text.split("--verbose")).toHaveLength(2);
+  });
+
   // Each setting of `POSSIBLY_AFFECTED_IDS` in a whole default report: with some IDs
   // left out, the call has more than the reasons, whether or not others are open.
   it.each([
