@@ -13,6 +13,7 @@ import {
 } from "./config-homes.js";
 import { GUIDANCE_INSTRUCTIONS, getSkillFilePaths } from "./guidance-assets.js";
 import { hasManagedBlock } from "./guidance-block.js";
+import { formatConfigPath } from "./setup-format.js";
 
 /** Shared destinations are relative to the selected host's active profile. */
 export function guidanceBase(
@@ -41,6 +42,25 @@ export function resolveGuidanceInstructionPath(
     return fs.joinPath(getZedHome(fs), "AGENTS.md");
   const base = guidanceBase(agentId, scope, fs);
   return fs.joinPath(base, ...relative.split("/"));
+}
+
+/** Codex skips blank global instructions, but selects project files by name first. */
+export async function codexOverrideNotice(
+  agents: readonly { id: string }[],
+  scope: InitSetupScope,
+  fs: FileSystemService,
+): Promise<string | undefined> {
+  if (!agents.some(({ id }) => id === "codex-cli")) return;
+  const rules = resolveGuidanceInstructionPath("codex-cli", scope, fs);
+  if (!rules) return;
+  const override = fs.joinPath(fs.getDirname(rules), "AGENTS.override.md");
+  if (!(await fs.isFile(override))) return;
+  if (
+    scope === "user" &&
+    !(await fs.readFile(override, "strict").catch(() => "")).trim()
+  )
+    return;
+  return `Codex reads ${formatConfigPath(override, fs)} instead of the adjacent AGENTS.md. Copy the GitHits block into the override file if you want Codex to use it.`;
 }
 
 interface ProtectedEntry {

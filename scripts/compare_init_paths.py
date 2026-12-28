@@ -197,6 +197,32 @@ def compare_init_paths(commands):
                 assert json.loads(first[path])[key]["GitHits"] == entry, path
             toml = home / "codex/config.toml"
             assert url in toml.read_text()
+            # Codex chooses the first nonblank user file, but the first existing
+            # project file. Setup keeps the managed block in AGENTS.md for other hosts.
+            setup = ["init", "--install-agents", "codex-cli", "--remote"]
+            project_dir = cwd
+            cwd = base / "override-project"
+            cwd.mkdir()
+            for directory, scope in [(toml.parent, []), (cwd, ["--project"])]:
+                override = directory / "AGENTS.override.md"
+                rules = directory / "AGENTS.md"
+                override.write_bytes(b"private rules")
+                assert b"AGENTS.override.md" not in run(*setup, *scope, "--no-guidance")
+                for status in ("success", "already_configured"):
+                    output = run(*setup, *scope, "--json")
+                    data = json.loads(output)
+                    assert data["guidance"]["status"] == status, data
+                    assert sum("AGENTS.override.md" in line for line in data["instructions"]) == 1, data
+                    assert b"private rules" not in output and "GitHits" in rules.read_text()
+                assert b"AGENTS.override.md" in run(*setup, *scope)
+                assert override.read_bytes() == b"private rules"
+                override.write_bytes(b"  ")
+                assert (b"AGENTS.override.md" in run(*setup, *scope)) == bool(scope)
+                if scope:
+                    run("uninstall", *scope, "--yes")
+                    assert override.read_bytes() == b"  "
+                override.unlink()
+            cwd = project_dir
             codex.unlink()
             suffix = ".cmd" if os.name == "nt" else ""
             (binaries / ("cline" + suffix)).unlink()

@@ -97,6 +97,7 @@ pub(super) async fn run(
     result.guidance = Some(install::guidance(
         outcome,
         paths,
+        || guidance::codex_override_notice(&selected, options.scope, paths),
         || flow.retry(options),
         "CLI skill or instruction verification failed.",
         false,

@@ -5,6 +5,84 @@ changes use independent files under [`changes/`](changes/README.md) and are
 consolidated here only during release preparation. Dated, versioned sections
 are historical records and change only to correct blatant factual errors.
 
+## [githits 0.49.0] - 2026-12-28
+
+### Added
+
+- **Self-hosted GitLab repository targets** - Use full repository URLs from supported self-hosted GitLab instances. GitHits also accepts SSH clone URLs from supported hosts and resolves them to HTTPS.
+- **More setup targets** - Configure GitHits for GitHub Copilot CLI, VS Code Insiders and Devin CLI or Devin Local with `githits init`. VS Code and Insiders share guidance. Copilot CLI setup follows the active project file. Devin setup respects personal overrides. When creating `.mcp.json`, setup preserves an active hosted GitHits connection from `.github/mcp.json` even when Copilot is absent.
+- **Vulnerability finding analysis** - `githits pkg vulns` now explains which evidence settled a direct advisory or why sources still disagree. Single and batch reports identify decisive fix commits. Verbose output shows conflicting source claims, links and remaining checks. JSON adds `analysis` to findings and reports unavailable explanations with `analysisError` on the affected finding. This analysis covers direct findings only.
+- **Disputed exclusions** - Single and batch reports flag direct advisories that GitHits excluded even though a source says the checked release is affected. Use `githits pkg vulns <package@version> --scope disputed` on one release to review those findings. JSON includes `nonAffectingDisagreementCount` in the summary and each batch assessment.
+- **Repository availability** - `githits pkg info` reports when a GitHub repository is missing or another project has taken over its address. It shows when GitHits checked the address and last read the repository metadata. JSON adds `github.observedAt`, `github.availability` and `github.availabilityCheckedAt`. An absent availability field means the status is unconfirmed.
+- **Bundled library origins** - `githits pkg vulns` distinguishes verified Linux distribution builds from origins declared only in an SBOM. Reports identify files and platforms where vendor patches remain unchecked. Verbose output includes file paths, source packages and evidence for distribution fixes. JSON adds `distributionOrigins`, `componentOrigins` in compact gap counts, member counts and `supportingReferences`.
+
+### Changed
+
+- **Grok Build (Cursor)** - Setup uses the new desktop name and shows separate sign-in steps for the desktop app, terminal UI and legacy Cursor CLI. Existing `cursor` IDs and MCP configuration paths stay the same.
+- **Vulnerability report layout** - Single reports and each batch target group findings, upgrade guidance and advisory sources together. Titles appear on their own lines. Bundled summaries list every affected advisory ID. Undecided checks list the relevant IDs, with bundled details available through `--verbose`. A check about one advisory outside a bundled component links directly to the corresponding `githits vulns` command.
+- **Upgrade guidance** - `githits pkg vulns` leads with affected advisory counts by severity and explains what a verified upgrade fixes. It flags prereleases and older versions, identifies when no upgrade is confirmed and distinguishes incomplete checks from a clean result. The upgrade review uses the first named version.
+- **Findings by severity** - Reports with four or more findings use shorter rows and keep every finding, most severe first. With `--transitive`, reports list every dependency finding and its nearest reported fix or affected range. Compact package warnings and deprecation reasons now show up to 320 characters, with full text in verbose output.
+- **Batch and bundled findings** - Each target shows the package's own advisories first, then affected bundled components with severity counts by version. Checks about the entire release come last. Use `--verbose` for new and undecided advisories in suggested upgrades.
+- **Bundled checks** - `githits pkg info` and `githits pkg vulns` summarize undecided bundled advisories and show when checks are still running. Use `--verbose` for IDs, reasons, next steps and retry times. JSON adds `componentCoverage` to reports and upgrade candidates, `progress` to coverage gaps and `undecidedAdvisoryIds` to gap details or compact counts. Batch upgrade data includes package checks, candidate versions and remaining, introduced and unresolved advisory IDs.
+- **Platform-specific findings** - Reports separate Python wheels when affected advisories or undecided counts differ. An upgrade comparison names the wheel it checked and explains any missing comparisons for other platforms.
+- **Advisory sources** - Package and vulnerability reports name the sources checked, those with no records and those GitHits could not check. Verbose output adds source update times.
+- **Evidence and caveats** - Verbose reports list files once per bundled library and identify which publishers matched each file. Caveats identify the advisories and platforms they apply to. Verbose JSON adds `sourcePublisher` to bundled matches and package advisory evidence.
+- **Pinned CLI in the Claude plugin** - The Claude Code plugin's CLI skills run the GitHits CLI at the plugin's own version (`npx -y githits@<version>`) instead of the latest release. The plugin ships a lockfile, so Claude Code installs that exact CLI and its dependencies, with install scripts disabled, when the plugin is installed or updated. Other agents' skills are unchanged.
+- **Claude plugin lock check in CI** - CI checks the Claude plugin's lockfile against the published CLI or the tarball prepared for release. If the lock is stale, the build fails and attaches the corrected lockfile with instructions for applying it.
+- **Codex plugin detection** - User-level `githits init` now reuses the official GitHits plugin when Codex reports it installed and enabled, avoiding a duplicate MCP entry. Existing direct settings, project setup and explicit `--local` keep their usual behavior.
+- **Pi setup and uninstall** - `githits init` uses the MCP support built into Pi 0.99 and later when `pi-mcp-adapter` is not installed. Older versions and existing adapter setups work as before. `githits uninstall` now removes only the GitHits entry and leaves `pi-mcp-adapter` installed, since other MCP servers may use it.
+
+### Fixed
+
+- **Number keys in setup and uninstall** - In the npm CLI, pressing a number for a disabled tool now shows a warning and leaves the selection unchanged.
+- **Repository tags** - File listings and annotated file reads now show the requested tag alongside the commit it resolved to. Follow-up reads stay pinned to the commit.
+- **Config and sign-in files** - Empty or whitespace-only `XDG_CONFIG_HOME` and `APPDATA` now use the default per-user directory. If you used file storage with a blank override, check previous working directories for misplaced GitHits credentials under `githits/auth`. Remove those files manually, as logout no longer finds them. You may need to run `githits login` again.
+- **Undecided advisory counts** - Single and batch reports count each undecided advisory once, even when one check covers several advisories or several checks cover the same advisory.
+- **Reasons for undecided advisories** - Reports give the reported reason and next step for each undecided advisory. They group checks only when both match. Bundled checks show these details in verbose output.
+- **Windows setup** - When a host check times out or is cancelled, `githits init` now stops child processes launched by Windows command shims so they do not hold setup directories open or delay exit.
+- **Onboarding sign-in recovery** - When GitHits cannot save a refreshed session, the onboarding skill asks before signing in again and keeps the required `--force` flag on retries. It explains how to correct invalid settings without asking for their values.
+- **Codex plugin timeouts** - If Codex takes too long to list plugins, `githits init` skips Codex and shows how to retry. This avoids adding a duplicate MCP connection while allowing other selected tools to finish setup.
+- **Cline CLI setup** - `githits init` and `githits uninstall` honor `CLINE_DATA_DIR` and `CLINE_DIR` when no explicit MCP settings file is set. Setup identifies the CLI and shows how to authorize GitHits with `cline mcp`.
+- **Gemini CLI guidance** - Setup, repair, and removal follow `GEMINI_CLI_HOME` for user skills and `GEMINI.md`. Local MCP startup also checks this profile for installed skill updates. Project guidance stays in the project.
+- **VS Code discovery** - Setup recognizes VS Code and Insiders desktop launchers before first use. In WSL, setup only checks existing Linux profiles to avoid installing VS Code Server. Setup and removal follow the editor data directory, including `VSCODE_APPDATA`, portable mode and Linux `XDG_CONFIG_HOME`.
+- **Bundled vulnerabilities in batch results** - `githits pkg vulns` shows bundled component findings separately from direct findings for each pinned release, along with candidate upgrades and any remaining checks.
+- **Unsupported repository hosts** - When GitHits cannot use a repository's host, `list`, `read`, `grep`, `search` and `code diff` explain why and suggest a public mirror on a supported host or contacting support@githits.com to request support for the host. If a repository URL is malformed, GitHits asks you to check its public HTTPS clone URL.
+- **Antigravity CLI detection** - `githits init` now offers Google Antigravity when it finds `agy` on PATH or the CLI settings directory, even without the desktop app.
+- **Codex global instructions under `CODEX_HOME`** - `githits init` and `githits uninstall` now write, repair, and remove Codex CLI user-level `AGENTS.md` instructions under `CODEX_HOME` (including relative paths) when set, matching Codex `config.toml` resolution while leaving shared skills and project-level paths unchanged.
+- **Codex guidance overrides** - `githits init` now tells you when Codex reads `AGENTS.override.md` in place of the `AGENTS.md` file where setup installs GitHits guidance. Setup leaves your override file alone.
+- **Codex cleanup** - Uninstall can remove a direct GitHits entry from the active Codex configuration after you remove the Codex executable.
+- **CLI detection** - Setup recognizes Kiro CLI, Cline CLI and Hermes Agent before their settings directories exist.
+- **Existing MCP configuration** - Setup follows OpenCode, Kilo, Cline and Zed configuration directories. OpenCode instructions now follow its active settings. Unrelated settings files can coexist. Conflicting GitHits entries block guidance for the affected tool. Uninstall checks all supported locations in the selected scope, including previous Windows MCP paths for OpenCode and Zed. It reports unreadable files and continues cleanup in readable ones.
+
+## [@githits/mcp 0.49.0] - 2026-12-28
+
+### Added
+
+- **Self-hosted GitLab repository targets** - Use full repository URLs from supported self-hosted GitLab instances. GitHits also accepts SSH clone URLs from supported hosts and resolves them to HTTPS.
+- **Vulnerability finding analysis** - `pkg_vulns` now explains which evidence settled a direct advisory or why sources still disagree. Single and batch reports identify decisive fix commits. Verbose output shows conflicting source claims, links and remaining checks. JSON adds `analysis` to findings and reports unavailable explanations with `analysisError` on the affected finding. This analysis covers direct findings only.
+- **Disputed exclusions** - Single and batch reports flag direct advisories that GitHits excluded even though a source says the checked release is affected. Use `pkg_vulns` with `advisory_scope: "disputed"` on one release to review those findings. JSON includes `nonAffectingDisagreementCount` in the summary and each batch assessment.
+- **Repository availability** - `pkg_info` reports when a GitHub repository is missing or another project has taken over its address. It shows when GitHits checked the address and last read the repository metadata. JSON adds `github.observedAt`, `github.availability` and `github.availabilityCheckedAt`. An absent availability field means the status is unconfirmed.
+- **Bundled library origins** - `pkg_vulns` distinguishes verified Linux distribution builds from origins declared only in an SBOM. Reports identify files and platforms where vendor patches remain unchecked. Verbose output includes file paths, source packages and evidence for distribution fixes. JSON adds `distributionOrigins`, `componentOrigins` in compact gap counts, member counts and `supportingReferences`.
+
+### Changed
+
+- **Vulnerability report layout** - Single reports and each batch target group findings, upgrade guidance and advisory sources together. Titles appear on their own lines. Bundled summaries list every affected advisory ID. Undecided checks list the relevant IDs, with bundled details available through `verbose=true`.
+- **Upgrade guidance** - `pkg_vulns` leads with affected advisory counts by severity and explains what a verified upgrade fixes. It flags prereleases and older versions, identifies when no upgrade is confirmed and distinguishes incomplete checks from a clean result. The upgrade review uses the first named version.
+- **Findings by severity** - Reports with four or more findings use shorter rows and keep every finding, most severe first. With `include_transitive=true`, reports list every dependency finding and its nearest reported fix or affected range. Compact package warnings and deprecation reasons now show up to 320 characters, with full text in verbose output.
+- **Batch and bundled findings** - Each target shows the package's own advisories first, then affected bundled components with severity counts by version. Checks about the entire release come last. Use `verbose=true` for new and undecided advisories in suggested upgrades.
+- **Bundled checks** - `pkg_info` and `pkg_vulns` summarize undecided bundled advisories and show when checks are still running. Use `verbose=true` for IDs, reasons, next steps and retry times. JSON adds `componentCoverage` to reports and upgrade candidates, `progress` to coverage gaps and `undecidedAdvisoryIds` to gap details or compact counts. Batch upgrade data includes package checks, candidate versions and remaining, introduced and unresolved advisory IDs.
+- **Platform-specific findings** - Reports separate Python wheels when affected advisories or undecided counts differ. An upgrade comparison names the wheel it checked and explains any missing comparisons for other platforms.
+- **Advisory sources** - Package and vulnerability reports name the sources checked, those with no records and those GitHits could not check. Verbose output adds source update times.
+- **Evidence and caveats** - Verbose reports list files once per bundled library and identify which publishers matched each file. Caveats identify the advisories and platforms they apply to. Verbose JSON adds `sourcePublisher` to bundled matches and package advisory evidence.
+
+### Fixed
+
+- **Repository tags** - File listings and annotated file reads now show the requested tag alongside the commit it resolved to. Follow-up reads stay pinned to the commit.
+- **Undecided advisory counts** - Single and batch reports count each undecided advisory once, even when one check covers several advisories or several checks cover the same advisory.
+- **Reasons for undecided advisories** - Reports give the reported reason and next step for each undecided advisory. They group checks only when both match. Bundled checks show these details in verbose output.
+- **Bundled vulnerabilities in batch results** - `pkg_vulns` with `targets` shows bundled component findings separately from direct findings for each pinned release, along with candidate upgrades and any remaining checks.
+- **Unsupported repository hosts** - When GitHits cannot use a repository's host, `list`, `read`, `grep`, `search` and `code_diff` explain why and suggest a public mirror on a supported host or contacting support@githits.com to request support for the host. If a repository URL is malformed, GitHits asks you to check its public HTTPS clone URL.
+
 ## [githits 0.48.0] - 2026-12-21
 
 ### Added

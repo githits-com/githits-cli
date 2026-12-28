@@ -100,6 +100,7 @@ import {
   SHARED_AGENTS_SKILL_ROOT,
 } from "./guidance-assets.js";
 import {
+  codexOverrideNotice,
   containsGuidance,
   guidanceBase,
   partitionGuidance,
@@ -242,6 +243,7 @@ interface AgentOutcome {
 }
 
 interface GuidanceOutcome {
+  notice?: string;
   retryCommand?: string;
   status: "success" | "already_configured" | "failed" | "skipped";
   message?: string;
@@ -2598,6 +2600,7 @@ function printAgenticInstallJson(
             ? [failedSignInAdvice(outcomes)]
             : []),
         ];
+  if (guidance?.notice) instructions.unshift(guidance.notice);
   if (connections.copilotNotice)
     instructions.unshift(connections.copilotNotice);
   if (canAuthenticate && outcomes.some((o) => o.unconfirmed))
@@ -2623,13 +2626,15 @@ function printAgenticInstallJson(
         scope,
         setupProfile,
         outcomes: outcomes.map(({ unconfirmed: _, ...outcome }) => outcome),
-        guidance: guidance?.retryCommand
+        guidance: guidance
           ? {
               status: guidance.status,
               changes: guidance.changes,
-              message: `${guidance.message}\n${guidance.retryCommand} --json`,
+              message: guidance.retryCommand
+                ? `${guidance.message}\n${guidance.retryCommand} --json`
+                : guidance.message,
             }
-          : guidance,
+          : null,
         auth,
         remoteAuth: usableRemoteAgents.map((agent) => ({
           id: agent.id,
@@ -5225,6 +5230,7 @@ function printInstallOutcomeSections(
   printChangeRowsSection("Skills", skillRows, useColors);
   printChangeRowsSection("Agent guidance files", instructionRows, useColors);
   printChangeRowsSection("Guidance", guidanceRows, useColors);
+  if (guidance?.notice) printInitProse(`  ${guidance.notice}`);
 }
 
 function printGuidanceUninstallOutcome(
@@ -5366,6 +5372,7 @@ async function installGuidance(
   }
   const changed = changes.some((change) => change.change !== "unchanged");
   return {
+    notice: await codexOverrideNotice(agents, scope, fileSystemService),
     status: changed ? "success" : "already_configured",
     message: changed
       ? "Guidance installed successfully"
@@ -5957,6 +5964,9 @@ async function runCliSkillsSetup(
     result.status !== "failed" &&
     (await isSetupAlreadyConfigured(config, fs, exec));
   const guidance: GuidanceOutcome = {
+    notice: verified
+      ? await codexOverrideNotice(selected, scope, fs)
+      : undefined,
     status: verified
       ? result.status === "already_configured"
         ? "already_configured"

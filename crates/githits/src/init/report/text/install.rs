@@ -184,6 +184,9 @@ pub(in crate::init) fn sections(
     }
     p.section("Skills", &skills);
     p.section("Agent guidance files", &blocks);
+    if let Some(notice) = &g.notice {
+        p.prose(&format!("  {notice}"));
+    }
     if matches!(g.status, Status::Skipped | Status::Failed) {
         p.section(
             "Guidance",

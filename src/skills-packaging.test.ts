@@ -210,6 +210,39 @@ describe("agent skills packaging", () => {
     ]);
   });
 
+  it("handles staged recovery before checking ordinary local sign-in", async () => {
+    const skill = await read(onboardingSkillPath);
+    const step =
+      skill
+        .split("6. Start GitHits sign-in/signup")[1]
+        ?.split("7. Verify setup")[0] ?? "";
+    const recovery = step.split("npx -y githits@latest auth status")[0] ?? "";
+    expectContainsAll(recovery, [
+      "`not_checked`",
+      "`auth.reason`",
+      "no `auth.command`",
+      "without asking for its value",
+      "skip login",
+      "`login --force`",
+      "stale",
+      "storage is writable",
+      "`login --force --no-browser`",
+    ]);
+    expect(step).toContain("Authenticated (token refreshed).");
+    expect(skill).toContain("report local sign-in as unverified");
+    expect(step).toContain("Keep `--force` on every retry");
+    const help = await read(troubleshootingPath);
+    const section = (heading: string): string =>
+      help.split(`## ${heading}\n`)[1]?.split("## ")[0] ?? "";
+    expect(section("Browser Does Not Open")).toContain(
+      "login --force --no-browser",
+    );
+    expect(section("Authentication Timeout")).toContain("login --force");
+    expect(section("Keychain Or Storage Failure")).toContain(
+      "preserving `--force`",
+    );
+  });
+
   it("uses project-vs-user setup scope and structured choices instead of freeform IDs", async () => {
     const content = await read(onboardingSkillPath);
 
@@ -262,7 +295,8 @@ describe("agent skills packaging", () => {
       "Preserve `--project`",
       "`--no-guidance`",
       "Skip local CLI authentication for hosted-only setup",
-      "Cursor-managed OAuth and tool discovery",
+      "host-managed OAuth and tool discovery",
+      "grok inspect",
     ]);
   });
 
@@ -300,7 +334,11 @@ describe("agent skills packaging", () => {
       "acknowledges the install review",
       "stop onboarding without installing or starting authentication",
       "https://mcp.githits.com",
-      "Cursor-managed OAuth",
+      "Grok Build (Cursor)",
+      "GEMINI_CLI_HOME",
+      "grok inspect",
+      "/mcps",
+      "agent mcp login GitHits",
       "agent mcp list-tools GitHits",
       "Customize > MCPs",
       "direct CLI with skills, or Exit",
@@ -317,7 +355,7 @@ describe("agent skills packaging", () => {
       "https://claude.ai/directory/githits",
       "managed_by_host",
       "remoteAuth",
-      "new Cursor Agent chat",
+      "new agent session",
     ]);
     const reviewIndex = content.indexOf("show the install review before");
     const classificationIndex = content.indexOf(
