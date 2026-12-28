@@ -1064,7 +1064,7 @@ describe("undecided overview counts on both surfaces", () => {
       const mcp = result.content[0]?.text ?? "";
       expect(sameReport(cli)).toBe(sameReport(mcp));
       expect(cli).toMatch(
-        /1 affects this version \(1 malware\)[\s\S]*GitHits could not determine whether 2 more bundled advisories\s+apply\.\s+Some\s+bundled\s+checks\s+are\s+still\s+running;\s+read\s+again\s+later\.[\s\S]*whether 1 advisory\s+applies to the\s+package itself\.\n\s+Reasons and IDs: githits pkg vulns 'npm:express@4\.18\.2' --verbose\n/,
+        /1 affects this version \(1 malware\)[\s\S]*GitHits could not determine whether 2 more bundled advisories\s+apply\.\s+Some\s+bundled\s+checks\s+are\s+still\s+running;\s+read\s+again\s+later\.[\s\S]*whether 1 advisory\s+applies to the\s+package or to bundled files it could not\s+identify\.\n\s+Reasons and IDs: githits pkg vulns 'npm:express@4\.18\.2' --verbose\n/,
       );
       expect(mcp).toContain(
         'Reasons and IDs: pkg_vulns target="npm:express@4.18.2" verbose=true',
