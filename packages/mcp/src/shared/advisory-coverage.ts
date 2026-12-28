@@ -1187,8 +1187,9 @@ function rowNote(
 
 /**
  * `Also:` lines with what the gaps of a merged row add to it, for each reason
- * they follow. Gaps that differ only in the advisory they name, their platforms
- * or their progress share a line, which says what each is about.
+ * they follow. Gaps with the same text share a line, which says what each is
+ * about. The text is the backend's own: one that names its advisory has a line
+ * for each.
  */
 function rowNoteLines(
   gaps: readonly GapGuidance[],
@@ -1238,15 +1239,11 @@ function rowNoteLines(
       for (const note of same) note.at = undefined;
   return (reasons, indent, idLines, running = false) => {
     const own = [...notes.values()].filter(({ at }) => reasons.includes(at));
-    const groups = groupBy(own, (note) => [
-      withAdvisories(note, "\0"),
-      note.origins,
-    ]);
+    const groups = groupBy(own, (note) => [note.fields, note.origins]);
     return [...groups.values()].flatMap((group) => {
       const [first] = group;
       if (!first) return [];
-      const about = group.flatMap(({ advisoryId }) => advisoryId ?? []);
-      const text = withAdvisories(first, [...new Set(about)].join(", "));
+      const text = first.fields.join(" ");
       const scopes = noteScopes(group, merged.length, running);
       const [scope, ...others] = scopes;
       const sameIds = others.every(
@@ -1282,23 +1279,6 @@ function rowNoteLines(
       ];
     });
   };
-}
-
-/**
- * The text of a note with `names` where it names its own advisory, so that
- * checks that differ only in that ID share it. An ID in a URL stays.
- */
-function withAdvisories(
-  { fields, advisoryId }: RowNote,
-  names: string,
-): string {
-  const text = fields.join(" ");
-  if (!advisoryId) return text;
-  const id = advisoryId.replace(/[^\w-]/g, "\\$&");
-  return text.replace(
-    new RegExp(`(?<![\\w/=#-])${id}(?![\\w/-])`, "g"),
-    () => names,
-  );
 }
 
 /**

@@ -1852,32 +1852,29 @@ describe("gaps a component row states", () => {
     ]);
   });
 
-  it("groups gaps that differ only in the advisory they name", () => {
+  it("prints gaps that differ only in the advisory they name unchanged", () => {
     const scoped = ["CVE-2030-1", "CVE-2030-2"].map((advisoryId) => ({
       ...gap,
       advisoryId,
       advisoryIds: [advisoryId],
       message: `A Git scope for ${advisoryId} remains unresolved. The branches diverge.`,
+      nextStep: "Check the fork.",
     }));
-    expect(lines(scoped)).toContain(
-      "        Also: A Git scope for CVE-2030-1, CVE-2030-2 remains unresolved. The branches diverge.",
-    );
-    // An ID in a link stays, so these are two texts.
-    const linked = scoped.map(({ advisoryId, ...check }) => ({
-      ...check,
-      advisoryId,
-      message: `See https://example.test/${advisoryId} for ${advisoryId}.`,
-    }));
-    expect(lines(linked).filter((line) => line.includes("Also: "))).toEqual(
-      ["CVE-2030-1", "CVE-2030-2"].map(
-        (id) => `        Also: See https://example.test/${id} for ${id}.`,
-      ),
-    );
+    expect(lines(scoped)).toEqual([
+      "GitHits could not determine whether 2 bundled advisories apply.",
+      "  krb5 1.15.1: 2 advisories",
+      "    Verified distribution build: centos:7 krb5-libs 1.15.1-50.el7 (x86_64)",
+      "    Upgrade to a rebuilt wheel.",
+      "      2: The distribution publishes a fix at 1.15.1-51.el7_9 (https://example.test/RHSA-1).",
+      "        IDs: CVE-2030-1, CVE-2030-2",
+      "        Also: A Git scope for CVE-2030-1 remains unresolved. The branches diverge. Check the fork.",
+      "        Also: A Git scope for CVE-2030-2 remains unresolved. The branches diverge. Check the fork.",
+    ]);
     // A single one whose text does not name it gets its ID.
     const [first] = scoped;
     const text = lines([{ ...first, message: "The branches diverge." }]);
     expect(text.slice(-2)).toEqual([
-      "        Also: The branches diverge.",
+      "        Also: The branches diverge. Check the fork.",
       "          IDs: CVE-2030-1",
     ]);
   });
