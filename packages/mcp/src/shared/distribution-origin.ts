@@ -258,13 +258,35 @@ export function detailOriginLines(
 /**
  * Origin details under a coverage gap. The backend's gap message already
  * states its origin, so a single origin adds only its details, and several
- * are told apart by subject alone.
+ * are told apart by subject alone. For a gap under a row with other origins
+ * (`row`) each is named, since the message need not say which it is about. Its
+ * details follow unless the row lists them under a name of their own.
  */
 export function gapOriginLines(
   origins: readonly DistributionOrigin[] | undefined,
   indent: string,
+  row?: readonly DistributionOrigin[],
 ): string[] {
-  return originDetails(origins, indent, undefined, true, false);
+  if (!row) return originDetails(origins, indent, undefined, true, false);
+  const named = groupBy(row, gapOriginName);
+  return (origins ?? []).flatMap((origin) => {
+    const name = gapOriginName(origin);
+    const same = named.get(JSON.stringify(name)) ?? [];
+    const plain =
+      same.length === 1 && same[0] && originKey(same[0]) === originKey(origin);
+    return [
+      `${indent}${name}`,
+      ...(plain
+        ? []
+        : originDetails([origin], `${indent}  `, undefined, true, false)),
+    ];
+  });
+}
+
+function gapOriginName(origin: DistributionOrigin): string {
+  return sanitizeTerminalText(
+    `Origin: ${subject(origin)}${origin.architecture ? ` (${origin.architecture})` : ""}`,
+  );
 }
 
 function originDetails(
@@ -288,7 +310,7 @@ function originDetails(
   for (const origin of distinct) {
     if (headed)
       lines.push(
-        `${indent}${statedByMessage ? sanitizeTerminalText(`Origin: ${subject(origin)}${origin.architecture ? ` (${origin.architecture})` : ""}`) : originLabel(origin, reference)}`,
+        `${indent}${statedByMessage ? gapOriginName(origin) : originLabel(origin, reference)}`,
       );
     const paths = new Set(origin.memberPaths);
     const repeats =

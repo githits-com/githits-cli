@@ -169,8 +169,15 @@ interface RecordedRow {
   component: string;
   componentVersion: string;
   platform: string;
-  distributionOrigins: { release: string; memberPaths: string[] }[] | null;
-  reasons: { advisoryIds: string[] }[];
+  distributionOrigins:
+    | {
+        packageName: string;
+        release: string;
+        architecture: string;
+        memberPaths: string[];
+      }[]
+    | null;
+  reasons: { summary: string; nextStep: string; advisoryIds: string[] }[];
 }
 interface RecordedSecurity {
   bundledAdvisoryGroups: {
@@ -214,6 +221,35 @@ function sent<K extends keyof RecordedSecurity>(
   throw new Error(`No recorded ${field}`);
 }
 
+/** The lines at an indent, each with the deeper lines under it. */
+function blocksAt(lines: readonly string[], indent: number): string[][] {
+  const blocks: string[][] = [];
+  let open = false;
+  for (const line of lines) {
+    const depth = line.length - line.trimStart().length;
+    if (line && depth === indent) blocks.push([]);
+    if (line) open = depth === indent || (open && depth > indent);
+    else open = false;
+    if (open) blocks.at(-1)?.push(line);
+  }
+  return blocks;
+}
+
+/** The blocks of a component version that name its platform. */
+function componentBlocks(
+  lines: readonly string[],
+  { component, componentVersion, platform }: RecordedRow,
+): string[][] {
+  return blocksAt(lines, 2).filter(([head = ""]) => {
+    const start = `  ${component} ${componentVersion} (`;
+    const end = head.indexOf(")", start.length);
+    return (
+      head.startsWith(start) &&
+      head.slice(start.length, end).split(", ").includes(platform)
+    );
+  });
+}
+
 describe("duplicate output (recorded reports)", () => {
   it.each([
     [PYMSSQL, false, 0],
@@ -237,6 +273,14 @@ describe("duplicate output (recorded reports)", () => {
       );
     },
   );
+
+  it("repeats no line in a package overview", async () => {
+    const { info } = vulnerabilityWireHarness("pypi:memray", respond);
+    // This text has a fixed width, so its paragraphs are joined here.
+    const text = (await info()).replace(/(?<=\n( *)\S.*)\n\1(?=[a-z])/g, " ");
+    expect(text).toContain("affect this version");
+    expect(repeats(text)).toEqual([]);
+  });
 
   it("keeps the platform and publisher of every matched file", async () => {
     const lines = (await wide(PYMSSQL, true)).split("\n");
@@ -264,40 +308,78 @@ describe("duplicate output (recorded reports)", () => {
     expect(matches).toBeGreaterThan(0);
   });
 
-  it("keeps the files and undecided advisories of every platform", async () => {
+  it("keeps every platform's files under their build", async () => {
     const lines = (await wide(PYMSSQL, true)).split("\n");
+    let files = 0;
+    for (const row of sent("pymssql", "componentCoverage", true))
+      for (const origin of row.distributionOrigins ?? []) {
+        // The builds that the component's own blocks have for the platform.
+        const builds = componentBlocks(lines, row)
+          .flatMap((block) => blocksAt(block, 4))
+          .filter(
+            ([head]) =>
+              head?.startsWith("    Verified distribution build: ") &&
+              head.includes(` ${origin.packageName} ${origin.release} (`) &&
+              head.includes(origin.architecture),
+          );
+        expect(builds).toHaveLength(1);
+        for (const path of origin.memberPaths) {
+          const own = builds.flat().filter((line) => line.includes(path));
+          expect(own).toHaveLength(1);
+          expect(own[0]).toMatch(
+            new RegExp(`^ {6}File: \\S+ \\(${row.platform}[;)]`),
+          );
+          files += 1;
+        }
+      }
+    expect(files).toBeGreaterThan(0);
+  });
+
+  it("keeps every platform's reasons with their next step and advisories", async () => {
+    const lines = (await wide(PYMSSQL, true)).split("\n");
+    const possible = lines.indexOf("Possibly affected bundled components");
+    const undecided = lines.findIndex((line) =>
+      line.startsWith("GitHits could not determine whether "),
+    );
+    expect(possible).toBeGreaterThan(-1);
+    expect(undecided).toBeGreaterThan(possible);
     const rows = sent("pymssql", "componentCoverage", true);
     expect(rows.length).toBeGreaterThan(0);
     for (const row of rows) {
-      const { component, componentVersion, platform, reasons } = row;
-      for (const { release, memberPaths } of row.distributionOrigins ?? []) {
-        const build = lines.findIndex(
-          (line) =>
-            line.includes("Verified distribution build: ") &&
-            line.includes(` ${release} `) &&
-            lines
-              .slice(lines.indexOf(line))
-              .some((next) => next.includes(memberPaths[0] ?? "")),
-        );
-        expect(build).toBeGreaterThan(-1);
-        for (const path of memberPaths)
-          expect(lines.filter((line) => line.includes(path))).toEqual([
-            expect.stringMatching(new RegExp(`\\(${platform}[;)]`)),
-          ]);
-      }
-      // The IDs are in the component's own rows for this platform.
-      const heading = (line: string) =>
-        line.startsWith(`  ${component} ${componentVersion} (`) &&
-        line.includes(platform);
-      const own = lines.flatMap((line, at) => {
-        if (!heading(line)) return [];
-        const end = lines.findIndex(
-          (next, index) => index > at && !next.startsWith("    "),
-        );
-        return lines.slice(at, end);
-      });
-      for (const id of reasons.flatMap(({ advisoryIds }) => advisoryIds))
-        expect(own.join("\n")).toContain(id);
+      const blocks = componentBlocks(lines.slice(undecided), row);
+      expect(blocks).toHaveLength(row.reasons.length ? 1 : 0);
+      const listed = componentBlocks(lines.slice(possible, undecided), row)
+        .flat()
+        .flatMap((line): string[] => line.match(ADVISORY) ?? []);
+      const reasons = blocksAt(blocks[0] ?? [], 4).flatMap(
+        ([step = "", ...own]) =>
+          blocksAt(own, 6).flatMap(([head = "", ids = ""]) => {
+            const [, count, summary] = /^ {6}(\d+): (.*)$/.exec(head) ?? [];
+            if (!count) return [];
+            // The one pointer in this report is to the section above.
+            const pointed = ids.startsWith(
+              `        All ${count} listed above as possibly affecting it.`,
+            );
+            const advisoryIds = pointed ? listed : (ids.match(ADVISORY) ?? []);
+            expect(advisoryIds).toHaveLength(Number(count));
+            return {
+              summary,
+              nextStep: step.trim(),
+              advisoryIds: advisoryIds.toSorted(),
+            };
+          }),
+      );
+      const byText = (a: object, b: object) =>
+        JSON.stringify(a) < JSON.stringify(b) ? -1 : 1;
+      expect(reasons.toSorted(byText)).toEqual(
+        row.reasons
+          .map(({ summary, nextStep, advisoryIds }) => ({
+            summary,
+            nextStep,
+            advisoryIds: advisoryIds.toSorted(),
+          }))
+          .toSorted(byText),
+      );
     }
   });
 

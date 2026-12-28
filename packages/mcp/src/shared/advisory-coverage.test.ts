@@ -1458,6 +1458,88 @@ describe("gaps a component row states", () => {
     expect(added(change)).toContain(expected);
   });
 
+  it("keeps a running check whose words only a stopped reason has", () => {
+    const [stopped] = row.reasons;
+    const reasons = [
+      { ...stopped!, summary: "The fix boundary is unknown.", nextStep: "" },
+      {
+        ...stopped!,
+        summary: "The source checkout is pending.",
+        nextStep: "Read again later.",
+        progress: "CONTINUING",
+      },
+    ];
+    const mixed = { ...row, continuingAdvisoryCount: 2, reasons };
+    const running = {
+      ...gap,
+      message: "The fix boundary is unknown.",
+      nextStep: "Read again later.",
+      progress: "CONTINUING",
+    };
+    const text = lines([running], [mixed]);
+    const at = text.findIndex((line) => line.includes("checkout is pending"));
+    expect(text.slice(at + 1)).toEqual([
+      "        IDs: CVE-2030-1, CVE-2030-2",
+      "        Also: The fix boundary is unknown.",
+    ]);
+    // The stopped reason has all of the same check once it stopped.
+    const alone = lines([], [mixed]);
+    const stop = { ...running, nextStep: "", progress: "STOPPED" };
+    expect(lines([stop], [mixed])).toEqual(alone);
+    // Both reasons keep the check of their own progress.
+    const both = lines(
+      [running, { ...running, progress: "STOPPED" }].map((check) => ({
+        ...check,
+        message: "The branches diverge.",
+        nextStep: "",
+      })),
+      [mixed],
+    );
+    expect(
+      both.filter((line) => line.startsWith("        Also: ")),
+    ).toHaveLength(2);
+  });
+
+  it("names the build of a check that is about one of the row's", () => {
+    const build = {
+      ...(origin as object),
+      memberPaths: ["libs/libkrb5.so.3"],
+    };
+    const other = {
+      ...build,
+      release: "1.15.1-55.el7_9",
+      memberPaths: ["libs/libk5crypto.so.3"],
+    };
+    const several = { ...row, distributionOrigins: [build, other] };
+    const whole = { ...gap, distributionOrigins: [other, build] };
+    expect(lines([whole], [several])).toEqual(lines([], [several]));
+    const about = (one: object, among: object = several) => {
+      const text = lines([{ ...gap, distributionOrigins: [one] }], [among]);
+      return text.slice(text.findIndex((line) => line.includes("Also: ")));
+    };
+    const also = `        Also: ${gap.message} ${gap.nextStep}`;
+    expect(about(build)).toEqual([
+      also,
+      "          Origin: centos:7 krb5-libs 1.15.1-50.el7 (x86_64)",
+    ]);
+    expect(about(other)).toEqual([
+      also,
+      "          Origin: centos:7 krb5-libs 1.15.1-55.el7_9 (x86_64)",
+    ]);
+    // The name alone does not tell builds of one release apart, and the row
+    // does not have the files of a build it lacks.
+    const twin = { ...build, memberPaths: ["libs/libcom_err.so.2"] };
+    for (const [one, builds] of [
+      [twin, [build, twin]],
+      [twin, [build]],
+    ] as const)
+      expect(about(one, { ...row, distributionOrigins: builds })).toEqual([
+        also,
+        "          Origin: centos:7 krb5-libs 1.15.1-50.el7 (x86_64)",
+        "            File: libs/libcom_err.so.2",
+      ]);
+  });
+
   it("does not count a sentence that the row gives for another advisory", () => {
     const other = {
       ...row,

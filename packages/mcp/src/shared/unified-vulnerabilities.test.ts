@@ -966,6 +966,78 @@ describe("ordinary package and Related output", () => {
       ]);
     });
 
+    it("describes an advisory once and points to it from other versions", () => {
+      const ids = ["CVE-2030-1", "CVE-2030-2", "CVE-2030-3"];
+      const report = reportOf(
+        Object.fromEntries(
+          [...ids, "CVE-2030-4"].map((id) => [id, { OSV: paths }]),
+        ),
+      );
+      const [group] = report.security!.bundledAdvisoryGroups!;
+      const advisories = report.bundled!.vulnerabilities;
+      for (const row of advisories) row.summary = `What ${row.osvId} does`;
+      const older = (version: string, platform: string, own: string[]) => {
+        const at = { platform, artifactPath: `/${platform}.whl` };
+        report.security!.bundledAdvisoryGroups!.push({
+          ...group!,
+          ...at,
+          componentVersion: version,
+          advisoryCount: own.length,
+          componentAdvisories: group!.componentAdvisories.filter((row) =>
+            own.includes(row.advisoryId),
+          ),
+          componentSeveritySummary: {
+            ...group!.componentSeveritySummary!,
+            unscored: own.length,
+          },
+        });
+        for (const row of advisories.filter(({ osvId }) =>
+          own.includes(osvId!),
+        )) {
+          const [entry] = row.evidence!;
+          row.evidence!.push({
+            ...entry!,
+            bundledArtifact: {
+              ...entry!.bundledArtifact!,
+              platform,
+              path: at.artifactPath,
+              members: entry!.bundledArtifact!.members.map((member) => ({
+                ...member,
+                version,
+              })),
+            },
+          });
+        }
+      };
+      older("3.1.0", "linux-arm64", ids);
+      older("3.0.0", "windows-x64", [...ids, "CVE-2030-4"]);
+      const text = formatPackageVulnerabilitiesTerminal(report, {
+        verbose: true,
+        terminalWidth: 200,
+      });
+      for (const id of [...ids, "CVE-2030-4"])
+        expect(text.split(`What ${id} does`)).toHaveLength(2);
+      const section = (version: string) =>
+        text
+          .split("\n  OpenSSL ")
+          .find((block) => block.startsWith(`${version} (`))
+          ?.split("\n")
+          .filter((line) => /^ {4,6}(Described|IDs|CVE-|What)/.test(line));
+      expect(section("3.1.1")).toEqual(
+        [...ids, "CVE-2030-4"].flatMap((id) => [
+          `    ${id} | unrated`,
+          `      What ${id} does`,
+        ]),
+      );
+      expect(section("3.1.0")).toEqual([
+        "    Described above:",
+        "      IDs: CVE-2030-1, CVE-2030-2, CVE-2030-3",
+      ]);
+      expect(section("3.0.0")).toEqual([
+        "    Described above: all 4 in the first row of OpenSSL 3.1.1.",
+      ]);
+    });
+
     it("names no publisher when the response has none", () => {
       expect(rows(reportOf({ "CVE-2030-1": { "": paths } }), "cli")).toEqual([
         "    File: lib/libcrypto.so.3",

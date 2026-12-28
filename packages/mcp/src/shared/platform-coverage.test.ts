@@ -529,7 +529,13 @@ describe("coverage of an upgrade on several platforms", () => {
       }),
       ...fields,
     });
-    const upgrade = (gaps: object[], listed: object[] = []) =>
+    const upgrade = (
+      gaps: object[],
+      listed: object[] = [],
+      /** What the rows of the upgrade and of the installed release have. */
+      own: object = {},
+      theirs: object = own,
+    ) =>
       formatUpgradeCoverage(
         [
           {
@@ -541,7 +547,7 @@ describe("coverage of an upgrade on several platforms", () => {
                     ((gap as { platform?: string }).platform ?? platform) ===
                     platform,
                 ) as never,
-                componentCoverage: [row(platform, ids)],
+                componentCoverage: [{ ...row(platform, ids), ...own }],
                 components: [component(ids)],
               }),
             ),
@@ -551,7 +557,10 @@ describe("coverage of an upgrade on several platforms", () => {
         {
           name: "demo 1",
           where: "above",
-          rows: [row("x64", ids), row("arm", ids)],
+          rows: ["x64", "arm"].map((platform) => ({
+            ...row(platform, ids),
+            ...theirs,
+          })),
           gaps: listed as never,
         },
       ).own[0] ?? [];
@@ -589,6 +598,77 @@ describe("coverage of an upgrade on several platforms", () => {
           [about({ advisoryIds: ["CVE-1"], advisoryCount: 1 })],
         ).join("\n"),
       ).toContain("Also (x64): See https://example.test/notice.");
+    });
+
+    it("tells checks of different builds apart", () => {
+      const build = (release: string) => ({
+        distributionOrigins: [
+          {
+            evidenceKind: "VERIFIED_BUILD",
+            distribution: "alpine",
+            stream: "alpine:3.22",
+            packageName: "liba",
+            release,
+          },
+        ],
+      });
+      const [first, second] = [build("2-r0"), build("2-r1")];
+      const also = "Also (x64): See https://example.test/notice.";
+      // Each row lists its own build, so neither check names it again.
+      expect(
+        upgrade([about(first)], [about(first)], first).join(),
+      ).not.toContain("Also");
+      expect(
+        upgrade([about(second)], [about(first)], second, first).join("\n"),
+      ).toContain(also);
+      // Nor is a check without a build the same as one about a build.
+      expect(upgrade([about()], [about(first)], first).join("\n")).toContain(
+        also,
+      );
+    });
+
+    it("tells a check that runs from one that stopped", () => {
+      const [stopped] = row("x64", ids).reasons;
+      const mixed = {
+        reasons: [
+          stopped!,
+          { ...stopped!, summary: "A check runs.", progress: "CONTINUING" },
+        ],
+      };
+      const running = about({ progress: "CONTINUING" });
+      expect(upgrade([running], [running], mixed).join()).not.toContain("Also");
+      expect(upgrade([running], [about()], mixed).join("\n")).toContain(
+        "Also (x64): See https://example.test/notice.",
+      );
+    });
+
+    it("points to the part of the advisories that it shares", () => {
+      const [reason] = row("x64", ids).reasons;
+      const part = (advisoryIds: string[], summary: string) => ({
+        ...reason!,
+        summary,
+        advisoryIds,
+        advisoryCount: advisoryIds.length,
+      });
+      const lines = upgrade(
+        [about()],
+        [],
+        {
+          reasons: [
+            part(["CVE-1", "CVE-2"], reason!.summary),
+            part(["CVE-3"], "The tag is missing."),
+          ],
+        },
+        {},
+      );
+      expect(lines.slice(2)).toEqual([
+        "    2 of the 3 advisories listed above for demo 1, for the same reasons: all but CVE-3.",
+        "    Check the releases.",
+        "      1: The tag is missing.",
+        "        IDs: CVE-3",
+        "    Also (x64): See https://example.test/notice.",
+        "      IDs: CVE-1, CVE-2, CVE-3",
+      ]);
     });
   });
 });

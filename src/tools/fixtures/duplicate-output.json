@@ -9821,5 +9821,262 @@
         ]
       }
     }
+  },
+  {
+    "operation": "PackageInfoOverview",
+    "detailed": false,
+    "variables": {
+      "includeVerboseFields": false,
+      "name": "memray",
+      "registry": "PYPI"
+    },
+    "response": {
+      "data": {
+        "packageInfo": {
+          "advisoryHistory": {
+            "total": 1
+          },
+          "package": {
+            "description": "A memory profiler for Python applications",
+            "downloadsLastMonth": 7957316,
+            "downloadsTotal": null,
+            "githubRepository": {
+              "archived": false,
+              "availability": "AVAILABLE",
+              "availabilityCheckedAt": "2026-12-27T10:33:00.772050Z",
+              "forksCount": 511,
+              "observedAt": "2026-12-27T10:33:00.772050Z",
+              "openIssuesCount": 58,
+              "stargazersCount": 15486
+            },
+            "homepage": "https://pypi.org/project/memray/",
+            "name": "memray",
+            "registry": "PYPI",
+            "repositoryUrl": "https://github.com/bloomberg/memray"
+          },
+          "security": {
+            "affectedVulnerabilityCount": 74,
+            "assessmentComplete": false,
+            "assessmentReasons": ["SHIPPED_COMPONENTS_INCOMPLETE"],
+            "assessmentStatus": "AFFECTED",
+            "componentCoverage": [
+              {
+                "advisoryIds": [],
+                "component": "OpenSSL",
+                "componentVersion": "3.5.9",
+                "continuingAdvisoryCount": 0,
+                "platform": "manylinux_2_28_aarch64",
+                "unresolvedAdvisoryCount": 0
+              },
+              {
+                "advisoryIds": [],
+                "component": "OpenSSL",
+                "componentVersion": "3.5.9",
+                "continuingAdvisoryCount": 0,
+                "platform": "manylinux_2_28_x86_64",
+                "unresolvedAdvisoryCount": 0
+              },
+              {
+                "advisoryIds": [],
+                "component": "OpenSSL",
+                "componentVersion": "3.5.9",
+                "continuingAdvisoryCount": 0,
+                "platform": "musllinux_1_2_x86_64",
+                "unresolvedAdvisoryCount": 0
+              },
+              {
+                "advisoryIds": [],
+                "component": "curl",
+                "componentVersion": "8.14.1",
+                "continuingAdvisoryCount": 0,
+                "platform": "musllinux_1_2_x86_64",
+                "unresolvedAdvisoryCount": 0
+              },
+              {
+                "advisoryIds": [
+                  "CVE-2023-38545",
+                  "CVE-2025-0725",
+                  "CVE-2023-38546"
+                ],
+                "component": "curl",
+                "componentVersion": "8.23.0",
+                "continuingAdvisoryCount": 0,
+                "platform": "manylinux_2_28_aarch64",
+                "unresolvedAdvisoryCount": 3
+              },
+              {
+                "advisoryIds": [
+                  "CVE-2023-38545",
+                  "CVE-2025-0725",
+                  "CVE-2023-38546"
+                ],
+                "component": "curl",
+                "componentVersion": "8.23.0",
+                "continuingAdvisoryCount": 0,
+                "platform": "manylinux_2_28_x86_64",
+                "unresolvedAdvisoryCount": 3
+              },
+              {
+                "advisoryIds": [],
+                "component": "xz",
+                "componentVersion": "5.8.4",
+                "continuingAdvisoryCount": 0,
+                "platform": "musllinux_1_2_x86_64",
+                "unresolvedAdvisoryCount": 0
+              }
+            ],
+            "corpusChecks": [
+              {
+                "acquisitionStatus": "SUCCEEDED",
+                "corpus": "OSV_PACKAGES",
+                "state": "READ"
+              },
+              {
+                "acquisitionStatus": "SUCCEEDED",
+                "corpus": "CVE_LIST_PACKAGES",
+                "state": "READ"
+              },
+              {
+                "acquisitionStatus": "SUCCEEDED",
+                "corpus": "GITHUB_PROJECT_PACKAGES",
+                "state": "READ"
+              },
+              {
+                "acquisitionStatus": null,
+                "corpus": "OSV_REPOSITORY",
+                "state": "READ"
+              }
+            ],
+            "coverageGaps": [
+              {
+                "advisoryCount": null,
+                "advisoryId": null,
+                "check": "shipped_components",
+                "component": "OpenSSL",
+                "componentVersion": "3.5.9",
+                "message": "The current authenticated Alpine 3.22 main and community x86_64 catalogs do not publish the wheel’s declared libcrypto3 and libssl3 at 3.5.9-r2. GitHits has no retained APK builds matching these libraries.",
+                "nextStep": "Check Alpine’s advisory records for the declared release at https://secdb.alpinelinux.org/v3.22/ or upgrade to a wheel that ships a verified build.",
+                "platform": "musllinux_1_2_x86_64",
+                "progress": "STOPPED",
+                "reason": "distribution_fix_unresolved",
+                "retryAt": null
+              },
+              {
+                "advisoryCount": null,
+                "advisoryId": null,
+                "check": "shipped_components",
+                "component": "xz",
+                "componentVersion": "5.8.4",
+                "message": "The current authenticated Alpine 3.22 main and community x86_64 catalogs do not publish the wheel’s declared xz-libs 5.8.4-r0. GitHits has no retained APK build matching this library.",
+                "nextStep": "Check Alpine’s advisory records for the declared release at https://secdb.alpinelinux.org/v3.22/ or upgrade to a wheel that ships a verified build.",
+                "platform": "musllinux_1_2_x86_64",
+                "progress": "STOPPED",
+                "reason": "distribution_fix_unresolved",
+                "retryAt": null
+              },
+              {
+                "advisoryCount": null,
+                "advisoryId": "CVE-2025-0725",
+                "check": "shipped_components",
+                "component": "curl",
+                "componentVersion": "8.23.0",
+                "message": "CVE-2025-0725 — GitHits could not tell whether the bundled code is affected. The advisory does not give a usable range of commits.",
+                "nextStep": "Check the publisher's affected releases for this component version.",
+                "platform": "manylinux_2_28_aarch64",
+                "progress": "STOPPED",
+                "reason": "bundled_git_scope_unresolved",
+                "retryAt": null
+              },
+              {
+                "advisoryCount": null,
+                "advisoryId": "CVE-2025-0725",
+                "check": "shipped_components",
+                "component": "curl",
+                "componentVersion": "8.23.0",
+                "message": "CVE-2025-0725 — GitHits could not tell whether the bundled code is affected. The advisory does not give a usable range of commits.",
+                "nextStep": "Check the publisher's affected releases for this component version.",
+                "platform": "manylinux_2_28_x86_64",
+                "progress": "STOPPED",
+                "reason": "bundled_git_scope_unresolved",
+                "retryAt": null
+              },
+              {
+                "advisoryCount": null,
+                "advisoryId": "CVE-2023-38545",
+                "check": "shipped_components",
+                "component": "curl",
+                "componentVersion": "8.23.0",
+                "message": "A Git scope for CVE-2023-38545 remains unresolved. GitHits could not match a release tag at this commit to the advisory’s affected release range.",
+                "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+                "platform": "manylinux_2_28_aarch64",
+                "progress": "STOPPED",
+                "reason": "diverged_git_fix_boundary",
+                "retryAt": null
+              },
+              {
+                "advisoryCount": null,
+                "advisoryId": "CVE-2023-38546",
+                "check": "shipped_components",
+                "component": "curl",
+                "componentVersion": "8.23.0",
+                "message": "A Git scope for CVE-2023-38546 remains unresolved. GitHits could not match a release tag at this commit to the advisory’s affected release range.",
+                "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+                "platform": "manylinux_2_28_aarch64",
+                "progress": "STOPPED",
+                "reason": "diverged_git_fix_boundary",
+                "retryAt": null
+              },
+              {
+                "advisoryCount": null,
+                "advisoryId": "CVE-2023-38545",
+                "check": "shipped_components",
+                "component": "curl",
+                "componentVersion": "8.23.0",
+                "message": "A Git scope for CVE-2023-38545 remains unresolved. GitHits could not match a release tag at this commit to the advisory’s affected release range.",
+                "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+                "platform": "manylinux_2_28_x86_64",
+                "progress": "STOPPED",
+                "reason": "diverged_git_fix_boundary",
+                "retryAt": null
+              },
+              {
+                "advisoryCount": null,
+                "advisoryId": "CVE-2023-38546",
+                "check": "shipped_components",
+                "component": "curl",
+                "componentVersion": "8.23.0",
+                "message": "A Git scope for CVE-2023-38546 remains unresolved. GitHits could not match a release tag at this commit to the advisory’s affected release range.",
+                "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+                "platform": "manylinux_2_28_x86_64",
+                "progress": "STOPPED",
+                "reason": "diverged_git_fix_boundary",
+                "retryAt": null
+              }
+            ],
+            "selectedVersionAffected": true,
+            "unknownVulnerabilityCount": 3
+          },
+          "selectedVersion": {
+            "isLatest": true,
+            "licenseInfo": {
+              "displayValue": "Apache-2.0"
+            },
+            "lifecycle": {
+              "contentSafety": {
+                "filtered": false
+              },
+              "findings": [],
+              "retainedWarnings": [],
+              "upstreamSupport": null
+            },
+            "publishedAt": "2026-11-26T18:14:15Z",
+            "registryLatestDifference": null,
+            "registryRepository": null,
+            "requestedVersion": null,
+            "resolvedVersion": "1.21.0"
+          }
+        }
+      }
+    }
   }
 ]

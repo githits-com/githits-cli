@@ -1087,13 +1087,16 @@ interface RowNote {
   ids: readonly string[];
   /** The advisory of a gap about one, which its sentences can name. */
   advisoryId?: string;
-  /** Details of origins the row lacks. */
+  progress: string;
+  /** Identities of the gap's origins, whether or not text names them here. */
+  scope: string[];
+  /** Names the gap's origins when they are not exactly the row's. */
   origins: string[];
 }
 
-/** What makes two notes the same fact. */
-function noteKey({ sentences, ids, origins }: RowNote): string {
-  return JSON.stringify([sentences, [...ids].sort(), origins]);
+/** What makes a check of two releases the same fact. */
+function noteKey({ sentences, ids, progress, scope }: RowNote): string {
+  return JSON.stringify([sentences, [...ids].sort(), progress, scope]);
 }
 
 /** A note with the index of its reason and the platforms it is about. */
@@ -1105,29 +1108,41 @@ interface PlacedNote extends RowNote {
 /**
  * The sentences of a gap that its row does not have verbatim for every
  * advisory of the gap. A reworded sentence can hold another action or cause,
- * so it counts as missing. A gap whose progress, retry time or origins the
- * row lacks keeps all of its text, because they qualify every sentence.
+ * so it counts as missing. Only reasons with the gap's progress count, since
+ * the same words can be about a check that stopped and one that runs. A gap
+ * whose progress or retry time the row lacks, or that is about other origins
+ * than the row's, keeps all of its text, because these qualify every sentence.
  */
 function rowNote(
   gap: GapGuidance,
   row: VulnerabilityComponentCoverage,
 ): RowNote | undefined {
   const ids = gapAdvisoryIds(gap);
-  const covering = (id: string): VulnerabilityComponentReason[] =>
-    row.reasons.filter((reason) => reason.advisoryIds.includes(id));
-  const listed = new Set((row.distributionOrigins ?? []).map(originKey));
-  const originsListed = (gap.distributionOrigins ?? []).every((origin) =>
-    listed.has(originKey(origin)),
-  );
   const progress = coverageProgress(gap.progress) ?? "STOPPED";
+  const matching = row.reasons.filter(
+    (reason) => coverageProgress(reason.progress) === progress,
+  );
+  const covering = (id: string): VulnerabilityComponentReason[] =>
+    matching.filter((reason) => reason.advisoryIds.includes(id));
+  const [reason] = [matching, row.reasons].flatMap((reasons) =>
+    reasons
+      .filter(({ advisoryIds }) => ids.every((id) => advisoryIds.includes(id)))
+      .sort((a, b) => a.advisoryIds.length - b.advisoryIds.length),
+  );
+  const scope = [
+    ...new Set((gap.distributionOrigins ?? []).map(originKey)),
+  ].sort();
+  const listed = new Set((row.distributionOrigins ?? []).map(originKey));
+  const wholeRow =
+    !scope.length ||
+    (scope.length === listed.size && scope.every((key) => listed.has(key)));
   const partial =
     !gap.retryAt &&
-    originsListed &&
-    ids.every((id) =>
-      covering(id).some(
-        (reason) => coverageProgress(reason.progress) === progress,
-      ),
-    );
+    wholeRow &&
+    ids.every((id) => covering(id).length > 0) &&
+    // Its place in the row shows the progress.
+    (matching.length === row.reasons.length ||
+      (!!reason && matching.includes(reason)));
   const stated = ids.map(
     (id) =>
       new Set(
@@ -1146,15 +1161,20 @@ function rowNote(
   const note = partial ? "" : verboseRetryNote(gap);
   if (note) missing.push(note);
   if (!missing.length) return undefined;
-  const [reason] = row.reasons
-    .filter(({ advisoryIds }) => ids.every((id) => advisoryIds.includes(id)))
-    .sort((a, b) => a.advisoryIds.length - b.advisoryIds.length);
   return {
     reason,
     sentences: missing,
     ids,
     ...(gap.advisoryId && { advisoryId: gap.advisoryId }),
-    origins: originsListed ? [] : gapOriginLines(gap.distributionOrigins, "  "),
+    progress,
+    scope,
+    origins: wholeRow
+      ? []
+      : gapOriginLines(
+          gap.distributionOrigins,
+          "  ",
+          row.distributionOrigins ?? [],
+        ),
   };
 }
 
@@ -1187,20 +1207,30 @@ function rowNoteLines(
       const at =
         reason &&
         merged[0]?.reasons.findIndex((printed) => sameReason(printed, reason));
-      const key = JSON.stringify([at, note.sentences, note.ids, note.origins]);
+      const key = JSON.stringify([
+        at,
+        note.sentences,
+        note.ids,
+        note.progress,
+        note.origins,
+      ]);
       const known = notes.get(key) ?? { ...note, at, platforms: [] };
       if (!known.platforms.includes(row.platform))
         known.platforms.push(row.platform);
       notes.set(key, known);
     }
   }
-  // The same text about advisories of several reasons follows all of them.
+  // The same text about advisories of several reasons follows all of them,
+  // unless their place shows which of them still run.
+  const oneProgress =
+    new Set(merged[0]?.reasons.map((r) => coverageProgress(r.progress))).size <
+    2;
   for (const same of groupBy([...notes.values()], (note) => [
     [...note.platforms].sort(),
     note.sentences,
     note.origins,
   ]).values())
-    if (new Set(same.map(({ at }) => at)).size > 1)
+    if (oneProgress && new Set(same.map(({ at }) => at)).size > 1)
       for (const note of same) note.at = undefined;
   return (reasons, indent, idLines) => {
     const own = [...notes.values()].filter(({ at }) => reasons.includes(at));
@@ -1209,6 +1239,7 @@ function rowNoteLines(
       note.sentences.map((sentence) =>
         note.advisoryId ? sentence.replaceAll(note.advisoryId, "\0") : sentence,
       ),
+      note.progress,
       note.origins,
     ]);
     return [...groups.values()].flatMap((group) => {
