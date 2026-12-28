@@ -24,6 +24,7 @@ import {
   replacedByComponentRow,
   splitReportChecks,
   uncheckedPackage,
+  undecidedComponentRows,
   undecidedCoverageGaps,
   undecidedStatement,
   undecidedStatementLines,
@@ -153,6 +154,17 @@ function complete(a: VulnerabilityBatchAssessment): boolean {
     !a.coverageGaps.length &&
     !a.unknownVulnerabilityCount &&
     a.findings.every((f) => f.assessmentComplete)
+  );
+}
+
+/**
+ * Whether the summary can say that a target has no known advisories. As in a
+ * single report, a complete assessment does not cover advisories that are open
+ * for a bundled component. A batch lists every other open one as a gap.
+ */
+function clear(a: VulnerabilityBatchAssessment): boolean {
+  return (
+    complete(a) && !undecidedComponentRows(a.componentCoverage ?? []).length
   );
 }
 
@@ -616,14 +628,14 @@ function batchSummary(items: readonly BatchItem[]): string {
       !!a.bundledAdvisoryGroups?.length,
   );
   const rest = assessments.filter((a) => !affected.includes(a));
-  const clear = rest.filter(complete).length;
+  const cleared = rest.filter(clear).length;
   const unchecked = rest.filter((a) =>
     ["unsupported", "not_assessed"].includes(a.assessmentStatus),
   ).length;
-  const unconfirmed = rest.length - clear - unchecked;
+  const unconfirmed = rest.length - cleared - unchecked;
   const outcomes = [
     `Vulnerabilities: ${affected.length} of ${total} ${targets} affected`,
-    clear && `${clear} with no known advisories`,
+    cleared && `${cleared} with no known advisories`,
     unconfirmed && `${unconfirmed} with none confirmed`,
     unchecked && `${unchecked} not checked`,
   ].filter(Boolean);
