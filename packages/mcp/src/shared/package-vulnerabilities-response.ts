@@ -4125,7 +4125,7 @@ function formatScopeTotals(
     // A severity filter also applies to the counts, so they can hide some.
     if (payload.filter.minSeverity)
       return ["No undecided advisories match the severity filter."];
-    return summary.assessmentComplete
+    return nothingUnresolved(payload)
       ? ["No advisories are undecided for this version."]
       : [];
   }
@@ -4256,6 +4256,35 @@ function incompleteDirectCheck(
   );
 }
 
+/**
+ * Whether text can say that a release or package has none of something. An
+ * empty list is not enough: a severity filter also applies to the counts, and a
+ * complete assessment settles the package's findings, not advisories that are
+ * open for a bundled component. A count that was not served proves nothing.
+ */
+function nothingUnresolved({
+  filter,
+  summary,
+}: LeanVulnerabilityReport): boolean {
+  return (
+    !filter?.minSeverity &&
+    summary.assessmentComplete === true &&
+    summary.unknownVulnerabilityCount === 0 &&
+    summary.undecidedOutsideComponentsCount === 0 &&
+    !summary.componentCoverage?.some((row) => row.unresolvedAdvisoryCount > 0)
+  );
+}
+
+/** What an empty advisory scope means when nothing is unresolved. */
+const EMPTY_SCOPE: Partial<Record<AdvisoryScopeLabel, string>> = {
+  non_affecting:
+    "No known advisories affect this version; the package has no non-affecting advisories.",
+  disputed:
+    "No known advisories affect this version; no non-affecting advisory is disputed.",
+  all: "No known advisories affect this version; the package has no known advisories.",
+  unknown: "No known advisories affect this version, and none are undecided.",
+};
+
 function formatNoAffectedVulnerabilitiesLine(
   payload: LeanVulnerabilityReport,
   /** Bundled components have undecided advisories. */
@@ -4277,25 +4306,15 @@ function formatNoAffectedVulnerabilitiesLine(
       return portAssessmentWarning;
     return noneConfirmed;
   }
-  if (isNonAffectingScope(payload.filter?.advisoryScope)) {
-    if (selectedAdvisoryCount > 0) {
+  const scope = payload.filter?.advisoryScope;
+  if (selectedAdvisoryCount > 0) {
+    if (isNonAffectingScope(scope))
       return "No known advisories affect this version; non-affecting advisories are listed below.";
-    }
-    return payload.filter?.advisoryScope === "disputed"
-      ? "No known advisories affect this version; no non-affecting advisory is disputed."
-      : "No known advisories affect this version; the package has no non-affecting advisories.";
-  }
-  if (payload.filter?.advisoryScope === "all") {
-    if (selectedAdvisoryCount > 0) {
+    if (scope === "all")
       return "No known advisories affect this version; package advisories are listed below.";
-    }
-    return "No known advisories affect this version; the package has no known advisories.";
   }
-  // The combined count was checked above and does not cover the other one.
-  if (payload.filter?.advisoryScope === "unknown")
-    return payload.summary.undecidedOutsideComponentsCount === 0
-      ? "No known advisories affect this version, and none are undecided."
-      : noneConfirmed;
+  const empty = scope && EMPTY_SCOPE[scope];
+  if (empty) return nothingUnresolved(payload) ? empty : noneConfirmed;
   if (payload.filter !== undefined) {
     return "No advisories matching the filter affect this version.";
   }
