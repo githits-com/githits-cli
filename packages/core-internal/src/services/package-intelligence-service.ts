@@ -95,6 +95,7 @@ import {
 import type { ServiceRequestOptions } from "./service-request-options.js";
 import type { TokenProvider } from "./token-provider.js";
 import type { UpstreamAdvisories } from "./upstream-advisories.js";
+import type { VerifiedSourceFix } from "./verified-source-fix.js";
 import {
   parseVersionRefRecovery,
   type VersionRefRecovery,
@@ -105,6 +106,11 @@ import {
   type VulnerabilityBatchParams,
   vulnerabilityBatchProjection,
 } from "./vulnerability-batch.js";
+import {
+  type BatchPageKey,
+  batchPageError,
+  completeBatchPages,
+} from "./vulnerability-batch-pages.js";
 import {
   VULNERABILITY_COVERAGE_GAP_GUIDANCE,
   VULNERABILITY_COVERAGE_GAPS_FIELDS,
@@ -402,11 +408,7 @@ export interface VulnerabilityDetail {
   assessmentComplete?: boolean;
   evidence?: VulnerabilityEvidence[];
   /** Source-level proof for a Related vcpkg advisory. Commit SHAs require the provenance projection. */
-  verifiedSourceFix?: {
-    version: string;
-    candidateSourceSha?: string;
-    fixSha?: string;
-  };
+  verifiedSourceFix?: VerifiedSourceFix;
   osvId?: string;
   summary?: string;
   severityScore?: number;
@@ -4098,7 +4100,8 @@ export class PackageIntelligenceServiceImpl
         .nullish(),
       errors: z.array(graphQLErrorSchema).optional(),
     });
-    return this.requestPackageQuery(
+    const failedPages = new Map<number, Set<BatchPageKey>>();
+    const items = await this.requestPackageQuery(
       "pkg-intel.vulnerabilities-batch.request",
       query,
       { targets },
@@ -4137,6 +4140,13 @@ export class PackageIntelligenceServiceImpl
             finding.analysisError = analysisError;
             continue;
           }
+          // A failure in a page leaves its assessment intact; see below.
+          const page = batchPageError(error.path);
+          if (page && rows[page.index]?.assessment) {
+            const keys = failedPages.get(page.index) ?? new Set();
+            failedPages.set(page.index, keys.add(page.key));
+            continue;
+          }
           const mapped = this.createGraphQLError([error]);
           if (
             isPackageAdmissionError(mapped) ||
@@ -4163,6 +4173,29 @@ export class PackageIntelligenceServiceImpl
         });
       },
     );
+    const complete: VulnerabilityBatchItem[] = [];
+    for (const [i, item] of items.entries())
+      complete.push(
+        item.assessment
+          ? {
+              assessment: await completeBatchPages(item.assessment, {
+                verbose: params.verbose,
+                vcpkg: targets[i]?.registry === "VCPKG",
+                failed: failedPages.get(i),
+                request: (query, cursors) =>
+                  this.requestPackageQuery(
+                    "pkg-intel.vulnerabilities-batch.request",
+                    query,
+                    { targets: [targets[i]], ...cursors },
+                    options?.signal,
+                    (body) => body,
+                  ),
+                signal: options?.signal,
+              }),
+            }
+          : { error: item.error },
+      );
+    return complete;
   }
 
   private async requestPackageQuery<T>(
