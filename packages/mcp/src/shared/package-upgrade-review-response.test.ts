@@ -2287,6 +2287,65 @@ describe("resolved releases and unreviewed entries", () => {
     expect(text.match(/Not reviewed: /g)).toHaveLength(1);
   });
 
+  it.each([
+    [
+      "bundled components",
+      {
+        security: {
+          ...unresolved().security,
+          bundledComponents: [
+            {
+              component: "OpenSSL",
+              currentVersions: ["3.3.1"],
+              targetVersions: null,
+              fixedCount: 0,
+              notAddressedCount: 11,
+              introducedCount: 0,
+              targetAffectedCount: null,
+            },
+          ],
+        },
+      },
+      "OpenSSL",
+    ],
+    [
+      "dependency issues",
+      {
+        dependencyIssues: {
+          currentTotal: 1,
+          targetTotal: 2,
+          introducedDeprecated: ["npm:old@1.0.0"],
+          introducedDuplicates: [],
+          introducedConflicts: [],
+          introducedOutdated: [],
+        },
+      },
+      "Dependency issues",
+    ],
+    [
+      "migration guides",
+      {
+        migrationGuides: [{ url: "https://example.org/guide", label: "Guide" }],
+      },
+      "https://example.org/guide",
+    ],
+  ])(
+    "keeps a partial review whose only evidence is %s",
+    async (_, evidence, shown) => {
+      for (const verbose of [false, true])
+        for (const rows of [
+          [unresolved(evidence)],
+          [unresolved(evidence), row()],
+        ]) {
+          const text = await render(rows, { verbose });
+          expect(text).toContain(shown);
+          expect(text).toContain("Did you mean 4.4.3?");
+          expect(text.toLowerCase()).not.toContain("not reviewed");
+          expect(text).toContain(verbose ? "Security\n" : "Full evidence: ");
+        }
+    },
+  );
+
   it("still reviews a release the backend checked without naming it", async () => {
     const text = await render([
       row({

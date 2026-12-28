@@ -655,8 +655,15 @@ function formatReviewIdentity(
 }
 
 interface ReviewedEvidence {
-  security: { current?: unknown; target?: unknown; transitive?: unknown };
+  security: {
+    current?: unknown;
+    target?: unknown;
+    transitive?: unknown;
+    bundledComponents?: unknown;
+  };
   dependencyChanges?: unknown;
+  dependencyIssues?: unknown;
+  migrationGuides?: readonly unknown[];
   compatibility?: unknown;
   changelog: Pick<UpgradeChangelog, "riskCoverage">;
   unknownDetails?: PackageUpgradeUnknownEvidence[];
@@ -675,7 +682,10 @@ function nothingReviewed(review: ReviewedEvidence): boolean {
       !security.current &&
       !security.target &&
       !security.transitive &&
+      !security.bundledComponents &&
       !review.dependencyChanges &&
+      !review.dependencyIssues &&
+      !review.migrationGuides?.length &&
       !review.compatibility &&
       c.versionsClassified +
         c.versionsNotAssessed +

@@ -113,44 +113,42 @@ impl UpgradeReviewOutcome {
     }
 }
 
-/// Release the backend inspected, when it reviewed that side.
-/// The review echoes the request, which can be a selector such as latest or 5.x.
-fn resolved_version(side: Option<&UpgradeVersionSecurity>) -> Option<&str> {
-    side.map(|summary| summary.version.as_str())
+/// Releases the backend inspected, when it inspected both sides. The review
+/// echoes the request, which can be a selector such as latest or 5.x. One side
+/// alone would mix an inspected release with an unresolved request.
+fn resolved_versions(review: &UpgradeReview) -> Option<(&str, &str)> {
+    let security = review.security.as_ref()?;
+    Some((
+        &security.current.as_ref()?.version,
+        &security.target.as_ref()?.version,
+    ))
 }
 
-/// Resolved releases for the current and target side, or the request without one.
+/// Current and target releases behind the evidence, or the request without both.
 pub(super) fn reviewed_versions(review: &UpgradeReview) -> (&str, &str) {
-    let (current, target) = resolved_versions(review);
-    (
-        current.unwrap_or(&review.current_version),
-        target.unwrap_or(&review.target_version),
-    )
-}
-
-fn resolved_versions(review: &UpgradeReview) -> (Option<&str>, Option<&str>) {
-    let security = review.security.as_ref();
-    (
-        resolved_version(security.and_then(|s| s.current.as_ref())),
-        resolved_version(security.and_then(|s| s.target.as_ref())),
-    )
+    resolved_versions(review).unwrap_or((&review.current_version, &review.target_version))
 }
 
 fn add_resolved_versions(review: &UpgradeReview, value: &mut Value) {
-    let (current, target) = resolved_versions(review);
-    optional(value, "currentResolvedVersion", current);
-    optional(value, "targetResolvedVersion", target);
+    if let Some((current, target)) = resolved_versions(review) {
+        value["currentResolvedVersion"] = json!(current);
+        value["targetResolvedVersion"] = json!(target);
+    }
 }
 
 /// The backend explains the failure but returned no evidence for the pair, so
 /// its zero counts mean nothing.
 pub(super) fn nothing_reviewed(review: &UpgradeReview) -> bool {
     !review.unknown_details.is_empty()
-        && review
-            .security
-            .as_ref()
-            .is_none_or(|s| s.current.is_none() && s.target.is_none() && s.transitive.is_none())
+        && review.security.as_ref().is_none_or(|s| {
+            s.current.is_none()
+                && s.target.is_none()
+                && s.transitive.is_none()
+                && s.bundled_components.is_none()
+        })
         && review.dependency_changes.is_none()
+        && review.dependency_issues.is_none()
+        && review.migration_guides.as_ref().is_none_or(Vec::is_empty)
         && review.compatibility.is_none()
         && review
             .changelog_statements
