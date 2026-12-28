@@ -1,5 +1,6 @@
 import type {
   VulnerabilityBatchAssessment,
+  VulnerabilityComponentCounts,
   VulnerabilityComponentCoverage,
   VulnerabilityComponentReason,
   VulnerabilityCoverageGap,
@@ -599,7 +600,7 @@ function standaloneCheck(gap: GapGuidance, verbose: boolean): string {
  */
 export function placeComponentChecks<T extends GapGuidance>(
   checks: readonly T[],
-  rows: readonly VulnerabilityComponentCoverage[],
+  rows: readonly VulnerabilityComponentCounts[],
   groups: readonly ComponentIdentity[],
   verbose: boolean,
 ): { undecided: T[]; affected: T[]; rest: T[] } {
@@ -987,7 +988,14 @@ export function undecidedStatement(
         ? pending.reduce((sum, row) => sum + row.continuingAdvisoryCount, 0)
         : "some";
     sentences.push(
-      `GitHits could not determine whether ${counted.size}${kind} bundled ${counted.size === 1 ? "advisory applies" : "advisories apply"}${continuing ? ` (${continuing} still being checked; read again later)` : ""}${options.unlisted?.length ? "" : undecidedByPlatform(rows, options.groups, counted)}.`,
+      undecidedSentence(
+        counted.size,
+        kind,
+        continuing,
+        options.unlisted?.length
+          ? ""
+          : undecidedByPlatform(rows, options.groups, counted),
+      ),
     );
   }
   if (options.verbose && both)
@@ -995,6 +1003,37 @@ export function undecidedStatement(
       `${both} of the affected advisories ${both === 1 ? "is" : "are"} also undecided for another component, version or platform.`,
     );
   return sentences.join(" ") || undefined;
+}
+
+function undecidedSentence(
+  count: number,
+  kind: "" | " more" | " other",
+  continuing: number | "some",
+  platforms = "",
+): string {
+  return `GitHits could not determine whether ${count}${kind} bundled ${count === 1 ? "advisory applies" : "advisories apply"}${continuing ? ` (${continuing} still being checked; read again later)` : ""}${platforms}.`;
+}
+
+/**
+ * The undecided statement from the backend's count for the release, which
+ * leaves out every confirmed advisory. The rows can hold confirmed ones, so
+ * they give no count per platform, and a running check is said apart: it can be
+ * about an advisory that the count leaves out.
+ */
+export function undecidedCountStatement(
+  count: number,
+  rows: readonly VulnerabilityComponentCounts[],
+  /** What the count adds to: affected advisories, or possibly affecting ones. */
+  kind: " more" | " other",
+): string | undefined {
+  return (
+    [
+      ...(count ? [undecidedSentence(count, kind, 0)] : []),
+      ...(rows.some((row) => row.continuingAdvisoryCount)
+        ? ["Some bundled checks are still running; read again later."]
+        : []),
+    ].join(" ") || undefined
+  );
 }
 
 /**
@@ -1387,7 +1426,7 @@ function reasonsById(row: VulnerabilityComponentCoverage): Map<string, string> {
  * for the same reasons together. Origins, unchecked files and checks can
  * differ within a row.
  */
-export function mergeCoverageRows(
+function mergeCoverageRows(
   rows: readonly VulnerabilityComponentCoverage[],
 ): VulnerabilityComponentCoverage[][] {
   return mergePlatforms(rows, (entries) =>
@@ -1400,7 +1439,7 @@ export function mergeCoverageRows(
 }
 
 /** Names a coverage row, with its platforms in a report that has several. */
-export function rowIdentity(
+function rowIdentity(
   row: readonly VulnerabilityComponentCoverage[],
   checked: readonly { platform: string }[],
 ): string {

@@ -11,6 +11,14 @@ interface SelectedSecurity {
   assessmentComplete: boolean;
   assessmentReasons: string[];
   affectedVulnerabilityCount: number;
+  affectedSeveritySummary: Record<
+    "critical" | "high" | "medium" | "low" | "unscored",
+    number
+  >;
+  affectedMalwareCount: number;
+  undecidedBundledAdvisoryCount: number;
+  versionMatchedBundledAdvisoryCount: number;
+  versionMatchedBundledSeveritySummary: SelectedSecurity["affectedSeveritySummary"];
   unknownVulnerabilityCount: number;
 }
 interface Wire {
@@ -55,6 +63,23 @@ function fixture(): Wire {
           assessmentComplete: false,
           assessmentReasons: ["RELATED_APPLICABILITY_UNPROVED"],
           affectedVulnerabilityCount: 1,
+          affectedSeveritySummary: {
+            critical: 0,
+            high: 1,
+            medium: 0,
+            low: 0,
+            unscored: 0,
+          },
+          affectedMalwareCount: 0,
+          undecidedBundledAdvisoryCount: 0,
+          versionMatchedBundledAdvisoryCount: 0,
+          versionMatchedBundledSeveritySummary: {
+            critical: 0,
+            high: 0,
+            medium: 0,
+            low: 0,
+            unscored: 0,
+          },
           unknownVulnerabilityCount: 0,
         },
         selectedVersion: {

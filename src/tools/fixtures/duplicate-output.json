@@ -10054,7 +10054,25 @@
               }
             ],
             "selectedVersionAffected": true,
-            "unknownVulnerabilityCount": 3
+            "unknownVulnerabilityCount": 3,
+            "affectedMalwareCount": 0,
+            "affectedSeveritySummary": {
+              "critical": 6,
+              "high": 27,
+              "low": 27,
+              "medium": 14,
+              "unscored": 0
+            },
+            "undecidedBundledAdvisoryCount": 3,
+            "undecidedOutsideComponentsCount": 0,
+            "versionMatchedBundledAdvisoryCount": 0,
+            "versionMatchedBundledSeveritySummary": {
+              "critical": 0,
+              "high": 0,
+              "low": 0,
+              "medium": 0,
+              "unscored": 0
+            }
           },
           "selectedVersion": {
             "isLatest": true,

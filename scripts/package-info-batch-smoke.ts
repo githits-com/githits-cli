@@ -110,6 +110,23 @@ function fixtureInfo(target: Target, detailed: boolean): object {
             assessmentComplete: false,
             assessmentReasons: ["MISSING_RANGES", "SOURCE_INCOMPLETE"],
             affectedVulnerabilityCount: 0,
+            affectedSeveritySummary: {
+              critical: 0,
+              high: 0,
+              medium: 0,
+              low: 0,
+              unscored: 0,
+            },
+            affectedMalwareCount: 0,
+            undecidedBundledAdvisoryCount: 0,
+            versionMatchedBundledAdvisoryCount: 0,
+            versionMatchedBundledSeveritySummary: {
+              critical: 0,
+              high: 0,
+              medium: 0,
+              low: 0,
+              unscored: 0,
+            },
             unknownVulnerabilityCount: 1,
             coverageGaps: [
               {

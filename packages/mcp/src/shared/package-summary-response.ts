@@ -46,14 +46,13 @@ import {
   formatReportChecks,
   isCommandRow,
   isReportWideGap,
-  mergeCoverageRows,
   placeComponentChecks,
   reasonsRow,
-  rowIdentity,
-  undecidedComponentRows,
-  undecidedStatement,
+  undecidedCountStatement,
+  undecidedOutsideStatement,
   verboseRetryNote,
 } from "./advisory-coverage.js";
+import { severityCounts } from "./bundled-severity.js";
 import { colorize, highlight } from "./colors.js";
 import { toIsoDate, toRelativeDate } from "./format-date.js";
 import { formatCompactNumber } from "./format-number.js";
@@ -136,6 +135,13 @@ export interface LeanVulnerabilities {
   corpusChecks?: CorpusEvidence;
   coverageGaps?: VulnerabilityCoverageGap[];
   unknownVulnerabilityCount?: number;
+  affectedSeveritySummary?: PackageSecurityOverview["affectedSeveritySummary"];
+  affectedMalwareCount?: number;
+  /** Undecided for a bundled component and not confirmed for the release. */
+  undecidedBundledAdvisoryCount?: number;
+  /** The part of those whose published ranges include the bundled version. */
+  versionMatchedBundledAdvisoryCount?: number;
+  versionMatchedBundledSeveritySummary?: PackageSecurityOverview["versionMatchedBundledSeveritySummary"];
   /** @deprecated Native history alias; use advisoryHistory.recent. */
   recent?: LeanVulnerability[];
 }
@@ -391,6 +397,29 @@ function buildVulnerabilities(
       : {}),
     ...(security.unknownVulnerabilityCount !== undefined
       ? { unknownVulnerabilityCount: security.unknownVulnerabilityCount }
+      : {}),
+    ...(security.affectedSeveritySummary !== undefined
+      ? { affectedSeveritySummary: security.affectedSeveritySummary }
+      : {}),
+    ...(security.affectedMalwareCount !== undefined
+      ? { affectedMalwareCount: security.affectedMalwareCount }
+      : {}),
+    ...(security.undecidedBundledAdvisoryCount !== undefined
+      ? {
+          undecidedBundledAdvisoryCount: security.undecidedBundledAdvisoryCount,
+        }
+      : {}),
+    ...(security.versionMatchedBundledAdvisoryCount !== undefined
+      ? {
+          versionMatchedBundledAdvisoryCount:
+            security.versionMatchedBundledAdvisoryCount,
+        }
+      : {}),
+    ...(security.versionMatchedBundledSeveritySummary !== undefined
+      ? {
+          versionMatchedBundledSeveritySummary:
+            security.versionMatchedBundledSeveritySummary,
+        }
       : {}),
     ...(recent ? { recent } : {}),
   };
@@ -709,7 +738,10 @@ function formatAdvisoryCoverage(
       ? reportWide
       : placeComponentChecks(
           reportWide,
-          undecidedCounts(security)?.componentCoverage ?? [],
+          // Without that count, the check is only here.
+          security?.undecidedBundledAdvisoryCount
+            ? (undecidedCounts(security)?.componentCoverage ?? [])
+            : [],
           [],
           false,
         ).rest,
@@ -720,7 +752,7 @@ function formatAdvisoryCoverage(
   // With undecided counts, the Vulnerabilities field has this call.
   if (
     assessment.unknownVulnerabilityCount &&
-    !undecidedCounts(security)?.undecidedOutsideComponentsCount &&
+    security?.undecidedOutsideComponentsCount === undefined &&
     lean.version &&
     SUPPORTED_VULN_REGISTRY_ARGS.some((registry) => registry === lean.registry)
   ) {
@@ -887,9 +919,9 @@ function buildFieldList(
     value: formatVulnerabilityStatus(
       lean.vulnerabilities,
       lean.advisoryHistory,
-      undecidedLines(lean, summary.security, surface, verbose),
+      undecidedLines(lean, summary.security, surface),
       target && vulnerabilityReportCall(target, surface),
-      !!undecidedCounts(summary.security)?.undecidedOutsideComponentsCount,
+      summary.security?.undecidedOutsideComponentsCount !== undefined,
     ),
   });
 
@@ -1006,41 +1038,60 @@ function undecidedCounts(
 
 /**
  * What GitHits could not determine, with the call that lists the advisories
- * and reasons unless the text already has it. An advisory can be undecided for the package and a component,
- * so the two counts are never added together. The overview serves no affected
- * IDs, so its count can hold advisories that already count as affected, and it
- * cannot say "more" as the report does.
+ * and reasons unless the text already has it. The count of checks outside the
+ * listed components (the package, or files GitHits could not identify) stays
+ * apart from the bundled one. The backend's bundled count leaves out affected
+ * advisories, as the report does. The component rows can hold affected ones and
+ * come without affected IDs, so their counts are left to the verbose report.
  */
 function undecidedLines(
   lean: LeanPackageSummary,
   security: PackageSecurityOverview | undefined,
   surface: "cli" | "mcp",
-  verbose: boolean,
 ): string[] {
   const counts = undecidedCounts(security);
   if (!counts) return [];
   const outside = counts.undecidedOutsideComponentsCount;
-  const rows = undecidedComponentRows(counts.componentCoverage);
+  const bundled = security?.undecidedBundledAdvisoryCount ?? 0;
+  const possible = security?.versionMatchedBundledAdvisoryCount ?? 0;
+  const affected = !!lean.vulnerabilities?.total;
   const lines = [
-    undecidedStatement(counts.componentCoverage),
-    ...(verbose
-      ? mergeCoverageRows(rows).map(
-          (row) =>
-            `  ${rowIdentity(row, counts.componentCoverage)}: ${row[0]?.unresolvedAdvisoryCount} undecided`,
-        )
-      : []),
-    outside
-      ? `GitHits could not determine whether ${outside} ${outside === 1 ? "advisory applies" : "advisories apply"} to the package itself.`
+    possible
+      ? `${possible}${affected ? " more" : ""} possibly ${possible === 1 ? "affects" : "affect"} bundled components${severitySplit(security?.versionMatchedBundledSeveritySummary)}.`
       : undefined,
+    undecidedCountStatement(
+      // With nothing affected, only the call below stands for the rest.
+      affected ? bundled - possible : 0,
+      counts.componentCoverage,
+      possible ? " other" : " more",
+    ),
+    outside ? undecidedOutsideStatement(outside) : undefined,
   ].filter((line) => line !== undefined);
   const target = reportTarget(lean);
-  if (!lines.length || !target) return lines;
+  if (!target || !(bundled || lines.length)) return lines;
   // The default report gives the reasons of the package's own advisories, and
   // its call is already there when advisories affect the release.
-  if (rows.length) lines.push(reasonsRow(verboseReportCall(target, surface)));
-  else if (!lean.vulnerabilities?.total)
+  if (bundled) lines.push(reasonsRow(verboseReportCall(target, surface)));
+  else if (!affected)
     lines.push(reasonsRow(vulnerabilityReportCall(target, surface)));
   return lines;
+}
+
+/** ` (1 malware, 2 high)`, as the report counts them. */
+function severitySplit(
+  bands: PackageSecurityOverview["affectedSeveritySummary"],
+  malware = 0,
+): string {
+  if (!bands) return "";
+  const split = severityCounts([
+    ["malware", malware],
+    ["critical", bands.critical],
+    ["high", bands.high],
+    ["medium", bands.medium],
+    ["low", bands.low],
+    ["unrated", bands.unscored],
+  ]);
+  return split && ` (${split})`;
 }
 
 function formatVulnerabilityStatus(
@@ -1049,14 +1100,14 @@ function formatVulnerabilityStatus(
   undecided: readonly string[] = [],
   /** The call that lists the affected advisories. */
   report?: string,
-  /** `undecided` counts the package's own undecided advisories. */
+  /** The backend served the counts in `undecided`, zero included. */
   counted = false,
 ): string {
   let selected: string;
   const status = vulns?.assessmentStatus;
   if (!vulns) selected = "Not available";
   else if (vulns.total > 0)
-    selected = `${vulns.total} ${vulns.total === 1 ? "affects" : "affect"} this version`;
+    selected = `${vulns.total} ${vulns.total === 1 ? "affects" : "affect"} this version${severitySplit(vulns.affectedSeveritySummary, vulns.affectedMalwareCount)}`;
   else if (status === "UNSUPPORTED")
     selected = "Advisory checks are not supported for this registry";
   else if (status === "NOT_ASSESSED") selected = "This version was not checked";

@@ -1819,16 +1819,17 @@ describe("undecided advisory counts in overviews", () => {
     platform,
     unresolvedAdvisoryCount,
     continuingAdvisoryCount,
-    reasons: [],
-    advisoryIds: Array.from(
-      { length: unresolvedAdvisoryCount },
-      (_, at) => `CVE-2030-${component}-${at}`,
-    ),
   });
   function fixture(
     counts: Pick<
       NonNullable<PackageSummary["security"]>,
-      "componentCoverage" | "undecidedOutsideComponentsCount"
+      | "componentCoverage"
+      | "undecidedOutsideComponentsCount"
+      | "undecidedBundledAdvisoryCount"
+      | "versionMatchedBundledAdvisoryCount"
+      | "versionMatchedBundledSeveritySummary"
+      | "affectedSeveritySummary"
+      | "affectedMalwareCount"
     >,
     coverageGaps = [reportWide, perAdvisory, grouped],
   ): PackageSummary {
@@ -1864,50 +1865,25 @@ describe("undecided advisory counts in overviews", () => {
     cli: "Advisories and fixes: githits pkg vulns 'npm:express@4.18.2'",
     mcp: 'Advisories and fixes: pkg_vulns target="npm:express@4.18.2"',
   } as const;
-  const statement = (n: number, note = "") =>
-    `GitHits could not determine whether ${n} bundled ${n === 1 ? "advisory applies" : "advisories apply"}${note}.`;
-
-  it("counts an advisory of several rows once, and lists the rows with verbose", () => {
-    const summary = fixture({
-      componentCoverage: [
-        row("libfoo", "linux_x86_64", 7),
-        row("libfoo", "win_amd64", 6, 2),
-        row("libbar", "linux_x86_64", 3),
-      ],
-      undecidedOutsideComponentsCount: 0,
-    });
-    for (const verbose of [false, true]) {
-      const text = vulnerabilityText(render(summary, { verbose }));
-      // The 6 are among the 7 of the other platform.
-      expect(text.replace(/\s+/g, " ")).toContain(
-        statement(
-          10,
-          " (2 still being checked; read again later): 10 on linux_x86_64; 6 on win_amd64",
-        ),
-      );
-      expect(
-        text.includes(
-          "libfoo 2.1.0 (linux_x86_64): 7 undecided libfoo 2.1.0 (win_amd64): 6 undecided libbar 2.1.0 (linux_x86_64): 3 undecided",
-        ),
-      ).toBe(verbose);
-    }
-  });
+  const statement = (n: number) =>
+    `GitHits could not determine whether ${n} more bundled ${n === 1 ? "advisory applies" : "advisories apply"}.`;
 
   it.each([
     [
       { componentCoverage: [], undecidedOutsideComponentsCount: 1 },
       [
-        "GitHits could not determine whether 1 advisory applies to the package itself.",
+        "GitHits could not determine whether 1 advisory applies to the package or to bundled files it could not identify.",
       ],
     ],
     [
       {
         componentCoverage: [row("libfoo", "any", 8)],
         undecidedOutsideComponentsCount: 2,
+        undecidedBundledAdvisoryCount: 8,
       },
       [
         statement(8),
-        "GitHits could not determine whether 2 advisories apply to the package itself.",
+        "GitHits could not determine whether 2 advisories apply to the package or to bundled files it could not identify.",
       ],
     ],
     [
@@ -1918,6 +1894,7 @@ describe("undecided advisory counts in overviews", () => {
           row("libbar", "any", 0),
         ],
         undecidedOutsideComponentsCount: 0,
+        undecidedBundledAdvisoryCount: 1,
       },
       [statement(1)],
     ],
@@ -1975,6 +1952,7 @@ describe("undecided advisory counts in overviews", () => {
     const counts = {
       componentCoverage: [row("libfoo", "any", 8)],
       undecidedOutsideComponentsCount: 1,
+      undecidedBundledAdvisoryCount: 8,
     };
     for (const verbose of [false, true]) {
       const text = render(fixture(counts), { verbose });
@@ -2004,6 +1982,7 @@ describe("undecided advisory counts in overviews", () => {
           {
             componentCoverage: [row("libfoo", "any", 8)],
             undecidedOutsideComponentsCount: 0,
+            undecidedBundledAdvisoryCount: 8,
           },
           [{ ...check, component, componentVersion } as typeof reportWide],
         ),
@@ -2021,6 +2000,41 @@ describe("undecided advisory counts in overviews", () => {
       `Incomplete checks for bundled components\n  libbar 2.1.0: ${check.message}`,
     );
   });
+
+  // memray 1.21.0: the backend's combined count holds the same three.
+  it.each([
+    [0, 3],
+    [2, 5],
+  ])(
+    "counts undecided bundled advisories once with %i outside components",
+    (undecidedOutsideComponentsCount, unknownVulnerabilityCount) => {
+      const summary = fixture(
+        {
+          componentCoverage: [
+            row("OpenSSL", "manylinux_2_28_aarch64", 3),
+            row("OpenSSL", "manylinux_2_28_x86_64", 3),
+          ],
+          undecidedOutsideComponentsCount,
+          undecidedBundledAdvisoryCount: 3,
+          affectedMalwareCount: 0,
+          versionMatchedBundledAdvisoryCount: 0,
+        },
+        [],
+      );
+      Object.assign(summary.security!, {
+        vulnerabilityCount: 74,
+        unknownVulnerabilityCount,
+      });
+      for (const surface of ["cli", "mcp"] as const)
+        for (const verbose of [false, true]) {
+          const text = render(summary, { surface, verbose });
+          expect(text.replace(/\s+/g, " ")).toContain(
+            "could not determine whether 3 more bundled advisories apply",
+          );
+          expect(text).not.toMatch(/not be evaluated for|Inspect undecided/);
+        }
+    },
+  );
 
   it("prints no statement or pointer when nothing is undecided", () => {
     const summary = fixture({
@@ -2058,6 +2072,7 @@ describe("undecided advisory counts in overviews", () => {
     const summary = fixture({
       componentCoverage: [row("libfoo", "any", 8)],
       undecidedOutsideComponentsCount: 0,
+      undecidedBundledAdvisoryCount: 8,
     });
     for (const surface of ["cli", "mcp"] as const) {
       const lines = render(summary, { surface, width: 40 }).split("\n");
@@ -2065,7 +2080,270 @@ describe("undecided advisory counts in overviews", () => {
     }
   });
 
-  it("renders every gap as before when the backend omits the counts", () => {
+  describe("with the release counts of the vulnerability report", () => {
+    const bands = { critical: 0, high: 0, medium: 0, low: 0, unscored: 0 };
+    const field = (summary: PackageSummary, verbose = false): string =>
+      vulnerabilityText(render(summary, { verbose })).replace(/\s+/g, " ");
+
+    it.each([
+      [
+        40,
+        { critical: 1, high: 23, medium: 8, low: 8 },
+        0,
+        "40 affect this version (1 critical, 23 high, 8 medium, 8 low)",
+      ],
+      [
+        4,
+        { high: 1, unscored: 1 },
+        2,
+        "4 affect this version (2 malware, 1 high, 1 unrated)",
+      ],
+      [1, {}, 1, "1 affects this version (1 malware)"],
+      [0, {}, 0, "None confirmed to affect this version"],
+    ])(
+      "splits %i affected advisories by severity, malware first",
+      (total, split, affectedMalwareCount, expected) => {
+        const summary = fixture({
+          affectedSeveritySummary: { ...bands, ...split },
+          affectedMalwareCount,
+        });
+        summary.security!.vulnerabilityCount = total;
+        for (const verbose of [false, true])
+          expect(field(summary, verbose)).toStartWith(
+            `${expected} ${total ? "Advisories and fixes:" : "All versions:"}`,
+          );
+      },
+    );
+
+    it("states the backend's undecided count, not the rows that hold affected advisories", () => {
+      const summary = fixture({
+        componentCoverage: [
+          row("libfoo", "linux_x86_64", 7),
+          row("libbar", "win_amd64", 3),
+        ],
+        undecidedOutsideComponentsCount: 2,
+        undecidedBundledAdvisoryCount: 4,
+      });
+      for (const verbose of [false, true]) {
+        const text = field(summary, verbose);
+        expect(text).toContain(
+          `GitHits could not determine whether 4 more bundled advisories apply. GitHits could not determine whether 2 advisories apply to the package or to bundled files it could not identify. ${pointer.cli}`,
+        );
+        // Row counts include affected advisories, so they would not add up.
+        expect(text).not.toMatch(/linux_x86_64|\d undecided/);
+      }
+      summary.security!.vulnerabilityCount = 0;
+      expect(field(summary)).toStartWith(
+        `None confirmed to affect this version GitHits could not determine whether 2 advisories apply to the package or to bundled files it could not identify. ${pointer.cli}`,
+      );
+    });
+
+    it.each([
+      [1, "whether 1 more bundled advisory applies. "],
+      // Only an affected advisory is still being checked.
+      [0, "Advisories and fixes: githits pkg vulns 'npm:express@4.18.2' "],
+    ])(
+      "says apart from the count of %i that bundled checks are running",
+      (undecidedBundledAdvisoryCount, before) => {
+        // libfoo's advisory is affected and still checking; libbar's is
+        // undecided and its checks have stopped.
+        const text = field(
+          fixture({
+            componentCoverage: [
+              row("libfoo", "any", 1, 1),
+              row("libbar", "any", undecidedBundledAdvisoryCount),
+            ],
+            undecidedOutsideComponentsCount: 0,
+            undecidedBundledAdvisoryCount,
+          }),
+        );
+        expect(text).toContain(
+          `${before}Some bundled checks are still running; read again later.`,
+        );
+        expect(text).not.toContain("still being checked");
+      },
+    );
+
+    it("does not mention running checks when all have stopped", () => {
+      expect(
+        field(
+          fixture({
+            componentCoverage: [row("libfoo", "any", 2)],
+            undecidedOutsideComponentsCount: 0,
+            undecidedBundledAdvisoryCount: 2,
+          }),
+        ),
+      ).not.toContain("still running");
+    });
+
+    describe("advisories that possibly affect bundled components", () => {
+      const possible = (
+        total: number,
+        undecidedBundledAdvisoryCount: number,
+        split: Partial<typeof bands>,
+        continuing = 0,
+      ): PackageSummary => {
+        const summary = fixture({
+          componentCoverage: [
+            row("libfoo", "any", undecidedBundledAdvisoryCount, continuing),
+          ],
+          undecidedOutsideComponentsCount: 0,
+          undecidedBundledAdvisoryCount,
+          versionMatchedBundledAdvisoryCount: Object.values(split).reduce(
+            (sum, n) => sum + n,
+            0,
+          ),
+          versionMatchedBundledSeveritySummary: { ...bands, ...split },
+        });
+        summary.security!.vulnerabilityCount = total;
+        return summary;
+      };
+
+      it.each([
+        [
+          36,
+          { high: 16, medium: 11, low: 1, unscored: 2 },
+          "30 more possibly affect bundled components (16 high, 11 medium, 1 low, 2 unrated). GitHits could not determine whether 6 other bundled advisories apply.",
+        ],
+        [
+          2,
+          { critical: 1 },
+          "1 more possibly affects bundled components (1 critical). GitHits could not determine whether 1 other bundled advisory applies.",
+        ],
+        // Each undecided advisory is one of them.
+        [
+          2,
+          { medium: 2 },
+          "2 more possibly affect bundled components (2 medium).",
+        ],
+        [
+          3,
+          {},
+          "GitHits could not determine whether 3 more bundled advisories apply.",
+        ],
+      ])("splits %i undecided advisories with %j", (count, split, expected) => {
+        for (const verbose of [false, true])
+          expect(field(possible(15, count, split), verbose)).toContain(
+            `${findings.cli} ${expected} ${pointer.cli}`,
+          );
+      });
+
+      it("starts the count and the undecided statement on their own lines", () => {
+        const lines = render(possible(15, 36, { high: 30 }), { width: 80 })
+          .split("\n")
+          .map((line) => line.trim());
+        expect(lines).toContain(
+          "30 more possibly affect bundled components (30 high).",
+        );
+        expect(lines).toContain(
+          "GitHits could not determine whether 6 other bundled advisories",
+        );
+      });
+
+      it("keeps every band and the package's own count apart", () => {
+        const summary = possible(15, 40, {
+          critical: 1,
+          high: 16,
+          medium: 11,
+          low: 1,
+          unscored: 2,
+        });
+        summary.security!.undecidedOutsideComponentsCount = 3;
+        summary.security!.unknownVulnerabilityCount = 5;
+        for (const verbose of [false, true]) {
+          const text = field(summary, verbose);
+          expect(text).toContain(
+            `${findings.cli} 31 more possibly affect bundled components (1 critical, 16 high, 11 medium, 1 low, 2 unrated). GitHits could not determine whether 9 other bundled advisories apply. GitHits could not determine whether 3 advisories apply to the package or to bundled files it could not identify. ${pointer.cli} All versions:`,
+          );
+          // The package's own undecided count already stands for these.
+          expect(text).not.toContain("could not be evaluated");
+        }
+      });
+
+      it.each([
+        ["cli", false],
+        ["cli", true],
+        ["mcp", false],
+        ["mcp", true],
+      ] as const)(
+        "leaves the other undecided advisories to the report when none is confirmed (%s, verbose=%s)",
+        (surface, verbose) => {
+          const text = (split: Partial<typeof bands>, continuing = 0) =>
+            vulnerabilityText(
+              render(possible(0, 36, split, continuing), { surface, verbose }),
+            ).replace(/\s+/g, " ");
+          const none = "None confirmed to affect this version";
+          expect(text({ high: 30 })).toStartWith(
+            `${none} 30 possibly affect bundled components (30 high). ${pointer[surface]} All versions:`,
+          );
+          expect(text({})).toStartWith(
+            `${none} ${pointer[surface]} All versions:`,
+          );
+          expect(text({}, 1)).toStartWith(
+            `${none} Some bundled checks are still running; read again later. ${pointer[surface]}`,
+          );
+        },
+      );
+
+      it("still says that checks are running when none is left to count", () => {
+        expect(field(possible(15, 2, { low: 2 }, 1))).toContain(
+          `(2 low). Some bundled checks are still running; read again later. ${pointer.cli}`,
+        );
+      });
+    });
+
+    it("counts advisories that only checks name", () => {
+      const text = field(
+        fixture({
+          componentCoverage: [],
+          undecidedOutsideComponentsCount: 0,
+          undecidedBundledAdvisoryCount: 2,
+        }),
+      );
+      expect(text).toContain(
+        `whether 2 more bundled advisories apply. ${pointer.cli}`,
+      );
+    });
+
+    it("prints no statement when every undecided row is about affected advisories, and keeps the component's check", () => {
+      const message = "GitHits has no fix record for this build.";
+      const text = render(
+        fixture(
+          {
+            componentCoverage: [row("libfoo", "any", 2)],
+            undecidedOutsideComponentsCount: 0,
+            undecidedBundledAdvisoryCount: 0,
+          },
+          [
+            {
+              ...reportWide,
+              check: "shipped_components",
+              component: "libfoo",
+              componentVersion: "2.1.0",
+              message,
+            } as typeof reportWide,
+          ],
+        ),
+      );
+      expect(text).not.toMatch(/could not determine|Reasons and IDs/);
+      expect(text).toContain(`  libfoo 2.1.0: ${message}`);
+    });
+
+    it("keeps the counts in JSON, zeros included", () => {
+      const counts = {
+        affectedSeveritySummary: { highestScore: 7.5, ...bands, high: 2 },
+        affectedMalwareCount: 0,
+        undecidedBundledAdvisoryCount: 0,
+        versionMatchedBundledAdvisoryCount: 0,
+        versionMatchedBundledSeveritySummary: { highestScore: null, ...bands },
+      };
+      expect(
+        buildPackageSummarySuccessPayload(fixture(counts)).vulnerabilities,
+      ).toMatchObject(counts);
+    });
+  });
+
+  it("renders every gap when the view selects no undecided counts", () => {
     const old = fixture({});
     for (const verbose of [false, true]) {
       const text = render(old, { verbose });

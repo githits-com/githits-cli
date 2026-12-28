@@ -133,6 +133,23 @@ const HAPPY_BODY = {
       security: {
         selectedVersionAffected: true,
         affectedVulnerabilityCount: 5,
+        affectedSeveritySummary: {
+          critical: 0,
+          high: 5,
+          medium: 0,
+          low: 0,
+          unscored: 0,
+        },
+        affectedMalwareCount: 0,
+        undecidedBundledAdvisoryCount: 0,
+        versionMatchedBundledAdvisoryCount: 0,
+        versionMatchedBundledSeveritySummary: {
+          critical: 0,
+          high: 0,
+          medium: 0,
+          low: 0,
+          unscored: 0,
+        },
         unknownVulnerabilityCount: 0,
         assessmentStatus: "AFFECTED",
         assessmentComplete: true,
@@ -4623,9 +4640,9 @@ describe("packageSummaryBatch", () => {
   }
 
   it.each([
-    [false, false, 107],
-    [true, false, 152],
-    [true, true, 140],
+    [false, false, 124],
+    [true, false, 169],
+    [true, true, 157],
   ] as const)(
     "uses one qualified operation for ordered targets (detailed=%s, compact JSON=%s)",
     async (includeVerboseFields, compactJson, fieldBudget) => {
@@ -5022,7 +5039,7 @@ describe("packageSummaryBatch", () => {
 describe("package overview undecided counts", () => {
   const ENDPOINT = "https://pkgseer.dev";
   const text =
-    "coverageGaps { check reason message nextStep retryAt progress advisoryId advisoryCount component componentVersion platform } componentCoverage { component componentVersion platform unresolvedAdvisoryCount continuingAdvisoryCount advisoryIds } undecidedOutsideComponentsCount";
+    "coverageGaps { check reason message nextStep retryAt progress advisoryId advisoryCount component componentVersion platform } componentCoverage { component componentVersion platform unresolvedAdvisoryCount continuingAdvisoryCount } undecidedOutsideComponentsCount";
   const counts = {
     componentCoverage: [
       {
@@ -5031,7 +5048,6 @@ describe("package overview undecided counts", () => {
         platform: "manylinux_2_28_x86_64",
         unresolvedAdvisoryCount: 2,
         continuingAdvisoryCount: 1,
-        advisoryIds: ["CVE-2030-0001", "CVE-2030-0002"],
       },
     ],
     undecidedOutsideComponentsCount: 1,
@@ -5059,7 +5075,7 @@ describe("package overview undecided counts", () => {
   };
 
   it.each([false, true])(
-    "selects the counts and their IDs, never reasons, for overview text only (verbose=%s)",
+    "selects row counts, never IDs or reasons, for overview text only (verbose=%s)",
     async (includeVerboseFields) => {
       for (const view of ["text", "json", undefined] as const) {
         const { service, query } = capture(body({}));
@@ -5072,7 +5088,7 @@ describe("package overview undecided counts", () => {
         const selection = query().replace(/\s+/g, " ");
         expect(selection.includes(text), String(view)).toBe(view === "text");
         expect(selection).not.toContain("reasons");
-        expect(selection.includes("advisoryIds")).toBe(view === "text");
+        expect(selection).not.toContain("advisoryIds");
       }
     },
   );
@@ -5101,12 +5117,12 @@ describe("package overview undecided counts", () => {
           view === "text",
         );
         expect(selection).not.toContain("reasons");
-        expect(selection.includes("advisoryIds")).toBe(view === "text");
+        expect(selection).not.toContain("advisoryIds");
       }
     },
   );
 
-  it("decodes the counts, and a backend without them leaves them absent", async () => {
+  it("decodes the counts, and JSON views without them leave them absent", async () => {
     const served = capture(body(counts));
     const result = await served.service.packageSummary({
       registry: "NPM",
@@ -5114,14 +5130,180 @@ describe("package overview undecided counts", () => {
       view: "text",
     });
     expect(result.security).toMatchObject(counts);
-    const older = capture(body({}));
-    const fallback = await older.service.packageSummary({
+    const json = await capture(body({})).service.packageSummary({
       registry: "NPM",
       packageName: "express",
+      view: "json",
+    });
+    expect(json.security?.componentCoverage).toBeUndefined();
+    expect(json.security?.undecidedOutsideComponentsCount).toBeUndefined();
+  });
+
+  const bands = "critical high medium low unscored";
+  const releaseCounts = (view: string | undefined): string =>
+    `affectedSeveritySummary { ${view === "text" ? "" : "highestScore "}${bands} } affectedMalwareCount undecidedBundledAdvisoryCount versionMatchedBundledAdvisoryCount versionMatchedBundledSeveritySummary { ${view === "text" ? "" : "highestScore "}${bands} }`;
+
+  it.each([false, true])(
+    "selects the release counts once, with the highest score for JSON only (verbose=%s)",
+    async (includeVerboseFields) => {
+      for (const view of ["text", "json", undefined] as const) {
+        const single = capture(body({}));
+        await single.service.packageSummary({
+          registry: "NPM",
+          packageName: "express",
+          includeVerboseFields,
+          view,
+        });
+        const batch = capture({ data: { packageInfoBatch: [] } });
+        await batch.service
+          .packageSummaryBatch({
+            targets: [{ registry: "NPM", packageName: "express" }],
+            includeVerboseFields,
+            view,
+          })
+          .catch(() => undefined);
+        for (const { query } of [single, batch]) {
+          const selection = query().replace(/\s+/g, " ");
+          expect(
+            selection.split(releaseCounts(view)),
+            String(view),
+          ).toHaveLength(2);
+          expect(selection.includes("highestScore")).toBe(view !== "text");
+        }
+      }
+    },
+  );
+
+  it("selects no release counts for the vulnerability report", async () => {
+    const { service, query } = capture(VULNS_HAPPY_BODY);
+    await service.packageVulnerabilities({
+      registry: "NPM",
+      packageName: "express",
+    });
+    expect(query()).not.toMatch(
+      /affectedSeveritySummary|affectedMalwareCount|undecidedBundledAdvisoryCount|versionMatchedBundled/,
+    );
+  });
+
+  it("decodes the release counts", async () => {
+    const served = {
+      affectedSeveritySummary: {
+        highestScore: 9.8,
+        critical: 1,
+        high: 0,
+        medium: 2,
+        low: 0,
+        unscored: 1,
+      },
+      affectedMalwareCount: 1,
+      undecidedBundledAdvisoryCount: 36,
+      versionMatchedBundledAdvisoryCount: 30,
+      versionMatchedBundledSeveritySummary: {
+        highestScore: 8.8,
+        critical: 0,
+        high: 16,
+        medium: 11,
+        low: 1,
+        unscored: 2,
+      },
+    };
+    const { service } = capture(body(served));
+    const result = await service.packageSummary({
+      registry: "NPM",
+      packageName: "express",
+    });
+    expect(result.security).toMatchObject(served);
+  });
+
+  const target = { registry: "NPM", packageName: "express" } as const;
+  const required = [
+    "affectedSeveritySummary",
+    "affectedMalwareCount",
+    "undecidedBundledAdvisoryCount",
+    "versionMatchedBundledAdvisoryCount",
+    "versionMatchedBundledSeveritySummary",
+  ];
+
+  it.each(required)("rejects a response without %s", async (field) => {
+    for (const view of ["text", "json"] as const) {
+      const single = body({ [field]: undefined });
+      await expect(
+        capture(single).service.packageSummary({ ...target, view }),
+      ).rejects.toBeInstanceOf(MalformedPackageIntelligenceResponseError);
+      const batch = {
+        data: { packageInfoBatch: [{ info: single.data.packageInfo }] },
+      };
+      await expect(
+        capture(batch).service.packageSummaryBatch({ targets: [target], view }),
+      ).rejects.toBeInstanceOf(MalformedPackageIntelligenceResponseError);
+    }
+  });
+
+  it.each(required)(
+    "reports a protocol mismatch, without a second request, when the schema lacks %s",
+    async (field) => {
+      const wire = mock((_url: unknown, _init?: RequestInit) =>
+        Promise.resolve(
+          jsonResponse({
+            errors: [
+              {
+                message: `Cannot query field "${field}" on type "PackageInfoSecurity"`,
+              },
+            ],
+          }),
+        ),
+      );
+      const service = new PackageIntelligenceServiceImpl(
+        ENDPOINT,
+        createMockTokenProvider(),
+        asFetchFn(wire),
+      );
+      await expect(
+        service.packageSummary({ ...target, view: "text" }),
+      ).rejects.toMatchObject({
+        message: expect.stringContaining("Backend protocol mismatch"),
+      });
+      expect(wire).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("keeps each batch row's own counts", async () => {
+    const rows = [
+      { high: 2, affectedMalwareCount: 0, undecidedBundledAdvisoryCount: 59 },
+      { high: 0, affectedMalwareCount: 1, undecidedBundledAdvisoryCount: 0 },
+      { high: 7, affectedMalwareCount: 3, undecidedBundledAdvisoryCount: 4 },
+    ].map(({ high, ...rest }) => ({
+      affectedSeveritySummary: {
+        critical: 0,
+        high,
+        medium: 1,
+        low: 0,
+        unscored: 0,
+      },
+      ...rest,
+      versionMatchedBundledAdvisoryCount: high,
+      versionMatchedBundledSeveritySummary: {
+        critical: 0,
+        high,
+        medium: 0,
+        low: 0,
+        unscored: 0,
+      },
+    }));
+    const { service } = capture({
+      data: {
+        packageInfoBatch: rows.map((row) => ({
+          info: body(row).data.packageInfo,
+        })),
+      },
+    });
+    const items = await service.packageSummaryBatch({
+      targets: rows.map(() => target),
       view: "text",
     });
-    expect(fallback.security?.componentCoverage).toBeUndefined();
-    expect(fallback.security?.undecidedOutsideComponentsCount).toBeUndefined();
+    expect(items).toHaveLength(rows.length);
+    for (const [index, row] of rows.entries())
+      expect(items[index]).toMatchObject({ info: { security: row } });
   });
 });
 
