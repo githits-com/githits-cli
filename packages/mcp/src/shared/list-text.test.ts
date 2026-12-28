@@ -551,6 +551,42 @@ describe("list source rows", () => {
   const servedSha = "1234567890abcdef1234567890abcdef12345678";
   const requestedSha = "abcdef1234567890abcdef1234567890abcdef12";
 
+  it.each(["cli", "mcp"] as const)(
+    "shows the requested tag without changing the %s read pin",
+    (syntax) => {
+      const tag = {
+        kind: "repo_tag",
+        repoUrl: repositoryUrl,
+        gitRef: "v1.18.15",
+      };
+      const result = sourceResult({
+        requestedTarget: "github:acme/project@v1.18.15",
+        canonicalTarget: `github:acme/project@${servedSha}`,
+        entries: [entry("FILE", "src/index.js")],
+        targetResolution: {
+          requested: tag,
+          resolvedRequested: { ...tag, commitSha: servedSha },
+          served: {
+            repoUrl: repositoryUrl,
+            gitRef: servedSha,
+            commitSha: servedSha,
+            committedAt: "2026-08-07T06:49:41Z",
+          },
+          freshness: "current",
+          freshnessReason: "exact_current",
+        },
+      });
+      const text = formatListText(result, { syntax, width: 200 });
+      expect(text).toContain(
+        "github:acme/project@12345678 (requested v1.18.15, committed 2026-08-07)",
+      );
+      expect(text.split("Read files:")[1]).toContain(result.canonicalTarget!);
+      expect(formatListText(result, { syntax, includeHeader: false })).toBe(
+        "src/index.js",
+      );
+    },
+  );
+
   it("renders a dated current served pin with exact package read guidance", () => {
     const result = sourceResult({
       requestedTarget: "npm:react@19.0.0",

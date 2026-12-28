@@ -813,6 +813,12 @@ compatibility. It is not an advertised MCP tool.
 
 Where present, `targetResolution` is additive provenance. It explains requested, resolved-requested, and served artifacts plus `freshness` (`current`, `fallback_recent`, `indexing`, `provisional`, or `unavailable`), `freshnessReason`, `indexingRef`, `availableVersions`, `availableRefs`, and `suggestedRefs`. A `provisional` / `exact_provisional` Discovery result is queryable while indexing continues; shared Sources/Preparing text on unified search, annotated read, list and code files uses the exact served identity and keeps internal `indexingRef` and reason codes out of default text, while retaining meaningful preparation state and bounded alternatives. Legacy CLI code grep retains its exact `served=` identity and indexing-ref notes. Neither surface substitutes a requested ref for a served identity. `availableVersions` and `availableRefs` are already-indexed artifacts that can be queried immediately. `suggestedRefs` are fuzzy upstream candidates and may require indexing before use. Existing `indexedVersion`, `resolution`, and locator fields remain served-identity compatibility fields. Text mode renders actionable notes such as `Using recent indexed snapshot`, `Serving an older indexed snapshot; current target is still being indexed`, `Requested ref is being indexed`, `provisional (still indexing)`, `Fresh target is being indexed`, `Target unavailable`, `queryable now`, or `suggested refs`; legacy code-navigation indexing text includes the exact `served=` identity whenever results came from a queryable snapshot. JSON mode carries the structured object. A `current` resolution is authoritative on responses that expose it and suppresses alternative-target remediation; waited search completion is one case where earlier candidates can remain in structured provenance without becoming warnings. Unified `grep` instead returns its own per-scope readiness and traversal fields.
 
+For file listings and annotated reads, a current repository tag appears beside
+the served commit when the resolved request matches both the repository and
+the commit SHA. If the index already names that tag, the source row shows it
+once as `indexed from ref`. Follow-up reads keep the full commit SHA. JSON
+retains the separate requested, resolved and served identities.
+
 ### Indexing and inventory lifecycle
 
 `read` and legacy CLI `githits code grep` share the code-navigation

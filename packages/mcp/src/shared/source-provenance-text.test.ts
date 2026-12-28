@@ -44,6 +44,40 @@ const work = {
 };
 
 describe("shared source and preparation rows", () => {
+  it("only attributes a requested tag to its exact current snapshot", () => {
+    const tag = { kind: "repo_tag", repoUrl, gitRef: "v1.18.15" };
+    const current = {
+      requested: tag,
+      resolvedRequested: { ...tag, commitSha: served },
+      served: { repoUrl, gitRef: served, commitSha: served },
+      freshness: "current",
+    };
+    const row = (overrides: SourceProvenanceResolution): string =>
+      formatSourceRow(resolutionSourceFacts({ ...current, ...overrides })[0]!);
+    expect(row({})).toContain("requested v1.18.15");
+    expect(row({ served: { ...current.served, gitRef: "main" } })).toBe(
+      "github:anomalyco/opencode@bbd72fb8 (requested v1.18.15, indexed from ref main)",
+    );
+    for (const overrides of [
+      { freshness: "fallback_recent" },
+      { freshness: "provisional" },
+      { resolvedRequested: null },
+      { resolvedRequested: { ...tag, commitSha: served.slice(0, 8) } },
+      {
+        resolvedRequested: {
+          ...tag,
+          repoUrl: "https://github.com/acme/other",
+          commitSha: served,
+        },
+      },
+      { requested: { ...tag, kind: "repo_branch" } },
+    ])
+      expect(row(overrides)).not.toContain("requested v1.18.15");
+    expect(row({ served: { ...current.served, gitRef: tag.gitRef } })).toBe(
+      "github:anomalyco/opencode@bbd72fb8 (indexed from ref v1.18.15)",
+    );
+  });
+
   it("renders the approved served and actual-work identities with independent dates", () => {
     expect(formatSourceRow({ identity: resolution.served })).toBe(
       "github:anomalyco/opencode@bbd72fb8 (committed 2026-09-01, indexed from ref HEAD)",
