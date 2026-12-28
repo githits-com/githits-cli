@@ -165,6 +165,7 @@ manifest move is complete.
 - `src/commands/init/**` imports `@inquirer/core` directly for
   `ExitPromptError`, so it is a direct root dependency.
 - Keep `@inquirer/checkbox`, `@inquirer/confirm`, `@inquirer/select`, and
-  `@inquirer/core` pinned to the validated release set (`5.2.1`, `6.1.1`,
-  `5.2.1`, and `11.2.1` currently) unless prompt abort handling is changed to
-  avoid `instanceof` checks across package copies.
+  `@inquirer/core` pinned together so every prompt shares the same
+  `ExitPromptError` class. Core 12.1.2 distinguishes terminal EOF from SIGINT
+  only in the error message. Check the cancellation cases in
+  `scripts/cli-smoke-setup.py` on both supported Node minimums when updating.

@@ -1,4 +1,3 @@
-import type { Key } from "node:readline";
 import checkbox from "@inquirer/checkbox";
 import confirm from "@inquirer/confirm";
 import { ExitPromptError } from "@inquirer/core";
@@ -129,30 +128,26 @@ async function promptWithCancellation<T>(
   start: (signal: AbortSignal) => Promise<T>,
   onEof?: () => T,
 ): Promise<T> {
-  // In raw terminal mode Ctrl-D closes readline without ending stdin.
+  // Inquirer handles terminal EOF. Piped stdin can still end while a prompt is pending.
   const controller = new AbortController();
   const decline = (): void => controller.abort();
-  const onKey = (_text: string, key: Key): void => {
-    if (key.ctrl && key.name === "d" && process.stdin.isPaused()) decline();
-  };
-  const answer = start(controller.signal);
-  // Observe the key after readline, which pauses input only on empty-line EOF.
-  process.stdin.on("keypress", onKey);
   process.stdin.once("end", decline);
   try {
-    return await answer;
+    return await start(controller.signal);
   } catch (error) {
-    // A later Ctrl-D can abort the controller in the same input batch.
-    // Preserve the first rejection through the command's cancellation cleanup.
     if (error instanceof ExitPromptError) {
-      process.exitCode = 130;
+      // Core 12.1.2 uses the same class for EOF and SIGINT, without a reason code.
+      // Use the first rejection even if another key arrived in the same batch.
+      if (error.message !== "User force closed the prompt with EOF") {
+        process.exitCode = 130;
+        throw error;
+      }
+    } else if (!controller.signal.aborted) {
       throw error;
     }
-    if (!controller.signal.aborted) throw error;
     if (onEof) return onEof();
     throw new ExitPromptError();
   } finally {
-    process.stdin.off("keypress", onKey);
     process.stdin.off("end", decline);
   }
 }
