@@ -3332,6 +3332,66 @@ describe("reviewed assessment presentation", () => {
       expect(text).not.toContain("undecided.");
     },
   );
+  // Completeness settles the package's findings, not the bundled advisories.
+  it.each(["unknown", "all", "non_affecting", "disputed"] as const)(
+    "makes no absolute claim in an empty %s scope with unresolved coverage",
+    (advisoryScope) => {
+      const text = (
+        affected: boolean,
+        unresolved: number,
+        verbose: boolean,
+      ) => {
+        const report = affected ? cloneFixture() : zeroVulnsFixture();
+        if (affected) report.security!.vulnerabilities = [];
+        Object.assign(report.security!, {
+          assessmentStatus: affected ? "AFFECTED" : "NON_AFFECTING",
+          assessmentComplete: true,
+          unknownVulnerabilityCount: 0,
+          undecidedOutsideComponentsCount: 0,
+          componentCoverage: [
+            {
+              component: "libfoo",
+              componentVersion: "1.0",
+              platform: "manylinux_2_28_x86_64",
+              unresolvedAdvisoryCount: unresolved,
+              continuingAdvisoryCount: 0,
+              reasons: unresolved
+                ? [
+                    {
+                      reasonCode: "range",
+                      summary: "The range is open.",
+                      nextStep: "Check the releases.",
+                      progress: "STOPPED",
+                      advisoryCount: 1,
+                      advisoryIds: ["CVE-OPEN"],
+                    },
+                  ]
+                : [],
+            },
+          ],
+        });
+        return formatPackageVulnerabilitiesTerminal(report, {
+          filter: { advisoryScope },
+          terminalWidth: 200,
+          verbose,
+        });
+      };
+      const absolute =
+        /none are undecided|are undecided for this version|the package has no|is disputed/;
+      for (const verbose of [false, true]) {
+        const open = text(false, 1, verbose);
+        expect(open).toContain(
+          "\nNo advisories are confirmed to affect this version; GitHits could not determine whether 1 bundled advisory applies",
+        );
+        expect(open).not.toMatch(absolute);
+        expect(text(true, 1, verbose)).not.toMatch(absolute);
+        // The same reports with everything resolved do make it.
+        expect(text(false, 0, verbose)).toMatch(absolute);
+        if (advisoryScope === "unknown")
+          expect(text(true, 0, verbose)).toMatch(absolute);
+      }
+    },
+  );
   it("says under a severity filter only that no undecided advisory matches it", () => {
     // The filter also applies to the counts: one undecided bundled advisory
     // below the threshold is only in its component row.
