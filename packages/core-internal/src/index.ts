@@ -45,6 +45,7 @@ export * from "./services/resolve-target-service.js";
 export * from "./services/runtime-diagnostics.js";
 export * from "./services/service-request-options.js";
 export * from "./services/token-provider.js";
+export type { BundledUpgradeProfile } from "./services/upgrade-profile.js";
 export type { UpstreamAdvisories } from "./services/upstream-advisories.js";
 export * from "./services/version-ref-recovery.js";
 export {

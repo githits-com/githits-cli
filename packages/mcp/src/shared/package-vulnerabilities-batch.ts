@@ -294,8 +294,9 @@ function assessmentLines(
     checks.affected,
   );
   if (outcome) lines.push(outcome);
-  if (bundledText.upgrade) lines.push(bundledText.upgrade.sentence);
-  // The bundled sentence already names these, unless it covers one platform.
+  if (bundledText.upgrade)
+    lines.push(...bundledText.upgrade.sentence.split("\n"));
+  // The bundled sentence already names these, unless it is per platform.
   const stated = a.bundledUpgradeGuidance?.candidates.flatMap((candidate) =>
     bundledText.upgrade &&
     !bundledText.upgrade.scoped &&
