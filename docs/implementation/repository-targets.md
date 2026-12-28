@@ -417,8 +417,10 @@ The built CLI and built stdio MCP replay passed with the user-supplied settings:
 ```text
 GITHITS_MCP_URL=https://mcp-dev.githits.com
 GITHITS_API_URL=https://api-dev.githits.com
-PKGSEER_URL=https://pkgseer-backend-dev.fly.dev
 ```
+
+The run also overrode the package and source endpoint with the development
+backend, through a variable the CLI no longer reads.
 
 Both direct repository fixtures passed files, grep, read, CODE/DOCS search,
 exact read follow-ups, same-commit CodeDiff, and full-URL changelog. Codeberg

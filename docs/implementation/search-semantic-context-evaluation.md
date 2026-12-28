@@ -14,7 +14,7 @@ additive client; the current contract lives in [tools.md](tools.md).
 ## Setup and reproducibility
 
 All runs target the user-provided development services: `mcp-dev.githits.com`,
-`api-dev.githits.com`, and `pkgseer-backend-dev.fly.dev`. Production was not used.
+`api-dev.githits.com`, and the development package and source backend. Production was not used.
 The harness starts a local MCP server from a built Node CLI artifact. Baseline
 build: `c9cfa8d`; semantic candidate and three isolated controls: `1098c87`.
 The repository-attribution regression is evaluated separately with the corrected
@@ -587,12 +587,9 @@ local appendix wording was validated by tests, not a completed agent run.
 
 ## September 7, 2026: explicit match evidence
 
-PkgSeer [PR 2302](https://github.com/githits-com/pkgseer-backend/pull/2302)
-introduced the additive navrpc v31 contract. The authoritative
-[schema](https://github.com/githits-com/pkgseer-backend/blob/26c303c990bae6738582b249df6eaeceb55549d0/priv/graphql/schema.graphql)
-and [changelog](https://github.com/githits-com/pkgseer-backend/blob/26c303c990bae6738582b249df6eaeceb55549d0/priv/graphql/CHANGELOG.md)
-at merge `26c303c990bae6738582b249df6eaeceb55549d0` agree with the separately
-fetched producer main schema: SHA256
+The backend introduced the additive navrpc v31 contract. Its authoritative
+schema and changelog at merge agree with the separately fetched producer main
+schema: SHA256
 `d9b5c561181e877640c2d1d7260eb958af46f96feae3c92f917900ff62800352`.
 The current client contract is documented in [tools.md](tools.md).
 

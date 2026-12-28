@@ -454,7 +454,7 @@ available evidence. A missing warning does not establish support. A complete
 [advisory assessment](package-vulnerability-assessments.md#selected-release-lifecycle)
 can have zero matching advisories and still warn about end of support.
 
-PkgSeer owns the release identity, source precedence, support status and
+The GitHits backend owns the release identity, source precedence, support status and
 freshness. Clients use the returned evidence without consulting a local clock
 or inferring a runtime from an npm package, repository, branch or commit.
 TypeScript shares the selection in `core-internal`'s `package-lifecycle.ts`
@@ -1174,7 +1174,7 @@ returns the normal sanitized protocol-mismatch error instead of silently losing
 fragment/range semantics. Legacy roots remain available to deprecated command
 compatibility paths only. The endpoint probe results below are historical. On
 2026-09-10, production validation confirmed that
-the default `https://pkgseer.dev` target accepted all three additions, and an
+the default production package and source endpoint accepted all three additions, and an
 authenticated Flask corpus read resolved `#the-routing-system` to lines 81-93
 of 219. On 2026-09-14, authenticated built CLI and local MCP probes also
 confirmed both `Query.read` union branches against that production target. The

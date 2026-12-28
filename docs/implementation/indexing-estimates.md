@@ -121,10 +121,7 @@ recommendation formula; no timing uses the existing default.
 
 ## Deployment prerequisite
 
-Backend PR [#2980](https://github.com/githits-com/pkgseer-backend/pull/2980)
-merged as `884d09bda21666d63386bc23e267e0812a4d06e7`. Containing revision
-`bd9043e8305b24255c9a623d373d50afaa15da83` deployed to dev through
-[run 37301772368](https://github.com/githits-com/pkgseer-backend/actions/runs/37301772368).
+The backend change this relies on is deployed to dev.
 Backend-owner authenticated checks verified pending/ready metadata, both diff
 sides, null-singular read handoff, retained pagination and clearing to `[]`.
 

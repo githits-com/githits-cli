@@ -291,12 +291,11 @@ preparation retry/cursor restart.
 
 For `GREP_TARGET_PREPARATION_REQUIRED`, CLI and MCP classify the per-target
 `reason` values using the following table, rather than labelling every failure
-`INDEXING`. The vocabulary was verified against PkgSeer `origin/main` 8159ac80b:
-`lib/pkg_seer/public_error/grep/preparation_copy.ex`, `lib/pkg_seer/grep/preparation.ex`,
-`lib/pkg_seer/grep.ex`, and the documentation inventory. Documentation omissions
+`INDEXING`. The vocabulary was verified against the backend's preparation error copy, grep
+preparation and documentation inventory. Documentation omissions
 normally arrive in successful grep results; their known reasons are also handled
-if a preparation error carries them. Known progress reasons match PkgSeer's
-`usage_tracking/grep_classifier.ex` pending-reason set: repository indexing,
+if a preparation error carries them. Known progress reasons match the backend's
+pending-reason set: repository indexing,
 documentation publishing/discovery, publication-format preparation, and pending
 starting URLs. They map to `INDEXING` when waiting can complete preparation,
 unless the backend explicitly marks the issue nonretryable.
@@ -318,7 +317,7 @@ unless the backend explicitly marks the issue nonretryable.
 
 For mixed targets, choose the **first non-INDEXING blocker in backend issue
 order**. Use `INDEXING` only for a nonempty list containing exclusively progress
-issues and when aggregate `retryable` is not false. PkgSeer computes aggregate
+issues and when aggregate `retryable` is not false. The backend computes aggregate
 retryability before bounding its published issues to twenty; aggregate false
 with only published progress issues therefore maps to `UNRESOLVABLE`. Empty,
 missing, or malformed issue lists also map to `UNRESOLVABLE`. Known terminal
@@ -473,8 +472,7 @@ native failures, real results or search behavior.
 
 ### Deployment and release prerequisite
 
-Backend PR [#3550](https://github.com/githits-com/pkgseer-backend/pull/3550)
-merged at `b26172c5fc97287256e55d22bc64aa384297184c`. On 2026-10-24,
+The backend change was merged. On 2026-10-24,
 read-only GraphQL validation of a skipped `grep` selection accepted every
 warning field at `https://oss-dev.githits.dev/api/graphql`. Production at
 `https://oss.githits.dev/api/graphql` rejected `GrepResult.pathWarnings`.
@@ -488,7 +486,7 @@ Before releasing a client that selects this field, verify the configured
 backend accepts the full selection below; merging its PR is not proof of
 deployment. No schema fallback or downgraded query is provided: an older
 endpoint rejects the entire grep query. Native advisory generation additionally requires the backend's released
-aigrep 0.27.3/API56 path-evidence integration. Schema support alone does not
+path-evidence integration (API56). Schema support alone does not
 prove native advisory behavior; qualify an applicable request on that endpoint.
 
 ```graphql
