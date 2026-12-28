@@ -3279,6 +3279,206 @@ describe("reviewed assessment presentation", () => {
     expect(text).not.toContain("osv-invalid:");
     expect(text).toContain("Advisory range could not be evaluated");
   });
+  // A complete assessment without any advisory, as for matplotlib 3.8.0.
+  it.each([
+    [
+      "unknown",
+      "No known advisories affect this version, and none are undecided.",
+    ],
+    [
+      "all",
+      "No known advisories affect this version; the package has no known advisories.",
+    ],
+    [
+      "non_affecting",
+      "No known advisories affect this version; the package has no non-affecting advisories.",
+    ],
+    [
+      "disputed",
+      "No known advisories affect this version; no non-affecting advisory is disputed.",
+    ],
+  ] as const)("says what an empty %s scope means", (advisoryScope, line) => {
+    const report = zeroVulnsFixture();
+    Object.assign(report.security!, {
+      assessmentStatus: "NON_AFFECTING",
+      assessmentComplete: true,
+      unknownVulnerabilityCount: 0,
+      undecidedOutsideComponentsCount: 0,
+    });
+    const text = formatPackageVulnerabilitiesTerminal(report, {
+      filter: { advisoryScope },
+      terminalWidth: 200,
+    });
+    expect(text).toContain(`\n${line}\n`);
+    expect(text).not.toContain("filter");
+  });
+  it.each([1, undefined])(
+    "does not say that none are undecided with %p outside bundled components",
+    (undecidedOutsideComponentsCount) => {
+      const report = zeroVulnsFixture();
+      Object.assign(report.security!, {
+        assessmentStatus: "NON_AFFECTING",
+        assessmentComplete: true,
+        unknownVulnerabilityCount: 0,
+        undecidedOutsideComponentsCount,
+      });
+      const text = formatPackageVulnerabilitiesTerminal(report, {
+        filter: { advisoryScope: "unknown" },
+        terminalWidth: 200,
+      });
+      expect(text).toContain(
+        "\nNo advisories are confirmed to affect this version.\n",
+      );
+      expect(text).not.toContain("undecided.");
+    },
+  );
+  // Completeness settles the package's findings, not the bundled advisories.
+  it.each(["unknown", "all", "non_affecting", "disputed"] as const)(
+    "makes no absolute claim in an empty %s scope with unresolved coverage",
+    (advisoryScope) => {
+      const text = (
+        affected: boolean,
+        unresolved: number,
+        verbose: boolean,
+      ) => {
+        const report = affected ? cloneFixture() : zeroVulnsFixture();
+        if (affected) report.security!.vulnerabilities = [];
+        Object.assign(report.security!, {
+          assessmentStatus: affected ? "AFFECTED" : "NON_AFFECTING",
+          assessmentComplete: true,
+          unknownVulnerabilityCount: 0,
+          undecidedOutsideComponentsCount: 0,
+          componentCoverage: [
+            {
+              component: "libfoo",
+              componentVersion: "1.0",
+              platform: "manylinux_2_28_x86_64",
+              unresolvedAdvisoryCount: unresolved,
+              continuingAdvisoryCount: 0,
+              reasons: unresolved
+                ? [
+                    {
+                      reasonCode: "range",
+                      summary: "The range is open.",
+                      nextStep: "Check the releases.",
+                      progress: "STOPPED",
+                      advisoryCount: 1,
+                      advisoryIds: ["CVE-OPEN"],
+                    },
+                  ]
+                : [],
+            },
+          ],
+        });
+        return formatPackageVulnerabilitiesTerminal(report, {
+          filter: { advisoryScope },
+          terminalWidth: 200,
+          verbose,
+        });
+      };
+      const absolute =
+        /none are undecided|are undecided for this version|the package has no|is disputed/;
+      for (const verbose of [false, true]) {
+        const open = text(false, 1, verbose);
+        expect(open).toContain(
+          "\nNo advisories are confirmed to affect this version; GitHits could not determine whether 1 bundled advisory applies",
+        );
+        expect(open).not.toMatch(absolute);
+        expect(text(true, 1, verbose)).not.toMatch(absolute);
+        // The same reports with everything resolved do make it.
+        expect(text(false, 0, verbose)).toMatch(absolute);
+        if (advisoryScope === "unknown")
+          expect(text(true, 0, verbose)).toMatch(absolute);
+      }
+    },
+  );
+  it("says under a severity filter only that no undecided advisory matches it", () => {
+    // The filter also applies to the counts: one undecided bundled advisory
+    // below the threshold is only in its component row.
+    const report = (affected: boolean) => {
+      const value = affected ? cloneFixture() : zeroVulnsFixture();
+      Object.assign(value.security!, {
+        assessmentStatus: affected ? "AFFECTED" : "NON_AFFECTING",
+        assessmentComplete: false,
+        unknownVulnerabilityCount: 0,
+        undecidedOutsideComponentsCount: 0,
+        componentCoverage: [
+          {
+            component: "libfoo",
+            componentVersion: "1.0",
+            platform: "manylinux_2_28_x86_64",
+            unresolvedAdvisoryCount: 1,
+            continuingAdvisoryCount: 0,
+            reasons: [
+              {
+                reasonCode: "range",
+                summary: "The range is open.",
+                nextStep: "Check the releases.",
+                progress: "STOPPED",
+                advisoryCount: 1,
+                advisoryIds: ["CVE-HIDDEN"],
+              },
+            ],
+          },
+        ],
+      });
+      return value;
+    };
+    const text = (affected: boolean, complete = false) => {
+      const value = report(affected);
+      if (complete)
+        Object.assign(value.security!, {
+          assessmentComplete: true,
+          componentCoverage: [],
+        });
+      return formatPackageVulnerabilitiesTerminal(value, {
+        filter: { advisoryScope: "unknown", minSeverity: "high" },
+        terminalWidth: 200,
+      });
+    };
+    for (const complete of [false, true]) {
+      expect(text(true, complete)).toContain(
+        "\nNo undecided advisories match the severity filter.\n",
+      );
+      expect(text(false, complete)).toContain(
+        "No finding matches the severity filter",
+      );
+      for (const affected of [false, true])
+        expect(text(affected, complete)).not.toMatch(
+          /none are undecided|No advisories are undecided/,
+        );
+    }
+    expect(text(true)).toContain("whether 1 bundled advisory applies");
+  });
+  it("says that none are undecided for an affected release only when that is known", () => {
+    const text = (
+      advisoryScope: "unknown" | "all",
+      security: Partial<NonNullable<VulnerabilityReport["security"]>> = {},
+    ) => {
+      const report = cloneFixture();
+      Object.assign(report.security!, {
+        assessmentStatus: "AFFECTED",
+        assessmentComplete: true,
+        unknownVulnerabilityCount: 0,
+        undecidedOutsideComponentsCount: 0,
+        ...security,
+      });
+      return formatPackageVulnerabilitiesTerminal(report, {
+        filter: { advisoryScope },
+        terminalWidth: 200,
+      });
+    };
+    const line = "\nNo advisories are undecided for this version.\n";
+    expect(text("unknown")).toContain(line);
+    expect(text("all")).not.toContain(line);
+    for (const open of [
+      { assessmentComplete: false },
+      { unknownVulnerabilityCount: 1 },
+      { undecidedOutsideComponentsCount: 1 },
+      { undecidedOutsideComponentsCount: undefined },
+    ])
+      expect(text("unknown", open)).not.toContain(line);
+  });
   it("separates unknown from historical transitive occurrences in ALL", () => {
     const report = transitiveVulnerabilityFixture();
     report.transitive!.advisoryScope = "ALL";

@@ -107,6 +107,67 @@ it.each([
   },
 );
 
+it("does not call a target clear while a bundled advisory is unresolved", async () => {
+  // Completeness settles the package's findings, not the bundled advisories.
+  const assessment = (unresolved: number) => ({
+    version: "1.0.0",
+    assessmentStatus: "non_affecting",
+    assessmentComplete: true,
+    assessmentReasons: [],
+    coverageGaps: [],
+    componentCoverage: [
+      {
+        component: "libfoo",
+        componentVersion: "1.0",
+        platform: "manylinux_2_28_x86_64",
+        unresolvedAdvisoryCount: unresolved,
+        continuingAdvisoryCount: 0,
+        reasons: unresolved
+          ? [
+              {
+                reasonCode: "range",
+                summary: "The range is open.",
+                nextStep: "Check the releases.",
+                progress: "STOPPED",
+                advisoryCount: 1,
+                advisoryIds: ["CVE-OPEN"],
+              },
+            ]
+          : [],
+      },
+    ],
+    affectedVulnerabilityCount: 0,
+    unknownVulnerabilityCount: 0,
+    findings: [],
+    upgradePaths: [],
+  });
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilitiesBatch: async () =>
+      [1, 0].map((count) => ({ assessment: assessment(count) })) as never,
+  });
+  for (const surface of ["cli", "mcp"] as const)
+    for (const verbose of [false, true]) {
+      const { output } = await renderVulnerabilityBatch(
+        service,
+        prepareVulnerabilityBatch(["pypi:open@1.0.0", "pypi:clear@1.0.0"], {
+          verbose,
+        }),
+        { surface },
+      );
+      const [summary, open, clear] = output
+        .replace(/\s+/g, " ")
+        .split(/\[\d\] pypi:/);
+      expect(summary).toBe(
+        "Vulnerabilities: 0 of 2 targets affected, 1 with no known advisories, 1 with none confirmed. ",
+      );
+      expect(open).toContain(
+        "No advisories are confirmed to affect this version; GitHits could not determine whether 1 bundled advisory applies",
+      );
+      expect(open).not.toContain("No known advisories");
+      expect(clear).toContain("No known advisories affect this version.");
+    }
+});
+
 it("keeps support with its own position even for zero findings and incomplete coverage", async () => {
   const assessment = {
     version: "4.2.30",

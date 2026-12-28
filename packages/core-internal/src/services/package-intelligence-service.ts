@@ -482,7 +482,14 @@ export interface VulnerabilitySecurityDetails {
   componentCoverage?: VulnerabilityComponentCoverage[];
   coverageNextSteps?: VulnerabilityRecoveryStep[];
   coverageGapCounts?: VulnerabilityCoverageGapCount[];
+  /** Undecided findings of the release, also those only about bundled components. */
   unknownVulnerabilityCount?: number;
+  /**
+   * Distinct advisories with an unfinished check outside `componentCoverage`,
+   * net of confirmed findings. Not a subset of `unknownVulnerabilityCount`: a
+   * check about a component GitHits could not identify counts only here.
+   */
+  undecidedOutsideComponentsCount?: number;
   assessmentStatus?: string;
   affectedVulnerabilityCount: number;
   /** Count from the affected page excluding findings supported only by bundled evidence. */

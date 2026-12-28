@@ -442,7 +442,11 @@ function compactGapIds(
   return gap.advisoryId ? [gap.advisoryId] : groupedGapIds(gap, rows);
 }
 
-/** Whether a component gap is about this bundled component, version and platform. */
+/**
+ * Whether a component gap is about this bundled component, version and
+ * platform. The backend gives one gap without a platform for a check that is
+ * the same on several, and its message names them.
+ */
 export function gapIsAbout(
   gap: Pick<GapGuidance, "component" | "componentVersion" | "platform">,
   component: { component: string; componentVersion: string; platform: string },
@@ -450,7 +454,7 @@ export function gapIsAbout(
   return (
     gap.component === component.component &&
     gap.componentVersion === component.componentVersion &&
-    gap.platform === component.platform
+    (gap.platform == null || gap.platform === component.platform)
   );
 }
 
@@ -870,6 +874,35 @@ export function rowAdvisoryIds(row: VulnerabilityComponentCoverage): string[] {
 }
 
 /**
+ * The undecided advisories no component row holds. A check about files GitHits
+ * could not identify is among them, so they are not all the package's own.
+ */
+export function undecidedOutsideStatement(count: number): string {
+  return `GitHits could not determine whether ${count} ${count === 1 ? "advisory applies" : "advisories apply"} to the package or to bundled files it could not identify.`;
+}
+
+/**
+ * The heading for advisories that are undecided for the same bundled
+ * components, versions and platforms, or nothing when no component row holds
+ * the advisory. `names` has its ID and aliases.
+ */
+export function undecidedComponentsHeading(
+  names: readonly string[],
+  rows: readonly VulnerabilityComponentCoverage[],
+): string | undefined {
+  const own = rows.filter((row) =>
+    rowAdvisoryIds(row).some((id) => names.includes(id)),
+  );
+  if (!own.length) return undefined;
+  // Always with the platforms: no other line of a compact list names them.
+  const components = mergePlatforms(own, () => null).map(
+    (row) =>
+      `${sanitizeTerminalText(`${row[0]?.component} ${row[0]?.componentVersion}`)} (${row.map(({ platform }) => bundledPlatform(platform)).join(", ")})`,
+  );
+  return `Undecided for bundled ${components.join("; ")}:`;
+}
+
+/**
  * The one statement about bundled advisories GitHits could not decide. It
  * counts each advisory once: rows for several platforms can share them. An
  * advisory confirmed for the package or another component, version or platform is
@@ -1012,7 +1045,7 @@ function rowsForGap(
     const about = {
       component,
       componentVersion: gap.componentVersion ?? row.componentVersion,
-      platform: gap.platform ?? row.platform,
+      platform: gap.platform,
     };
     const named = new Set(rowAdvisoryIds(row));
     return gapIsAbout(about, row) && ids.every((id) => named.has(id));
