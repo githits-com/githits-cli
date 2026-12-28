@@ -2001,6 +2001,41 @@ describe("undecided advisory counts in overviews", () => {
     );
   });
 
+  // memray 1.21.0: the backend's combined count holds the same three.
+  it.each([
+    [0, 3],
+    [2, 5],
+  ])(
+    "counts undecided bundled advisories once with %i outside components",
+    (undecidedOutsideComponentsCount, unknownVulnerabilityCount) => {
+      const summary = fixture(
+        {
+          componentCoverage: [
+            row("OpenSSL", "manylinux_2_28_aarch64", 3),
+            row("OpenSSL", "manylinux_2_28_x86_64", 3),
+          ],
+          undecidedOutsideComponentsCount,
+          undecidedBundledAdvisoryCount: 3,
+          affectedMalwareCount: 0,
+          versionMatchedBundledAdvisoryCount: 0,
+        },
+        [],
+      );
+      Object.assign(summary.security!, {
+        vulnerabilityCount: 74,
+        unknownVulnerabilityCount,
+      });
+      for (const surface of ["cli", "mcp"] as const)
+        for (const verbose of [false, true]) {
+          const text = render(summary, { surface, verbose });
+          expect(text.replace(/\s+/g, " ")).toContain(
+            "could not determine whether 3 more bundled advisories apply",
+          );
+          expect(text).not.toMatch(/not be evaluated for|Inspect undecided/);
+        }
+    },
+  );
+
   it("prints no statement or pointer when nothing is undecided", () => {
     const summary = fixture({
       componentCoverage: [row("libfoo", "any", 0)],

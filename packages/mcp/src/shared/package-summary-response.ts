@@ -752,7 +752,7 @@ function formatAdvisoryCoverage(
   // With undecided counts, the Vulnerabilities field has this call.
   if (
     assessment.unknownVulnerabilityCount &&
-    !undecidedCounts(security)?.undecidedOutsideComponentsCount &&
+    security?.undecidedOutsideComponentsCount === undefined &&
     lean.version &&
     SUPPORTED_VULN_REGISTRY_ARGS.some((registry) => registry === lean.registry)
   ) {
@@ -921,7 +921,7 @@ function buildFieldList(
       lean.advisoryHistory,
       undecidedLines(lean, summary.security, surface),
       target && vulnerabilityReportCall(target, surface),
-      !!undecidedCounts(summary.security)?.undecidedOutsideComponentsCount,
+      summary.security?.undecidedOutsideComponentsCount !== undefined,
     ),
   });
 
@@ -1100,7 +1100,7 @@ function formatVulnerabilityStatus(
   undecided: readonly string[] = [],
   /** The call that lists the affected advisories. */
   report?: string,
-  /** `undecided` counts the package's own undecided advisories. */
+  /** The backend served the counts in `undecided`, zero included. */
   counted = false,
 ): string {
   let selected: string;
