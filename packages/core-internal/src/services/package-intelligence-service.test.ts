@@ -154,6 +154,89 @@ describe("PackageIntelligenceServiceImpl", () => {
     globalThis.fetch = originalFetch;
   });
 
+  it.each([
+    ["NOT_FOUND", "NOT_FOUND"],
+    ["A_FUTURE_STATUS", "A_FUTURE_STATUS"],
+    [null, undefined],
+  ])(
+    "decodes repository availability %s in single and batch overviews",
+    async (availability, expected) => {
+      const observedAt = "2026-10-07T10:50:23.206841Z";
+      const availabilityCheckedAt = "2026-12-26T02:03:57.975680Z";
+      const body = structuredClone(HAPPY_BODY.data.packageInfo);
+      Object.assign(body.package.githubRepository, {
+        observedAt,
+        availability,
+        availabilityCheckedAt: availability && availabilityCheckedAt,
+      });
+      const queries: string[] = [];
+      const service = new PackageIntelligenceServiceImpl(
+        ENDPOINT,
+        createMockTokenProvider(),
+        asFetchFn(
+          mock((_url: unknown, init?: RequestInit) => {
+            const { query } = JSON.parse(String(init?.body));
+            queries.push(query);
+            return Promise.resolve(
+              jsonResponse({
+                data: query.includes("packageInfoBatch")
+                  ? { packageInfoBatch: [{ info: body }] }
+                  : { packageInfo: body },
+              }),
+            );
+          }),
+        ),
+      );
+      const target = { registry: "NPM", packageName: "express" } as const;
+      // Compact text renders the status, so it is selected in every mode.
+      const single = await service.packageSummary({
+        ...target,
+        includeVerboseFields: false,
+      });
+      const [item] = await service.packageSummaryBatch({
+        targets: [target],
+        includeVerboseFields: false,
+      });
+      if (!item || !("info" in item)) throw new Error("Expected batch info");
+      for (const { package: pkg } of [single, item.info]) {
+        expect(pkg.githubRepository).toMatchObject({ observedAt });
+        expect(pkg.githubRepository?.availability).toBe(expected);
+        expect(pkg.githubRepository?.availabilityCheckedAt).toBe(
+          expected && availabilityCheckedAt,
+        );
+      }
+      expect(queries).toHaveLength(2);
+      for (const query of queries)
+        expect(query).toMatch(
+          /githubRepository \{[^}]*\bobservedAt\s+availability\s+availabilityCheckedAt\s*\}/,
+        );
+    },
+  );
+
+  it.each([
+    ["text", { includeVerboseFields: false }],
+    ["compact JSON", { includeVerboseFields: true, compactJson: true }],
+    ["full evidence", { includeVerboseFields: true }],
+  ] as const)(
+    "selects repository availability in a single overview for %s",
+    async (_mode, fields) => {
+      const queries: string[] = [];
+      const wire = mock((_url: unknown, init?: RequestInit) => {
+        queries.push(JSON.parse(String(init?.body)).query);
+        return Promise.resolve(jsonResponse(HAPPY_BODY));
+      });
+      await new PackageIntelligenceServiceImpl(
+        ENDPOINT,
+        createMockTokenProvider(),
+        asFetchFn(wire),
+      ).packageSummary({ registry: "NPM", packageName: "express", ...fields });
+      expect(queries).toHaveLength(1);
+      expect(queries[0]).toMatch(
+        /githubRepository \{[^}]*\bobservedAt\s+availability\s+availabilityCheckedAt\s*\}/,
+      );
+    },
+  );
+
   it("maps a happy-path response to PackageSummary", async () => {
     const fetchFn = mock(() => Promise.resolve(jsonResponse(HAPPY_BODY)));
     const service = new PackageIntelligenceServiceImpl(
@@ -4539,9 +4622,9 @@ describe("packageSummaryBatch", () => {
   }
 
   it.each([
-    [false, false, 103],
-    [true, false, 148],
-    [true, true, 136],
+    [false, false, 107],
+    [true, false, 152],
+    [true, true, 140],
   ] as const)(
     "uses one qualified operation for ordered targets (detailed=%s, compact JSON=%s)",
     async (includeVerboseFields, compactJson, fieldBudget) => {
@@ -4631,8 +4714,8 @@ describe("packageSummaryBatch", () => {
       expect(query).toMatch(/\blatestVersion\s*\n/);
       expect(query).toContain(
         includeVerboseFields
-          ? "coverageGaps { check reason message nextStep retryAt }"
-          : "coverageGaps { check reason message nextStep retryAt advisoryId }",
+          ? "coverageGaps { check reason message nextStep retryAt progress }"
+          : "coverageGaps { check reason message nextStep retryAt progress advisoryId }",
       );
       expect(query).toContain(
         "releaseValue @include(if: $includeVerboseFields)",
@@ -4647,6 +4730,50 @@ describe("packageSummaryBatch", () => {
       expect(
         results.map((item) => "info" in item && item.info.package.version),
       ).toEqual(["5.2.1", "4.21.2", "2.32.5", "4.21.2"]);
+    },
+  );
+
+  it.each([
+    ["text", { includeVerboseFields: false }],
+    ["compact JSON", { includeVerboseFields: true, compactJson: true }],
+    ["full evidence", { includeVerboseFields: true }],
+  ] as const)(
+    "sends 30 targets in one request with repository availability for %s",
+    async (_mode, fields) => {
+      const requests: Array<{ query: string; size: number }> = [];
+      const wire = mock((_url: unknown, init?: RequestInit) => {
+        const { query, variables } = JSON.parse(String(init?.body));
+        const { targets } = variables;
+        requests.push({ query, size: targets.length });
+        return Promise.resolve(
+          jsonResponse({
+            data: {
+              packageInfoBatch: targets.map((target: { name: string }) => ({
+                info: info(target.name, "1.0.0"),
+              })),
+            },
+          }),
+        );
+      });
+      const names = Array.from(
+        { length: 30 },
+        (_, index) => `package-${index}`,
+      );
+      const results = await new PackageIntelligenceServiceImpl(
+        ENDPOINT,
+        createMockTokenProvider(),
+        asFetchFn(wire),
+      ).packageSummaryBatch({
+        targets: names.map((packageName) => ({ registry: "NPM", packageName })),
+        ...fields,
+      });
+      expect(requests.map(({ size }) => size)).toEqual([30]);
+      expect(requests[0]?.query).toMatch(
+        /githubRepository \{[^}]*\bobservedAt\s+availability\s+availabilityCheckedAt\s*\}/,
+      );
+      expect(
+        results.map((item) => "info" in item && item.info.package.name),
+      ).toEqual(names);
     },
   );
 
@@ -4888,6 +5015,112 @@ describe("packageSummaryBatch", () => {
     await expect(
       service.packageSummaryBatch({ targets: [exact] }),
     ).rejects.toBeInstanceOf(MalformedPackageIntelligenceResponseError);
+  });
+});
+
+describe("package overview undecided counts", () => {
+  const ENDPOINT = "https://pkgseer.dev";
+  const text =
+    "coverageGaps { check reason message nextStep retryAt progress advisoryId advisoryCount component componentVersion platform } componentCoverage { component componentVersion platform unresolvedAdvisoryCount continuingAdvisoryCount advisoryIds } undecidedOutsideComponentsCount";
+  const counts = {
+    componentCoverage: [
+      {
+        component: "libfoo",
+        componentVersion: "2.1.0",
+        platform: "manylinux_2_28_x86_64",
+        unresolvedAdvisoryCount: 2,
+        continuingAdvisoryCount: 1,
+        advisoryIds: ["CVE-2030-0001", "CVE-2030-0002"],
+      },
+    ],
+    undecidedOutsideComponentsCount: 1,
+  };
+  const body = (extra: object) => ({
+    data: {
+      packageInfo: {
+        ...HAPPY_BODY.data.packageInfo,
+        security: { ...HAPPY_BODY.data.packageInfo.security, ...extra },
+      },
+    },
+  });
+  const capture = (response: object) => {
+    const wire = mock((_url: unknown, _init?: RequestInit) =>
+      Promise.resolve(jsonResponse(response)),
+    );
+    const service = new PackageIntelligenceServiceImpl(
+      ENDPOINT,
+      createMockTokenProvider(),
+      asFetchFn(wire),
+    );
+    const query = () =>
+      String(JSON.parse(String(wire.mock.calls[0]?.[1]?.body)).query);
+    return { service, query };
+  };
+
+  it.each([false, true])(
+    "selects the counts and their IDs, never reasons, for overview text only (verbose=%s)",
+    async (includeVerboseFields) => {
+      for (const view of ["text", "json", undefined] as const) {
+        const { service, query } = capture(body({}));
+        await service.packageSummary({
+          registry: "NPM",
+          packageName: "express",
+          includeVerboseFields,
+          view,
+        });
+        const selection = query().replace(/\s+/g, " ");
+        expect(selection.includes(text), String(view)).toBe(view === "text");
+        expect(selection).not.toContain("reasons");
+        expect(selection.includes("advisoryIds")).toBe(view === "text");
+      }
+    },
+  );
+
+  it.each([
+    [false, false],
+    [true, false],
+    [true, true],
+  ] as const)(
+    "selects the counts in batch text, never in JSON (verbose=%s, compact JSON=%s)",
+    async (includeVerboseFields, compactJson) => {
+      for (const view of ["text", "json"] as const) {
+        if (compactJson && view === "text") continue;
+        const { service, query } = capture({ data: { packageInfoBatch: [] } });
+        await service
+          .packageSummaryBatch({
+            targets: [{ registry: "NPM", packageName: "express" }],
+            includeVerboseFields,
+            compactJson,
+            view,
+          })
+          .catch(() => undefined);
+        const selection = query().replace(/\s+/g, " ");
+        expect(selection.includes(text), view).toBe(view === "text");
+        expect(selection.includes("componentCoverage"), view).toBe(
+          view === "text",
+        );
+        expect(selection).not.toContain("reasons");
+        expect(selection.includes("advisoryIds")).toBe(view === "text");
+      }
+    },
+  );
+
+  it("decodes the counts, and a backend without them leaves them absent", async () => {
+    const served = capture(body(counts));
+    const result = await served.service.packageSummary({
+      registry: "NPM",
+      packageName: "express",
+      view: "text",
+    });
+    expect(result.security).toMatchObject(counts);
+    const older = capture(body({}));
+    const fallback = await older.service.packageSummary({
+      registry: "NPM",
+      packageName: "express",
+      view: "text",
+    });
+    expect(fallback.security?.componentCoverage).toBeUndefined();
+    expect(fallback.security?.undecidedOutsideComponentsCount).toBeUndefined();
   });
 });
 

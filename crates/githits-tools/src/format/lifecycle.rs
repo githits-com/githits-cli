@@ -40,9 +40,10 @@ pub(crate) fn registry_notice(
     width: usize,
     verbose: bool,
     heading: bool,
+    verbose_flag: &str,
 ) -> Option<String> {
     raw.filter(|l| has_notice(l))
-        .map(|l| format_lifecycle(l, verbose, version, width.max(1), heading))
+        .map(|l| format_lifecycle(l, verbose, version, width.max(1), heading, verbose_flag))
 }
 
 pub(crate) fn release_sections(
@@ -51,6 +52,7 @@ pub(crate) fn release_sections(
     width: usize,
     verbose: bool,
     overview: bool,
+    verbose_flag: &str,
 ) -> Vec<String> {
     let mut sections = Vec::new();
     if let Some(s) = raw.and_then(|l| l.upstream_support.as_ref()) {
@@ -89,7 +91,14 @@ pub(crate) fn release_sections(
             );
         }
     }
-    sections.extend(registry_notice(raw, version, width, verbose, true));
+    sections.extend(registry_notice(
+        raw,
+        version,
+        width,
+        verbose,
+        true,
+        verbose_flag,
+    ));
     sections
 }
 

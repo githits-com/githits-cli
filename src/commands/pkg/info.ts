@@ -79,6 +79,7 @@ export async function pkgInfoAction(
     const summary = await deps.packageIntelligenceService.packageSummary({
       ...input,
       includeVerboseFields: options.verbose === true,
+      view: "text",
     });
 
     if (hasPackageSummaryThrottle(summary)) process.exitCode = 1;

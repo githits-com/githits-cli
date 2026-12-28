@@ -97,7 +97,7 @@ Reuse a well-sourced answer. Open a citation only for a specific gap or conflict
   results on stdout. Only `--verbose` and `--json` apply to batches.
 - `githits pkg vulns <registry:name@version>` assesses known advisories for a
   specific release. Use `--scope all` to include additional historical and
-  unknown assessments, or `--scope unknown` for unresolved rows.
+  unknown assessments, or `--scope unknown` for undecided advisories.
   `--include-withdrawn` adds withdrawn direct advisories.
 - When a source says a release is affected but GitHits excludes the advisory,
   use `--scope disputed` on that single release without `--transitive`.

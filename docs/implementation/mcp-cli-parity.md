@@ -682,8 +682,16 @@ When a new tool lands with both MCP and CLI surfaces:
   warnings are all absent. Silence makes no health claim. Each compact JSON finding retains
   `kind`, optional non-release `scope`, publisher `reason` and `replacement`; the
   overview header provides package and selected-release identity. Replacements
-  already stated in the displayed reason are not repeated. Reasons are bounded to
-  160 characters with `reasonTruncated: true` when shortened. Retained warnings keep
+  already stated in the displayed reason are not repeated. A reason of up to 320
+  characters (`FULL_REASON_LIMIT`, about four wrapped lines) is kept whole; most
+  registry deprecation reasons are shorter, and npm's longest common ones (tar,
+  glob) are about 240. A longer reason is cut within 240 characters
+  (`CUT_REASON_LIMIT`) at its last sentence end (`.`, `!` or `?` before a
+  space, except after the whole words `e.g.`, `i.e.`, `etc.`, `vs.` and `cf.`
+  in any case), or else at its last word boundary with `...`, and carries
+  `reasonTruncated: true`; a reason with no
+  space to cut at stays whole. Compact text ends a shortened reason's line with
+  `Full reason: --verbose.` (MCP `verbose=true`). Retained warnings keep
   their classification and reason once, without guessed native kinds or a second
   coarse deprecation warning. Empty arrays, nulls and false safety flags are omitted;
   `contentSafety.filtered: true` accompanies filtered warning prose.
@@ -728,8 +736,8 @@ When a new tool lands with both MCP and CLI surfaces:
   Global, authentication and malformed responses remain whole-tool errors.
   Package lookup failures in JSON carry a typed error at their position.
   An unavailable exact changelog can leave the selected release usable.
-- **Vulnerability field.** Both compact text surfaces use the same `Latest:`
-  or `Selected:` label for release affectedness and `Native history:` for the
+- **Vulnerability field.** Both compact text surfaces say the same about the
+  shown release (`4 affect this version`) and use `All versions:` for the
   package-wide advisory count. When unresolved advisory findings exist, their
   coverage explanation includes the exact-release follow-up described above.
   CLI help routes full-history inspection to
@@ -805,11 +813,9 @@ When a new tool lands with both MCP and CLI surfaces:
 - **Filter boundary and surface text.** `min_severity` / `--severity` applies
   to both direct and transitive evidence, as does `advisory_scope` / `--scope`.
   `include_withdrawn` / `--include-withdrawn` applies only to direct package
-  rows; transitive withdrawn advisories remain excluded. CLI compact text shows
-  every selected direct and transitive row, while MCP compact text shows at most
-  five rows and uses `use verbose=true or format=json` when rows are hidden.
-  Verbose text adds detail without changing CLI row completeness and shows all
-  MCP rows. Both surfaces use "non-affecting" in scope labels, headlines and
+  rows; transitive withdrawn advisories remain excluded. CLI and MCP compact
+  text show every selected direct and transitive row. Verbose text adds detail
+  without changing row completeness. Both surfaces use "non-affecting" in scope labels, headlines and
   occurrence badges, with unchanged JSON field names and scope values. Package
   count lines sort by registry then name, like JSON rows. The parity test
   deep-compares equivalent direct and transitive JSON payloads and checks
@@ -826,7 +832,7 @@ When a new tool lands with both MCP and CLI surfaces:
   a `malware` key for `isMalicious === true` advisories; severity
   bands for non-malicious advisories with a positive CVSS score;
   and `unrated` for non-malicious advisories with no score. Every
-  returned advisory lands in exactly one bucket — `MALWARE + crit
+  returned advisory lands in exactly one bucket — `malware + critical
   + high + medium + low + unrated = advisories.length`. Malware
   advisories sort first regardless of severity score; `unrated`
   advisories sort last within the active bucket.

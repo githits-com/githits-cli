@@ -54,6 +54,7 @@ import {
   isGraphQLSchemaMismatchError,
 } from "./client-update-required-error.js";
 import type { CodeIndexState } from "./code-navigation-service.js";
+import type { DistributionOrigin } from "./distribution-origin.js";
 import { executeWithTokenRefresh } from "./execute-with-token-refresh.js";
 import {
   analysisFieldError,
@@ -86,6 +87,7 @@ import {
 } from "./package-vulnerability-report.js";
 import { promoteGenericVersionNotFound } from "./promote-version-not-found.js";
 import { type ReadTarget, readTargetSchema } from "./read-target.js";
+import type { BundledReplacementCheck } from "./replacement-check.js";
 import {
   type ServiceDiagnostics,
   withServiceDiagnostics,
@@ -106,15 +108,24 @@ import {
 import {
   VULNERABILITY_COVERAGE_GAP_GUIDANCE,
   VULNERABILITY_COVERAGE_GAPS_FIELDS,
+  VULNERABILITY_OVERVIEW_TEXT,
+  type VulnerabilityComponentCoverage,
   type VulnerabilityCoverageGap,
   type VulnerabilityCoverageGapCount,
+  type VulnerabilityRecoveryStep,
+  vulnerabilityComponentCoverageSchema,
   vulnerabilityCoverageGapSchema,
 } from "./vulnerability-coverage-gap.js";
 
+export type { DistributionOrigin } from "./distribution-origin.js";
 export {
   countVulnerabilityCoverageGaps,
+  type VulnerabilityComponentCoverage,
+  type VulnerabilityComponentOrigins,
+  type VulnerabilityComponentReason,
   type VulnerabilityCoverageGap,
   type VulnerabilityCoverageGapCount,
+  type VulnerabilityRecoveryStep,
 } from "./vulnerability-coverage-gap.js";
 
 export interface PackageSummaryTarget {
@@ -128,6 +139,8 @@ export interface PackageSummaryParams extends PackageSummaryTarget {
   /** Include verbose/json-only fields such as recent advisories and changes. */
   includeVerboseFields?: boolean;
   compactJson?: boolean;
+  /** `text` selects only the coverage gap fields overview text renders. */
+  view?: "text" | "json";
 }
 
 export const PACKAGE_SUMMARY_MAX_TARGETS = 30;
@@ -136,6 +149,8 @@ export interface PackageSummaryBatchParams {
   targets: readonly PackageSummaryTarget[];
   includeVerboseFields?: boolean;
   compactJson?: boolean;
+  /** `text` selects only the coverage gap fields overview text renders. */
+  view?: "text" | "json";
 }
 
 export interface PackageSummaryBatchFieldError extends PkgseerErrorDetails {
@@ -258,6 +273,14 @@ export interface GithubRepository {
   language?: string;
   topics?: string[];
   pushedAt?: string;
+  /** When the repository facts above were last read. */
+  observedAt?: string;
+  /**
+   * Last confirmed result: AVAILABLE, NOT_FOUND or REPLACED. Absent means
+   * unconfirmed, not gone. Kept open so a new value cannot fail the response.
+   */
+  availability?: string;
+  availabilityCheckedAt?: string;
 }
 
 export interface VulnerabilityOverview {
@@ -279,6 +302,16 @@ export interface PackageSecurityOverview {
   assessmentReasons?: string[];
   corpusChecks?: CorpusCheck[];
   coverageGaps?: VulnerabilityCoverageGap[];
+  /**
+   * Undecided bundled advisories per component, version and platform. Text
+   * views only; absent when not selected or not served.
+   */
+  componentCoverage?: VulnerabilityComponentCoverage[];
+  /**
+   * Distinct undecided advisories in gaps about no bundled component, minus
+   * confirmed findings. Can share advisories with component rows.
+   */
+  undecidedOutsideComponentsCount?: number;
   unknownVulnerabilityCount?: number;
   recentVulnerabilities?: VulnerabilityOverview[];
 }
@@ -424,6 +457,10 @@ export interface BundledAdvisoryGroup {
   artifactDigest?: string;
   componentAdvisories: BundledComponentAdvisory[];
   componentSeveritySummary?: BundledComponentSeveritySummary;
+  /** Origins of the group's matched members; absent when none. */
+  distributionOrigins?: DistributionOrigin[];
+  /** PyPI text only; absent where the backend gives none. */
+  replacementCheck?: BundledReplacementCheck;
 }
 
 export interface VulnerabilitySecurityDetails {
@@ -438,7 +475,9 @@ export interface VulnerabilitySecurityDetails {
   assessmentReasons?: string[];
   corpusChecks?: CorpusCheck[];
   coverageGaps?: VulnerabilityCoverageGap[];
-  coverageNextSteps?: Pick<VulnerabilityCoverageGap, "nextStep" | "retryAt">[];
+  /** Unresolved bundled advisories per shipped component; never summed with gap counts. */
+  componentCoverage?: VulnerabilityComponentCoverage[];
+  coverageNextSteps?: VulnerabilityRecoveryStep[];
   coverageGapCounts?: VulnerabilityCoverageGapCount[];
   unknownVulnerabilityCount?: number;
   assessmentStatus?: string;
@@ -1469,6 +1508,9 @@ const githubRepositorySchema = z
     language: z.string().nullable().optional(),
     topics: z.array(z.string()).nullable().optional(),
     pushedAt: z.string().nullable().optional(),
+    observedAt: z.string().nullable().optional(),
+    availability: z.string().nullable().optional(),
+    availabilityCheckedAt: z.string().nullable().optional(),
   })
   .nullable()
   .optional();
@@ -1516,6 +1558,9 @@ const packageInfoSecuritySchema = z.object({
   assessmentReasons: z.array(z.string()),
   corpusChecks: corpusChecksSchema,
   coverageGaps: z.array(vulnerabilityCoverageGapSchema).optional(),
+  // A backend without the counts omits them; text then keeps every gap.
+  componentCoverage: z.array(vulnerabilityComponentCoverageSchema).optional(),
+  undecidedOutsideComponentsCount: z.number().int().nonnegative().optional(),
   affectedVulnerabilityCount: z.number().int().nonnegative(),
   unknownVulnerabilityCount: z.number().int().nonnegative(),
 });
@@ -1724,6 +1769,7 @@ query PackageInfoOverview(
         language @include(if: $includeVerboseFields)
         topics @include(if: $includeVerboseFields)
         pushedAt @include(if: $includeVerboseFields)
+        observedAt availability availabilityCheckedAt
       }
     }
     selectedVersion {
@@ -1762,7 +1808,7 @@ query PackageInfoOverview(
     }
     security {
       selectedVersionAffected assessmentStatus assessmentComplete assessmentReasons
-      ${overviewCorpusFields(params)} ${VULNERABILITY_COVERAGE_GAP_GUIDANCE}
+      ${overviewCorpusFields(params)} ${params.view === "text" ? VULNERABILITY_OVERVIEW_TEXT : VULNERABILITY_COVERAGE_GAP_GUIDANCE}
       affectedVulnerabilityCount unknownVulnerabilityCount
     }
     advisoryHistory: nativeAdvisoryHistory {
@@ -1821,6 +1867,9 @@ query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFiel
           language @include(if: $includeVerboseFields)
           topics @include(if: $includeVerboseFields)
           pushedAt @include(if: $includeVerboseFields)
+          observedAt
+          availability
+          availabilityCheckedAt
         }
       }
       selectedVersion {
@@ -1871,7 +1920,7 @@ query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFiel
         assessmentComplete
         assessmentReasons
         ${overviewCorpusFields(params)}
-        ${params.includeVerboseFields === false ? VULNERABILITY_COVERAGE_GAP_GUIDANCE : VULNERABILITY_COVERAGE_GAPS_FIELDS}
+        ${params.view === "text" ? VULNERABILITY_OVERVIEW_TEXT : params.includeVerboseFields === false ? VULNERABILITY_COVERAGE_GAP_GUIDANCE : VULNERABILITY_COVERAGE_GAPS_FIELDS}
         affectedVulnerabilityCount
         unknownVulnerabilityCount
       }
@@ -4366,6 +4415,14 @@ export class PackageIntelligenceServiceImpl
                     assessmentReasons: assessment.assessmentReasons,
                     corpusChecks: assessment.corpusChecks,
                     coverageGaps: assessment.coverageGaps,
+                    ...(assessment.componentCoverage && {
+                      componentCoverage: assessment.componentCoverage,
+                    }),
+                    ...(assessment.undecidedOutsideComponentsCount !==
+                      undefined && {
+                      undecidedOutsideComponentsCount:
+                        assessment.undecidedOutsideComponentsCount,
+                    }),
                     unknownVulnerabilityCount:
                       assessment.unknownVulnerabilityCount,
                   }

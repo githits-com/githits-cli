@@ -200,13 +200,10 @@ export function assertFindingAnalysis(rows: unknown, full = false): void {
       );
     for (const conflict of (analysis.conflicts ?? []) as unknown[]) {
       assertRecord(conflict, "analysis conflict");
-      // The backend omits a conflict reason the finding's reason states:
-      // full JSON keeps that null, compact JSON drops the field.
       assert(
         Array.isArray(conflict.claims) &&
           conflict.claims.length > 0 &&
-          (typeof conflict.reason === "string" ||
-            (full ? conflict.reason === null : !("reason" in conflict))),
+          typeof conflict.reason === "string",
         "analysis: conflict without claims or reason",
       );
       const ids = conflict.claims.map((claim: unknown) => {
@@ -252,12 +249,16 @@ function assertTransitiveVulnerabilityText(
     !text.includes("use -v"),
     `${context}: CLI-native transitive hint leaked into MCP output`,
   );
-  if (text.includes("... (+")) {
-    assert(
-      text.includes("use verbose=true or format=json"),
-      `${context}: capped transitive output missing MCP-native hint`,
-    );
-  }
+  // Compact text lists every dependency row, so the section has no
+  // omitted-rows hint; only the service's 500-row maximum is reported.
+  const start = text.indexOf("Resolved dependencies");
+  const end = text.indexOf("\nAdvisory sources", start);
+  const section = text.slice(start, end < 0 ? undefined : end);
+  assert(
+    !/\.\.\. \(\+\d+ more/.test(section) &&
+      !section.includes("use verbose=true or format=json"),
+    `${context}: dependency rows omitted behind a verbose hint`,
+  );
 }
 
 function assertTransitiveVulnerabilityJson(
@@ -1073,11 +1074,11 @@ async function runPkgInfoSmoke(
     "pkg_info default missing vulnerability status",
   );
   assert(
-    pkgInfoText.includes("Latest:"),
-    "pkg_info default missing latest vulnerability scope",
+    /affects? this version/.test(pkgInfoText),
+    "pkg_info default missing the version's vulnerability status",
   );
   assert(
-    pkgInfoText.includes("Native history:"),
+    pkgInfoText.includes("All versions:"),
     "pkg_info default missing package-wide vulnerability history scope",
   );
   assert(
@@ -1695,7 +1696,7 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
     "pkg_vulns scoped default missing scope echo",
   );
   assert(
-    scopedVulnsText.includes("No known direct vulnerabilities found"),
+    scopedVulnsText.includes("No known advisories affect this version"),
     "pkg_vulns scoped default missing current-risk statement",
   );
   assert(

@@ -327,11 +327,63 @@ fn publisher_reason(reason: Option<&str>, verbose: bool) -> (Option<Cow<'_, str>
         return (Some(Cow::Borrowed(reason)), false);
     }
     let normalized = reason.split_whitespace().collect::<Vec<_>>().join(" ");
-    if normalized.chars().count() > 160 {
-        let shortened: String = normalized.chars().take(157).collect();
-        return (Some(format!("{}...", shortened.trim_end()).into()), true);
+    match shorten_reason(&normalized) {
+        Some(shortened) => (Some(shortened.into()), true),
+        None => (Some(normalized.into()), false),
     }
-    (Some(normalized.into()), false)
+}
+
+/// Compact output keeps a publisher reason of up to about four wrapped lines
+/// whole. Most registry deprecation reasons are shorter; npm's longest common
+/// ones (tar, glob) are about 240 characters.
+const FULL_REASON_LIMIT: usize = 320;
+/// A longer reason is cut to about three lines, so the cut always saves more
+/// than the pointer to verbose output costs.
+const CUT_REASON_LIMIT: usize = 240;
+
+/// Cuts a long reason at its last sentence end within `CUT_REASON_LIMIT`, or
+/// else at its last word boundary with `...`. `None` when the reason is short
+/// enough or has no boundary to cut at.
+fn shorten_reason(normalized: &str) -> Option<String> {
+    let characters: Vec<char> = normalized.chars().collect();
+    if characters.len() <= FULL_REASON_LIMIT {
+        return None;
+    }
+    // A boundary is a space; the character before it may end a sentence.
+    let boundaries = (1..=CUT_REASON_LIMIT).filter(|&index| characters.get(index) == Some(&' '));
+    let (mut sentence, mut word) = (None, None);
+    for index in boundaries {
+        word = Some(index);
+        if ends_sentence(&characters[..index]) {
+            sentence = Some(index);
+        }
+    }
+    if let Some(end) = sentence {
+        return Some(characters[..end].iter().collect());
+    }
+    let head: String = characters[..word?].iter().collect();
+    let head = head.trim_end_matches([' ', ',', ';', ':', '-']);
+    Some(format!("{head}..."))
+}
+
+/// Abbreviations whose final period does not end a sentence.
+const ABBREVIATIONS: [&str; 5] = ["e.g.", "i.e.", "etc.", "vs.", "cf."];
+
+/// Whether `head`, the text before a space, ends a sentence.
+fn ends_sentence(head: &[char]) -> bool {
+    if !matches!(head.last(), Some('.' | '!' | '?')) {
+        return false;
+    }
+    let start = head
+        .iter()
+        .rposition(|&c| c == ' ')
+        .map_or(0, |space| space + 1);
+    let word: String = head[start..]
+        .iter()
+        .skip_while(|c| !c.is_alphabetic())
+        .flat_map(|c| c.to_lowercase())
+        .collect();
+    !ABBREVIATIONS.contains(&word.as_str())
 }
 
 fn publisher_replacement<'a>(

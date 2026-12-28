@@ -94,6 +94,7 @@ describe("createPackageSummaryTool — happy path", () => {
       registry: "NPM",
       packageName: "@types/node",
       includeVerboseFields: false,
+      view: "text",
     });
   });
 
@@ -112,6 +113,7 @@ describe("createPackageSummaryTool — happy path", () => {
       registry: "MAVEN",
       packageName: "org.apache.commons:commons-lang3",
       includeVerboseFields: false,
+      view: "text",
     });
   });
 
@@ -132,12 +134,19 @@ describe("createPackageSummaryTool — happy path", () => {
       packageName: "express",
       includeVerboseFields: true,
     };
-    expect(packageSummary).toHaveBeenNthCalledWith(1, detailed);
+    expect(packageSummary).toHaveBeenNthCalledWith(1, {
+      ...detailed,
+      view: "text",
+    });
     expect(packageSummary).toHaveBeenNthCalledWith(2, {
       ...detailed,
       compactJson: true,
+      view: "json",
     });
-    expect(packageSummary).toHaveBeenNthCalledWith(3, detailed);
+    expect(packageSummary).toHaveBeenNthCalledWith(3, {
+      ...detailed,
+      view: "json",
+    });
   });
 
   it("returns compact text in content[0].text by default", async () => {
@@ -152,7 +161,7 @@ describe("createPackageSummaryTool — happy path", () => {
     expect(text).toContain("63k stars, 14k forks, 123 issues");
     expect(text).toContain("Vulnerabilities");
     expect(text.replace(/\s+/g, " ")).toContain(
-      "Latest: 5 affected Native history: 5 known advisories across all versions",
+      '5 affect this version Advisories and fixes: pkg_vulns target="npm:express@4.18.2" All versions: 5 known advisories for the package itself',
     );
     expect(text).not.toContain("githits pkg vulns");
     expect(text).not.toContain("Install");
@@ -169,7 +178,9 @@ describe("createPackageSummaryTool — happy path", () => {
     );
     const text = result.content[0]?.text ?? "";
     expect(text).toContain("GitHub");
-    expect(text).toContain("Native advisory history (all versions)");
+    expect(text).toContain(
+      "Recent advisories for the package itself (2 of 5, all versions)",
+    );
     expect(text).toContain("Recent changes");
     expect(text).toContain("Versions");
     expect(text).toContain("214 published");
@@ -214,9 +225,9 @@ describe("createPackageSummaryTool — happy path", () => {
 
     const result = await tool.handler({ target: "npm:express" }, {});
     const text = result.content[0]?.text ?? "";
-    expect(text).toContain("Latest: none affected");
+    expect(text).toContain("None known to affect this version");
     expect(text).toContain(
-      "Native history: 5 known advisories across all versions",
+      "All versions: 5 known advisories for the package itself",
     );
     expect(text).not.toContain("Inspect history");
     expect(text).not.toContain("githits pkg vulns");
@@ -434,7 +445,7 @@ for (const mode of [
           expect(payload.vulnerabilities).toBeUndefined();
           expect(payload.securityError).toEqual(summary.securityError);
           expect(payload.advisoryHistory.total).toBe(5);
-        } else expect(text).toContain("Latest: unavailable");
+        } else expect(text).toContain("Not available");
       }
       if (mode === "history") {
         if (format === "json") {
@@ -444,7 +455,7 @@ for (const mode of [
           expect(payload.advisoryHistoryError).toEqual(
             summary.advisoryHistoryError,
           );
-        } else expect(text).toContain("Native history: unavailable");
+        } else expect(text).toContain("All versions: not available");
       }
 
       if (format === "json") {
@@ -506,6 +517,7 @@ describe("pkg_info batch input", () => {
       targets: [{ registry: "NPM", packageName: "express" }],
       includeVerboseFields: true,
       compactJson: true,
+      view: "json",
     });
   });
 

@@ -1,4 +1,4 @@
-use crate::{Failure, configuration};
+use crate::{Failure, configuration, trim_js as trim};
 use githits_tools::{ApiClient, ClientAttribution};
 use sha2::{Digest, Sha256};
 use std::{env, sync::LazyLock};
@@ -84,11 +84,6 @@ pub(crate) fn agent_identity(name: &str, version: &str) -> Option<String> {
 
 fn read_env(key: &str) -> Option<String> {
     env::var_os(key).map(|value| value.to_string_lossy().into_owned())
-}
-
-// Match JavaScript trim for the values that are hashed or sent over the wire.
-fn trim(value: &str) -> &str {
-    value.trim_matches(|ch: char| ch == '\u{feff}' || (ch.is_whitespace() && ch != '\u{0085}'))
 }
 
 fn resolve_session(

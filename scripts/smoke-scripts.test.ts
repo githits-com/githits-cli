@@ -396,8 +396,8 @@ it("rejects missing advisory publications, report details and artifact evidence"
     ].sort(),
   );
   for (const line of [
-    "Details: --details",
-    "Details: details=true",
+    "Use --details for full advisory texts.",
+    "Use details=true for full advisory texts.",
     "    GO GO-1  https://example.test/1",
   ]) {
     expect(
@@ -490,7 +490,7 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
     ).toEqual({ known: [], unexpected: ["terminal text"] });
   const nativeText = "package\n\n  high  GHSA-example  [affects this version]";
   const tsText =
-    "package\n\n  high  GHSA-example [1]  [affects this version]\n\nAdvisory sources\n  [1] a source\n\nFull advisory report: use details=true for selected package advisories.";
+    "package\n\n  high  GHSA-example [1]  [affects this version]\n\nAdvisory sources\n  [1] a source\n\nUse details=true for full advisory texts.";
   expect(compareVulnerabilityText(nativeText, tsText)).toEqual({
     known: [],
     unexpected: ["terminal text"],
@@ -565,7 +565,7 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
     { verbose: true },
   );
   expect(bundledWithSource).toContain(
-    "    GO-2025-0001 [1] | unscored\n      Summary",
+    "    GO-2025-0001 [1] | unrated\n      Summary",
   );
   expect(compareVulnerabilityText(bundled, bundledWithSource)).toEqual({
     known: [],
@@ -580,12 +580,12 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
   const cliWithActions = [
     nativeText,
     "",
-    "Full advisory report: githits vulns --verbose --json -- 'GHSA-example'",
-    "Full reports: add --details for selected package advisories.",
+    "Use --verbose for complete evidence.",
+    "Use --details for full advisory texts.",
   ].join("\n");
   expect(
     compareVulnerabilityText(
-      cliWithActions.replace(/Full advisory report: .*\n/, ""),
+      cliWithActions.replace(/Use --verbose .*\n/, ""),
       cliWithActions,
     ),
   ).toEqual({
@@ -603,7 +603,7 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
     "",
     "Related findings are not established as affecting this package.",
     "",
-    "Full reports: add --details for selected package and Related advisories.",
+    "Use --details for full advisory texts.",
   ].join("\n");
   const regularWithReason = `${nativeText}\n\nRelated findings are not established as affecting this package.`;
   expect(compareVulnerabilityText(regularWithReason, withRelated)).toEqual({
@@ -2162,7 +2162,7 @@ it("reports only estimate-driven wait drift for the same search action", () => {
 });
 
 it("isolates missing REST sample fields while preserving the negative decision", () => {
-  const base = "No known direct vulnerabilities found.";
+  const base = "No known advisories affect this version.";
   const caveat = "Source coverage and feed freshness unavailable.";
   const native = [base, caveat].join("\n");
   const reference = [
@@ -2184,7 +2184,7 @@ it("isolates missing REST sample fields while preserving the negative decision",
     ],
     unexpected: [],
   });
-  const incomplete = "No confirmed vulnerabilities affect this version.";
+  const incomplete = "No advisories are confirmed to affect this version.";
   expect(
     compareVulnerabilityText(
       native.replace(base, incomplete),
@@ -2201,13 +2201,13 @@ it("isolates missing REST sample fields while preserving the negative decision",
 });
 
 it("compares wrapped exclusion samples with or without publisher metadata", () => {
-  const base = "No known direct vulnerabilities found.";
+  const base = "No known advisories affect this version.";
   const caveat = "Source coverage and feed freshness unavailable.";
   const native = [base, caveat].join("\n");
   for (const sample of [
-    "Excluded example: GHSA-example\nhttps://github.com/advisories/GHSA-example",
-    "Excluded example: GHSA-example\n(GITHUB_PROJECT)\nSource-reported fix: 2.0.0\nhttps://example.org/a\nPublishers in sample: CVE_LIST,\nGITHUB_PROJECT",
-    "Non-affecting examples:\n  GHSA-example\nPublishers in sample: CVE_LIST,\nGITHUB_PROJECT",
+    "Non-affecting example: GHSA-example\nhttps://github.com/advisories/GHSA-example",
+    "Non-affecting example: GHSA-example\n(GitHub)\nSource-reported fix: 2.0.0\nhttps://example.org/a\nPublishers of non-affecting examples: CVE List,\nGitHub",
+    "Non-affecting examples:\n  GHSA-example\nPublishers of non-affecting examples: CVE List,\nGitHub",
   ]) {
     const reference = [base, sample, caveat].join("\n");
     expect(compareVulnerabilityText(native, reference)).toEqual({
@@ -2251,7 +2251,7 @@ it("requires inline publisher links and exact ranges", () => {
   const native =
     "    matched  >=1\n\ngithits pkg upgrade-review 'npm:p@1' --to TARGET";
   const reference =
-    "    matched  >=1\n    GITHUB_PROJECT\n      https://example.org/advisory\n\nDetails: --details\ngithits pkg upgrade-review 'npm:p@1' --to TARGET";
+    "    matched  >=1\n    GITHUB_PROJECT\n      https://example.org/advisory\n\nUse --details for full advisory texts.\ngithits pkg upgrade-review 'npm:p@1' --to TARGET";
   expect(compareVulnerabilityText(native, reference).unexpected).toEqual([
     "terminal text",
   ]);
@@ -2263,16 +2263,16 @@ it("requires inline publisher links and exact ranges", () => {
 
 it("requires compact and detailed source checks in both reports", () => {
   for (const checks of [
-    "Records: OSV registry, CVE, OSV repo | Empty: GitHub project\n  (untracked)",
-    "OSV registry: no records, success 2026-12-01 10:15Z",
+    "Advisory sources: records found in OSV, CVE List and OSV repository data; no\n  records in GitHub project advisories (project not tracked).",
+    "OSV: no records; last updated 2026-12-01 10:15Z",
   ]) {
     expect(
       comparePkgInfoText("Overview", `Overview\n\n${checks}`).unexpected,
     ).toEqual(["terminal text"]);
     expect(
       compareVulnerabilityText(
-        "No known direct vulnerabilities found.",
-        `No known direct vulnerabilities found.\n${checks}`,
+        "No known advisories affect this version.",
+        `No known advisories affect this version.\n${checks}`,
       ).unexpected,
     ).toEqual(["terminal text"]);
   }

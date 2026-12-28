@@ -534,15 +534,18 @@ pub(crate) fn severity_band(score: Option<f64>) -> Option<&'static str> {
 }
 
 pub(super) fn sort_advisories(rows: &mut [VulnerabilityAdvisory]) {
-    rows.sort_by_cached_key(|row| {
-        (
-            date(row.withdrawn_at.as_deref()).is_some(),
-            Reverse(row.is_malicious == Some(true)),
-            Reverse(severity_rank(row.severity_score)),
-            Reverse(date(row.published_at.as_deref())),
-            row.osv_id.clone(),
-        )
-    });
+    rows.sort_by_cached_key(advisory_order);
+}
+
+/// Report order: active first, malware first, then severity, recency and ID.
+pub(super) fn advisory_order(row: &VulnerabilityAdvisory) -> impl Ord + use<> {
+    (
+        date(row.withdrawn_at.as_deref()).is_some(),
+        Reverse(row.is_malicious == Some(true)),
+        Reverse(severity_rank(row.severity_score)),
+        Reverse(date(row.published_at.as_deref())),
+        row.osv_id.clone(),
+    )
 }
 
 pub(super) fn version_key(version: &str) -> (Vec<u64>, bool, Option<String>) {

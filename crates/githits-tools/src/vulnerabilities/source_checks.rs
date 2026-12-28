@@ -113,7 +113,8 @@ fn refresh(value: &str) -> &str {
     }
 }
 
-fn clock(value: &str) -> String {
+/// A backend timestamp as the report prints times, e.g. `2026-12-23 12:00Z`.
+pub(crate) fn clock(value: &str) -> String {
     static UTC: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"T(\d\d:\d\d):\d\d(?:\.\d+)?Z$").unwrap());
     UTC.replace(value, " ${1}Z").into_owned()

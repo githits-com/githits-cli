@@ -6,14 +6,8 @@
   Phase 1a merged in [#533](https://github.com/githits-com/githits-cli/pull/533);
   Phase 2 merged in [#535](https://github.com/githits-com/githits-cli/pull/535);
   Phase 3 needs design.
-- Owner: this CLI worktree; backend investigations have separate child worktrees.
-- User direction, 2026-11-03: improve CLI ergonomics from the supplied feedback;
-  exclude all skill changes because OP is reviewing those separately. Dispatch
-  backend agents for escaped-pipe regex handling and unified grep enclosing blocks.
-- The user invoked `$orchestrate` to implement ready Phase 1. Later phases
-  retain their contract and evidence gates; all skill changes remain excluded.
-- User direction after #530 merged: plan compact CLI regex guidance. Matching
-  is correct; explain alternation versus literal pipes in help, not runtime hints.
+- This plan covers CLI behavior. Skill changes remain out of scope.
+- Explain regex alternation and literal pipes in help. Keep matching unchanged.
 
 When complete, common valid CLI near-misses work without another call, failures
 provide a relevant next command when the request supplies enough information,
@@ -27,8 +21,6 @@ compact and accurate without silently changing caller intent.
 
 Phase 2 is based on refreshed `origin/main`
 `31b2fd60848aeab869c15540caf4f56596c2e012`, the merge of #533.
-Source feedback remains the supplied `feedback-summary-2026-11-03.docx`;
-its aggregate error/token figures are not reproduced measurements.
 
 - `AgenticAskHttpError.rateLimitScope` distinguishes `daily` from `request`.
   The service's exact daily-429 classification is nonretryable and preserves
@@ -50,19 +42,15 @@ its aggregate error/token figures are not reproduced measurements.
 - Grep's core error preserves raw GraphQL extensions. The current mapper drops
   validation `input_path`, `reason` and `expected`, retaining only `graphqlCode`.
   A local producer-shaped probe with `input_path: ["targets", 1]` confirms that
-  loss. Backend source already supplies typed paths, so this is not evidence
-  that the producer lacks attribution. Deployed shapes and generic validation
-  adoption remain the existing backlog gate; preparation `target_issues` is a
-  different contract and cannot prove that an operand was intended as a path.
+  loss. Verify the API response before adding recovery hints.
+  Preparation `target_issues` cannot establish that an operand was
+  intended as a path.
 
 These planning probes used pure parsers/error mappers and synthetic failures;
 no login, credentials, Research request or quota exhaustion was used. Runtime
 verification output belongs on the PR, not in permanent implementation docs.
 
-The completed regex investigation is preserved at
-[PkgSeer commit 0ab7fca](https://github.com/githits-com/pkgseer-backend/blob/0ab7fcad13bfc6b3c932cfc15ff5d4848a923f08/docs/analysis/2026-11-03-grep-regex-ergonomics.md).
-It established correct matching and route policy; #533 adopted the CLI guidance.
-Its separate backend schema-documentation note remains in PkgSeer's backlog.
+PR #533 added regex guidance after verifying the existing matching behavior.
 
 ## Scope and boundaries
 
@@ -88,8 +76,8 @@ and product candidates remain recorded below rather than silently disappearing.
 
 CLI owns textual argument tolerance and shell-native actions. Shared MCP-package
 helpers own reusable pure conversion and presentation; core services own wire
-types, selections and decoding. PkgSeer owns API diagnostics, source projections
-and authoritative read actions; aigrep owns matching and parsed source blocks.
+types, selections and decoding. The API provides diagnostics, matching,
+source projections and authoritative read actions.
 
 1. CLI parses user syntax, reports any reduction of requested context, and
    passes canonical service controls to the existing strict shared builders.
@@ -126,7 +114,7 @@ These are supported by the code/probes above, not assumptions about live latency
 
 Unknowns/product decisions: **none for Phase 2's Research increment**.
 Its typed limit scope and local search eligibility are verified. Grep operand
-recovery stays with [typed validation recovery](open-backlog.md#validation-error-recovery-after-pkgseer-phases-3-4):
+recovery stays with [typed validation recovery](open-backlog.md#structured-validation-error-recovery):
 verify deployed producer shapes and preserve their facts before adding hints.
 Phase 3 still needs budget units, supported commands and exact replay semantics.
 Phase 4 needs the released producer contract and any separately approved body
@@ -135,7 +123,7 @@ extension. These later unknowns do not block scoped Research recovery.
 No migrations, dependencies, caches, queues, retry layers, feature flags or
 background processes. Defaults remain stable except acceptance of the documented
 near-misses. No total-token, latency or backend-cost reduction is promised by
-formatting alone. Obtain approval before introducing infrastructure.
+formatting alone.
 
 ## Ordered phase map
 
@@ -145,7 +133,7 @@ formatting alone. Obtain approval before introducing infrastructure.
 | 1a — compact regex guidance | COMPLETE; merged #533 | Both CLI grep helps distinguish alternation/literal pipes and qualify route-dependent literal-text requirements. | Merged #530 and verified regex investigation; no backend change. |
 | 2 — scoped Research recovery | COMPLETE; pending merge | Daily Research exhaustion shows a scoped search example with a fixed query placeholder when an explicit search-compatible target exists. | Merged #533, existing typed rate-limit scope and local parser/quoting. Grep validation adoption remains separately gated. |
 | 3 — bounded readable output | NEEDS DESIGN at phase boundary | Opt-in text budgets preserve trust facts and provide honest access to omitted evidence. | Phase 2; representative output and replay evidence. |
-| 4 — backend-assisted enclosing symbols | WAITING ON NATIVE CONTRACT | Unified grep can opt into legacy-equivalent enclosing-symbol metadata and exact source-read ranges; source bodies remain conditional on cost. | Native implementation/release, PkgSeer adoption and verified wire contract. |
+| 4 — backend-assisted enclosing symbols | WAITING ON NATIVE CONTRACT | Unified grep can opt into legacy-equivalent enclosing-symbol metadata and exact source-read ranges; source bodies remain conditional on cost. | Verified API support for symbol metadata and source ranges. |
 
 ### Phase 1 — tolerate common arguments
 
@@ -170,10 +158,9 @@ placeholder. Assumptions: existing daily scope and search grammar remain stable.
 Unknowns/product decisions: **none**. Dependencies: merged #533 and existing
 pure parser/quoting/error contracts; no backend change or release.
 
-User correction on open PR #535: a conversational Research question is not a
-useful BM25 query. Show a fixed `your query` placeholder, labelled as an example,
-without keyword extraction or copying the original question. The caller fills
-in search terms; the CLI makes no automatic follow-up call.
+PR #535 uses a fixed `your query` placeholder for the search example.
+The caller supplies the search terms. The CLI avoids copying the original
+question or making an automatic follow-up call.
 
 Ownership: root `src/commands/research.ts` naturally owns this policy because it
 has the resolved explicit subject. One exported pure helper there is covered
@@ -227,14 +214,14 @@ Acceptance and targeted validation:
   packages/mcp/src/shared/shell-quote.test.ts
   packages/mcp/src/shared/unified-search-target.test.ts`, typecheck, targeted
   lint/format, build, and the four source/built CLI/MCP smoke modes. Keep smoke
-  auth handling isolated with the dev preset; never exhaust a real allowance
+  auth handling isolated. Never exhaust a real allowance
   to exercise this branch. Mocked command tests gate daily-limit behavior;
   normal live-smoke skips do not prove that branch.
 - Run one targeted qualitative CLI agent check using the existing harness:
   `bun run agent:e2e --agent codex --surface skills --server local --workload
-  eval/agentic/workloads/express-router.md`, with the dev preset and established
-  isolated eval credentials when available. Inspect raw tool calls, final answer,
-  metrics and isolation violations. The existing workload may not encounter a
+  eval/agentic/workloads/express-router.md` in an isolated test environment.
+  Inspect raw tool calls, final answer, metrics and isolation violations.
+  The existing workload may not encounter a
   daily limit: report whether it did, and do not claim it validates the new
   example if it did not. Report unavailable prerequisites honestly; no quota
   manipulation, new eval infrastructure or agent-quality/call-reduction claim.
@@ -242,11 +229,6 @@ Acceptance and targeted validation:
   stays intact; no model-token or latency improvement is promised. No changes
   to backend API fields, persistence, migrations or successful command output. Rollback
   is reverting the CLI example/docs; no operational rollout is needed.
-
-The scoped internal/external plan review is clean. During implementation, use
-the normal scoped review and draft-PR workflow. Retain the
-plan while later phases remain; after merge replace this detail with completion
-links and keep the durable contract in implementation docs.
 
 ### Phase 3 — bounded readable output
 
@@ -277,14 +259,10 @@ the preceding increment and captured output settle the contract.
 
 Status: **WAITING ON NATIVE CONTRACT**. Outcome: opt-in unified grep exposes
 legacy-equivalent enclosing-symbol identity/ranges with exact snapshot reads.
-Metadata is not a source body. The backend handoff records the user's accepted
-legacy-parity minimum; actual source bodies are conditional on a cheap, reviewed
-extension, not required for the first delivery.
-Assumptions: producer-owned bounds and read locators remain authoritative;
-default requests stay lean. Unknowns: released fields/API version, supported
-absence and any cheap body extension. Dependencies: aigrep implementation and
-release, PkgSeer adoption, then a verified client wire contract. This phase does
-not block independent CLI work, including Phase 1a's settled regex guidance.
+Start with enclosing-symbol metadata and read ranges. Consider source
+bodies separately once the API defines limits and omission behavior.
+Verify field availability, the API version and how missing metadata is
+represented before adding client support.
 
 Acceptance: requested symbol metadata and accurate source-read ranges survive
 CLI/MCP projection; absence, source identity, coverage and cursors remain honest;
@@ -294,12 +272,8 @@ appropriate wire/parity/smoke/eval evidence after the producer contract arrives.
 
 ## Backend dependencies
 
-Regex investigation is complete: matching is correct and Phase 1a needs no
-backend change. The small backend schema-description correction remains in
-PkgSeer's backlog and is owned there; it does not gate CLI help.
-Enclosing-symbol work remains native -> PkgSeer -> client adoption, as described
-above. Agent handles, runtime progress and execution results belong on PRs, not
-in this contract.
+Regex matching needs no changes. Enclosing-symbol support depends on
+the API contract described above.
 
 ## Deferred feedback candidates
 
@@ -314,21 +288,9 @@ in this contract.
   before adding comma grammar or fan-out disguised as one cheap operation.
 - Resolve context: explicit registry/task hints already exist; automatic local
   manifest inference and backend ranking changes are not part of this CLI plan.
-- Skill shortening/routing: explicitly excluded by the user; OP owns that review.
 
 ## Completion, delivery and cleanup
 
-Every implementation increment gets one scoped review workflow and a draft PR;
-routine commit/push/CI need no further permission. Merge/release/publish/deploy
-require their own explicit user approval. Keep releases per artifact; do not bump
-MCP solely because a CLI-only helper is physically in the shared package.
-
-After each merged increment, reorient against `origin/main`, update assumptions
-and detail only the next one or two phases. Do not claim later phases ready while
-their contracts are open. Move durable contracts to implementation docs with the
-code, put execution evidence on the implementing PR, and retain major deferred
-work in this plan/backlog. Delete this plan in the last increment's final push
-after clean review, transferring unresolved accepted items to `docs/plans/open-backlog.md`.
-Remove child worktrees/terminals only when their work is merged/discarded and
-there is no uncommitted or unpushed work. Retain unmerged backend work and
-children with uncommitted or unpushed changes.
+Document completed behavior in implementation docs. When all phases are
+complete, transfer deferred items to the [open backlog](open-backlog.md)
+and retire this plan.

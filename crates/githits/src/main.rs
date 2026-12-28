@@ -620,6 +620,11 @@ fn configuration(message: &str) -> Failure {
     Failure::new("INVALID_ARGUMENT", message, false)
 }
 
+// Match JavaScript String.trim for environment values shared with the published CLI.
+fn trim_js(value: &str) -> &str {
+    value.trim_matches(|ch: char| ch == '\u{feff}' || (ch.is_whitespace() && ch != '\u{0085}'))
+}
+
 fn parse_cli_number(
     raw: Option<&str>,
     name: &str,

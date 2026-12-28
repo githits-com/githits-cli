@@ -38,8 +38,21 @@ import {
   formatCorpusChecks,
 } from "./advisory-corpus.js";
 import {
-  advisoryLookupCommand,
-  formatCompactCoverageGaps,
+  advisoryGapMessage,
+  checkIdLines,
+  coverageProgress,
+  findingsRow,
+  formatCoverageGaps,
+  formatReportChecks,
+  isCommandRow,
+  isReportWideGap,
+  mergeCoverageRows,
+  placeComponentChecks,
+  reasonsRow,
+  rowIdentity,
+  undecidedComponentRows,
+  undecidedStatement,
+  verboseRetryNote,
 } from "./advisory-coverage.js";
 import { colorize, highlight } from "./colors.js";
 import { toIsoDate, toRelativeDate } from "./format-date.js";
@@ -72,6 +85,8 @@ import {
   incompleteAssessment,
   reviewedFixNotice,
   reviewedFixPointer,
+  verboseReportCall,
+  vulnerabilityReportCall,
 } from "./vulnerability-assessment.js";
 
 // --------------------------------------------------------------------
@@ -94,6 +109,11 @@ export interface LeanGithub {
   language?: string;
   topics?: string[];
   lastPushedAt?: string;
+  /** Full timestamp of the last successful read of these facts. */
+  observedAt?: string;
+  /** Last confirmed result. Absent means unconfirmed, not gone. */
+  availability?: string;
+  availabilityCheckedAt?: string;
 }
 
 export interface LeanVulnerability {
@@ -316,6 +336,13 @@ function buildGithub(
   }
   const lastPushedAt = toIsoDate(github.pushedAt);
   if (lastPushedAt) result.lastPushedAt = lastPushedAt;
+  assignIfDefined(result, "observedAt", github.observedAt);
+  assignIfDefined(result, "availability", github.availability);
+  assignIfDefined(
+    result,
+    "availabilityCheckedAt",
+    github.availabilityCheckedAt,
+  );
   return Object.keys(result).length > 0 ? result : undefined;
 }
 
@@ -509,7 +536,11 @@ export function formatPackageSummaryTerminal(
   if (support) sections.push(support);
   const lifecycle = options.verbose
     ? formatLifecycle(summary.lifecycle, width, summary.package.version)
-    : formatCompactLifecycle(buildLifecyclePayload(summary.lifecycle), width);
+    : formatCompactLifecycle(
+        buildLifecyclePayload(summary.lifecycle),
+        width,
+        options.surface ?? "cli",
+      );
   if (support && lifecycle) sections.push(lifecycle);
 
   // Description, wrapped.
@@ -526,13 +557,14 @@ export function formatPackageSummaryTerminal(
     options.verbose ?? false,
     width,
     options.position !== undefined,
+    options.surface ?? "cli",
   );
   if (fields.length > 0) {
     sections.push(fields.join("\n"));
   }
   const coverage = formatAdvisoryCoverage(
     lean,
-    summary.security?.corpusChecks,
+    summary.security,
     options.surface ?? "cli",
     width,
     options.verbose ?? false,
@@ -592,7 +624,7 @@ export function formatPackageSummaryTerminal(
       formatLicenseEvidence(lean.licenseInfo, width, options.surface ?? "cli"),
     );
   if (options.verbose) {
-    const verbose = buildVerboseSections(lean, useColors);
+    const verbose = buildVerboseSections(lean, useColors, width);
     if (verbose.length > 0) sections.push(verbose);
   }
 
@@ -602,11 +634,12 @@ export function formatPackageSummaryTerminal(
 /** Explain the failed checks and route unresolved advisories to their report. */
 function formatAdvisoryCoverage(
   lean: LeanPackageSummary,
-  checks: PackageSecurityOverview["corpusChecks"],
+  security: PackageSecurityOverview | undefined,
   surface: "cli" | "mcp",
   width: number,
   verbose: boolean,
 ): string {
+  const checks = security?.corpusChecks;
   const assessment = lean.vulnerabilities;
   if (!assessment) return "";
   const notice = reviewedFixNotice(assessment.assessmentReasons);
@@ -617,34 +650,42 @@ function formatAdvisoryCoverage(
     assessment.coverageGaps,
   );
   if (notice) lines.push(reviewedFixPointer(lean, surface, width));
-  if (
-    !verbose &&
-    assessment.coverageGaps?.some((gap) => gap.advisoryId || !gap.retryAt)
-  ) {
-    for (const line of formatCompactCoverageGaps(
-      assessment.coverageGaps,
-      surface === "cli",
-    ))
-      lines.push(wrapText(line, width));
-  } else if (assessment.coverageGaps?.length) {
+  // With undecided counts, the Vulnerabilities field counts the checks about
+  // advisories and points to their report; report-wide checks stay verbatim.
+  // A backend without the counts keeps every gap here.
+  const all = assessment.coverageGaps ?? [];
+  const gaps = undecidedCounts(security)
+    ? []
+    : all.filter((gap) => !isReportWideGap(gap));
+  if (!verbose && gaps.some((gap) => gap.advisoryId || !gap.retryAt)) {
+    for (const line of formatCoverageGaps(gaps, surface === "cli"))
+      lines.push(
+        // Overview rows are flush left, as wrapText leaves them.
+        isCommandRow(line)
+          ? sanitizeTerminalText(line.trim())
+          : wrapText(line, width),
+      );
+  } else if (gaps.length) {
     const explanations = new Set(
-      assessment.coverageGaps.map(({ message, nextStep, retryAt }) =>
-        retryAt
-          ? `${message} ${nextStep} Scheduled retry: ${retryAt}.`
-          : `${message} ${nextStep}`,
-      ),
+      gaps.map((gap) => {
+        const retry = verboseRetryNote(gap);
+        return `${advisoryGapMessage(gap)} ${gap.nextStep}${retry ? ` ${retry}` : ""}`;
+      }),
     );
     for (const explanation of explanations)
       lines.push(wrapText(explanation, width));
-    // CLI readers can open each unresolved advisory; MCP has no lookup tool.
-    const ids = [
-      ...new Set(
-        assessment.coverageGaps.flatMap((gap) => gap.advisoryId ?? []),
-      ),
-    ];
-    if (surface === "cli" && ids.length)
-      lines.push(`Details: ${advisoryLookupCommand(ids)}`);
-  } else if (assessment.assessmentComplete === false) {
+    // CLI text names the advisories to look up; MCP has no lookup tool.
+    const ids = [...new Set(gaps.flatMap((gap) => gap.advisoryId ?? []))];
+    if (surface === "cli")
+      lines.push(
+        ...checkIdLines(ids, true, "").map((line) =>
+          isCommandRow(line) ? line : wrapText(line, width),
+        ),
+      );
+  } else if (
+    !assessment.coverageGaps?.length &&
+    assessment.assessmentComplete === false
+  ) {
     const reasons = assessmentExplanations(
       (assessment.assessmentReasons ?? []).filter(
         (reason) =>
@@ -660,8 +701,26 @@ function formatAdvisoryCoverage(
     )
       lines.push(wrapText(incompleteAssessment + ".", width));
   }
+  const reportWide = all.filter(isReportWideGap);
+  // The Vulnerabilities field counts the undecided advisories of a component.
+  // Its checks are in the report that field names, and in verbose text here.
+  const reportChecks = formatReportChecks(
+    verbose
+      ? reportWide
+      : placeComponentChecks(
+          reportWide,
+          undecidedCounts(security)?.componentCoverage ?? [],
+          [],
+          false,
+        ).rest,
+    verbose,
+  );
+  if (reportChecks.length && lines.length) lines.push("");
+  lines.push(...reportChecks.flatMap((line) => wrapTerminalProse(line, width)));
+  // With undecided counts, the Vulnerabilities field has this call.
   if (
     assessment.unknownVulnerabilityCount &&
+    !undecidedCounts(security)?.undecidedOutsideComponentsCount &&
     lean.version &&
     SUPPORTED_VULN_REGISTRY_ARGS.some((registry) => registry === lean.registry)
   ) {
@@ -670,7 +729,7 @@ function formatAdvisoryCoverage(
       surface === "cli"
         ? `githits pkg vulns ${shellQuoteExact(target)} --scope unknown`
         : `pkg_vulns target=${JSON.stringify(target)} advisory_scope="unknown"`;
-    lines.push(`Inspect unresolved advisories: ${call}`);
+    lines.push(`Inspect undecided advisories: ${call}`);
   }
   return lines.join("\n");
 }
@@ -721,6 +780,8 @@ function resolveWidth(explicit: number | undefined): number {
 interface LabelledField {
   label: string;
   value: string;
+  /** Prose wrapped below the value, or in its place when the value is empty. */
+  note?: string;
 }
 
 function buildFieldList(
@@ -731,6 +792,7 @@ function buildFieldList(
   verbose: boolean,
   width: number,
   batch: boolean,
+  surface: "cli" | "mcp",
 ): string[] {
   const fields: LabelledField[] = [];
   const explicit = lean.requestedVersion !== undefined;
@@ -753,6 +815,7 @@ function buildFieldList(
       value: lean.licenseInfo.displayValue,
     });
 
+  const repositoryNote = formatRepositoryAvailability(lean.github);
   if (lean.repository) {
     const repositoryParts = [
       colorize(sanitizeTerminalText(lean.repository), "cyan", useColors),
@@ -762,11 +825,16 @@ function buildFieldList(
     fields.push({
       label: "Repository",
       value: repositoryParts.join(" "),
+      note: repositoryNote,
     });
   } else {
     const githubPopularity = formatGithubPopularity(lean.github);
-    if (githubPopularity) {
-      fields.push({ label: "GitHub", value: githubPopularity });
+    if (githubPopularity || repositoryNote) {
+      fields.push({
+        label: "GitHub",
+        value: githubPopularity ?? "",
+        note: repositoryNote,
+      });
     }
   }
   if (lean.registryRepository) {
@@ -813,12 +881,15 @@ function buildFieldList(
       value: `${formatCompactNumber(lean.downloads.total)} total${refreshed}`,
     });
   }
+  const target = reportTarget(lean);
   fields.push({
     label: "Vulnerabilities",
     value: formatVulnerabilityStatus(
       lean.vulnerabilities,
       lean.advisoryHistory,
-      assessesSelectedVersion(summary),
+      undecidedLines(lean, summary.security, surface, verbose),
+      target && vulnerabilityReportCall(target, surface),
+      !!undecidedCounts(summary.security)?.undecidedOutsideComponentsCount,
     ),
   });
 
@@ -834,10 +905,17 @@ function buildFieldList(
       field.label === "Requested" ||
       field.label === "Registry latest" ||
       field.label === "License context"
-        ? field.value
-            .split("\n")
-            .flatMap((value) => wrapText(value, valueWidth).split("\n"))
-        : [field.value];
+        ? field.value.split("\n").flatMap((value) =>
+            // The report command stays whole so it pastes as one line.
+            field.label === "Vulnerabilities" && isCommandRow(value)
+              ? [value]
+              : wrapText(value, valueWidth).split("\n"),
+          )
+        : field.value
+          ? [field.value]
+          : [];
+    if (field.note)
+      valueLines.push(...wrapText(field.note, valueWidth).split("\n"));
     return valueLines.map((value, index) =>
       index === 0
         ? `${field.label.padEnd(labelWidth)}  ${value}`
@@ -846,6 +924,27 @@ function buildFieldList(
   });
 
   return lines;
+}
+
+/**
+ * Explain a repository that is gone or replaced. GitHub answers the same for
+ * private and removed projects, so the text must not claim deletion. Other
+ * values, including ones this client does not know, add nothing.
+ */
+function formatRepositoryAvailability(
+  github: LeanGithub | undefined,
+): string | undefined {
+  const checked = toIsoDate(github?.availabilityCheckedAt);
+  const read = toIsoDate(github?.observedAt);
+  const asOf = checked ? ` as of ${checked}` : "";
+  switch (github?.availability) {
+    case "NOT_FOUND":
+      return `Not found on GitHub${asOf} (made private or removed).${read ? ` Repository facts last read ${read}.` : ""}`;
+    case "REPLACED":
+      return `Another project uses this address${asOf}. Repository facts describe the original project${read ? `, last read ${read}` : ""}.`;
+    default:
+      return undefined;
+  }
 }
 
 function formatGithubPopularity(
@@ -868,48 +967,136 @@ function formatGithubPopularity(
   return parts.length > 0 ? parts.join(", ") : undefined;
 }
 
+/** The release a vulnerability report can be requested for, if any. */
+function reportTarget({
+  registry,
+  name,
+  version,
+}: LeanPackageSummary):
+  | { registry: string; name: string; version: string }
+  | undefined {
+  return version &&
+    SUPPORTED_VULN_REGISTRY_ARGS.some((supported) => supported === registry)
+    ? { registry, name, version }
+    : undefined;
+}
+
+/** The undecided counts, when the backend served them. */
+function undecidedCounts(
+  security: PackageSecurityOverview | undefined,
+):
+  | Required<
+      Pick<
+        PackageSecurityOverview,
+        "componentCoverage" | "undecidedOutsideComponentsCount"
+      >
+    >
+  | undefined {
+  if (
+    security?.componentCoverage === undefined &&
+    security?.undecidedOutsideComponentsCount === undefined
+  )
+    return undefined;
+  return {
+    componentCoverage: security.componentCoverage ?? [],
+    undecidedOutsideComponentsCount:
+      security.undecidedOutsideComponentsCount ?? 0,
+  };
+}
+
+/**
+ * What GitHits could not determine, with the call that lists the advisories
+ * and reasons unless the text already has it. An advisory can be undecided for the package and a component,
+ * so the two counts are never added together. The overview serves no affected
+ * IDs, so its count can hold advisories that already count as affected, and it
+ * cannot say "more" as the report does.
+ */
+function undecidedLines(
+  lean: LeanPackageSummary,
+  security: PackageSecurityOverview | undefined,
+  surface: "cli" | "mcp",
+  verbose: boolean,
+): string[] {
+  const counts = undecidedCounts(security);
+  if (!counts) return [];
+  const outside = counts.undecidedOutsideComponentsCount;
+  const rows = undecidedComponentRows(counts.componentCoverage);
+  const lines = [
+    undecidedStatement(counts.componentCoverage),
+    ...(verbose
+      ? mergeCoverageRows(rows).map(
+          (row) =>
+            `  ${rowIdentity(row, counts.componentCoverage)}: ${row[0]?.unresolvedAdvisoryCount} undecided`,
+        )
+      : []),
+    outside
+      ? `GitHits could not determine whether ${outside} ${outside === 1 ? "advisory applies" : "advisories apply"} to the package itself.`
+      : undefined,
+  ].filter((line) => line !== undefined);
+  const target = reportTarget(lean);
+  if (!lines.length || !target) return lines;
+  // The default report gives the reasons of the package's own advisories, and
+  // its call is already there when advisories affect the release.
+  if (rows.length) lines.push(reasonsRow(verboseReportCall(target, surface)));
+  else if (!lean.vulnerabilities?.total)
+    lines.push(reasonsRow(vulnerabilityReportCall(target, surface)));
+  return lines;
+}
+
 function formatVulnerabilityStatus(
   vulns: LeanVulnerabilities | undefined,
   history: LeanAdvisoryHistory | undefined,
-  showSelected: boolean,
+  undecided: readonly string[] = [],
+  /** The call that lists the affected advisories. */
+  report?: string,
+  /** `undecided` counts the package's own undecided advisories. */
+  counted = false,
 ): string {
-  const label = showSelected ? "Selected" : "Latest";
   let selected: string;
   const status = vulns?.assessmentStatus;
-  if (!vulns) selected = `${label}: unavailable`;
-  else if (vulns.total > 0) selected = `${label}: ${vulns.total} affected`;
+  if (!vulns) selected = "Not available";
+  else if (vulns.total > 0)
+    selected = `${vulns.total} ${vulns.total === 1 ? "affects" : "affect"} this version`;
   else if (status === "UNSUPPORTED")
-    selected = `${label}: vulnerability data unavailable for this registry`;
-  else if (status === "NOT_ASSESSED")
-    selected = `${label}: no release assessed`;
+    selected = "Advisory checks are not supported for this registry";
+  else if (status === "NOT_ASSESSED") selected = "This version was not checked";
   else if (
     status !== undefined &&
     status !== "NON_AFFECTING" &&
     status !== "AFFECTED" &&
     status !== "UNKNOWN"
   )
-    selected = `${label}: ${status}`;
+    selected = status;
   else if (
     vulns.assessmentComplete === false ||
     status === "UNKNOWN" ||
     (vulns.unknownVulnerabilityCount ?? 0) > 0
   )
-    selected = `${label}: 0 known to affect this release`;
-  else selected = `${label}: none affected`;
-  const lines = [selected];
+    selected = "None confirmed to affect this version";
+  else selected = "None known to affect this version";
+  // A check of the whole release can still raise the count.
+  const checking = vulns?.coverageGaps?.some(
+    (gap) =>
+      isReportWideGap(gap) && coverageProgress(gap.progress) === "CONTINUING",
+  );
+  const lines = [
+    checking ? `${selected}; GitHits is still checking` : selected,
+    ...(vulns?.total && report ? [findingsRow(report)] : []),
+    ...undecided,
+  ];
   const unknown = vulns?.unknownVulnerabilityCount ?? 0;
-  if (unknown > 0)
+  if (unknown > 0 && !counted)
     lines.push(
-      `${unknown} ${unknown === 1 ? "advisory could" : "advisories could"} not be evaluated for this release.`,
+      `${unknown} ${unknown === 1 ? "advisory could" : "advisories could"} not be evaluated for this version.`,
     );
   if (history) {
     const noun = history.total === 1 ? "advisory" : "advisories";
     lines.push(
       history.total === 0
-        ? "Native history: none known across all versions"
-        : `Native history: ${history.total} known ${noun} across all versions`,
+        ? "All versions: no known advisories for the package itself"
+        : `All versions: ${history.total} known ${noun} for the package itself`,
     );
-  } else lines.push("Native history: unavailable");
+  } else lines.push("All versions: not available");
   return lines.join("\n");
 }
 
@@ -989,22 +1176,28 @@ function formatLicenseEvidence(
 function buildVerboseSections(
   lean: LeanPackageSummary,
   useColors: boolean,
+  width: number,
 ): string {
   const blocks: string[] = [];
 
   if (lean.github) {
-    const github = formatVerboseGithub(lean.github, useColors);
+    const github = formatVerboseGithub(lean.github, useColors, width);
     if (github) blocks.push(github);
   }
 
   if (lean.advisoryHistory?.recent?.length) {
     blocks.push(
-      formatVerboseAdvisories(lean.advisoryHistory.recent, useColors),
+      formatVerboseAdvisories(
+        lean.advisoryHistory.recent,
+        lean.advisoryHistory.total,
+        useColors,
+        width,
+      ),
     );
   }
 
   if (lean.recentChanges && lean.recentChanges.length > 0) {
-    blocks.push(formatVerboseChanges(lean.recentChanges, useColors));
+    blocks.push(formatVerboseChanges(lean.recentChanges, useColors, width));
   }
   if (lean.selectedChangelog) {
     const heading = "Selected-release changelog";
@@ -1013,6 +1206,7 @@ function buildVerboseSections(
         ? formatVerboseChanges(
             [lean.selectedChangelog.entry],
             useColors,
+            width,
             heading,
           )
         : `${highlight(heading, useColors)}\n  No notes for this release.`,
@@ -1022,9 +1216,17 @@ function buildVerboseSections(
   return blocks.join("\n\n");
 }
 
+/** `value` wrapped beside `lead`, whose spacing stays as given. */
+function hangingLines(lead: string, value: string, width: number): string[] {
+  return wrapText(value.trim(), Math.max(1, width - lead.length))
+    .split("\n")
+    .map((line, index) => (index ? " ".repeat(lead.length) : lead) + line);
+}
+
 function formatVerboseGithub(
   github: LeanGithub,
   useColors: boolean,
+  width: number,
 ): string | undefined {
   const fields: LabelledField[] = [];
   if (github.language)
@@ -1045,8 +1247,12 @@ function formatVerboseGithub(
   return fields.length > 0
     ? [
         highlight("GitHub", useColors),
-        ...fields.map(
-          (field) => `  ${field.label.padEnd(labelWidth)}  ${field.value}`,
+        ...fields.flatMap((field) =>
+          hangingLines(
+            `  ${field.label.padEnd(labelWidth)}  `,
+            field.value,
+            width,
+          ),
         ),
       ].join("\n")
     : undefined;
@@ -1054,13 +1260,20 @@ function formatVerboseGithub(
 
 function formatVerboseAdvisories(
   advisories: LeanVulnerability[],
+  total: number,
   useColors: boolean,
+  width: number,
 ): string {
   const labelWidth = Math.max(
     ...advisories.map((a) => (a.severityLabel ?? "").length),
   );
   const lines = [
-    highlight("Native advisory history (all versions)", useColors),
+    highlight(
+      advisories.length < total
+        ? `Recent advisories for the package itself (${advisories.length} of ${total}, all versions)`
+        : "Advisories for the package itself (all versions)",
+      useColors,
+    ),
   ];
   for (const advisory of advisories) {
     const parts: string[] = [];
@@ -1068,8 +1281,10 @@ function formatVerboseAdvisories(
     if (label.trim().length > 0) parts.push(label);
     if (advisory.id) parts.push(sanitizeTerminalText(advisory.id));
     if (advisory.publishedAt) parts.push(advisory.publishedAt);
-    if (advisory.summary) parts.push(sanitizeTerminalText(advisory.summary));
     lines.push(`  ${parts.join("  ")}`);
+    // Titles take their own row, as in the vulnerability report.
+    if (advisory.summary)
+      lines.push(...hangingLines("    ", advisory.summary, width));
   }
   return lines.join("\n");
 }
@@ -1077,14 +1292,19 @@ function formatVerboseAdvisories(
 function formatVerboseChanges(
   entries: LeanRecentChange[],
   useColors: boolean,
+  width: number,
   heading = "Recent changes",
 ): string {
   const lines = [highlight(heading, useColors)];
   for (const entry of entries) {
     const parts: string[] = [sanitizeTerminalText(entry.version)];
     if (entry.date) parts.push(entry.date);
-    if (entry.summary) parts.push(sanitizeTerminalText(entry.summary));
-    lines.push(`  ${parts.join("  ")}`);
+    const head = `  ${parts.join("  ")}`;
+    lines.push(
+      ...(entry.summary
+        ? hangingLines(`${head}  `, entry.summary, width)
+        : [head]),
+    );
   }
   return lines.join("\n");
 }

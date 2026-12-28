@@ -739,8 +739,12 @@ no claim about support or about which runtime a project uses.
 Compact output covers the selected release's publication date, license evidence,
 lifecycle and vulnerability assessment, and package-wide description, adoption,
 repository popularity and native advisory history. A historical selection
-shows the observed registry latest separately. When relevant, `Selected:` labels assessed
-release risk and `Native history:` labels the package-wide advisory count.
+shows the observed registry latest separately. The Vulnerabilities
+field says how many advisories affect that release (`4 affect this version`,
+`None known to affect this version`, or `None confirmed ...` when the check is
+incomplete), adds `; GitHits is still checking` while a check of the whole
+release runs, and `All versions:` counts those of the package itself, without
+bundled components.
 The full package-wide advisory report is available through
 `githits pkg vulns <registry>:<name> --scope all`.
 
@@ -764,8 +768,9 @@ Use one to 30 `--package` flags for a batch. Each entry selects its own
 release. Batch text shows a numbered, registry-qualified release heading and
 the registry latest when available. Batch text and JSON preserve duplicates.
 When advisory checks are incomplete, the overview includes their reported
-coverage gaps and next steps. Text points to `pkg vulns` with the exact
-resolved release and `--scope unknown` when unresolved advisories exist.
+coverage gaps and next steps. Text gives one `pkg vulns` command for the exact
+resolved release when advisories affect it (`Advisories and fixes:`), and the
+`--verbose` one when bundled advisories are undecided (`Reasons and IDs:`).
 
 Results stay on stdout. The CLI exits 1 if any target fails or any evidence
 source is throttled. Other nullable evidence errors leave the resolved release
@@ -905,9 +910,9 @@ Lists known CVE / OSV advisories for a package: severity, affected version
 ranges, fix versions, and upgrade targets. CLI text shows every selected direct
 and transitive advisory row. `--verbose` adds aliases, dates where relevant,
 malicious-advisory markers, and complete range/fix evidence without changing row
-completeness. `--json` emits structured assessment data; combine it with `--details` for source reports. MCP compact text
-retains its five-row cap and MCP-native completion hint; MCP verbose text is
-complete. Malicious-package advisories (supply-chain attacks flagged by OSV)
+completeness. `--json` emits structured assessment data; combine it with `--details` for source reports. MCP compact and
+verbose text show the same rows; only the service's 500-row dependency-list
+maximum can leave dependency rows out, and the text says so. Malicious-package advisories (supply-chain attacks flagged by OSV)
 surface in a separate `MALWARE` bucket that sorts above all CVE advisories.
 
 `--transitive` is an explicit opt-in for npm-audit-style evidence about
@@ -945,10 +950,11 @@ Occurrence-specific `matchedAffectedVersionRanges` and
 The service performs one field-minimal query after direct pagination using the
 resolved root version and fails closed on malformed identity/count/fix evidence;
 there is no graph payload, occurrence cap, or partial direct-only fallback.
-CLI compact text renders every selected transitive row and has no advisory-row
-cap. MCP compact text renders at most five selected rows and ends with the
-MCP-native `use verbose=true or format=json` hint when rows are hidden; verbose
-text renders every row. For transitive verbose text, detail labels align beneath
+CLI and MCP compact text render every selected transitive row; there is no
+advisory-row cap, and verbose text adds detail. A compact affected transitive row is the headline (severity,
+`package@version`, ID, citation marker, then `fix <nearest>` or, without a
+higher fix, `affected <ranges>, no fix reported`) and the title; when that
+headline does not fit, the `matched` and `nearest fix` rows stay. For transitive verbose text, detail labels align beneath
 the package coordinate. Affected rows show `matched`, `nearest fix`, and only
 non-redundant `higher fixes`, then verbose aliases. Non-affecting verbose rows show
 advisory-wide `advisory ranges`, `advisory fixes`, and aliases without implying
@@ -970,17 +976,17 @@ For vcpkg, quote exact port revisions such as `githits pkg vulns 'vcpkg:openssl@
 
 **Version validation.** `pkg vulns` accepts exact Go versions with or without their canonical lowercase `v` and sends the backend the `v`-prefixed form. Tag-style inputs such as npm `@v4.18.0` remain rejected client-side with `INVALID_ARGUMENT` for other registries except Swift.
 
-**Malware marker.** Advisories with `isMalicious: true` render with a red/bold `MALWARE` column (optionally combined as `MALWARE | crit` when both flags exist). Count surfaces in the summary breakdown line as `N MALWARE | N crit | ...`. Buckets partition every returned advisory: `MALWARE + crit + high + medium + low + unrated = advisories.length`, which equals `summary.total` when the upstream count and list stay consistent. Non-malicious advisories without a CVSS score bucket under `unrated` so the breakdown reconciles with the header total (common for PyPI / Rust advisories where CVSS may be absent).
+**Malware marker.** Advisories with `isMalicious: true` render with a red/bold `MALWARE` column (optionally combined as `MALWARE | critical` when both flags exist). The opening counts them first, as `1 malware, 2 critical, ...`. Buckets partition every returned advisory: `malware + critical + high + medium + low + unrated = advisories.length`, which equals `summary.total` when the upstream count and list stay consistent. Non-malicious advisories without a CVSS score bucket under `unrated` so the counts add up to the total (common for PyPI / Rust advisories where CVSS may be absent).
 
 **Affected-range truncation (terminal-width aware).** The `affected` detail row under each advisory caps at 4 ranges on narrow terminals (≤119 cols), 6 on standard-wide (120–159 cols), and 8 on ultrawide (≥160 cols). The remainder collapses into a dim `... (+N more; use -v)` hint. Verbose mode (`-v`) shows every range. Verbose JSON retains all ranges supplied by the backend.
 
 **Matched ranges.** Default version checks lead with the matched ranges. In expanded text, affecting direct rows show backend-provided `matchedAffectedVersionRanges` as `matched` when it differs from the complete advisory-wide affected list or that list is truncated. Identical full lists are not repeated. The client does not evaluate versions or ranges.
 
-**Unrated severity column.** Advisories with no CVSS score (common on RUSTSEC / PYSEC upstreams) render with a dim `unrated` label in the severity column rather than an empty gutter, matching the header-breakdown vocabulary. They sort below banded advisories within the active bucket.
+**Unrated severity column.** Advisories with no CVSS score (common on RUSTSEC / PYSEC upstreams) render with a dim `unrated` label in the severity column rather than an empty gutter, matching the severity counts of the opening. They sort below banded advisories within the active bucket.
 
 **Placeholder summary stripping.** When the upstream advisory feed returns the literal string `No summary available` (an OSV convention), both the JSON envelope and the terminal row drop the field entirely — absence of `summary` is the signal, and the advisory row is shorter as a result.
 
-**Upgrade-path ordering.** `upgradePaths` are de-duplicated and sorted ascending by semver-ish comparison (pre-release suffixes rank below the matching base release), for predictable display as `Candidate fix versions: 3.11.0, 4.0.0-rc1, 4.5.0, 4.19.2, ...`. The backend filters these candidates against merged affected ranges across selected advisories, excluding uncertain candidates. It does not verify release existence in package catalogs. Display order does not establish upgrade suitability or minimum churn; per-advisory `fixed in` remains source-reported evidence.
+**Upgrade-path ordering.** `upgradePaths` are de-duplicated and sorted ascending by semver-ish comparison (pre-release suffixes rank below the matching base release), for predictable display as `Upgrade to 4.5.0 or 4.19.2 fixes all 4 advisories.` The backend verified each one as not affected; see "Fix evidence" in `package-vulnerability-assessments.md` for what that covers and its caveat. Display order does not establish upgrade suitability or minimum churn; per-advisory `fixed in` remains source-reported evidence.
 
 **Output envelope.** `{registry, name, version, requestedVersion?, filter?, summary: {scope, total, affected?, bySeverity?, samplePublishers?, nonAffectingExamples?, latestAdvisoryModifiedAt?, corpusChecks?, coverageGapCounts?, coverageNextSteps?, sourceCoverage?, feedFreshness?}, advisories?, upgradePaths?, upgradePathsStatus?}`. `filter` echoes only explicit caller filters and non-default advisory scope. Compact exclusions use `matchingFix` only for an exact match to the inspected version. Each direct advisory: `{id?, advisoryUrl?, sourcePublisher?, sourceId?, aliases?, summary?, severity?, severityLabel?, affectedRanges?, affectsInspectedVersion?, matchedAffectedVersionRanges?, fixedIn?, fixEvidence?, publishedAt?, modifiedAt?, withdrawnAt?, isMalicious?}`. Transitive occurrences additionally use optional advisory-wide `affectedRanges` and `fixedIn`, while required `matchedAffectedVersionRanges` and `fixVersionsAboveResolved` remain occurrence-specific evidence. `modifiedAt` included only when it differs from `publishedAt`. `isMalicious` included only when `true`.
 

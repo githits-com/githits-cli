@@ -784,14 +784,19 @@ describe("native lifecycle inspection causal path", () => {
     });
     const compact = JSON.parse(result.content[0]!.text!).results[0].info
       .lifecycle;
-    expect(compact.findings[0].reason.length).toBeLessThanOrEqual(160);
+    // Cut at a word boundary within the limit; JSON carries no pointer.
+    expect(compact.findings[0].reason).toBe(
+      `${"Publisher explanation ".repeat(10)}Publisher...`,
+    );
     expect(compact.findings[0].reasonTruncated).toBe(true);
     expect(compact.findings[0].replacement).toBe(replacement);
     const text = await tool.handler({ target: "npm:request" });
     expect(text.content[0]!.text!.replace(/\s+/g, " ")).toContain(
       "publisher suggests new-package",
     );
-    expect(text.content[0]!.text).toContain("verbose output");
+    expect(text.content[0]!.text!.replace(/\s+/g, " ")).toContain(
+      "Publisher...; publisher suggests new-package. Full reason: verbose=true.",
+    );
     const full = await tool.handler({
       target: "npm:request",
       format: "json",
@@ -850,7 +855,7 @@ describe("native lifecycle inspection causal path", () => {
   );
 
   it("preserves Unicode code points when compacting finding and retained-warning reasons", async () => {
-    const reason = "😀".repeat(170);
+    const reason = "😀 ".repeat(200).trimEnd();
     const lifecycle = assessment([
       {
         ...finding("NPM", "request", "2.88.2", "DEPRECATED", "DEPRECATION"),
@@ -874,7 +879,7 @@ describe("native lifecycle inspection causal path", () => {
     });
     const json = JSON.parse(result.content[0]!.text!).results[0].info.lifecycle;
     for (const item of [json.findings[0], json.retainedWarnings[0]]) {
-      expect(item.reason).toBe(`${"😀".repeat(157)}...`);
+      expect(item.reason).toBe(`${"😀 ".repeat(120).trimEnd()}...`);
       expect(item.reasonTruncated).toBe(true);
     }
     const text = await tool.handler({ target: "npm:request" });

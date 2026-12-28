@@ -58,9 +58,9 @@ package operands and canonical package casing are supported.
 version-not-found recovery. `resolve` still rejects canonical targets locally. Grep `target_issues`, validation, indexing and auth
 recovery follow their existing contracts.
 
-Structured validation recovery using `input_path` and `reason` is deferred until
-PkgSeer phases 3-4 ship; the remaining work is recorded in the
-[open backlog](../plans/open-backlog.md#validation-error-recovery-after-pkgseer-phases-3-4).
+The [structured validation recovery backlog](../plans/open-backlog.md#structured-validation-error-recovery)
+tracks support for `input_path` and `reason` once the API returns stable
+validation details.
 
 Tests cover service decoding, real tool boundaries, shared output, CLI
 operands, malformed fields, forward compatibility and complete CLI/MCP JSON
