@@ -1037,7 +1037,8 @@ function undecidedCounts(
 
 /**
  * What GitHits could not determine, with the call that lists the advisories
- * and reasons unless the text already has it. The package's own count stays
+ * and reasons unless the text already has it. The count of checks outside the
+ * listed components (the package, or files GitHits could not identify) stays
  * apart from the bundled one. The backend's bundled count leaves out affected
  * advisories, as the report does. The component rows can hold affected ones and
  * come without affected IDs, so their counts are left to the verbose report.
@@ -1064,7 +1065,7 @@ function undecidedLines(
       possible ? " other" : " more",
     ),
     outside
-      ? `GitHits could not determine whether ${outside} ${outside === 1 ? "advisory applies" : "advisories apply"} to the package itself.`
+      ? `GitHits could not determine whether ${outside} ${outside === 1 ? "advisory applies" : "advisories apply"} to the package or to bundled files it could not identify.`
       : undefined,
   ].filter((line) => line !== undefined);
   const target = reportTarget(lean);

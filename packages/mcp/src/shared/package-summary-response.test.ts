@@ -1872,7 +1872,7 @@ describe("undecided advisory counts in overviews", () => {
     [
       { componentCoverage: [], undecidedOutsideComponentsCount: 1 },
       [
-        "GitHits could not determine whether 1 advisory applies to the package itself.",
+        "GitHits could not determine whether 1 advisory applies to the package or to bundled files it could not identify.",
       ],
     ],
     [
@@ -1883,7 +1883,7 @@ describe("undecided advisory counts in overviews", () => {
       },
       [
         statement(8),
-        "GitHits could not determine whether 2 advisories apply to the package itself.",
+        "GitHits could not determine whether 2 advisories apply to the package or to bundled files it could not identify.",
       ],
     ],
     [
@@ -2092,14 +2092,14 @@ describe("undecided advisory counts in overviews", () => {
       for (const verbose of [false, true]) {
         const text = field(summary, verbose);
         expect(text).toContain(
-          `GitHits could not determine whether 4 more bundled advisories apply. GitHits could not determine whether 2 advisories apply to the package itself. ${pointer.cli}`,
+          `GitHits could not determine whether 4 more bundled advisories apply. GitHits could not determine whether 2 advisories apply to the package or to bundled files it could not identify. ${pointer.cli}`,
         );
         // Row counts include affected advisories, so they would not add up.
         expect(text).not.toMatch(/linux_x86_64|\d undecided/);
       }
       summary.security!.vulnerabilityCount = 0;
       expect(field(summary)).toStartWith(
-        `None confirmed to affect this version GitHits could not determine whether 2 advisories apply to the package itself. ${pointer.cli}`,
+        `None confirmed to affect this version GitHits could not determine whether 2 advisories apply to the package or to bundled files it could not identify. ${pointer.cli}`,
       );
     });
 
@@ -2218,7 +2218,7 @@ describe("undecided advisory counts in overviews", () => {
         for (const verbose of [false, true]) {
           const text = field(summary, verbose);
           expect(text).toContain(
-            `${findings.cli} 31 more possibly affect bundled components (1 critical, 16 high, 11 medium, 1 low, 2 unrated). GitHits could not determine whether 9 other bundled advisories apply. GitHits could not determine whether 3 advisories apply to the package itself. ${pointer.cli} All versions:`,
+            `${findings.cli} 31 more possibly affect bundled components (1 critical, 16 high, 11 medium, 1 low, 2 unrated). GitHits could not determine whether 9 other bundled advisories apply. GitHits could not determine whether 3 advisories apply to the package or to bundled files it could not identify. ${pointer.cli} All versions:`,
           );
           // The package's own undecided count already stands for these.
           expect(text).not.toContain("could not be evaluated");
