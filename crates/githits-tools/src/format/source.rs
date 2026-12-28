@@ -120,12 +120,24 @@ impl SourceResolution<'_> {
         let served = self.served?;
         let source = served.label()?;
         let mut details = Vec::new();
+        let indexed_ref = served
+            .git_ref
+            .filter(|value| served.commit_sha.is_some() && !sha_like(value));
+        if self.freshness == Some("current")
+            && let Some(requested) = self.requested
+            && requested.kind == Some("repo_tag")
+            && let Some(tag) = requested.git_ref.filter(|tag| !tag.is_empty())
+            && Some(tag) != indexed_ref
+            && self
+                .resolved
+                .is_some_and(|resolved| resolved.same_commit(served))
+        {
+            details.push(format!("requested {tag}"));
+        }
         if let Some(date) = served.commit_date() {
             details.push(format!("committed {date}"));
         }
-        if served.commit_sha.is_some()
-            && let Some(reference) = served.git_ref.filter(|value| !sha_like(value))
-        {
+        if let Some(reference) = indexed_ref {
             details.push(format!("indexed from ref {reference}"));
         }
         if let Some(release) = served.release.or_else(|| {

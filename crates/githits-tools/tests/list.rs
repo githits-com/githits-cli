@@ -230,6 +230,54 @@ async fn scope_retry_pins_public_repository_and_keeps_selection_without_the_curs
 }
 
 #[tokio::test]
+async fn requested_tag_only_labels_its_current_commit_and_keeps_the_read_pin() {
+    let repo = "https://github.com/example/demo";
+    let target = "github:example/demo@v1.18.15";
+    let sha = "0123456789abcdef0123456789abcdef01234567";
+    let pin = format!("github:example/demo@{sha}");
+    for (freshness, resolved_repo, resolved_sha, indexed_ref, show) in [
+        ("current", repo, sha, sha, true),
+        ("current", repo, sha, "main", true),
+        ("current", repo, sha, "v1.18.15", false),
+        ("fallback_recent", repo, sha, sha, false),
+        ("provisional", repo, sha, sha, false),
+        ("current", repo, &sha[..8], sha, false),
+        ("current", "https://github.com/other/demo", sha, sha, false),
+    ] {
+        let api = Inventory {
+            expected: json!({"target":target,"wait_timeout_ms":30000}),
+            response: Ok(json!({
+                "inventory_kind":"source","requested_target":target,"canonical_target":pin,
+                "entries":[{"kind":"file","path":"src/index.js"}],"has_more":false,
+                "target_resolution":{
+                    "requested":{"kind":"repo_tag","repo_url":repo,"git_ref":"v1.18.15"},
+                    "resolved_requested":{"repo_url":resolved_repo,"git_ref":"v1.18.15","commit_sha":resolved_sha},
+                    "served":{"repo_url":repo,"commit_sha":sha,"git_ref":indexed_ref,"committed_at":"2026-08-07T06:49:41Z"},
+                    "freshness":freshness,"available_versions":[],"available_refs":[],"suggested_refs":[]
+                }
+            })),
+        };
+        for syntax in [ListSyntax::Cli, ListSyntax::Mcp] {
+            let text = input(json!({"target":target}))
+                .prepare(syntax)
+                .unwrap()
+                .run(&api, options(syntax, false))
+                .await
+                .unwrap();
+            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert_eq!(text.contains("requested v1.18.15"), show, "{text}");
+            assert!(text.contains("github:example/demo@01234567"));
+            assert!(text.contains("committed 2026-08-07"));
+            assert!(text.contains(&pin));
+            if indexed_ref != sha {
+                assert!(text.contains(&format!("indexed from ref {indexed_ref}")));
+                assert_eq!(text.matches("v1.18.15").count(), 1);
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn annotated_source_inventory_renders_quoted_locators_and_preparation() {
     let target = "npm:demo@2.0.0";
     let cursor = "next 'marker'";
