@@ -743,6 +743,10 @@ evaluate codebase impact, with `pkg_changelog` / `pkg changelog` and `code_diff`
 Upgrade review returns filtered statement evidence without prescribing an
 assessment format.
 
+Version fields accept exact releases and
+[selectors](pkg-upgrade-review.md#version-selectors). JSON carries the request
+and the resolved release.
+
 `changes` is a string filter: omitted or blank means `focused`, which excludes
 only classified `NO_IMPACT` statements; `actionable` selects `MUST_ACT`, including
 uncertain labels; `important` selects `MUST_ACT` and `SHOULD_KNOW`; `all` includes

@@ -84,6 +84,37 @@ already supplies its target, so `--to` with that form is invalid. `->`, empty
 range sides and repeated/adjacent delimiters get local grammar errors. Only the
 version suffix after the final version-separating `@` is parsed as a range.
 
+### Version selectors
+
+Either version can be an exact release, `latest`, a short version such as `5`
+or `0.9`, or a wildcard such as `5.x`, `5.*` or `*`. The client passes them
+through and the backend resolves them. An exact release wins over a prefix, so
+PyPI `django` `5.0` means the release 5.0. Semver ranges, dist-tags other than
+`latest` and uppercase `LATEST` do not resolve.
+
+`currentVersion` and `targetVersion` echo the request. `currentResolvedVersion`
+and `targetResolvedVersion` name the releases the backend used. Both are
+nullable, and JSON omits a null one. Text names the resolved release and adds
+the request when the two differ, as in
+`npm:express 4.17.1 -> 5.1.0 (requested 5.1) (major)`. Without a resolved
+release it shows the request. Follow-up commands use the resolved release so
+they address what was reviewed.
+
+The native client reads the public REST API, which has no such fields. It uses
+the version of each inspected side, `security.current.version` and
+`security.target.version`. When one side does not resolve, the API inspects
+neither, so native text and JSON show only the request for both.
+
+### Entries that were not reviewed
+
+An entry that cannot be resolved does not fail the batch. The formatter detects
+it by missing evidence: the backend explained a gap and returned no advisory,
+dependency, compatibility or changelog evidence. A null resolved version is not
+the test, because a release without registry metadata can still get a
+vulnerability review. Text prints `Not reviewed:` with the backend's reasons
+instead of zero counts, and keeps any lifecycle warning. Detailed batches count
+these entries in the summary line. JSON keeps the full row and `unknownDetails`.
+
 Transitive security defaults on; `--no-transitive-security` or
 `skip_transitive_security: true` disables it. Dependency issue analysis defaults
 off; `--dependency-issues` / `include_dependency_issues: true` selects it.

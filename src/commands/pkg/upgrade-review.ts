@@ -276,6 +276,10 @@ Batch accepts at most ${PACKAGE_UPGRADE_REVIEW_MAX_PACKAGES} upgrades.
 
 Use .. for positional and repeatable --package ranges.
 
+Either version can be exact, latest, short such as 5 or 0.9, or a wildcard such
+as 5.x. Semver ranges such as ^5.0.0 are not accepted. The report names the
+release each version resolved to, for example "5.1.0 (requested 5.1)".
+
 The review checks current and target vulnerabilities, upstream security support,
 registry notices, target deprecation metadata,
 the changelog range, peer dependency changes, and optional transitive security /
@@ -295,7 +299,7 @@ export function registerPkgUpgradeReviewCommand(pkgCommand: Command): Command {
     )
     .option(
       "--to <version>",
-      "Target version or matching package spec for positional single-package mode",
+      "Target version (exact, latest, 5 or 5.x) or matching package spec for positional single-package mode",
     )
     .option(
       "--package <spec>",

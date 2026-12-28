@@ -40,13 +40,24 @@ export interface PackageUpgradeReviewArgs {
   format?: "text" | "json";
 }
 
+const VERSION_FORMS =
+  "exact, latest, short such as 5 or 0.9, or a wildcard such as 5.x";
+
 const packageSchema = z.object({
   registry: z
     .string()
     .describe("Registry; see top-level registry for supported values."),
   package_name: z.string().describe("Package name, scoped names ok."),
-  current_version: z.string().describe("Current version."),
-  target_version: z.string().describe("Target version."),
+  current_version: z
+    .string()
+    .describe(
+      "Current version; see top-level current_version for accepted forms.",
+    ),
+  target_version: z
+    .string()
+    .describe(
+      "Target version; see top-level target_version for accepted forms.",
+    ),
 });
 
 const schema: ZodRawShape = {
@@ -56,8 +67,14 @@ const schema: ZodRawShape = {
     .describe(
       "Package such as npm:zod with from and to, or a range such as npm:zod@4.3.6..4.4.3. An alternative to registry/package_name/current_version/target_version.",
     ),
-  from: z.string().optional().describe("Current version, with target."),
-  to: z.string().optional().describe("Target version, with target."),
+  from: z
+    .string()
+    .optional()
+    .describe(`Current version, with target: ${VERSION_FORMS}.`),
+  to: z
+    .string()
+    .optional()
+    .describe(`Target version, with target: ${VERSION_FORMS}.`),
   registry: z
     .string()
     .optional()
@@ -71,11 +88,13 @@ const schema: ZodRawShape = {
   current_version: z
     .string()
     .optional()
-    .describe("Currently used version for single-package mode."),
+    .describe(
+      `Currently used version for single-package mode: ${VERSION_FORMS}.`,
+    ),
   target_version: z
     .string()
     .optional()
-    .describe("Target version for single-package mode."),
+    .describe(`Target version for single-package mode: ${VERSION_FORMS}.`),
   packages: z
     .array(packageSchema)
     .optional()
@@ -126,7 +145,7 @@ const DESCRIPTION =
   "Review vulnerabilities, deprecation, peer requirements, dependency changes and optional transitive evidence. " +
   "Reports facts only: changelog statements in source order with nearby URLs and coverage, not package-level risk or an accept decision. Use this instead of inferring acceptability from semver, including patch bumps; start assessments here and add pkg_changelog or code_diff only for missing details. If GitHits hasn't finished checking the notes or commits, keep any returned unclassified statements and retry pkg_changelog with the exact target. Keep commit-based analysis and its availability distinct from publisher notes. Only expand individual pairs with verbose=true when you need all matching quotes or detailed findings. Single mode: target with from/to (as in code_diff), a target range (as in pkg_changelog), or registry/package_name/current_version/target_version; batch: packages[] (at most " +
   PACKAGE_UPGRADE_REVIEW_MAX_PACKAGES +
-  ")." +
+  "). Versions can be exact, latest, short (5 or 0.9) or wildcards (5.x), not semver ranges. Reports name the release each one resolved to." +
   `\n\n${PKG_UPGRADE_REVIEW_GUARDRAIL}`;
 
 export function createPackageUpgradeReviewTool(

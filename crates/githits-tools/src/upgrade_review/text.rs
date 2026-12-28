@@ -1,4 +1,7 @@
-use super::{UpgradeReviewOutcome, project::has_changes};
+use super::{
+    UpgradeReviewOutcome,
+    project::{has_changes, nothing_reviewed, reviewed_versions},
+};
 use crate::format::{
     lifecycle::{has_notice, registry_notice, upgrade_support},
     quote_cli_arg, sanitize,
@@ -58,9 +61,12 @@ impl UpgradeReviewOutcome {
                     .and_then(|s| s.target.as_ref())
                     .is_some_and(|v| v.affected_count > 0)
             {
-                let target = format!("{}:{}@{}", r.registry, r.name, r.target_version);
+                let target = format!("{}:{}@{}", r.registry, r.name, reviewed_versions(r).1);
                 let command = vulnerability_follow_up(options.syntax, &target, false);
                 report.line(&format!("Target advisories: {command}"), "");
+            }
+            if self.batch.reviews.iter().all(nothing_reviewed) {
+                return format!("{}\n", report.lines.join("\n").trim_end());
             }
             let hint = match options.syntax {
                 UpgradeReviewSyntax::Cli => {
@@ -125,6 +131,11 @@ impl Text {
             &position.map_or_else(|| id.clone(), |p| format!("#{p} {id}")),
             "1;36",
         );
+        if nothing_reviewed(r) {
+            self.not_reviewed(r);
+            self.lifecycle(r, false);
+            return;
+        }
         self.security(r);
         self.lifecycle(r, false);
         self.deprecation(r);
@@ -374,6 +385,10 @@ impl Text {
                 summary.with_added_advisories
             ),
         ];
+        let not_reviewed = reviews.iter().filter(|r| nothing_reviewed(r)).count();
+        if not_reviewed > 0 {
+            clauses.insert(0, format!("{not_reviewed} not reviewed"));
+        }
         let gaps = reviews
             .iter()
             .filter_map(|review| review.risk_coverage.as_ref())
@@ -384,7 +399,11 @@ impl Text {
             })
             .count();
         if gaps > 0 {
-            clauses.insert(1, format!("{gaps} with classification coverage gaps"));
+            let position = if not_reviewed > 0 { 2 } else { 1 };
+            clauses.insert(
+                position,
+                format!("{gaps} with classification coverage gaps"),
+            );
         }
         if with_transitive == 0 {
             clauses.push("transitive security not checked".into());
@@ -434,7 +453,31 @@ impl Text {
         }
     }
 
+    /// The entry itself failed, so its package section adds nothing to the reason.
+    fn not_reviewed(&mut self, review: &UpgradeReview) {
+        let reason = |detail: &UpgradeUnknownEvidence| {
+            if detail.section == "package_metadata" {
+                detail.message.clone()
+            } else {
+                unknown(detail)
+            }
+        };
+        if let [detail] = review.unknown_details.as_slice() {
+            self.wrapped("  Not reviewed: ", &reason(detail), "    ", "33");
+            return;
+        }
+        self.line("  Not reviewed:", "33");
+        for detail in &review.unknown_details {
+            self.wrapped("    ", &reason(detail), "      ", "33");
+        }
+    }
+
     fn triage(&mut self, review: &UpgradeReview, outcome: &UpgradeReviewOutcome) {
+        // Only verbose batches reach this table; the reason follows in the detail.
+        if nothing_reviewed(review) {
+            self.line(&format!("  {} | not reviewed", identity(review)), "");
+            return;
+        }
         let security = review.security.as_ref();
         let current = security.and_then(|value| value.current.as_ref());
         let target = security.and_then(|value| value.target.as_ref());
@@ -557,7 +600,7 @@ impl Text {
                 let notice = crate::changelog::incomplete_notice(
                     &review.registry,
                     &review.name,
-                    &review.target_version,
+                    reviewed_versions(review).1,
                 );
                 if let Some(command) = notice.retry_command(self.options.syntax) {
                     self.wrapped("    ", &notice.message, "    ", "");
@@ -808,6 +851,11 @@ impl Text {
 
     fn review(&mut self, review: &UpgradeReview, outcome: &UpgradeReviewOutcome, batch: bool) {
         self.section(&identity(review), "1;36");
+        if nothing_reviewed(review) {
+            self.not_reviewed(review);
+            self.lifecycle(review, false);
+            return;
+        }
         self.lifecycle(review, false);
         if !review.unknown_details.is_empty() {
             self.section("Unknown evidence", "1;33");
@@ -1374,7 +1422,7 @@ impl Text {
         let support = upgrade_support(pair.current.as_ref(), pair.target.as_ref(), verbose);
         let current = registry_notice(
             pair.current.as_ref(),
-            &review.current_version,
+            reviewed_versions(review).0,
             width,
             verbose,
             false,
@@ -1382,7 +1430,7 @@ impl Text {
         );
         let target = registry_notice(
             pair.target.as_ref(),
-            &review.target_version,
+            reviewed_versions(review).1,
             width,
             verbose,
             false,
@@ -1591,13 +1639,22 @@ fn tier_count(label: &str, confident: u32, uncertain: u32) -> String {
     }
 }
 
+/// Name each reviewed release, and the request where it named something else.
 fn identity(review: &UpgradeReview) -> String {
+    let release = |version: &str, requested: &str| {
+        if version == requested {
+            version.to_owned()
+        } else {
+            format!("{version} (requested {requested})")
+        }
+    };
+    let (current, target) = reviewed_versions(review);
     format!(
         "{}:{} {} -> {} ({})",
         review.registry,
         review.name,
-        review.current_version,
-        review.target_version,
+        release(current, &review.current_version),
+        release(target, &review.target_version),
         review.version_delta
     )
 }

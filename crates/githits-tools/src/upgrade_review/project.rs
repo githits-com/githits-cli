@@ -113,6 +113,51 @@ impl UpgradeReviewOutcome {
     }
 }
 
+/// Release the backend inspected, when it reviewed that side.
+/// The review echoes the request, which can be a selector such as latest or 5.x.
+fn resolved_version(side: Option<&UpgradeVersionSecurity>) -> Option<&str> {
+    side.map(|summary| summary.version.as_str())
+}
+
+/// Resolved releases for the current and target side, or the request without one.
+pub(super) fn reviewed_versions(review: &UpgradeReview) -> (&str, &str) {
+    let (current, target) = resolved_versions(review);
+    (
+        current.unwrap_or(&review.current_version),
+        target.unwrap_or(&review.target_version),
+    )
+}
+
+fn resolved_versions(review: &UpgradeReview) -> (Option<&str>, Option<&str>) {
+    let security = review.security.as_ref();
+    (
+        resolved_version(security.and_then(|s| s.current.as_ref())),
+        resolved_version(security.and_then(|s| s.target.as_ref())),
+    )
+}
+
+fn add_resolved_versions(review: &UpgradeReview, value: &mut Value) {
+    let (current, target) = resolved_versions(review);
+    optional(value, "currentResolvedVersion", current);
+    optional(value, "targetResolvedVersion", target);
+}
+
+/// The backend explains the failure but returned no evidence for the pair, so
+/// its zero counts mean nothing.
+pub(super) fn nothing_reviewed(review: &UpgradeReview) -> bool {
+    !review.unknown_details.is_empty()
+        && review
+            .security
+            .as_ref()
+            .is_none_or(|s| s.current.is_none() && s.target.is_none() && s.transitive.is_none())
+        && review.dependency_changes.is_none()
+        && review.compatibility.is_none()
+        && review
+            .changelog_statements
+            .as_ref()
+            .is_none_or(|statements| statements.coverage.is_empty())
+}
+
 pub(super) fn has_changes(group: &UpgradeChangeGroup) -> bool {
     !group.added.is_empty() || !group.removed.is_empty() || !group.changed.is_empty()
 }
@@ -127,6 +172,7 @@ fn project_review(review: &UpgradeReview, selection: &str, verbose: bool) -> Val
         "unknowns": review.unknown_details.iter().map(|detail| &detail.message).collect::<Vec<_>>(),
         "unknownDetails": review.unknown_details.iter().map(project_unknown).collect::<Vec<_>>(),
     });
+    add_resolved_versions(review, &mut result);
     optional(
         &mut result,
         "latestVersion",
@@ -631,7 +677,7 @@ pub(super) fn grouped_analysis<'a>(
             let group = &mut groups[position];
             group.count += 1;
             group.last_version = version;
-            if version == review.target_version {
+            if version == reviewed_versions(review).1 {
                 notice.version = group.notice.version;
                 group.notice = notice;
             }
@@ -642,6 +688,7 @@ pub(super) fn grouped_analysis<'a>(
 
 fn compact_review(r: &UpgradeReview, selection: &str, single: bool) -> Value {
     let mut value = json!({"registry":r.registry,"name":r.name,"currentVersion":r.current_version,"targetVersion":r.target_version,"versionDelta":r.version_delta});
+    add_resolved_versions(r, &mut value);
     optional(&mut value, "latestVersion", r.latest_version.as_deref());
     if !r.unknown_details.is_empty() {
         value["unknownDetails"] = r.unknown_details.iter().map(project_unknown).collect();

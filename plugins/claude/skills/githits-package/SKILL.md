@@ -67,7 +67,9 @@ fits them.
 
 - **Same identity.** Run `pkg upgrade-review` on the exact current and target
   releases for every upgrade, including small patches and named advisory
-  fixes. The endpoints must share the registry and full artifact name,
+  fixes. When the target is not chosen yet, pass `latest`, a short version
+  such as `5` or a wildcard such as `5.x`, then pin the release the report
+  names. The endpoints must share the registry and full artifact name,
   including the Maven group when applicable. Batch independently known
   pairs for triage. Include transitive security by default and confirm
   findings against the project's actual resolved graph.

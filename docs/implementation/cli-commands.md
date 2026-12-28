@@ -1077,6 +1077,9 @@ An upstream support warning compares current and target releases before
 advisory detail. An unsupported target can still have zero known vulnerabilities.
 See [release support](pkg-upgrade-review.md#release-support) for evidence and JSON.
 
+Either version can be exact, `latest`, short or a wildcard. See
+[version selectors](pkg-upgrade-review.md#version-selectors).
+
 Use `..` for positional and repeatable `--package` ranges. The legacy `->`
 delimiter is rejected with guidance to use `..`.
 
