@@ -1916,6 +1916,7 @@ export function formatPackageVulnerabilitiesTerminal(
       undecidedTotals,
       surface,
       options.terminalWidth,
+      isNonAffectingScope(scope) ? selectedAdvisoryCount : undefined,
     ),
   );
   if (lifecycleNotice)
@@ -3814,10 +3815,19 @@ function formatAssessmentLines(
   undecided: UndecidedTotals,
   surface: VulnerabilitiesTextSurface,
   terminalWidth: number | undefined,
+  /** The non-affecting count that the header already gives. */
+  shownNonAffecting?: number,
 ): string[] {
   const disputed = payload.summary.nonAffectingDisagreementCount ?? 0;
   return [
-    ...formatScopeTotals(payload, explained, undecided, surface, terminalWidth),
+    ...formatScopeTotals(
+      payload,
+      explained,
+      undecided,
+      surface,
+      terminalWidth,
+      shownNonAffecting,
+    ),
     ...(disputed > 0
       ? disputedExclusionLines(
           disputed,
@@ -3841,6 +3851,7 @@ function formatScopeTotals(
   undecided: UndecidedTotals,
   surface: VulnerabilitiesTextSurface,
   terminalWidth: number | undefined,
+  shownNonAffecting?: number,
 ): string[] {
   const summary = payload.summary;
   const unknown = summary.unknownVulnerabilityCount ?? 0;
@@ -3855,7 +3866,8 @@ function formatScopeTotals(
       !summary.coverageGaps?.length &&
       !summary.coverageGapCounts?.length &&
       !summary.componentCoverage?.length &&
-      summary.nonAffectingVulnerabilityCount
+      summary.nonAffectingVulnerabilityCount &&
+      summary.nonAffectingVulnerabilityCount !== shownNonAffecting
     )
       lines.push(
         ...totalsLines({

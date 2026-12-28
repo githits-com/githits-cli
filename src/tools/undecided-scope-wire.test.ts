@@ -33,6 +33,8 @@ interface Release {
   undecided: { id: string; aliases?: string[] }[];
   outside: number;
   nonAffecting?: number;
+  /** Those the non-affecting scope lists; all of them by default. */
+  nonAffectingListed?: number;
   /** What the backend counts at each severity filter. */
   outsideAt?: Record<number, number>;
 }
@@ -275,7 +277,18 @@ function respond(release: Release) {
                 ? undecided.map(({ id, aliases = [] }) =>
                     finding(id, aliases, "UNKNOWN"),
                   )
-                : [],
+                : variables.scope === "NON_AFFECTING"
+                  ? Array.from(
+                      {
+                        length:
+                          release.nonAffectingListed ??
+                          release.nonAffecting ??
+                          0,
+                      },
+                      (_, index) =>
+                        finding(`GHSA-other-${index}`, [], "NON_AFFECTING"),
+                    )
+                  : [],
             ),
             related: page([]),
             ...(query.includes("bundledAdvisories:") && {
@@ -299,7 +312,7 @@ const flat = (text: string): string => text.replace(/\s+/g, " ");
 /** The same view from both surfaces. */
 async function both(
   release: Release,
-  scope?: "unknown" | "all",
+  scope?: "unknown" | "all" | "non_affecting",
   verbose = false,
 ): Promise<{ cli: string; mcp: string }> {
   const h = run(release);
@@ -532,6 +545,37 @@ it("keeps the non-affecting count beside the undecided one, without a total", as
       expect(text).not.toContain("in total");
     }
   }
+});
+
+it("gives the non-affecting count once when the scope's header has it", async () => {
+  const release: Release = {
+    ...MEMRAY,
+    rows: [],
+    gaps: [],
+    undecided: [{ id: "GHSA-a" }, { id: "GHSA-b" }],
+    outside: 2,
+    nonAffecting: 1,
+  };
+  for (const text of Object.values(await both(release, "non_affecting"))) {
+    expect(text).toContain("showing 1 non-affecting advisory");
+    expect(text).not.toContain("does not affect this version");
+    expect(text).toContain(outside("2 advisories apply"));
+  }
+  // The header counts what the scope lists, which can be fewer.
+  for (const text of Object.values(
+    await both(
+      { ...release, nonAffecting: 3, nonAffectingListed: 1 },
+      "non_affecting",
+    ),
+  )) {
+    expect(text).toContain("showing 1 non-affecting advisory");
+    expect(text).toContain("3 advisories do not affect this version.");
+  }
+  // Without a confirmed finding no header gives a count.
+  for (const text of Object.values(
+    await both({ ...release, affected: undefined }, "non_affecting"),
+  ))
+    expect(text).toContain("1 advisory does not affect this version.");
 });
 
 it("names the platform of a bundled row when the release has only one", async () => {
