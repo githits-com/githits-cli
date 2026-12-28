@@ -870,6 +870,34 @@ export function rowAdvisoryIds(row: VulnerabilityComponentCoverage): string[] {
 }
 
 /**
+ * The undecided advisories no component row holds. A check about files GitHits
+ * could not identify is among them, so they are not all the package's own.
+ */
+export function undecidedOutsideStatement(count: number): string {
+  return `GitHits could not determine whether ${count} ${count === 1 ? "advisory applies" : "advisories apply"} to the package or to bundled files it could not identify.`;
+}
+
+/**
+ * The bundled components, versions and platforms an advisory is undecided
+ * for, or nothing when no component row holds it. `names` has its ID and
+ * aliases.
+ */
+export function undecidedComponentsNote(
+  names: readonly string[],
+  rows: readonly VulnerabilityComponentCoverage[],
+  checked: readonly { platform: string }[],
+): string | undefined {
+  const own = rows.filter((row) =>
+    rowAdvisoryIds(row).some((id) => names.includes(id)),
+  );
+  if (!own.length) return undefined;
+  const components = mergePlatforms(own, () => null).map((row) =>
+    rowIdentity(row, checked),
+  );
+  return `Undecided for bundled ${components.join("; ")}.`;
+}
+
+/**
  * The one statement about bundled advisories GitHits could not decide. It
  * counts each advisory once: rows for several platforms can share them. An
  * advisory confirmed for the package or another component, version or platform is

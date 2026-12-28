@@ -1,12 +1,8 @@
-import { expect, it, spyOn } from "bun:test";
-import { stripVTControlCharacters } from "node:util";
-import { PackageIntelligenceServiceImpl } from "@githits/core-internal";
-import { pkgVulnsAction } from "../commands/pkg/vulns.js";
+import { expect, it } from "bun:test";
 import {
-  createMockPackageIntelligenceService,
-  createMockTokenProvider,
-} from "../services/test-helpers.js";
-import { createParityMcpTool } from "./parity-test-helpers.js";
+  type VulnerabilityWireRequest as Request,
+  vulnerabilityWireHarness,
+} from "./vulnerability-wire-test-helpers.js";
 
 /**
  * The shape of a real PyPI release, over the service's own decoding. Its glibc
@@ -44,11 +40,6 @@ const OPENSSL_SEVERITY = {
   unscored: 2,
 };
 const KERBEROS_SEVERITY = { ...NONE, highestScore: 8.6, high: 2, medium: 5 };
-
-interface Request {
-  query: string;
-  variables: { scope?: string; minSeverity?: number };
-}
 
 /** A response with the fields the query selects, as the backend sends it. */
 function respond({ query, variables }: Request): unknown {
@@ -223,58 +214,7 @@ function respond({ query, variables }: Request): unknown {
   };
 }
 
-function harness() {
-  const requests: Request[] = [];
-  const service = new PackageIntelligenceServiceImpl(
-    "https://example.test/graphql",
-    createMockTokenProvider(),
-    (async (_input: unknown, init?: RequestInit) => {
-      const request = JSON.parse(String(init?.body)) as Request;
-      requests.push(request);
-      return Response.json(respond(request));
-    }) as unknown as typeof fetch,
-  );
-  return {
-    requests,
-    async cli(
-      options: Parameters<typeof pkgVulnsAction>[1] = {},
-    ): Promise<string> {
-      const writes: string[] = [];
-      const add = (...parts: unknown[]) => {
-        writes.push(parts.join(" "));
-        return true;
-      };
-      const spies = [
-        spyOn(process.stdout, "write").mockImplementation(add),
-        spyOn(console, "log").mockImplementation(add),
-      ];
-      const previous = process.exitCode ?? 0;
-      try {
-        await pkgVulnsAction(TARGET, options, {
-          ...createCliDeps(),
-          packageIntelligenceService: service,
-        });
-      } finally {
-        for (const spy of spies) spy.mockRestore();
-        process.exitCode = previous;
-      }
-      return stripVTControlCharacters(writes.join(""));
-    },
-    async mcp(args: Record<string, unknown> = {}): Promise<string> {
-      const result = await createParityMcpTool("pkg_vulns", {
-        packageIntelligenceService: service,
-      }).handler({ target: TARGET, ...args }, {});
-      expect(result.isError).toBeUndefined();
-      return result.content[0]?.text ?? "";
-    },
-  };
-}
-const createCliDeps = () => ({
-  packageIntelligenceService: createMockPackageIntelligenceService(),
-  codeNavigationUrl: "https://example.test",
-  hasValidToken: true,
-  mcpUrl: "https://mcp.example.com",
-});
+const harness = () => vulnerabilityWireHarness(TARGET, respond);
 const flat = (text: string): string => text.replace(/\s+/g, " ");
 
 const ROWS = [

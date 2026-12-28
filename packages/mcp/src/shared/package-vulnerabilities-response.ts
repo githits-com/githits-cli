@@ -82,7 +82,9 @@ import {
   replacedByComponentRow,
   splitReportChecks,
   uncheckedPackage,
+  undecidedComponentsNote,
   undecidedCoverageGaps,
+  undecidedOutsideStatement,
   undecidedStatement,
   undecidedStatementLines,
   verboseRetryNote,
@@ -326,7 +328,10 @@ export interface LeanVulnerabilitySummary {
   coverageGapCounts?: VulnerabilityCoverageGapCount[];
   /** Affected advisories for the inspected version. Kept for compatibility. */
   total: number;
+  /** Undecided advisories, also those only about bundled components. */
   unknownVulnerabilityCount?: number;
+  /** Undecided for the package or for bundled files without a component. */
+  undecidedOutsideComponentsCount?: number;
   assessmentStatus?: string;
   affectedVulnerabilityCount?: number;
   regularAffectedVulnerabilityCount?: number;
@@ -661,6 +666,9 @@ function buildSummary(
         security.nonAffectingDisagreementCount;
     summary.allVulnerabilityCount = security.allVulnerabilityCount;
     summary.unknownVulnerabilityCount = security.unknownVulnerabilityCount;
+    if (security.undecidedOutsideComponentsCount !== undefined)
+      summary.undecidedOutsideComponentsCount =
+        security.undecidedOutsideComponentsCount;
     summary.assessmentStatus = security.assessmentStatus;
     summary.assessmentComplete = security.assessmentComplete;
     if (security.corpusChecks?.length)
@@ -1352,6 +1360,7 @@ export function formatPackageVulnerabilitiesTerminal(
       ])
     : undefined;
   const componentRows = payload.summary.componentCoverage ?? [];
+  const directRows = payload.advisories ?? [];
   const gaps = undecidedCoverageGaps(payload.summary.coverageGaps ?? []);
   const split = splitReportChecks(gaps);
   const { reportChecks } = split;
@@ -1365,11 +1374,29 @@ export function formatPackageVulnerabilitiesTerminal(
   );
   // That list has no heading for a reason that several share.
   const directChecks = direct.shared.length ? undefined : direct;
+  const affectedGroups = (payload.bundledAdvisoryGroups ?? []).filter(
+    (group): group is LeanBundledAdvisoryGroup => "advisories" in group,
+  );
+  const outsideIds = new Set(
+    compactCoverageIds(split.advisoryGaps, componentRows),
+  );
+  // An undecided finding can be only about bundled components. One with a
+  // check outside them stays the package's own.
+  const bundledNotes = (payload.advisories ?? []).map((row) => {
+    const names = advisoryNames(row);
+    return row.assessmentStatus === "UNKNOWN" &&
+      !names.some((id) => outsideIds.has(id))
+      ? undecidedComponentsNote(names, componentRows, [
+          ...affectedGroups,
+          ...componentRows,
+        ])
+      : undefined;
+  });
   const directBlock = payload.advisories?.length
     ? formatAdvisoryList(
         payload.advisories.map((row, index) => ({
           ...row,
-          check: directChecks?.reasons[index],
+          check: directChecks?.reasons[index] ?? bundledNotes[index],
         })),
         verbose,
         useColors,
@@ -1391,9 +1418,6 @@ export function formatPackageVulnerabilitiesTerminal(
   const listedChecks =
     related.shared.length > 0 ||
     [...related.reasons, ...(directChecks?.reasons ?? [])].some(Boolean);
-  const listedUndecided = new Set(
-    compactCoverageIds(split.advisoryGaps, componentRows),
-  ).size;
   const checks = placeComponentChecks(
     reportChecks,
     componentRows,
@@ -1401,9 +1425,6 @@ export function formatPackageVulnerabilitiesTerminal(
     verbose,
   );
   const evidence = verboseReportCall(payload, surface);
-  const affectedGroups = (payload.bundledAdvisoryGroups ?? []).filter(
-    (group): group is LeanBundledAdvisoryGroup => "advisories" in group,
-  );
   const bundledIds = affectedGroups.flatMap(
     (group) => group.advisories?.map(({ id }) => id) ?? [],
   );
@@ -1426,12 +1447,17 @@ export function formatPackageVulnerabilitiesTerminal(
     severityFiltered,
     listing,
   });
+  // With nothing confirmed the statement opens the report and counts these.
+  const listedBundled = confirmed
+    ? (payload.advisories ?? []).filter((_, index) => bundledNotes[index])
+    : [];
   const statement = undecidedStatement(componentRows, {
     confirmed: confirmedIds,
     unknownConfirmed: !allAffectedKnown,
     // With nothing confirmed the statement is in the opening, above the list.
     listed: [
       ...possibleIds,
+      ...listedBundled.flatMap(advisoryNames),
       ...(verbose || !confirmed
         ? []
         : compactCoverageIds(advisoryGaps, componentRows)),
@@ -1444,8 +1470,15 @@ export function formatPackageVulnerabilitiesTerminal(
     evidence,
     advisoryGaps.filter((gap) => replacedByComponentRow(gap, componentRows)),
     surface,
-    possiblyAffectedListed(possible, listing),
+    possiblyAffectedListed(possible, listing) ??
+      (listedBundled.length ? "all" : undefined),
   );
+  const undecidedTotals: UndecidedTotals = {
+    outsideListed: outsideIds.size,
+    listed: directRows.filter((row) => row.assessmentStatus === "UNKNOWN")
+      .length,
+    listedBundled: bundledNotes.filter(Boolean).length,
+  };
   const upgrade = packageUpgrades(
     payload,
     affectedGroups,
@@ -1519,7 +1552,6 @@ export function formatPackageVulnerabilitiesTerminal(
           : []),
       ].join("\n")
     : undefined;
-  const directRows = payload.advisories ?? [];
   const notices: string[] = [];
   // Every finding is listed, so a disputed one carries its own notice.
   const notice = reviewedFixNotice(payload.summary.assessmentReasons);
@@ -1559,7 +1591,14 @@ export function formatPackageVulnerabilitiesTerminal(
               componentRows,
               [],
               [...checks.undecided, ...advisoryGaps],
-              possiblyAffectedReasons(statement, possible),
+              [
+                possiblyAffectedReasons(statement, possible),
+                listedBundled.length
+                  ? "The reasons below include those of the undecided advisories listed above."
+                  : undefined,
+              ]
+                .filter(Boolean)
+                .join(" ") || undefined,
               detailedOrigins([...shownGroups, ...gaps]),
               shownGroups,
             ),
@@ -1597,7 +1636,10 @@ export function formatPackageVulnerabilitiesTerminal(
       ) &&
       !notice &&
       !notices.length &&
-      !payload.summary.unknownVulnerabilityCount &&
+      !payload.summary.undecidedOutsideComponentsCount &&
+      !undecidedTotals.listed &&
+      (tellsBundledApart(payload.summary) ||
+        !payload.summary.unknownVulnerabilityCount) &&
       !directRows.some((row) => row.assessmentComplete === false) &&
       !statement &&
       !possible &&
@@ -1733,7 +1775,7 @@ export function formatPackageVulnerabilitiesTerminal(
     const evidence = formatAssessmentLines(
       payload,
       explained,
-      listedUndecided,
+      undecidedTotals,
       surface,
       options.terminalWidth,
     );
@@ -1868,7 +1910,7 @@ export function formatPackageVulnerabilitiesTerminal(
     ...formatAssessmentLines(
       payload,
       explained,
-      listedUndecided,
+      undecidedTotals,
       surface,
       options.terminalWidth,
     ),
@@ -3670,7 +3712,7 @@ function formatAdvisoryScope(scope: string): string {
   if (scope === "non_affecting") return "non-affecting advisories only";
   if (scope === "disputed")
     return "non-affecting advisories a package source disputes";
-  if (scope === "all") return "all package advisories";
+  if (scope === "all") return "all advisories";
   return scope;
 }
 
@@ -3751,19 +3793,28 @@ export function packageSpread(
   ).join(", ");
 }
 
+/** The undecided advisories the report lists. */
+interface UndecidedTotals {
+  /** Those of checks outside the component rows, listed with their reasons. */
+  outsideListed: number;
+  /** Findings in the selected scope. */
+  listed: number;
+  /** The findings that are only about bundled components. */
+  listedBundled: number;
+}
+
 /** Scope totals and uncertainty, then any disputed exclusions to review. */
 function formatAssessmentLines(
   payload: LeanVulnerabilityReport,
   /** Other lines already say what GitHits could not decide. */
   explained: boolean,
-  /** How many undecided package advisories the text lists. */
-  listed: number,
+  undecided: UndecidedTotals,
   surface: VulnerabilitiesTextSurface,
   terminalWidth: number | undefined,
 ): string[] {
   const disputed = payload.summary.nonAffectingDisagreementCount ?? 0;
   return [
-    ...formatScopeTotals(payload, explained, listed, surface, terminalWidth),
+    ...formatScopeTotals(payload, explained, undecided, surface, terminalWidth),
     ...(disputed > 0
       ? disputedExclusionLines(
           disputed,
@@ -3780,38 +3831,52 @@ function formatAssessmentLines(
   ];
 }
 
+/**
+ * Whether the report has the checks or component rows that tell undecided
+ * bundled advisories from the others. Without them the combined count stands.
+ */
+function tellsBundledApart(summary: LeanVulnerabilitySummary): boolean {
+  return !!(
+    summary.coverageGaps?.length ||
+    summary.coverageGapCounts?.length ||
+    summary.componentCoverage?.length
+  );
+}
+
 /** Keep scope totals and uncertainty visible without repeating advisory detail. */
 function formatScopeTotals(
   payload: LeanVulnerabilityReport,
   explained: boolean,
-  listed: number,
+  undecided: UndecidedTotals,
   surface: VulnerabilitiesTextSurface,
   terminalWidth: number | undefined,
 ): string[] {
   const summary = payload.summary;
   const unknown = summary.unknownVulnerabilityCount ?? 0;
-  if (
-    (summary.coverageGaps?.length || summary.coverageGapCounts?.length) &&
-    unknown > 0
-  ) {
+  const outside = summary.undecidedOutsideComponentsCount ?? 0;
+  if (tellsBundledApart(summary) && (unknown > 0 || outside > 0)) {
+    const width = normaliseTerminalWidth(terminalWidth);
+    const selected = payload.filter?.advisoryScope === "unknown";
+    const lines =
+      selected && undecided.listed
+        ? wrapTerminalProse(listedUndecidedLine(undecided), width)
+        : [];
+    // The list gives each ID, its reason and, in the CLI, its lookup.
+    const below = undecided.outsideListed >= outside;
+    const listable = !selected && unknown > 0;
+    if (!outside || (below && (surface === "cli" || !listable))) return lines;
     const action =
       surface === "mcp" ? 'advisory_scope="unknown"' : "--scope unknown";
-    const selected = payload.filter?.advisoryScope === "unknown";
-    // The list gives each ID, its reason and, in the CLI, its lookup.
-    const below = !selected && listed >= unknown;
-    if (below && surface === "cli") return [];
-    const count = `${unknown} package ${unknown === 1 ? "advisory" : "advisories"} undecided${below ? ", listed below" : ""}.`;
-    const actionHint = selected
-      ? ""
-      : `Use ${action} ${below ? "for severity and affected ranges" : "to list"}.`;
-    const width = normaliseTerminalWidth(terminalWidth);
-    const line = [count, actionHint].filter(Boolean).join(" ");
-    return actionHint && measureTerminalWidth(line) > width
-      ? [
-          ...wrapTerminalProse(count, width),
-          ...wrapTerminalProse(actionHint, width),
-        ]
-      : wrapTerminalProse(line, width);
+    const hint = listable
+      ? `Use ${action} ${below ? "for severity and affected ranges" : "to list"}.`
+      : "";
+    return [
+      ...lines,
+      ...wrapTerminalProse(
+        [undecidedOutsideStatement(outside), hint].filter(Boolean).join(" "),
+        width,
+      ),
+    ];
   }
   const nonAffecting = summary.nonAffectingVulnerabilityCount ?? 0;
   const uncertainty = formatAssessmentUncertainty(
@@ -3840,6 +3905,17 @@ function formatScopeTotals(
     surface,
     width: normaliseTerminalWidth(terminalWidth),
   });
+}
+
+/** How many undecided findings the scope lists, and which are only bundled. */
+function listedUndecidedLine({
+  listed,
+  listedBundled,
+}: UndecidedTotals): string {
+  const count = `Showing ${listed} undecided ${listed === 1 ? "advisory" : "advisories"}`;
+  if (!listedBundled) return `${count}.`;
+  if (listed === 1) return `${count}, for a bundled component.`;
+  return `${count}, ${listedBundled === listed ? "all" : `${listedBundled} of them`} for bundled components.`;
 }
 
 /** Totals outside the listed findings, the undecided and how to list them. */
@@ -3995,7 +4071,7 @@ function formatSelectedAdvisoryCountLine(
     return `  showing ${count} disputed non-affecting ${noun}`;
   }
   if (scope === "all") {
-    return `  showing ${count} package ${noun} across affected, non-affecting and unknown scopes`;
+    return `  showing ${count} ${noun} across affected, non-affecting and unknown scopes`;
   }
   return undefined;
 }
