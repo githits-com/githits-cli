@@ -44,6 +44,23 @@ export function platformNames(
     : [...own].map(bundledPlatform).join(", ");
 }
 
+const EVERY_PLATFORM = "A row without platforms covers every checked platform.";
+
+/**
+ * Explains the rows without platforms in a section where others name theirs.
+ * A report says it once: `above` is the text it already has.
+ */
+export function everyPlatformLines(
+  names: readonly string[],
+  above = "",
+): string[] {
+  return names.some(Boolean) &&
+    !names.every(Boolean) &&
+    !above.replace(/\s+/g, " ").includes(EVERY_PLATFORM)
+    ? [`  ${EVERY_PLATFORM}`]
+    : [];
+}
+
 /** A section's heading, with the platform when all of its rows have one. */
 export function bundledHeading(
   label: string,

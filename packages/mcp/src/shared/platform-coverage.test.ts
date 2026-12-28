@@ -466,4 +466,129 @@ describe("coverage of an upgrade on several platforms", () => {
       expect(lines).toContain(shown);
     },
   );
+
+  it("keeps the retry time of a reason that the component rows give", () => {
+    const [stated] = row("x64", ["CVE-1"]).reasons;
+    const reason = {
+      code: "fixture",
+      summary: stated!.summary,
+      nextStep: stated!.nextStep,
+      retryAt: "2026-12-27T10:00:00Z",
+    };
+    const on = (platform: string, fields: object = {}) =>
+      result(platform, {
+        componentCoverage: [row(platform, ["CVE-1"])],
+        components: [component(["CVE-1"])],
+        reason: { ...reason, ...fields },
+      });
+    const lines = (...results: Result[]) =>
+      text(...results)
+        ?.split("\n")
+        .filter((line) => line.startsWith("Undecided"));
+    expect(lines(on("x64", { retryAt: null }))).toEqual([]);
+    expect(lines(on("x64"))).toEqual([
+      "Undecided: Read again after 2026-12-27T10:00:00Z.",
+    ]);
+    expect(lines(on("x64"), on("arm", { retryAt: null }))).toEqual([
+      "Undecided (x64): Read again after 2026-12-27T10:00:00Z.",
+    ]);
+  });
+
+  it("lists an advisory as new or as undecided, not as both", () => {
+    const about = (advisoryId: string) =>
+      check(`${advisoryId} has no fix record.`, {
+        advisoryId,
+        component: "liba",
+        componentVersion: "2",
+      });
+    const lines = text(
+      result("x64", {
+        coverageGaps: [about("CVE-1"), about("CVE-2"), about("CVE-3")],
+        components: [
+          {
+            ...component([], ["CVE-3"]),
+            introducedAdvisoryIds: ["CVE-1"],
+            unresolvedCandidateAdvisoryIds: ["CVE-2"],
+          },
+        ],
+      }),
+    );
+    expect(lines).toContain("CVE-2 has no fix record.");
+    expect(lines).not.toMatch(/CVE-[13]/);
+  });
+
+  describe("an upgrade with the installed release's reasons", () => {
+    const ids = ["CVE-1", "CVE-2", "CVE-3"];
+    const about = (fields: object = {}) => ({
+      ...check("See https://example.test/notice.", {
+        advisoryIds: ids,
+        advisoryCount: ids.length,
+        component: "liba",
+        componentVersion: "2",
+        platform: "x64",
+      }),
+      ...fields,
+    });
+    const upgrade = (gaps: object[], listed: object[] = []) =>
+      formatUpgradeCoverage(
+        [
+          {
+            version: "3",
+            results: ["x64", "arm"].map((platform) =>
+              result(platform, {
+                coverageGaps: gaps.filter(
+                  (gap) =>
+                    ((gap as { platform?: string }).platform ?? platform) ===
+                    platform,
+                ) as never,
+                componentCoverage: [row(platform, ids)],
+                components: [component(ids)],
+              }),
+            ),
+          },
+        ],
+        "cli",
+        {
+          name: "demo 1",
+          where: "above",
+          rows: [row("x64", ids), row("arm", ids)],
+          gaps: listed as never,
+        },
+      ).own[0] ?? [];
+    const pointer =
+      "    The same advisories, for the same reasons, as in demo 1; they are listed above.";
+
+    it("keeps what only its own checks say", () => {
+      expect(upgrade([])).toContain(pointer);
+      expect(upgrade([]).join()).not.toContain("Also");
+      const lines = upgrade([
+        about(),
+        about({
+          message: "Ask the vendor.",
+          platform: "arm",
+          progress: "REQUEST_AGAIN",
+          retryAt: "2030-01-02T03:04:05Z",
+          advisoryIds: ["CVE-2"],
+          advisoryCount: 1,
+        }),
+      ]);
+      expect(lines.slice(-5)).toEqual([
+        pointer,
+        "    Also (x64): See https://example.test/notice.",
+        "      IDs: CVE-1, CVE-2, CVE-3",
+        "    Also (arm): Ask the vendor. Request again after 2030-01-02T03:04:05Z.",
+        "      IDs: CVE-2",
+      ]);
+    });
+
+    it("leaves a check to the installed release only when it is the same there", () => {
+      expect(upgrade([about()], [about()]).join()).not.toContain("Also");
+      expect(
+        upgrade(
+          [about()],
+          [about({ advisoryIds: ["CVE-1"], advisoryCount: 1 })],
+        ).join("\n"),
+      ).toContain("Also (x64): See https://example.test/notice.");
+    });
+  });
 });

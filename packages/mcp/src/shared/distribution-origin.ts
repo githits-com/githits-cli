@@ -121,19 +121,26 @@ const packageKey = ({ origin }: PlacedOrigin): unknown => [
   origin.sourcePackage,
 ];
 
-/** The files of these origins that only one package has. */
+/** A member file on a platform: wheels of one row can have the same path. */
+export function fileKey(platform: string, escapedPath: string): string {
+  return JSON.stringify([platform, escapedPath]);
+}
+
+/** The files of these origins that only one package has, by `fileKey`. */
 export function filesOfOnePackage(
   entries: Parameters<typeof placedOrigins>[0],
 ): Set<string> {
   const owners = new Map<string, Set<string>>();
   for (const placed of placedOrigins(entries))
-    for (const path of placed.origin.memberPaths ?? [])
+    for (const path of placed.origin.memberPaths ?? []) {
+      const key = fileKey(placed.platform, escapeLineValue(path));
       owners.set(
-        path,
-        (owners.get(path) ?? new Set()).add(JSON.stringify(packageKey(placed))),
+        key,
+        (owners.get(key) ?? new Set()).add(JSON.stringify(packageKey(placed))),
       );
+    }
   return new Set(
-    [...owners].flatMap(([path, { size }]) => (size === 1 ? path : [])),
+    [...owners].flatMap(([key, { size }]) => (size === 1 ? key : [])),
   );
 }
 
@@ -163,8 +170,9 @@ function releaseLabel(
  * The origins of a row's platforms in full, each fact once: the releases of a
  * package, then its files and declaration details. A file or detail names its
  * platforms or releases only when it is not in all of them. `notes` holds what
- * else the text says about the files it lists, by path. A file that several
- * packages have is left to that list.
+ * else the text says about the files it lists, by `fileKey`: a file has a line
+ * for each set of platforms with the same notes. One that several packages have
+ * is left to that list.
  */
 export function mergedOriginLines(
   entries: readonly {
@@ -192,9 +200,13 @@ export function mergedOriginLines(
     };
     const files = groupBy(
       own.flatMap((placed) =>
-        (placed.origin.memberPaths ?? []).map((path) => ({ ...placed, path })),
+        (placed.origin.memberPaths ?? []).flatMap((path) => {
+          const key = fileKey(placed.platform, escapeLineValue(path));
+          const more = notes?.get(key);
+          return more && !single.has(key) ? [] : { ...placed, path, more };
+        }),
       ),
-      ({ path }) => path,
+      ({ path, more }) => [path, more ?? []],
     );
     const details = groupBy(
       own.flatMap((placed) =>
@@ -216,11 +228,10 @@ export function mergedOriginLines(
       ...[...releasesOf(own).values()].map(
         (same) => `${indent}${releaseLabel(same, platforms)}`,
       ),
-      ...[...files.values()].flatMap((having) => {
-        const path = having[0]?.path ?? "";
-        if (notes?.has(escapeLineValue(path)) && !single.has(path)) return [];
-        return `${indent}  File: ${escapeLineValue(path)}${note(having, notes?.get(escapeLineValue(path)))}`;
-      }),
+      ...[...files.values()].map(
+        (having) =>
+          `${indent}  File: ${escapeLineValue(having[0]?.path ?? "")}${note(having, having[0]?.more)}`,
+      ),
       ...[...details.values()].map(
         (having) =>
           `${indent}  ${sanitizeTerminalText(having[0]?.text ?? "")}${note(having)}`,

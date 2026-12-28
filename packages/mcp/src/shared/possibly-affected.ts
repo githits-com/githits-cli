@@ -10,6 +10,7 @@ import {
   bundledPlatform,
   checkedPlatforms,
   componentRowLine,
+  everyPlatformLines,
   foldedRowLine,
   foldRows,
   groupBy,
@@ -122,6 +123,8 @@ export function possiblyAffectedLines(
      */
     severityFiltered?: boolean;
     listing: IdListing;
+    /** The affected section, which can explain rows without platforms. */
+    above?: string;
   },
 ): string[] {
   const { groups, severityFiltered, listing } = options;
@@ -149,6 +152,10 @@ export function possiblyAffectedLines(
   const lines = [
     bundledHeading("Possibly affected bundled components", platforms),
     `  Not confirmed: published version ranges include these versions, but GitHits could not confirm that the shipped code is affected.${stillChecked(possible, new Set(options.confirmed)) ? " Some are still being checked; read again later." : ""}`,
+    ...everyPlatformLines(
+      merged.map((row) => platformNames(row, named)),
+      options.above,
+    ),
   ];
   // Versions of a library stay together, as in the affected rows.
   for (const versions of groupBy(merged, (row) => row[0]?.component).values()) {

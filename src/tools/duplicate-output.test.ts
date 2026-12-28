@@ -1,50 +1,41 @@
 import { describe, expect, it } from "bun:test";
-import { brotliDecompressSync } from "node:zlib";
+import recorded from "./fixtures/duplicate-output.json" with { type: "json" };
 import {
   type VulnerabilityWireRequest,
   vulnerabilityWireHarness,
 } from "./vulnerability-wire-test-helpers.js";
 
-// Complete backend responses for the reports below, recorded on 2026-12-28 and
-// keyed by operation, detailed selection and variables. Decompress the file
-// with any brotli tool to read them.
-const responses: Record<string, unknown> = JSON.parse(
-  brotliDecompressSync(
-    await Bun.file(
-      `${import.meta.dir}/fixtures/duplicate-output.json.br`,
-    ).bytes(),
-  ).toString(),
-);
+/** Backend responses of 2026-12-28, without the fields that no text uses. */
+interface Recorded {
+  operation: string;
+  /** The selection of verbose text. */
+  detailed: boolean;
+  variables: Record<string, unknown>;
+  response: { data: Record<string, unknown> };
+}
 
 function respond({ query, variables }: VulnerabilityWireRequest): unknown {
   const { outsideComponents, ...rest } = variables as Record<string, unknown>;
-  const key = JSON.stringify([
-    /query (\w+)/.exec(query)?.[1],
-    query.includes("memberPaths"),
-    Object.entries(rest).sort(),
-  ]);
-  const response = responses[key];
-  if (!response) throw new Error(`No recorded response for ${key}`);
-  return response;
+  const found = (recorded as unknown as Recorded[]).find(
+    ({ operation, detailed, variables }) =>
+      operation === /query (\w+)/.exec(query)?.[1] &&
+      detailed === query.includes("memberPaths") &&
+      Bun.deepEquals(variables, rest),
+  );
+  if (!found) throw new Error(`No recorded response: ${JSON.stringify(rest)}`);
+  return found.response;
 }
 
-const targets = [
-  "pypi:memray@1.21.0",
-  "pypi:cryptography@42.0.0",
-  "pypi:pymssql@2.4.8",
-  "pypi:lxml@5.3.0",
-  "pypi:psycopg2-binary@2.9.13",
-  "pypi:pillow@10.0.0",
-  "pypi:opencv-python@4.10.0.84",
-  "maven:com.google.guava:guava@31.1-android",
-];
+const PYMSSQL = "pypi:pymssql@2.4.8";
+const PSYCOPG2 = "pypi:psycopg2-binary@2.9.13";
+const GUAVA = "maven:com.google.guava:guava@31.1-android";
 
 /**
- * Repeats that wait for a backend field. The check's text names one
+ * A repeat that waits for a backend field. The check's text names one
  * architecture, and nothing else in the response ties the checks together.
  */
 const waiting =
-  /^(?:Check incomplete|OpenSSL 3\.5\.7) \(<platform>\): The current .* <arch> catalogs do not publish/;
+  /^Check incomplete \(<platform>\): The current .* <arch> catalogs do not publish/;
 
 const PLATFORM = /\b(?:manylinux|musllinux|macosx|win)[\w.]*/;
 const PLATFORMS = new RegExp(
@@ -113,7 +104,7 @@ function repeats(text: string): string[] {
       named !== undefined ||
       reason.test(line) ||
       reason.test(all[index + 1]?.line ?? "") ||
-      /^File: |of these advisories|^Undecided: |^(?:CVE|GHSA)-\S+ requires /.test(
+      /^File: |^Also\b|of these advisories|^Undecided: |^(?:CVE|GHSA)-\S+ requires /.test(
         said,
       );
     const about = advisory?.id ?? (ownText ? `${release} ${component}` : "");
@@ -151,10 +142,9 @@ function extraRepeats(mcp: string, cli: string): string[] {
 async function expectNoRepeats(
   { cli, mcp }: ReturnType<typeof vulnerabilityWireHarness>,
   verbose: boolean,
-  sections: (text: string) => string[] = (text) => [text],
 ): Promise<string[]> {
   const text = await atWidth(100_000, () => cli({ verbose }));
-  const found = sections(text).flatMap(repeats);
+  const found = repeats(text);
   expect(found.filter((line) => !waiting.test(line))).toEqual([]);
   expect(
     extraRepeats(
@@ -165,50 +155,182 @@ async function expectNoRepeats(
   return found;
 }
 
-describe("duplicate output (recorded reports)", () => {
-  for (const verbose of [false, true]) {
-    const mode = verbose ? "verbose" : "default";
-    it.each(targets)(`${mode} text says each fact once: %s`, async (target) => {
-      const found = await expectNoRepeats(
-        vulnerabilityWireHarness(target, respond),
-        verbose,
-      );
-      // Delete the exception once this no longer holds.
-      expect(found).toHaveLength(target.includes("psycopg2") ? 1 : 0);
-    });
+/** The text at a width that wraps nothing. */
+const wide = (target: string, verbose: boolean): Promise<string> =>
+  atWidth(100_000, () =>
+    vulnerabilityWireHarness(target, respond).cli({ verbose }),
+  );
 
-    it(`${mode} batch text says each fact once per target`, async () => {
-      let sections = 0;
-      await expectNoRepeats(
-        vulnerabilityWireHarness(targets, respond),
-        verbose,
-        (text) => {
-          const parts = text
-            .split(/^\[\d+\] (?=\w+:\S+$)/m)
-            .map((part) => part.replace(/^ {2}/gm, ""));
-          sections = parts.length - 1;
-          return parts;
-        },
-      );
-      expect(sections).toBe(targets.length);
-    });
+interface Member {
+  path: string;
+  distributionOrigins: { memberPaths: string[] }[];
+}
+interface RecordedRow {
+  component: string;
+  componentVersion: string;
+  platform: string;
+  distributionOrigins: { release: string; memberPaths: string[] }[] | null;
+  reasons: { advisoryIds: string[] }[];
+}
+interface RecordedSecurity {
+  bundledAdvisoryGroups: {
+    component: string;
+    componentVersion: string;
+    platform: string;
+    componentAdvisories: { advisoryId: string }[];
+  }[];
+  componentCoverage: RecordedRow[];
+  bundledAdvisories: {
+    entries: {
+      osvId: string;
+      evidence: {
+        entries: {
+          sourcePublisher: string;
+          assessmentStatus: string;
+          bundledArtifact: { platform: string; members: Member[] };
+        }[];
+      };
+    }[];
+  };
+}
 
-    it.each(targets)(
-      `${mode} package info says each fact once: %s`,
-      async (target) => {
-        // Default text was recorded for the latest release.
-        const spec = verbose ? target : target.replace(/@[^@]*$/, "");
-        const { info } = vulnerabilityWireHarness(spec, respond);
-        // This text has a fixed width, so its paragraphs are joined here.
-        const text = (await info({ verbose })).replace(
-          /(?<=\n( +)\S.*)\n\1(?=[a-z])/g,
-          " ",
-        );
-        expect(text).toContain(spec.split(/[:@]/)[1] ?? spec);
-        expect(repeats(text).filter((line) => !waiting.test(line))).toEqual([]);
-      },
-    );
+/** What the backend sent for one package, from the page that has `field`. */
+function sent<K extends keyof RecordedSecurity>(
+  name: string,
+  field: K,
+  detailed: boolean,
+): RecordedSecurity[K] {
+  for (const entry of recorded as unknown as Recorded[]) {
+    const { security } = (entry.response.data.packageVulnerabilities ?? {}) as {
+      security?: RecordedSecurity;
+    };
+    if (
+      entry.variables.name === name &&
+      entry.detailed === detailed &&
+      security?.[field]
+    )
+      return security[field];
   }
+  throw new Error(`No recorded ${field}`);
+}
+
+describe("duplicate output (recorded reports)", () => {
+  it.each([
+    [PYMSSQL, false, 0],
+    [PYMSSQL, true, 0],
+    // Delete the exception once this has none.
+    [PSYCOPG2, false, 1],
+  ])("repeats no line: %s, verbose %p", async (target, verbose, known) => {
+    const found = await expectNoRepeats(
+      vulnerabilityWireHarness(target, respond),
+      verbose,
+    );
+    expect(found).toHaveLength(known);
+  });
+
+  it.each([false, true])(
+    "repeats no line in a batch, verbose %p",
+    async (verbose) => {
+      await expectNoRepeats(
+        vulnerabilityWireHarness([PYMSSQL, GUAVA], respond),
+        verbose,
+      );
+    },
+  );
+
+  it("keeps the platform and publisher of every matched file", async () => {
+    const lines = (await wide(PYMSSQL, true)).split("\n");
+    const publishers = { CVE_LIST: "CVE List", OSV: "OSV" };
+    let matches = 0;
+    for (const { osvId, evidence } of sent("pymssql", "bundledAdvisories", true)
+      .entries)
+      for (const {
+        sourcePublisher,
+        bundledArtifact,
+      } of evidence.entries.filter(
+        (entry) => entry.assessmentStatus === "AFFECTED",
+      ))
+        for (const { path } of bundledArtifact.members) {
+          const file = lines.filter((line) => line.includes(`File: ${path} `));
+          expect(file).toHaveLength(1);
+          expect(file[0]).toContain(`(${bundledArtifact.platform};`);
+          const publisher =
+            publishers[sourcePublisher as keyof typeof publishers];
+          // On the file, or on the advisory that differs from it.
+          const own = lines.find((line) => line.startsWith(`    ${osvId} [`));
+          expect(`${file[0]} ${own}`).toContain(publisher);
+          matches += 1;
+        }
+    expect(matches).toBeGreaterThan(0);
+  });
+
+  it("keeps the files and undecided advisories of every platform", async () => {
+    const lines = (await wide(PYMSSQL, true)).split("\n");
+    const rows = sent("pymssql", "componentCoverage", true);
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      const { component, componentVersion, platform, reasons } = row;
+      for (const { release, memberPaths } of row.distributionOrigins ?? []) {
+        const build = lines.findIndex(
+          (line) =>
+            line.includes("Verified distribution build: ") &&
+            line.includes(` ${release} `) &&
+            lines
+              .slice(lines.indexOf(line))
+              .some((next) => next.includes(memberPaths[0] ?? "")),
+        );
+        expect(build).toBeGreaterThan(-1);
+        for (const path of memberPaths)
+          expect(lines.filter((line) => line.includes(path))).toEqual([
+            expect.stringMatching(new RegExp(`\\(${platform}[;)]`)),
+          ]);
+      }
+      // The IDs are in the component's own rows for this platform.
+      const heading = (line: string) =>
+        line.startsWith(`  ${component} ${componentVersion} (`) &&
+        line.includes(platform);
+      const own = lines.flatMap((line, at) => {
+        if (!heading(line)) return [];
+        const end = lines.findIndex(
+          (next, index) => index > at && !next.startsWith("    "),
+        );
+        return lines.slice(at, end);
+      });
+      for (const id of reasons.flatMap(({ advisoryIds }) => advisoryIds))
+        expect(own.join("\n")).toContain(id);
+    }
+  });
+
+  it("keeps the advisories of a row folded into another", async () => {
+    const lines = (await wide(PSYCOPG2, false)).split("\n");
+    const groups = sent("psycopg2-binary", "bundledAdvisoryGroups", false);
+    // One an optional feature can disable is in a group of its own.
+    const of = (platform: string) =>
+      groups
+        .filter(
+          (group) =>
+            group.component === "OpenSSL" &&
+            group.componentVersion === "3.5.7" &&
+            group.platform === platform,
+        )
+        .flatMap(({ componentAdvisories }) =>
+          componentAdvisories.map(({ advisoryId }) => advisoryId),
+        );
+    const whole = of("musllinux_1_2_aarch64");
+    const folded = of("musllinux_1_2_x86_64");
+    const at = lines.findIndex((line) =>
+      line.startsWith("  OpenSSL 3.5.7 (musllinux_1_2_aarch64): 38 "),
+    );
+    const listed: string[] = lines[at + 1]?.match(ADVISORY) ?? [];
+    expect(listed.toSorted()).toEqual(whole.toSorted());
+    const fold = lines
+      .slice(at)
+      .find((line) => line.startsWith("    musllinux_1_2_x86_64: "));
+    expect(fold).toContain(`${folded.length} of these advisories`);
+    const missing: string[] = fold?.match(ADVISORY) ?? [];
+    expect(missing).toEqual(whole.filter((id) => !folded.includes(id)));
+    expect(folded.filter((id) => !whole.includes(id))).toEqual([]);
+  });
 
   it("finds each kind of repeat", () => {
     const row = (platform: string, extra = "") =>

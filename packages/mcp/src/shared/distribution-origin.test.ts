@@ -1073,7 +1073,7 @@ describe("vendor patch counts", () => {
         `Vendor patches not checked for OpenSSL, MIT Kerberos 1.15.1 (${arm}).`,
       );
       expect(await batch(value, surface)).toContain(
-        `Vendor patches not checked for OpenSSL, MIT Kerberos 1.15.1 (${arm}). OpenSSL 3.5.8 (${x86}): 27 advisories (highest 5) MIT Kerberos 1.15.1: 12 advisories (highest 5) ${x86}: ${VERIFIED_KERBEROS}`,
+        `Vendor patches not checked for OpenSSL, MIT Kerberos 1.15.1 (${arm}). A row without platforms covers every checked platform. OpenSSL 3.5.8 (${x86}): 27 advisories (highest 5) MIT Kerberos 1.15.1: 12 advisories (highest 5) ${x86}: ${VERIFIED_KERBEROS}`,
       );
     });
 
@@ -1087,7 +1087,7 @@ describe("vendor patch counts", () => {
         `Vendor patches not checked for OpenSSL, MIT Kerberos 1.15.1 (${arm}).`,
       );
       expect(await batch(value, surface)).toContain(
-        `Vendor patches not checked for OpenSSL, MIT Kerberos 1.15.1 (${arm}). OpenSSL 3.5.8 (${x86}): 27 advisories (highest 5) MIT Kerberos 1.15.1: 12 advisories (highest 5) ${x86}: ${VERIFIED_KERBEROS}`,
+        `Vendor patches not checked for OpenSSL, MIT Kerberos 1.15.1 (${arm}). A row without platforms covers every checked platform. OpenSSL 3.5.8 (${x86}): 27 advisories (highest 5) MIT Kerberos 1.15.1: 12 advisories (highest 5) ${x86}: ${VERIFIED_KERBEROS}`,
       );
     });
 

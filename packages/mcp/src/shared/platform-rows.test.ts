@@ -14,7 +14,12 @@ import {
   renderVulnerabilityBatch,
 } from "./package-vulnerabilities-batch.js";
 import { formatPackageVulnerabilitiesTerminal } from "./package-vulnerabilities-response.js";
-import { foldRows, mergePlatforms, platformNames } from "./platform-rows.js";
+import {
+  everyPlatformLines,
+  foldRows,
+  mergePlatforms,
+  platformNames,
+} from "./platform-rows.js";
 
 /** Real records of releases that ship a wheel per platform, text selection. */
 type Name = keyof typeof captures.compact;
@@ -113,6 +118,32 @@ async function batch(
   );
   return flat(output);
 }
+
+describe("rows that name no platform", () => {
+  const line = "A row without platforms covers every checked platform.";
+
+  it("are explained where other rows name theirs", async () => {
+    expect(everyPlatformLines(["", ARM])).toEqual([`  ${line}`]);
+    expect(everyPlatformLines(["", ""])).toEqual([]);
+    expect(everyPlatformLines([X86, ARM])).toEqual([]);
+    for (const text of [
+      await single("memray@1.21.0"),
+      await batch("memray@1.21.0"),
+      await batch("memray@1.21.0", "mcp", [], undefined, true),
+    ])
+      expect(text.split(line)).toHaveLength(2);
+  });
+
+  it("are explained once per report, however the text wraps", () => {
+    expect(everyPlatformLines(["", ARM], `  ${line}`)).toEqual([]);
+    expect(
+      everyPlatformLines(
+        ["", ARM],
+        `  ${line.replace("covers ", "covers\n  ")}`,
+      ),
+    ).toEqual([]);
+  });
+});
 
 describe("platform rows (real dev records)", () => {
   it.each(["cli", "mcp"] as const)(

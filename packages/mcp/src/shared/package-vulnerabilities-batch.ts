@@ -342,6 +342,7 @@ function assessmentLines(
     verbose,
     surface,
     checks.affected,
+    advisoryGaps,
   );
   if (outcome) lines.push(outcome);
   if (bundledText.upgrade)
@@ -556,6 +557,7 @@ function assessmentLines(
         groups: a.bundledAdvisoryGroups ?? [],
         confirmed: confirmedIds,
         listing,
+        above: bundledText.findings.join("\n"),
       }),
     ]),
     ...(relatedRows.length

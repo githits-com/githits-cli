@@ -910,6 +910,62 @@ describe("ordinary package and Related output", () => {
       ]);
     });
 
+    it("keeps each platform's own match of a file that its build has on every platform", () => {
+      const report = reportOf({ "CVE-2030-1": { OSV: [paths[0]!] } });
+      const [group] = report.security!.bundledAdvisoryGroups!;
+      const [row] = report.bundled!.vulnerabilities;
+      const arm = {
+        platform: "linux-arm64",
+        artifactDigest: "sha256:arm",
+        artifactPath: "/arm.whl",
+      };
+      group!.memberPaths = [paths[0]!];
+      report.security!.bundledAdvisoryGroups!.push({
+        ...group!,
+        ...arm,
+        memberPaths: [paths[1]!],
+      });
+      const [entry] = row!.evidence!;
+      const [member] = entry!.bundledArtifact!.members;
+      row!.evidence!.push({
+        ...entry!,
+        bundledArtifact: {
+          ...entry!.bundledArtifact!,
+          platform: arm.platform,
+          artifactDigest: arm.artifactDigest,
+          path: arm.artifactPath,
+          members: [{ ...member!, path: paths[1]! }],
+        },
+      });
+      report.security!.componentCoverage = [group!, arm].map(
+        ({ platform }) => ({
+          component: group!.component,
+          componentVersion: group!.componentVersion,
+          platform,
+          unresolvedAdvisoryCount: 0,
+          continuingAdvisoryCount: 0,
+          reasons: [],
+          distributionOrigins: [
+            {
+              evidenceKind: "VERIFIED_BUILD",
+              distribution: "alpine",
+              stream: "alpine:3.22",
+              packageName: "libssl3",
+              release: "3.5.7-r0",
+              memberPaths: paths,
+            },
+          ],
+        }),
+      ) as never;
+      expect(rows(report, "cli")).toEqual([
+        "      File: lib/libcrypto.so.3 (Linux x64; matched from OSV)",
+        "      File: lib/libssl.so.3 (Linux x64)",
+        "      File: lib/libcrypto.so.3 (linux-arm64)",
+        "      File: lib/libssl.so.3 (linux-arm64; matched from OSV)",
+        "    CVE-2030-1 | unrated",
+      ]);
+    });
+
     it("names no publisher when the response has none", () => {
       expect(rows(reportOf({ "CVE-2030-1": { "": paths } }), "cli")).toEqual([
         "    File: lib/libcrypto.so.3",

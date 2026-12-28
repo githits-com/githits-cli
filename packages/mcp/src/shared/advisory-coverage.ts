@@ -127,13 +127,17 @@ export function openResultKey(
 export function openResultText(
   { summary, nextStep, retryAt }: OpenResultReason,
   verbose = false,
-  /** The step is with the reasons of the component rows. */
-  stepListed = false,
+  /** What the component rows already say of it; never when to read again. */
+  listed: { summary?: boolean; step?: boolean } = {},
 ): string {
   const time = verbose ? (value: string): string => value : compactRetryAt;
   const retry =
     retryAt && progressNote({ progress: "CONTINUING", retryAt }, time);
-  return [summary, stepListed ? undefined : nextStep, retry]
+  return [
+    listed.summary ? undefined : summary,
+    listed.step ? undefined : nextStep,
+    retry,
+  ]
     .map((text) => coverageProse(text ?? ""))
     .filter(Boolean)
     .join(" ");
@@ -1087,32 +1091,22 @@ interface RowNote {
   origins: string[];
 }
 
+/** What makes two notes the same fact. */
+function noteKey({ sentences, ids, origins }: RowNote): string {
+  return JSON.stringify([sentences, [...ids].sort(), origins]);
+}
+
 /** A note with the index of its reason and the platforms it is about. */
 interface PlacedNote extends RowNote {
   at: number | undefined;
   platforms: string[];
 }
 
-/** Checks whose message gives the cause that their reason states. */
-const RESTATED_GAPS: ReadonlySet<string> = new Set([
-  "additional_advisory_gaps",
-  "bundled_git_scope_unresolved",
-  "diverged_git_fix_boundary",
-  "openssl_line_unassessed",
-]);
-
 /**
  * The sentences of a gap that its row does not have verbatim for every
  * advisory of the gap. A reworded sentence can hold another action or cause,
  * so it counts as missing. A gap whose progress, retry time or origins the
  * row lacks keeps all of its text, because they qualify every sentence.
- *
- * The backend writes the reasons from its gaps, in other words: a reason is the
- * cause of a gap without the IDs, the component and the build it checked, which
- * the row has too. For the checks where that is known to hold
- * (`RESTATED_GAPS`), a gap with the next step of its reasons adds nothing. A
- * distribution check says more when the row does not have exactly one release:
- * which one it is about. Any other check keeps the sentences the row lacks.
  */
 function rowNote(
   gap: GapGuidance,
@@ -1143,20 +1137,6 @@ function rowNote(
         ]),
       ),
   );
-  const builds = new Set(
-    (row.distributionOrigins ?? []).map(({ release }) => release),
-  );
-  const code = gap.reason?.toLowerCase() ?? "";
-  if (
-    partial &&
-    ids.length &&
-    (RESTATED_GAPS.has(code) ||
-      (code === "distribution_fix_unresolved" && builds.size === 1)) &&
-    sentences(gap.nextStep).every((step) =>
-      stated.every((text) => text.has(step)),
-    )
-  )
-    return undefined;
   const missing = [
     ...sentences(compactGapMessage(gap)),
     ...sentences(gap.nextStep),
@@ -1188,15 +1168,21 @@ function rowNoteLines(
   /** The platforms of the row; the first holds the reasons it prints. */
   merged: readonly VulnerabilityComponentCoverage[],
   rows: readonly VulnerabilityComponentCoverage[],
-): (reason: number | undefined, indent: string) => string[] {
-  // What a note says about the row and not about one advisory prints once.
-  const said = new Set<string>();
+  /** Whether the text has a row's note elsewhere. */
+  listed: (note: RowNote, row: VulnerabilityComponentCoverage) => boolean,
+): (
+  /** Indexes of the reasons, or undefined for notes that follow none. */
+  reasons: readonly (number | undefined)[],
+  indent: string,
+  /** The rows that give a note its IDs, unless its text does. */
+  idLines: (ids: readonly string[], indent: string) => string[],
+) => string[] {
   const notes = new Map<string, PlacedNote>();
   for (const gap of gaps) {
     const own = rowsForGap(gap, rows);
     for (const row of merged.filter((entry) => own.includes(entry))) {
       const note = rowNote(gap, row);
-      if (!note) continue;
+      if (!note || listed(note, row)) continue;
       const { reason } = note;
       const at =
         reason &&
@@ -1208,47 +1194,46 @@ function rowNoteLines(
       notes.set(key, known);
     }
   }
-  const groups = new Map<string, PlacedNote[]>();
-  for (const note of notes.values()) {
-    const { at, platforms, advisoryId, origins } = note;
-    const shape = note.sentences.map((sentence) =>
-      advisoryId ? sentence.replaceAll(advisoryId, "\0") : sentence,
-    );
-    const key = JSON.stringify([at, [...platforms].sort(), shape, origins]);
-    groups.set(key, [...(groups.get(key) ?? []), note]);
-  }
-  return (at, indent) =>
-    [...groups.values()].flatMap((group) => {
+  // The same text about advisories of several reasons follows all of them.
+  for (const same of groupBy([...notes.values()], (note) => [
+    [...note.platforms].sort(),
+    note.sentences,
+    note.origins,
+  ]).values())
+    if (new Set(same.map(({ at }) => at)).size > 1)
+      for (const note of same) note.at = undefined;
+  return (reasons, indent, idLines) => {
+    const own = [...notes.values()].filter(({ at }) => reasons.includes(at));
+    const groups = groupBy(own, (note) => [
+      [...note.platforms].sort(),
+      note.sentences.map((sentence) =>
+        note.advisoryId ? sentence.replaceAll(note.advisoryId, "\0") : sentence,
+      ),
+      note.origins,
+    ]);
+    return [...groups.values()].flatMap((group) => {
       const [first] = group;
-      if (!first || first.at !== at) return [];
-      const scope = JSON.stringify([...first.platforms].sort());
-      const fresh = first.sentences
+      if (!first) return [];
+      const text = first.sentences
         .flatMap((_, index) => [
           ...new Set(group.map((note) => note.sentences[index] ?? "")),
         ])
-        .filter((sentence) => !said.has(`${scope}${sentence}`));
-      for (const sentence of fresh) said.add(`${scope}${sentence}`);
-      if (!fresh.length && !first.origins.length) return [];
-      const text = fresh.join(" ");
+        .join(" ");
       const names =
         first.platforms.length < merged.length
           ? ` (${first.platforms.map(bundledPlatform).join(", ")})`
           : "";
       const ids = [...new Set(group.flatMap((note) => note.ids))];
-      // The list above, or the text itself, already names these.
-      const named =
-        (at !== undefined &&
-          ids.length === merged[0]?.reasons[at]?.advisoryIds.length) ||
-        group.every(
-          ({ advisoryId }) =>
-            advisoryId && mentionsAdvisoryId(text, advisoryId),
-        );
+      const named = group.every(
+        ({ advisoryId }) => advisoryId && mentionsAdvisoryId(text, advisoryId),
+      );
       return [
         `${indent}Also${sanitizeTerminalText(names)}: ${text}`,
-        ...(named ? [] : advisoryIdLines(ids, `${indent}  `)),
+        ...(named ? [] : idLines(ids, `${indent}  `)),
         ...first.origins.map((line) => `${indent}${line}`),
       ];
     });
+  };
 }
 
 /**
@@ -1381,6 +1366,8 @@ interface ListedRelease {
   name: string;
   where: "above" | "below";
   rows: readonly VulnerabilityComponentCoverage[];
+  /** The checks its rows print. */
+  gaps: readonly GapGuidance[];
 }
 
 /**
@@ -1437,6 +1424,21 @@ function sameAsInstalled(
   };
 }
 
+/** The checks that the installed release's row at a coordinate prints. */
+function rowNoteKeys(
+  { rows, gaps }: ListedRelease,
+  at: VulnerabilityComponentCoverage,
+): Set<string> {
+  const row = rows.find((other) => gapIsAbout(other, at));
+  return new Set(
+    gaps.flatMap((gap) => {
+      const note =
+        row && rowsForGap(gap, rows).includes(row) && rowNote(gap, row);
+      return note ? noteKey(note) : [];
+    }),
+  );
+}
+
 /**
  * The IDs of a reason. When they include every ID that the possibly affected
  * section lists for this component version, they point to that list, and when
@@ -1462,6 +1464,24 @@ function reasonIdLines(
   return [
     `${indent}All ${listed.size} listed above as possibly affecting it${rest.length ? `, and ${rest.map(sanitizeTerminalText).join(", ")}` : "."}`,
   ];
+}
+
+/** A note's IDs beside those of its reason, which the row has just above. */
+function noteIdLines(
+  ids: readonly string[],
+  above: readonly string[],
+  list: () => string[],
+  indent: string,
+): string[] {
+  const own = new Set(ids);
+  const missing = above.filter((id) => !own.has(id));
+  if (above.length - missing.length !== own.size) return list();
+  if (!missing.length) return [];
+  return missing.length < own.size && missing.length <= 3
+    ? [
+        `${indent}The advisories above, all but ${missing.map(sanitizeTerminalText).join(", ")}.`,
+      ]
+    : list();
 }
 
 /** The one ID list of the possibly affected section for a component version. */
@@ -1681,9 +1701,31 @@ export function formatComponentCoverage(
       ...componentCheckLines(checksOf(checks, rows, every), true, every),
       ...(same?.lines ?? []),
     );
-    const notes = rowNoteLines(gaps, every, rows);
+    // A pointer to the installed release stands for the reasons and for the
+    // checks that are the same there, not for what this release adds to them.
+    const notes = rowNoteLines(
+      gaps,
+      every,
+      rows,
+      (note, entry) =>
+        !!installed &&
+        !!same &&
+        note.ids.every((id) => !same.rest.has(id)) &&
+        rowNoteKeys(installed, entry).has(noteKey(note)),
+    );
     const possible = options.possibleListed ? possibleIdsOf(row, all) : [];
     const printed = new Set<string>();
+    const idLines = (ids: readonly string[], indent: string): string[] =>
+      reasonIdLines(ids, possible, indent, printed);
+    lines.push(
+      ...notes(
+        [...row.reasons.keys()].filter(
+          (at) => !reasons.some((reason) => reason.at === at),
+        ),
+        "    ",
+        idLines,
+      ),
+    );
     for (const own of groupBy(reasons, ({ nextStep }) =>
       coverageProse(nextStep),
     ).values()) {
@@ -1696,12 +1738,19 @@ export function formatComponentCoverage(
             : "";
         lines.push(
           `      ${reason.count}${still}: ${coverageProse(reason.summary)}`,
-          ...reasonIdLines(reason.advisoryIds, possible, "        ", printed),
-          ...notes(reason.at, "        "),
+          ...idLines(reason.advisoryIds, "        "),
+          ...notes([reason.at], "        ", (ids, indent) =>
+            noteIdLines(
+              ids,
+              reason.advisoryIds,
+              () => idLines(ids, indent),
+              indent,
+            ),
+          ),
         );
       }
     }
-    lines.push(...notes(undefined, "    "));
+    lines.push(...notes([undefined], "    ", idLines));
     if (
       entries
         .slice(index + 1)
@@ -2028,7 +2077,7 @@ export function formatUpgradeCoverage(
 /**
  * Why results are open, each reason once with the platforms it is for. One
  * that the component rows of its platform give in the same words is left to
- * them, and so is a next step they have.
+ * them, and so is a next step they have. They do not have its retry time.
  */
 function openResultLines(results: UpgradeCoverage["results"]): string[] {
   const open = results.flatMap(({ platform, reason, componentCoverage }) => {
@@ -2036,19 +2085,23 @@ function openResultLines(results: UpgradeCoverage["results"]): string[] {
     const same = undecidedComponentRows(componentCoverage ?? [])
       .flatMap((row) => row.reasons)
       .filter(({ nextStep }) => nextStep === reason.nextStep);
-    return same.some(({ summary }) => summary === reason.summary)
+    const listed = {
+      summary: same.some(({ summary }) => summary === reason.summary),
+      step: same.length > 0,
+    };
+    return listed.summary && !reason.retryAt
       ? []
-      : { platform, reason, stepListed: same.length > 0 };
+      : { platform, reason, listed };
   });
-  const groups = groupBy(open, ({ reason, stepListed }) => [
+  const groups = groupBy(open, ({ reason, listed }) => [
     openResultKey(reason),
-    stepListed,
+    listed,
   ]);
   return [...groups.values()].flatMap((own) => {
     const [first] = own;
     if (!first) return [];
     const names = platformNames(own, checkedPlatforms(results));
-    return `Undecided${names ? ` (${names})` : ""}: ${openResultText(first.reason, true, first.stepListed)}`;
+    return `Undecided${names ? ` (${names})` : ""}: ${openResultText(first.reason, true, first.listed)}`;
   });
 }
 

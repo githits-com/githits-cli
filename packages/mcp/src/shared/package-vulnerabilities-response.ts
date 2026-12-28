@@ -131,6 +131,7 @@ import {
   compactOriginLabels,
   detailedOrigins,
   detailOriginLines,
+  fileKey,
   filesOfOnePackage,
   gapOriginLines,
   mergedOriginLines,
@@ -165,6 +166,7 @@ import {
   bundledPlatform,
   checkedPlatforms,
   componentRowLine,
+  everyPlatformLines,
   foldedRowLine,
   foldRows,
   groupBy,
@@ -1446,12 +1448,6 @@ export function formatPackageVulnerabilitiesTerminal(
   const severityFiltered = !!payload.filter?.minSeverity;
   const listing = possiblyAffectedListing(verbose, options.possiblyAffectedIds);
   const confirmedIds = [...bundledIds, ...affectedRows.flatMap(advisoryNames)];
-  const possibleLines = possiblyAffectedLines(componentRows, {
-    groups: affectedGroups,
-    confirmed: confirmedIds,
-    severityFiltered,
-    listing,
-  });
   // With nothing confirmed the statement opens the report and counts these.
   const listedNames = confirmed
     ? directRows.flatMap((row) =>
@@ -1506,13 +1502,22 @@ export function formatPackageVulnerabilitiesTerminal(
     payload,
     shownGroups,
     checks.affected,
+    advisoryGaps,
     upgrade,
     verbose,
     width,
     publicationLinks,
     surface,
   );
-  const possibleBlock = wrapCoverage(possibleLines);
+  const possibleBlock = wrapCoverage(
+    possiblyAffectedLines(componentRows, {
+      groups: affectedGroups,
+      confirmed: confirmedIds,
+      severityFiltered,
+      listing,
+      above: bundledBlock,
+    }),
+  );
   const hasRelatedRows = Boolean(payload.related?.advisories.length);
   const dependencyId = payload.transitive
     ? flattenTransitiveRows(payload.transitive).find((row) => row.occurrence.id)
@@ -2032,6 +2037,8 @@ export function batchBundledLines(
   surface: VulnerabilitiesTextSurface,
   /** Checks about the affected components that name no advisory. */
   checks: Parameters<typeof componentCheckLines>[0] = [],
+  /** The checks that the report's own component rows print. */
+  listedGaps: Parameters<typeof formatVerboseCoverage>[0] = [],
 ): { findings: string[]; upgradeChecks: string[][]; upgrade?: UpgradeOutcome } {
   const { bundledAdvisoryGroups = [], bundledUpgradeGuidance } = assessment;
   const platforms = new Set(
@@ -2113,6 +2120,13 @@ export function batchBundledLines(
     lines.push(
       bundledHeading("Affected bundled components", platforms),
       ...vendorPatchCaveat(byComponent, assessment.componentCoverage),
+      ...everyPlatformLines(
+        [...byComponent.values()].flatMap((groups) =>
+          platformRows(groups, groupSeverities).map(({ row }) =>
+            platformNames(row, checked),
+          ),
+        ),
+      ),
     );
   for (const [component, groups] of byComponent) {
     const upstreamOf = upstream?.counts(component);
@@ -2239,6 +2253,7 @@ export function batchBundledLines(
       name: `${name} ${assessment.version ?? ""}`.trim(),
       where: "above",
       rows: assessment.componentCoverage ?? [],
+      gaps: listedGaps,
     }),
   );
   return { findings: lines, upgradeChecks, upgrade };
@@ -3329,14 +3344,10 @@ function formatBundledArtifacts(
       const header = `  ${sanitizeProse(group.component)} ${sanitizeIdentity(group.componentVersion)} (${platforms.join(", ")}) | ${counts}${repeated ? " (listed above)" : ""} | ${basis}`;
       // A file that an origin lists has its match there.
       const notes = new Map(
-        [...groupBy(fileRows.flat(), ({ path }) => path).values()].flatMap(
-          (same): [string, readonly string[]][] =>
-            same[0]?.path &&
-            same.every(
-              ({ notes }) => notes.join() === (same[0]?.notes ?? []).join(),
-            )
-              ? [[same[0].path, same[0].notes]]
-              : [],
+        fileRows.flatMap((rows, at) =>
+          rows.flatMap(({ path, notes }): [string, readonly string[]][] =>
+            path ? [[fileKey(own[at]?.platform ?? "", path), notes]] : [],
+          ),
         ),
       );
       const origins = repeated
@@ -3345,11 +3356,7 @@ function formatBundledArtifacts(
             const key = JSON.stringify(entry);
             return !listedOrigins.has(key) && listedOrigins.add(key);
           });
-      const placed = new Set(
-        [...filesOfOnePackage(origins)]
-          .map(escapeLineValue)
-          .filter((path) => notes.has(path)),
-      );
+      const placed = filesOfOnePackage(origins);
       return [
         wheels.length === 1 && first.artifact
           ? `${header} | artifact ${first.artifact}`
@@ -3364,8 +3371,12 @@ function formatBundledArtifacts(
         ...(repeated
           ? []
           : wheelFiles(
-              fileRows.map((rows) =>
-                rows.filter(({ path }) => !path || !placed.has(path)),
+              fileRows.map((rows, at) =>
+                rows.filter(
+                  ({ path }) =>
+                    !path ||
+                    !placed.has(fileKey(own[at]?.platform ?? "", path)),
+                ),
               ),
               platforms,
             )),
@@ -3492,6 +3503,8 @@ function formatBundledGroups(
   groups: readonly LeanBundledAdvisoryGroup[],
   /** Checks about these components that name no advisory. */
   checks: readonly VulnerabilityCoverageGap[],
+  /** The checks that the report's own component rows print. */
+  listedGaps: readonly VulnerabilityCoverageGap[],
   /** The outcome in the report's opening. */
   opening: ReturnType<typeof packageUpgrades>,
   verbose: boolean,
@@ -3587,6 +3600,13 @@ function formatBundledGroups(
     lines[0] = bundledHeading("Affected bundled components", platforms);
     lines.push(
       ...vendorPatchCaveat(byComponent, payload.summary.componentCoverage),
+      ...everyPlatformLines(
+        [...byComponent.values()].flatMap((rows) =>
+          platformRows(rows, ({ advisories }) => advisories ?? []).map(
+            ({ row }) => platformNames(row, checked),
+          ),
+        ),
+      ),
     );
   }
   const described = new DescribedAdvisories(payload.advisories);
@@ -3710,6 +3730,7 @@ function formatBundledGroups(
           name: `${payload.name} ${payload.version ?? ""}`.trim(),
           where: "below",
           rows: payload.summary.componentCoverage ?? [],
+          gaps: listedGaps,
         },
       )
     : [];

@@ -1486,44 +1486,35 @@ describe("gaps a component row states", () => {
     ]);
   });
 
-  it.each([
-    ["bundled_git_scope_unresolved", 1, true],
-    ["diverged_git_fix_boundary", 2, true],
-    ["OPENSSL_LINE_UNASSESSED", 0, true],
-    // Its text names the build it checked, which one release makes plain.
-    ["distribution_fix_unresolved", 1, true],
-    ["distribution_fix_unresolved", 2, false],
-    ["distribution_fix_unresolved", 0, false],
-    ["another_check", 1, false],
-  ])(
-    "leaves out the longer text of a reason's own check (%s, %i releases)",
-    (reason, releases, restated) => {
-      const builds = Array.from({ length: releases }, (_, index) => ({
-        ...(origin as object),
-        release: `1.15.1-5${index}.el7`,
-      }));
-      const longer = {
-        ...gap,
-        reason,
-        message: "2 krb5 advisories (CVE-2030-1, CVE-2030-2). No record.",
-        distributionOrigins: undefined,
-      };
-      const text = (change: object = {}) =>
-        lines(
-          [{ ...longer, ...change }],
-          [{ ...row, distributionOrigins: builds }],
-        ).join("\n");
-      expect(text().includes("No record.")).toBe(!restated);
-      // Another step, time or advisory is a fact of its own.
-      expect(text({ nextStep: "Ask the maintainer." })).toContain(
-        "Ask the maintainer.",
+  it("keeps a check that says in other words what its reason says", () => {
+    // The check's code cannot tell whether its text has more than the reason.
+    for (const reason of ["OPENSSL_LINE_UNASSESSED", "another_check"])
+      expect(added({ reason, message: "No fix record was found." })).toBe(
+        "        Also: No fix record was found.",
       );
-      expect(
-        text({ progress: "REQUEST_AGAIN", retryAt: "2030-01-02T03:04:05Z" }),
-      ).toContain("Request again after 2030-01-02T03:04:05Z.");
-      expect(text({ advisoryIds: ["CVE-2030-9"] })).toContain("CVE-2030-9");
-    },
-  );
+  });
+
+  it("follows several reasons with a check that all of them have", () => {
+    const [reason] = row.reasons;
+    const other = {
+      ...reason!,
+      summary: "No tag.",
+      advisoryIds: ["CVE-2030-3"],
+      advisoryCount: 1,
+    };
+    const text = lines(
+      [["CVE-2030-1", "CVE-2030-2"], ["CVE-2030-3"]].map((advisoryIds) => ({
+        ...gap,
+        message: "The branches diverge.",
+        advisoryIds,
+      })),
+      [{ ...row, unresolvedAdvisoryCount: 3, reasons: [reason!, other] }],
+    );
+    expect(text.slice(-2)).toEqual([
+      "    Also: The branches diverge.",
+      "      IDs: CVE-2030-1, CVE-2030-2, CVE-2030-3",
+    ]);
+  });
 
   it("groups gaps that differ only in the advisory they name", () => {
     const scoped = ["CVE-2030-1", "CVE-2030-2"].map((advisoryId) => ({
