@@ -34,6 +34,8 @@ are historical records and change only to correct blatant factual errors.
 
 ### Fixed
 
+- **Number keys in setup and uninstall** - In the npm CLI, pressing a number for a disabled tool now shows a warning and leaves the selection unchanged.
+- **Repository tags** - File listings and annotated file reads now show the requested tag alongside the commit it resolved to. Follow-up reads stay pinned to the commit.
 - **Config and sign-in files** - Empty or whitespace-only `XDG_CONFIG_HOME` and `APPDATA` now use the default per-user directory. If you used file storage with a blank override, check previous working directories for misplaced GitHits credentials under `githits/auth`. Remove those files manually, as logout no longer finds them. You may need to run `githits login` again.
 - **Undecided advisory counts** - Single and batch reports count each undecided advisory once, even when one check covers several advisories or several checks cover the same advisory.
 - **Reasons for undecided advisories** - Reports give the reported reason and next step for each undecided advisory. They group checks only when both match. Bundled checks show these details in verbose output.
@@ -75,6 +77,7 @@ are historical records and change only to correct blatant factual errors.
 
 ### Fixed
 
+- **Repository tags** - File listings and annotated file reads now show the requested tag alongside the commit it resolved to. Follow-up reads stay pinned to the commit.
 - **Undecided advisory counts** - Single and batch reports count each undecided advisory once, even when one check covers several advisories or several checks cover the same advisory.
 - **Reasons for undecided advisories** - Reports give the reported reason and next step for each undecided advisory. They group checks only when both match. Bundled checks show these details in verbose output.
 - **Bundled vulnerabilities in batch results** - `pkg_vulns` with `targets` shows bundled component findings separately from direct findings for each pinned release, along with candidate upgrades and any remaining checks.

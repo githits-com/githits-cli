@@ -1967,6 +1967,9 @@ def main():
         cancel_prompt(typescript, ["uninstall", "--project"],
                       [(b"Remove GitHits MCP config", b"\x03")],
                       b"Uninstall cancelled. No changes made.", interrupted)
+        # Terminal EOF is a decline, including when a caller expects JSON.
+        cancel_prompt(typescript, [*terms, "--json"],
+                      [(b"Accept the GitHits Terms", b"\x04")], b'{"accepted":false}')
         # Readline can deliver both keys before the first rejection is observed.
         cancel_prompt(typescript, terms, [(b"Accept the GitHits Terms", b"\x03\x04")],
                       b"Terms were not accepted.", interrupted, telemetry=True)

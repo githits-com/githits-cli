@@ -600,8 +600,7 @@ before usable tool/usage evidence; its ignored local artifacts are retained.
 Do not interpret it as a product failure or an optimization result. New CI
 results must be reported separately from the matched routing comparison.
 
-Documentation fragments were handed off through Orca to an independent
-`pkgseer-backend` worktree named `docs-fragment-resolution`. The Flask failure
+Documentation fragments were handed off to the backend. The Flask failure
 appended `#the-routing-system` to a returned page URL. The two Express misses
 instead used alternate page URLs and require separate alias/bundle analysis.
 Backend work owns source identity and section mapping; this PR does not strip

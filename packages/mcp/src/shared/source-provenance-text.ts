@@ -37,6 +37,7 @@ export interface SourceProvenanceResolution {
 export interface SourceRowFacts {
   target?: string;
   identity?: SourceProvenanceIdentity | null;
+  requestedTag?: string;
   qualifiers?: readonly string[];
 }
 
@@ -80,15 +81,20 @@ export function formatSourceIdentity(
 export function formatSourceRow(facts: SourceRowFacts): string {
   const identity = facts.identity;
   const target = formatSourceIdentity(identity, facts.target) ?? "Source";
+  const indexedRef =
+    identity?.commitSha &&
+    identity.gitRef &&
+    !/^[0-9a-f]{7,40}$/i.test(identity.gitRef)
+      ? identity.gitRef
+      : undefined;
   const details = [
+    ...(facts.requestedTag && facts.requestedTag !== indexedRef
+      ? [`requested ${facts.requestedTag}`]
+      : []),
     ...(identity?.commitSha && identity.committedAt
       ? [`committed ${identity.committedAt.slice(0, 10)}`]
       : []),
-    ...(identity?.commitSha &&
-    identity.gitRef &&
-    !/^[0-9a-f]{7,40}$/i.test(identity.gitRef)
-      ? [`indexed from ref ${identity.gitRef}`]
-      : []),
+    ...(indexedRef ? [`indexed from ref ${indexedRef}`] : []),
     ...(facts.qualifiers ?? []),
   ];
   return formatProvenanceRow(target, details);
@@ -160,9 +166,18 @@ export function resolutionSourceFacts(
 ): SourceRowFacts[] {
   if (!resolution?.served || !formatSourceIdentity(resolution.served))
     return [];
+  // The index can store a SHA or another ref for the same commit.
+  const { requested, resolvedRequested, served } = resolution;
+  const requestedTag =
+    resolution.freshness === "current" &&
+    requested?.kind === "repo_tag" &&
+    sameRepositoryCommit(resolvedRequested, served)
+      ? requested.gitRef
+      : undefined;
   return [
     {
-      identity: resolution.served,
+      identity: served,
+      ...(requestedTag ? { requestedTag } : {}),
       qualifiers:
         resolution.freshness === "fallback_recent"
           ? ["older snapshot"]

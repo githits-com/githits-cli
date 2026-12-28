@@ -132,7 +132,7 @@ part of the local experimental-tool release.
 
 ### Increment 5C production replay (2026-08-31)
 
-Authenticated source CLI and local MCP smoke passed after PkgSeer deployed
+Authenticated source CLI and local MCP smoke passed after the backend deployed
 candidate `nameSimilarity` and package-scoped certified-artifact
 `codeAvailable`. Both surfaces returned `npm:lodash` for `lodahs` with
 `nameSimilarity` approximately `0.400000006` and `npm:lodash-es` at
@@ -479,7 +479,7 @@ surface-native read and pagination syntax and optional ANSI.
 - Repository-provider throttling retains `RATE_LIMITED`, `retryable`, and safe
   `details`: `rateLimitScope`, `tokenSource` (`app`, `user`, `supabase_user`),
   `retryAfterMs`, `retryAfterSeconds`, `repoUrl` when known, and `gitRef`
-  (including null before source selection). Core's shared PkgSeer error-detail
+  (including null before source selection). Core's shared backend error-detail
   parser owns this allowlist; service errors carry the facts and MCP/CLI
   mappers retain them in the existing envelope. Milliseconds take precedence
   over the legacy `retryAfter` seconds alias; human retry advice rounds up to
