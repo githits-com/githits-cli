@@ -32,6 +32,7 @@ interface Release {
   /** Undecided findings, each with its aliases. */
   undecided: { id: string; aliases?: string[] }[];
   outside: number;
+  nonAffecting?: number;
   /** What the backend counts at each severity filter. */
   outsideAt?: Record<number, number>;
 }
@@ -203,8 +204,9 @@ function respond(release: Release) {
                 release.outside,
             }),
             affectedVulnerabilityCount: total,
-            nonAffectingVulnerabilityCount: 0,
-            allVulnerabilityCount: total + undecided.length,
+            nonAffectingVulnerabilityCount: release.nonAffecting ?? 0,
+            allVulnerabilityCount:
+              total + undecided.length + (release.nonAffecting ?? 0),
             currentVersionAffected: !!affected,
             upgradePaths: [],
             upgradePathDetails: [],
@@ -504,6 +506,32 @@ it("states the count without any check or component row, beside confirmed findin
         expect(text.includes("to list")).toBe(undecided.length > 0);
       }
     }
+});
+
+it("keeps the non-affecting count beside the undecided one, without a total", async () => {
+  for (const affected of [undefined, MEMRAY.affected]) {
+    const release: Release = {
+      ...MEMRAY,
+      affected,
+      rows: [],
+      gaps: [],
+      undecided: [{ id: "GHSA-a" }, { id: "GHSA-b" }],
+      outside: 2,
+      nonAffecting: 1,
+    };
+    const { cli, mcp } = await both(release);
+    const start = `1 advisory does not affect this version. ${outside("2 advisories apply")}`;
+    expect(cli).toContain(`${start} Use --scope unknown to list.`);
+    expect(mcp).toContain(`${start} Use advisory_scope="unknown" to list.`);
+    for (const text of [
+      cli,
+      mcp,
+      ...Object.values(await both(release, "unknown")),
+    ]) {
+      expect(text.split("does not affect this version")).toHaveLength(2);
+      expect(text).not.toContain("in total");
+    }
+  }
 });
 
 it("names the platform of a bundled row when the release has only one", async () => {

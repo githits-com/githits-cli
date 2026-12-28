@@ -3848,10 +3848,28 @@ function formatScopeTotals(
   if (outside !== undefined && (unknown > 0 || outside > 0)) {
     const width = normaliseTerminalWidth(terminalWidth);
     const selected = payload.filter?.advisoryScope === "unknown";
-    const lines =
-      selected && undecided.listed
-        ? wrapTerminalProse(listedUndecidedLine(undecided), width)
-        : [];
+    const lines: string[] = [];
+    // A report with checks or component rows explains its results there. No
+    // total: it holds the combined undecided count, which can differ.
+    if (
+      !summary.coverageGaps?.length &&
+      !summary.coverageGapCounts?.length &&
+      !summary.componentCoverage?.length &&
+      summary.nonAffectingVulnerabilityCount
+    )
+      lines.push(
+        ...totalsLines({
+          nonAffecting: summary.nonAffectingVulnerabilityCount,
+          unknown: 0,
+          nouns: ["advisory", "advisories"],
+          subject: "this version",
+          listing: false,
+          surface,
+          width,
+        }),
+      );
+    if (selected && undecided.listed)
+      lines.push(...wrapTerminalProse(listedUndecidedLine(undecided), width));
     // The list gives each ID, its reason and, in the CLI, its lookup.
     const below = undecided.outsideListed >= outside;
     const listable = !selected && unknown > 0;
