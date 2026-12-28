@@ -857,12 +857,10 @@ describe("bundled component rows", () => {
     ];
     const lines = formatComponentCoverage([libfoo, libbar], { gaps });
     expect(formatVerboseCoverage(gaps, [libfoo, libbar], "cli")).toEqual([]);
-    expect(lines.join("\n")).toContain(
-      `Also (still being checked, read again after 2026-12-24T10:00:00Z): 3 libfoo advisories (CVE-2030-1001 +2 more). Branches diverge. ${libfooGroupGap.nextStep}`,
-    );
-    expect(lines.join("\n")).toContain(
-      `Also (request again after 2026-12-25T08:00:00Z): A Git scope for CVE-2030-2001 remains unresolved. ${libbarGap.nextStep}`,
-    );
+    expect(lines.filter((line) => line.includes("Also"))).toEqual([
+      `        Also (still being checked, read again after 2026-12-24T10:00:00Z): 3 libfoo advisories (CVE-2030-1001 +2 more). Branches diverge. ${libfooGroupGap.nextStep}`,
+      `        Also (request again after 2026-12-25T08:00:00Z): A Git scope for CVE-2030-2001 remains unresolved. ${libbarGap.nextStep}`,
+    ]);
   });
 });
 
@@ -1349,7 +1347,7 @@ describe("gaps a component row states", () => {
       },
     ],
   };
-  // Each sentence is in the row, word for word.
+  // The message and the next step are in the row, word for word.
   const gap = {
     reason: "another_check",
     component: "krb5",
@@ -1375,7 +1373,7 @@ describe("gaps a component row states", () => {
       .join("\n");
   };
 
-  it("leaves out a gap whose every sentence is in the row", () => {
+  it("leaves out a gap whose message and next step are in the row", () => {
     expect(added()).toBe("");
   });
 
@@ -1385,7 +1383,7 @@ describe("gaps a component row states", () => {
     expect(added({ nextStep })).toBe(`        Also: ${nextStep}`);
   });
 
-  it("keeps a sentence whose link differs from the row's by a final period", () => {
+  it("keeps a message whose link differs from the row's by a final period", () => {
     // The period can belong to the link, so only the same text is a match.
     const notice = "Distribution notice: https://example.test/notice";
     const [reason] = row.reasons;
@@ -1399,14 +1397,37 @@ describe("gaps a component row states", () => {
     expect(also(`${notice}.`, notice)).toEqual([`        Also: ${notice}`]);
   });
 
-  it("prints only the sentences the row lacks, under their reason", () => {
+  it("prints a message whole when the row has only part of it", () => {
     const message = `${gap.message} GitHits needs that release to verify this fix.`;
-    expect(added({ message })).toBe(
-      "        Also: GitHits needs that release to verify this fix.",
-    );
+    expect(added({ message })).toBe(`        Also: ${message}`);
     const text = lines([{ ...gap, message }]);
     const at = text.findIndex((line) => line.includes("Also: "));
     expect(text[at - 1]).toBe("        IDs: CVE-2030-1, CVE-2030-2");
+  });
+
+  it("never cuts a message at an abbreviation", () => {
+    const [reason] = row.reasons;
+    expect(
+      lines(
+        [{ ...gap, message: "Contact Prof. Adams about the fix." }],
+        [
+          {
+            ...row,
+            reasons: [
+              { ...reason!, summary: "Contact Prof. Brown about the build." },
+            ],
+          },
+        ],
+      ),
+    ).toEqual([
+      "GitHits could not determine whether 2 bundled advisories apply.",
+      "  krb5 1.15.1: 2 advisories",
+      "    Verified distribution build: centos:7 krb5-libs 1.15.1-50.el7 (x86_64)",
+      "    Upgrade to a rebuilt wheel.",
+      "      2: Contact Prof. Brown about the build.",
+      "        IDs: CVE-2030-1, CVE-2030-2",
+      "        Also: Contact Prof. Adams about the fix.",
+    ]);
   });
 
   it.each([
@@ -1478,7 +1499,10 @@ describe("gaps a component row states", () => {
     };
     // It is under a reason that has its advisories, which says nothing of its
     // progress.
-    expect(lines([running], [mixed]).slice(3)).toEqual([
+    expect(lines([running], [mixed])).toEqual([
+      "GitHits could not determine whether 2 bundled advisories apply (2 still being checked; read again later).",
+      "  krb5 1.15.1: 2 advisories, 2 still being checked, some with several reasons",
+      "    Verified distribution build: centos:7 krb5-libs 1.15.1-50.el7 (x86_64)",
       "      2: The fix boundary is unknown.",
       "        IDs: CVE-2030-1, CVE-2030-2",
       "        Also (still being checked): The fix boundary is unknown.",
@@ -1530,25 +1554,53 @@ describe("gaps a component row states", () => {
             unresolvedAdvisoryCount: 3,
             reasons: own,
           })),
-      ).slice(3);
-    const reasonLines = [
+      );
+    const heading = [
+      "GitHits could not determine whether 3 bundled advisories apply.",
+      "  krb5 1.15.1: 3 advisories",
+      "    Verified distribution build: centos:7 krb5-libs 1.15.1-50.el7 (x86_64)",
+    ] as const;
+    const [stoppedLine, stoppedIds, runningLine, runningIds] = [
       "      2: No tag.",
       "        IDs: CVE-2030-1, CVE-2030-2",
       "      1, still being checked: A check runs.",
       "        IDs: CVE-2030-3",
+    ] as const;
+    /** The whole text, with what follows each of the two reasons. */
+    const report = (
+      first: string[],
+      second: string[],
+      end: string[] = [],
+      platforms = "",
+    ) => [
+      heading[0],
+      `  krb5 1.15.1${platforms}: 3 advisories`,
+      heading[2],
+      stoppedLine,
+      stoppedIds,
+      ...first,
+      runningLine,
+      runningIds,
+      ...second,
+      ...end,
     ];
 
     it("print once with the advisories of each progress", () => {
       expect(
         text([about([one!, two!], "STOPPED"), about([three!], "CONTINUING")]),
-      ).toEqual([
-        ...reasonLines,
-        "    Also: The branches diverge.",
-        "      stopped:",
-        "        IDs: CVE-2030-1, CVE-2030-2",
-        "      still being checked:",
-        "        IDs: CVE-2030-3",
-      ]);
+      ).toEqual(
+        report(
+          [],
+          [],
+          [
+            "    Also: The branches diverge.",
+            "      stopped:",
+            "        IDs: CVE-2030-1, CVE-2030-2",
+            "      still being checked:",
+            "        IDs: CVE-2030-3",
+          ],
+        ),
+      );
     });
 
     it("print once with every progress of the same advisories", () => {
@@ -1557,12 +1609,15 @@ describe("gaps a component row states", () => {
           about([one!, two!], "STOPPED"),
           about([one!, two!], "CONTINUING"),
           about([one!, two!], "REQUEST_AGAIN"),
-        ]).slice(0, 3),
-      ).toEqual([
-        "      2: No tag.",
-        "        IDs: CVE-2030-1, CVE-2030-2",
-        "        Also (stopped; still being checked; can be requested again): The branches diverge.",
-      ]);
+        ]),
+      ).toEqual(
+        report(
+          [
+            "        Also (stopped; still being checked; can be requested again): The branches diverge.",
+          ],
+          [],
+        ),
+      );
     });
 
     it("are combined whatever runs elsewhere in the row", () => {
@@ -1572,33 +1627,44 @@ describe("gaps a component row states", () => {
         reasons[1]!,
       ];
       expect(
-        text([about([one!], "STOPPED"), about([two!], "STOPPED")], own).slice(
-          -2,
-        ),
+        text([about([one!], "STOPPED"), about([two!], "STOPPED")], own),
       ).toEqual([
+        ...heading,
+        "      1: No tag.",
+        "        IDs: CVE-2030-1",
+        "      1: No range.",
+        "        IDs: CVE-2030-2",
+        runningLine,
+        runningIds,
         "    Also: The branches diverge.",
         "      IDs: CVE-2030-1, CVE-2030-2",
       ]);
     });
 
     it("name a progress that the line above does not have", () => {
-      expect(text([about([three!], "CONTINUING")]).at(-1)).toBe(
-        "        Also: The branches diverge.",
-      );
-      expect(text([about([three!], "STOPPED")]).at(-1)).toBe(
-        "        Also (stopped): The branches diverge.",
-      );
-      expect(text([about([three!], "REQUEST_AGAIN")]).at(-1)).toBe(
-        "        Also (can be requested again): The branches diverge.",
-      );
+      for (const [progress, label] of [
+        ["CONTINUING", ""],
+        ["STOPPED", " (stopped)"],
+        ["REQUEST_AGAIN", " (can be requested again)"],
+      ] as const)
+        expect(text([about([three!], progress)])).toEqual(
+          report([], [`        Also${label}: The branches diverge.`]),
+        );
       const retryAt = "2030-01-02T03:04:05Z";
-      expect(text([about([one!, two!], "CONTINUING", { retryAt })])[2]).toBe(
-        `        Also (still being checked, read again after ${retryAt}): The branches diverge.`,
+      expect(text([about([one!, two!], "CONTINUING", { retryAt })])).toEqual(
+        report(
+          [
+            `        Also (still being checked, read again after ${retryAt}): The branches diverge.`,
+          ],
+          [],
+        ),
       );
     });
 
+    const arm = { platform: "linux_aarch64" };
+    const both = " (linux_x86_64, linux_aarch64)";
+
     it("print once with the platforms of each", () => {
-      const arm = { platform: "linux_aarch64" };
       expect(
         text(
           [
@@ -1607,20 +1673,84 @@ describe("gaps a component row states", () => {
           ],
           reasons,
           2,
-        )[2],
-      ).toBe(
-        "        Also (linux_x86_64, stopped; linux_aarch64, still being checked): The branches diverge.",
+        ),
+      ).toEqual(
+        report(
+          [
+            "        Also (linux_x86_64, stopped; linux_aarch64, still being checked): The branches diverge.",
+          ],
+          [],
+          [],
+          both,
+        ),
       );
-      const both = [one!, two!].map((id) => about([id], "STOPPED"));
+      const each = [one!, two!].map((id) => about([id], "STOPPED"));
       expect(
-        text([...both, about([one!], "STOPPED", arm)], reasons, 2).slice(2, 7),
-      ).toEqual([
-        "        Also: The branches diverge.",
-        "          all platforms:",
-        "            IDs: CVE-2030-1",
-        "          linux_x86_64:",
-        "            IDs: CVE-2030-2",
-      ]);
+        text([...each, about([one!], "STOPPED", arm)], reasons, 2),
+      ).toEqual(
+        report(
+          [
+            "        Also: The branches diverge.",
+            "          all platforms:",
+            "            IDs: CVE-2030-1",
+            "          linux_x86_64:",
+            "            IDs: CVE-2030-2",
+          ],
+          [],
+          [],
+          both,
+        ),
+      );
+    });
+
+    it("print once with the retry time of each platform and advisory", () => {
+      const [early, late] = ["2030-01-02T03:04:05Z", "2030-01-03T00:00:00Z"];
+      expect(
+        text(
+          [
+            about([one!, two!], "CONTINUING", { retryAt: early }),
+            about([one!, two!], "CONTINUING", { ...arm, retryAt: late }),
+          ],
+          reasons,
+          2,
+        ),
+      ).toEqual(
+        report(
+          [
+            `        Also (linux_x86_64, still being checked, read again after ${early}; linux_aarch64, still being checked, read again after ${late}): The branches diverge.`,
+          ],
+          [],
+          [],
+          both,
+        ),
+      );
+      expect(
+        text(
+          [
+            about([one!], "CONTINUING", { retryAt: early }),
+            about([two!], "REQUEST_AGAIN", { ...arm, retryAt: late }),
+            about([three!], "REQUEST_AGAIN", { retryAt: early }),
+            about([three!], "REQUEST_AGAIN", { ...arm, retryAt: early }),
+          ],
+          reasons,
+          2,
+        ),
+      ).toEqual(
+        report(
+          [],
+          [],
+          [
+            "    Also: The branches diverge.",
+            `      linux_x86_64, still being checked, read again after ${early}:`,
+            "        IDs: CVE-2030-1",
+            `      linux_aarch64, request again after ${late}:`,
+            "        IDs: CVE-2030-2",
+            `      all platforms, request again after ${early}:`,
+            "        IDs: CVE-2030-3",
+          ],
+          both,
+        ),
+      );
     });
   });
 
@@ -1664,7 +1794,7 @@ describe("gaps a component row states", () => {
       ]);
   });
 
-  it("does not count a sentence that the row gives for another advisory", () => {
+  it("does not count a text that the row gives for another advisory", () => {
     const other = {
       ...row,
       unresolvedAdvisoryCount: 3,
@@ -1730,7 +1860,18 @@ describe("gaps a component row states", () => {
       message: `A Git scope for ${advisoryId} remains unresolved. The branches diverge.`,
     }));
     expect(lines(scoped)).toContain(
-      "        Also: A Git scope for CVE-2030-1 remains unresolved. A Git scope for CVE-2030-2 remains unresolved. The branches diverge.",
+      "        Also: A Git scope for CVE-2030-1, CVE-2030-2 remains unresolved. The branches diverge.",
+    );
+    // An ID in a link stays, so these are two texts.
+    const linked = scoped.map(({ advisoryId, ...check }) => ({
+      ...check,
+      advisoryId,
+      message: `See https://example.test/${advisoryId} for ${advisoryId}.`,
+    }));
+    expect(lines(linked).filter((line) => line.includes("Also: "))).toEqual(
+      ["CVE-2030-1", "CVE-2030-2"].map(
+        (id) => `        Also: See https://example.test/${id} for ${id}.`,
+      ),
     );
     // A single one whose text does not name it gets its ID.
     const [first] = scoped;
