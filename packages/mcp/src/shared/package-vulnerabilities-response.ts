@@ -3915,13 +3915,21 @@ function formatScopeTotals(
       : summary.assessmentStatus,
     summary.total > 0,
   );
-  if (unknown === 0 && uncertainty === undefined)
+  if (unknown === 0 && uncertainty === undefined) {
     // The affected opening does not answer what this scope asked for.
-    return payload.filter?.advisoryScope === "unknown" &&
-      summary.total > 0 &&
-      summary.assessmentComplete
+    if (
+      payload.filter?.advisoryScope !== "unknown" ||
+      !summary.total ||
+      outside !== 0
+    )
+      return [];
+    // A severity filter also applies to the counts, so they can hide some.
+    if (payload.filter.minSeverity)
+      return ["No undecided advisories match the severity filter."];
+    return summary.assessmentComplete
       ? ["No advisories are undecided for this version."]
       : [];
+  }
   return totalsLines({
     nonAffecting,
     unknown,
@@ -4084,9 +4092,11 @@ function formatNoAffectedVulnerabilitiesLine(
     }
     return "No known advisories affect this version; the package has no known advisories.";
   }
-  // An undecided advisory makes the check incomplete, which returned above.
+  // The combined count was checked above and does not cover the other one.
   if (payload.filter?.advisoryScope === "unknown")
-    return "No known advisories affect this version, and none are undecided.";
+    return payload.summary.undecidedOutsideComponentsCount === 0
+      ? "No known advisories affect this version, and none are undecided."
+      : noneConfirmed;
   if (payload.filter !== undefined) {
     return "No advisories matching the filter affect this version.";
   }
