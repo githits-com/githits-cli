@@ -3279,6 +3279,67 @@ describe("reviewed assessment presentation", () => {
     expect(text).not.toContain("osv-invalid:");
     expect(text).toContain("Advisory range could not be evaluated");
   });
+  // A complete assessment without any advisory, as for matplotlib 3.8.0.
+  it.each([
+    [
+      "unknown",
+      "No known advisories affect this version, and none are undecided.",
+    ],
+    [
+      "all",
+      "No known advisories affect this version; the package has no known advisories.",
+    ],
+    [
+      "non_affecting",
+      "No known advisories affect this version; the package has no non-affecting advisories.",
+    ],
+    [
+      "disputed",
+      "No known advisories affect this version; no non-affecting advisory is disputed.",
+    ],
+  ] as const)("says what an empty %s scope means", (advisoryScope, line) => {
+    const report = zeroVulnsFixture();
+    Object.assign(report.security!, {
+      assessmentStatus: "NON_AFFECTING",
+      assessmentComplete: true,
+      unknownVulnerabilityCount: 0,
+      undecidedOutsideComponentsCount: 0,
+    });
+    const text = formatPackageVulnerabilitiesTerminal(report, {
+      filter: { advisoryScope },
+      terminalWidth: 200,
+    });
+    expect(text).toContain(`\n${line}\n`);
+    expect(text).not.toContain("filter");
+  });
+  it("says that none are undecided for an affected release only when that is known", () => {
+    const text = (
+      advisoryScope: "unknown" | "all",
+      security: Partial<NonNullable<VulnerabilityReport["security"]>> = {},
+    ) => {
+      const report = cloneFixture();
+      Object.assign(report.security!, {
+        assessmentStatus: "AFFECTED",
+        assessmentComplete: true,
+        unknownVulnerabilityCount: 0,
+        undecidedOutsideComponentsCount: 0,
+        ...security,
+      });
+      return formatPackageVulnerabilitiesTerminal(report, {
+        filter: { advisoryScope },
+        terminalWidth: 200,
+      });
+    };
+    const line = "\nNo advisories are undecided for this version.\n";
+    expect(text("unknown")).toContain(line);
+    expect(text("all")).not.toContain(line);
+    for (const open of [
+      { assessmentComplete: false },
+      { unknownVulnerabilityCount: 1 },
+      { undecidedOutsideComponentsCount: 1 },
+    ])
+      expect(text("unknown", open)).not.toContain(line);
+  });
   it("separates unknown from historical transitive occurrences in ALL", () => {
     const report = transitiveVulnerabilityFixture();
     report.transitive!.advisoryScope = "ALL";
