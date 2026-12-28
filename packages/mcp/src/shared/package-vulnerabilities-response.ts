@@ -83,6 +83,7 @@ import {
   rowAdvisoryIds,
   splitReportChecks,
   uncheckedPackage,
+  undecidedComponentRows,
   undecidedComponentsHeading,
   undecidedCoverageGaps,
   undecidedOutsideStatement,
@@ -4072,7 +4073,7 @@ function nothingUnresolved({
     summary.assessmentComplete === true &&
     summary.unknownVulnerabilityCount === 0 &&
     summary.undecidedOutsideComponentsCount === 0 &&
-    !summary.componentCoverage?.some((row) => row.unresolvedAdvisoryCount > 0)
+    !undecidedComponentRows(summary.componentCoverage ?? []).length
   );
 }
 
