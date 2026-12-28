@@ -21,17 +21,24 @@ interface Gap {
   component?: string;
   componentVersion?: string;
   platform?: string;
+  message?: string;
+  nextStep?: string;
+  advisoryIds?: string[];
 }
 interface Release {
   name: string;
   version: string;
   /** One advisory that affects a bundled component. */
-  affected?: Omit<Row, "ids"> & { id: string };
+  affected?: Omit<Row, "ids"> & { id: string; incomplete?: boolean };
   rows: Row[];
   gaps: Gap[];
   /** Undecided findings, each with its aliases. */
   undecided: { id: string; aliases?: string[]; score?: number }[];
   outside: number;
+  /** The package's own decided findings, which --scope all lists. */
+  decided?: { id: string; status: string; score: number }[];
+  /** Findings per page; all on one by default. */
+  pageSize?: number;
   nonAffecting?: number;
   /** Those the non-affecting scope lists; all of them by default. */
   nonAffectingListed?: number;
@@ -168,8 +175,8 @@ function respond(release: Release) {
     const gaps = release.gaps.map((gap) => ({
       check: "shipped_components",
       reason: "bundled_git_scope_unresolved",
-      message: "GitHits could not match a release tag.",
-      nextStep: "Check the publisher's affected releases.",
+      message: gap.message ?? "GitHits could not match a release tag.",
+      nextStep: gap.nextStep ?? "Check the publisher's affected releases.",
       retryAt: null,
       progress: "STOPPED",
       advisoryId: gap.advisoryId ?? null,
@@ -179,15 +186,42 @@ function respond(release: Release) {
       component: gap.component ?? null,
       componentVersion: gap.componentVersion ?? null,
       platform: gap.platform ?? null,
+      ...(gap.advisoryIds && { advisoryIds: gap.advisoryIds }),
       ...(gap.undecidedAdvisoryIds && {
         undecidedAdvisoryIds: gap.undecidedAdvisoryIds,
       }),
     }));
     const lists = variables.scope === "UNKNOWN" || variables.scope === "ALL";
-    const total = affected ? 1 : 0;
     const undecided = release.undecided.filter(
       ({ score = 7.5 }) => score >= (variables.minSeverity ?? 0),
     );
+    const decided = (release.decided ?? []).filter(
+      ({ score }) => score >= (variables.minSeverity ?? 0),
+    );
+    const own = decided.filter(({ status }) => status === "AFFECTED").length;
+    const total = own + (affected ? 1 : 0);
+    const listed = lists
+      ? [
+          ...undecided.map(({ id, aliases = [], score }) =>
+            finding(id, aliases, "UNKNOWN", score),
+          ),
+          ...(variables.scope === "ALL"
+            ? decided.map(({ id, status, score }) =>
+                finding(id, [], status, score),
+              )
+            : []),
+        ]
+      : variables.scope === "NON_AFFECTING"
+        ? Array.from(
+            {
+              length: release.nonAffectingListed ?? release.nonAffecting ?? 0,
+            },
+            (_, index) => finding(`GHSA-other-${index}`, [], "NON_AFFECTING"),
+          )
+        : [];
+    const start = Number(variables.after ?? 0);
+    const end = start + (release.pageSize ?? listed.length);
+    const more = end < listed.length;
     return {
       data: {
         packageVulnerabilities: {
@@ -272,29 +306,26 @@ function respond(release: Release) {
                 ]
               : [],
             bundledUpgradeGuidance: null,
-            regularAffected: { pageInfo: { totalCount: 0 } },
-            advisories: page(
-              lists
-                ? undecided.map(({ id, aliases = [], score }) =>
-                    finding(id, aliases, "UNKNOWN", score),
-                  )
-                : variables.scope === "NON_AFFECTING"
-                  ? Array.from(
-                      {
-                        length:
-                          release.nonAffectingListed ??
-                          release.nonAffecting ??
-                          0,
-                      },
-                      (_, index) =>
-                        finding(`GHSA-other-${index}`, [], "NON_AFFECTING"),
-                    )
-                  : [],
-            ),
+            regularAffected: { pageInfo: { totalCount: own } },
+            advisories: {
+              entries: listed.slice(start, end),
+              pageInfo: {
+                hasNextPage: more,
+                endCursor: more ? String(end) : null,
+                totalCount: listed.length,
+              },
+            },
             related: page([]),
             ...(query.includes("bundledAdvisories:") && {
               bundledAdvisories: page(
-                affected ? [finding(affected.id, [], "AFFECTED")] : [],
+                affected
+                  ? [
+                      {
+                        ...finding(affected.id, [], "AFFECTED"),
+                        assessmentComplete: !affected.incomplete,
+                      },
+                    ]
+                  : [],
               ),
             }),
           },
@@ -417,6 +448,126 @@ it("counts one check for several platforms with its component", async () => {
     const text = await both(shared, scope);
     expect(text).toEqual(await both(MEMRAY, scope));
   }
+
+  // Verbose text prints what the reasons lack, and why an affected advisory
+  // has an incomplete check.
+  const affected = { ...MEMRAY.affected!, incomplete: true };
+  const guidance = {
+    message: "The fork renamed its tags.",
+    nextStep: "Ask the maintainer.",
+  };
+  const incomplete: Gap = {
+    component: affected.component,
+    componentVersion: affected.componentVersion,
+    advisoryId: affected.id,
+    undecidedAdvisoryIds: [],
+    message: "One source could not be read.",
+    nextStep: "Read the advisory.",
+  };
+  const withGaps = (gaps: Gap[], own: Gap): Release => ({
+    ...MEMRAY,
+    affected,
+    gaps: [...gaps.map((gap) => ({ ...gap, ...guidance })), own],
+  });
+  for (const scope of [undefined, "unknown", "all"] as const) {
+    const text = await both(withGaps(shared.gaps, incomplete), scope, true);
+    expect(text).toEqual(
+      await both(
+        withGaps(MEMRAY.gaps, { ...incomplete, platform: affected.platform }),
+        scope,
+        true,
+      ),
+    );
+    for (const output of Object.values(text)) {
+      expect(output.split("Also: The fork renamed its tags.")).toHaveLength(2);
+      // --scope unknown leaves the affected bundled advisories out.
+      expect(
+        output.split(
+          "Check incomplete: One source could not be read. Read the advisory.",
+        ),
+      ).toHaveLength(scope === "unknown" ? 1 : 2);
+    }
+  }
+});
+
+/** The rows of a list with undecided bundled groups, over two pages. */
+const MIXED: Release = {
+  ...PSYCOPG,
+  gaps: [
+    ...PSYCOPG.gaps,
+    ...["GHSA-own", "GHSA-low"].map((id) => ({
+      advisoryId: id,
+      undecidedAdvisoryIds: [id],
+    })),
+  ],
+  undecided: [
+    { id: "CVE-2018-5709", score: 9 },
+    { id: "CVE-2018-5710", score: 4 },
+    { id: "CVE-2016-3119", score: 9.5 },
+    { id: "GHSA-own", score: 7.2 },
+    { id: "GHSA-low", score: 2 },
+    { id: "CVE-2017-11368", score: 8 },
+    { id: "CVE-2021-37750", score: 7 },
+  ],
+  outside: 2,
+  outsideAt: { 7: 1 },
+};
+const KERBEROS = [
+  `Undecided for bundled MIT Kerberos 1.21.3 (${MUSL.join(", ")}):`,
+  "Undecided for bundled MIT Kerberos 1.15.1 (manylinux_2_17_x86_64):",
+] as const;
+
+it("groups the rows of all pages under a severity filter", async () => {
+  // At 7 and above five are left, so the second page has two.
+  const release = { ...MIXED, pageSize: 3 };
+  for (const verbose of [false, true]) {
+    const h = run(release);
+    for (const [output, pages] of [
+      [
+        await h.cli({ scope: "unknown", severity: "high", verbose }),
+        h.requests.length,
+      ],
+      [
+        await h.mcp({
+          advisory_scope: "unknown",
+          min_severity: "high",
+          verbose,
+        }),
+        h.requests.length / 2,
+      ],
+    ] as const) {
+      expect(pages).toBe(2);
+      const text = flat(output);
+      expect(text).toContain(
+        "Showing 5 undecided advisories, 4 of them only for bundled components.",
+      );
+      expect(groups(text)).toEqual([
+        ["", ["GHSA-own"]],
+        [KERBEROS[0], ["CVE-2016-3119", "CVE-2017-11368"]],
+        [KERBEROS[1], ["CVE-2018-5709", "CVE-2021-37750"]],
+      ]);
+    }
+  }
+});
+
+it("lists every other row of --scope all before the first heading", async () => {
+  const release: Release = {
+    ...MIXED,
+    decided: [
+      { id: "GHSA-affects", status: "AFFECTED", score: 3 },
+      { id: "GHSA-spared", status: "NON_AFFECTING", score: 8.8 },
+    ],
+    nonAffecting: 1,
+  };
+  for (const verbose of [false, true])
+    for (const text of Object.values(await both(release, "all", verbose))) {
+      expect(text).toContain("showing 9 advisories across");
+      expect(groups(text)).toEqual([
+        ["", ["GHSA-spared", "GHSA-own", "GHSA-affects", "GHSA-low"]],
+        [KERBEROS[0], ["CVE-2016-3119", "CVE-2017-11368"]],
+        [KERBEROS[1], ["CVE-2018-5709", "CVE-2021-37750", "CVE-2018-5710"]],
+      ]);
+    }
 });
 
 it("orders groups by their most severe row, after the package's own", async () => {
