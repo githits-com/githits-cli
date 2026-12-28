@@ -318,6 +318,11 @@ function assessmentLines(
     surface,
     possiblyAffectedListed(possible, listing),
   );
+  // Without a statement the call is only about the possibly affected ones.
+  const possibleCommand =
+    possible && confirmed && !verbose && !undecidedText.sentence
+      ? undecidedText.command
+      : undefined;
   const outcome = affectedOutcome({
     direct: a.affectedVulnerabilityCount,
     directChecked: packageAssessed(a.version, a.assessmentStatus),
@@ -556,6 +561,7 @@ function assessmentLines(
         groups: a.bundledAdvisoryGroups ?? [],
         confirmed: confirmedIds,
         listing,
+        command: possibleCommand,
       }),
     ]),
     ...(relatedRows.length
@@ -575,9 +581,10 @@ function assessmentLines(
       undecided,
       verboseGaps,
       confirmed && !verbose
-        ? [undecidedText.sentence, undecidedText.command].flatMap(
-            (line) => line ?? [],
-          )
+        ? [
+            undecidedText.sentence,
+            possibleCommand ? undefined : undecidedText.command,
+          ].flatMap((line) => line ?? [])
         : [],
       releaseChecks,
       ...bundledText.upgradeChecks,
