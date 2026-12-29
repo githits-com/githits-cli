@@ -70,45 +70,37 @@ pub(crate) fn evidence(checks: &[SourceCheck], compact: bool) -> Option<Value> {
     })
 }
 
-fn scope(source: &str, verbose: bool) -> &str {
+fn source_name(source: &str) -> &str {
     match source {
-        "osv_packages" => "OSV registry",
-        "cve_list_packages" if verbose => "CVE compatible import",
-        "cve_list_packages" => "CVE",
-        "github_project_packages" if verbose => "GitHub project poll",
-        "github_project_packages" => "GitHub project",
-        "osv_repository" if verbose => "OSV repository",
-        "osv_repository" => "OSV repo",
+        "osv_packages" => "OSV",
+        "cve_list_packages" => "CVE List",
+        "github_project_packages" => "GitHub project advisories",
+        "osv_repository" => "OSV repository data",
         "vcpkg" => "vcpkg ports",
         other => other,
     }
 }
 
-fn state(value: &str, verbose: bool) -> &str {
-    match (value, verbose) {
-        ("found", true) => "records read",
-        ("found", false) => "Records",
-        ("empty", true) => "no records",
-        ("empty", false) => "Empty",
-        ("partial", true) => "partial",
-        ("partial", false) => "Partial",
-        ("unavailable", true) => "unavailable",
-        ("unavailable", false) => "Unavailable",
-        ("not_checked", true) => "not checked",
-        ("not_checked", false) => "Not checked",
-        _ => value,
+fn state(value: &str) -> &str {
+    match value {
+        "found" => "records found",
+        "empty" => "no records",
+        "partial" => "only partly read",
+        "unavailable" => "unavailable",
+        "not_checked" => "not checked",
+        other => other,
     }
 }
 
-fn refresh(value: &str) -> &str {
+fn update(value: &str) -> &str {
     match value {
-        "failed" => "refresh failed",
-        "partial" => "refresh partial",
-        "not_tracked" => "untracked",
-        "not_started" => "no poll yet",
-        "running" => "refresh running",
-        "unavailable" => "refresh history unavailable",
-        "succeeded" => "refresh succeeded",
+        "failed" => "last update failed",
+        "partial" => "last update incomplete",
+        "not_tracked" => "project not tracked",
+        "not_started" => "not fetched yet",
+        "running" => "update in progress",
+        "unavailable" => "update status unknown",
+        "succeeded" => "last update succeeded",
         other => other,
     }
 }
@@ -121,32 +113,43 @@ pub(crate) fn clock(value: &str) -> String {
 }
 
 fn detailed(check: &SourceCheck) -> String {
-    let mut parts = vec![state(&check.status, true).to_owned()];
+    let mut line = format!("{}: {}", source_name(&check.source), state(&check.status));
     if let Some(status) = check.refresh.as_deref()
         && (status != "succeeded" || check.last_success_at.is_none())
     {
-        parts.push(refresh(status).to_owned());
+        line.push_str(&format!(" ({})", update(status)));
     }
+    let mut times = Vec::new();
     if check.source != "osv_repository"
         && let Some(time) = &check.last_success_at
     {
-        parts.push(format!("success {}", clock(time)));
+        times.push(format!("last updated {}", clock(time)));
     }
     if check.source == "osv_packages"
         && let Some(time) = &check.last_full_success_at
     {
-        parts.push(format!("full {}", clock(time)));
+        times.push(format!("last full import {}", clock(time)));
     }
-    format!("{}: {}", scope(&check.source, true), parts.join(", "))
+    if !times.is_empty() {
+        line.push_str(&format!("; {}", times.join(", ")));
+    }
+    line
 }
 
+/// One sentence: which sources have records, which have none, which are missing.
 fn compact(checks: &[SourceCheck]) -> String {
-    // Preserve first-seen group order and the order of sources within each group.
+    const ORDER: [(&str, &str); 5] = [
+        ("found", "records found in"),
+        ("empty", "no records in"),
+        ("partial", "only partly read:"),
+        ("unavailable", "unavailable:"),
+        ("not_checked", "not checked:"),
+    ];
     let mut groups: Vec<(&str, Vec<String>)> = Vec::new();
     for check in checks {
-        let mut name = scope(&check.source, false).to_owned();
+        let mut name = source_name(&check.source).to_owned();
         if let Some(status) = check.refresh.as_deref().filter(|s| *s != "succeeded") {
-            name.push_str(&format!(" ({})", refresh(status)));
+            name.push_str(&format!(" ({})", update(status)));
         }
         if let Some((_, names)) = groups.iter_mut().find(|(key, _)| *key == check.status) {
             names.push(name);
@@ -154,11 +157,26 @@ fn compact(checks: &[SourceCheck]) -> String {
             groups.push((&check.status, vec![name]));
         }
     }
-    groups
+    let position = |key: &str| ORDER.iter().position(|(state, _)| *state == key);
+    // Found, none, then what was not read, whatever order the sources have.
+    groups.sort_by_key(|(key, _)| position(key).unwrap_or(ORDER.len()));
+    let parts = groups
         .into_iter()
-        .map(|(key, names)| format!("{}: {}", state(key, false), names.join(", ")))
-        .collect::<Vec<_>>()
-        .join(" | ")
+        .map(|(key, mut names)| {
+            let last = names.pop().unwrap_or_default();
+            let joined = if names.is_empty() {
+                last
+            } else {
+                let conjunction = if key == "empty" { "or" } else { "and" };
+                format!("{} {conjunction} {last}", names.join(", "))
+            };
+            match position(key) {
+                Some(index) => format!("{} {joined}", ORDER[index].1),
+                None => format!("{key}: {joined}"),
+            }
+        })
+        .collect::<Vec<_>>();
+    format!("Advisory sources: {}.", parts.join("; "))
 }
 
 pub(crate) fn lines(

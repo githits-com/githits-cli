@@ -227,6 +227,10 @@ including any vcpkg revision, or null when unconfirmed. A finding owns its
 `osvId` and `sourceUrl`. JSON preserves the nullable `summary` and the
 `fixedInVersions` list, including an empty list. Text hides placeholder titles
 and separates source-reported fixes from verified package upgrades. Text
+opens with how many targets are affected, then each target with the verdict of
+a single report. Both come from `vulnerabilities/outcome.rs`. The batch response
+gives each bundled component a count but no advisory IDs, so with several
+components the verdict says that they are affected without a total. Text
 uses the TypeScript batch layout: an indented body per target and the
 single-report advisory block (`batch_advisory_blocks`) for each finding, which
 states a missing fix on every finding and shares one publication `Links`
@@ -267,8 +271,8 @@ including candidate-only comparisons that mention the installed ID.
 Upstream counts preserve conflicting results and qualify sampled gaps.
 Verbose text includes the match basis, uncertainty flags, abbreviated
 upstream commit and files. Guidance JSON retains all public comparison
-fields. Read installed versions from the bundled groups. The public
-guidance response omits Git fix boundaries and installed-version arrays.
+fields, including installed versions. The public guidance response omits Git
+fix boundaries.
 JSON preserves the corresponding fields, including the artifact path and full
 commit, and lists advisory IDs. Verbose reports can select advisory metadata from the combined affected page
 and join it by group member ID. The public API owns registry admission, distinct
@@ -288,14 +292,17 @@ lists every transitive row, as the CLI does.
 Package advisory pages select coverage for row-level completeness in text and JSON. Compact JSON carries the score buckets
 under `componentSeverity`. It
 includes the relevant advisory record URL and keeps Related rows outside the
-direct package counts. Text counts advisory IDs per band. Verbose JSON uses
+direct package counts. The headline counts each distinct bundled advisory once,
+at its highest severity. Text orders findings by severity band, score and ID.
+JSON orders them by band and publication date. Text counts advisory IDs per band. Verbose JSON uses
 the score buckets to attach severity to each advisory. The client preserves
 the resolved version and opaque cursor for each selected advisory list. The native
 `pkg vulns` command and `pkg_vulns` MCP tool share this report.
 Package overviews select `security.source_checks`. Vulnerability reports select
 `vulnerabilities.source_checks` on the first page only. Both selectors include
 known collection times. The shared formatter maps status `found` to the existing
-`READ` state in JSON. Compact text groups sources by lookup status in first-seen order.
+`READ` state in JSON. Compact text is one sentence: sources with records, sources
+without, then those not read.
 Verbose text shows the lookup and collection history independently. Compact
 JSON keys `corpusChecks` by source. Detailed JSON preserves ordered rows,
 including nullable collection times. A lookup can find records even when a

@@ -13,13 +13,21 @@ pub(crate) struct AdvisoryLink {
 }
 
 impl AdvisoryLink {
-    /// The sources line label, e.g. `GHSA-x (GITHUB_PROJECT, OSV)`.
-    pub fn label(&self) -> String {
-        self.originals
+    /// The sources row: its publishers, with the advisory IDs unless the URL
+    /// already names the only one, e.g. `CVE List: https://...`.
+    pub fn row(&self) -> String {
+        if let [(id, publishers)] = self.originals.as_slice()
+            && crate::vulnerabilities::mentions_advisory_id(&self.url, id)
+        {
+            return format!("{}: {}", publishers.join(", "), self.url);
+        }
+        let originals = self
+            .originals
             .iter()
             .map(|(id, publishers)| format!("{id} ({})", publishers.join(", ")))
             .collect::<Vec<_>>()
-            .join(", ")
+            .join(", ");
+        format!("{originals} - {}", self.url)
     }
 }
 
@@ -58,7 +66,7 @@ impl Links {
                 });
                 self.0.len() - 1
             });
-        let source = sanitize(publisher(&publication.source));
+        let source = sanitize(publisher_name(&publication.source));
         let id = sanitize(&publication.advisory_id);
         let originals = &mut self.0[index].originals;
         match originals.iter_mut().find(|(known, _)| *known == id) {
@@ -83,6 +91,16 @@ pub(super) fn publisher(source: &str) -> &str {
         "vcpkg" => "VCPKG",
         "github_project" => "GITHUB_PROJECT",
         "cve_list" => "CVE_LIST",
+        other => other,
+    }
+}
+
+/// The readable name of a publisher in text. JSON keeps the code.
+pub(super) fn publisher_name(source: &str) -> &str {
+    match source {
+        "osv" => "OSV",
+        "cve_list" => "CVE List",
+        "github_project" => "GitHub",
         other => other,
     }
 }

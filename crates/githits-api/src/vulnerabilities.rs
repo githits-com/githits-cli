@@ -219,6 +219,17 @@ pub struct VulnerabilityCoverageGap {
         skip_serializing_if = "Option::is_none"
     )]
     pub advisory_id: Option<String>,
+    /// How many advisories one check covers when it names no single one.
+    #[serde(
+        deserialize_with = "Deserialize::deserialize",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub advisory_count: Option<u64>,
+    #[serde(
+        deserialize_with = "Deserialize::deserialize",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sample_advisory_ids: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -365,6 +376,7 @@ pub struct VulnerabilityUpgradeCandidate {
 #[serde(rename_all(serialize = "camelCase"))]
 pub struct VulnerabilityUpgradeComparison {
     pub component: String,
+    pub installed_versions: Vec<String>,
     pub candidate_versions: Vec<String>,
     pub cleared_advisory_count: u64,
     pub remaining_advisory_ids: Vec<String>,
@@ -453,7 +465,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn coverage_gap_requires_nullable_advisory_and_retry_fields() {
+    fn coverage_gap_requires_nullable_fields() {
         let payload = json!({
             "check":"package_version_ranges",
             "reason":"invalid_range",
@@ -461,12 +473,19 @@ mod tests {
             "next_step":"Check the publisher's affected releases.",
             "retry_at":null,
             "advisory_id":null,
+            "advisory_count":null,
+            "sample_advisory_ids":null,
         });
         let gap: VulnerabilityCoverageGap = serde_json::from_value(payload.clone()).unwrap();
         assert!(gap.advisory_id.is_none());
         assert!(gap.retry_at.is_none());
 
-        for field in ["advisory_id", "retry_at"] {
+        for field in [
+            "advisory_id",
+            "retry_at",
+            "advisory_count",
+            "sample_advisory_ids",
+        ] {
             let mut missing = payload.clone();
             missing.as_object_mut().unwrap().remove(field);
             assert!(

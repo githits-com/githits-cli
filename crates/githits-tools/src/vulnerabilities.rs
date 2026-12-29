@@ -1,6 +1,7 @@
 mod batch;
 mod details;
 pub use batch::{VulnerabilityBatchOutcome, VulnerabilityBatchQuery};
+mod outcome;
 mod project;
 pub(crate) use project::severity_band;
 pub use project::{encode_uri_component, visible_summary};
@@ -9,8 +10,9 @@ mod text;
 
 pub(crate) use text::{
     INCOMPLETE_ASSESSMENT, NO_DEPENDENCY_MATCH, advisory_gap_message, advisory_lookup_command,
-    assessment_reason, compact_coverage_gaps, keep_lookup_whole, no_severity_match,
-    reviewed_fix_notice, reviewed_fix_pointer, severity_filter_hint, severity_name,
+    assessment_reason, compact_coverage_gaps, keep_lookup_whole, mentions_advisory_id,
+    no_severity_match, report_call, reviewed_fix_notice, reviewed_fix_pointer,
+    severity_filter_hint, severity_name,
 };
 pub use text::{VulnerabilitySyntax, VulnerabilityTextOptions};
 
@@ -220,7 +222,7 @@ impl VulnerabilityQuery {
             )
             .await?;
 
-        let related = if let Some(first) = vulnerabilities.related {
+        let mut related = if let Some(first) = vulnerabilities.related {
             let total_count = first.page_info.total_count;
             let entries = self
                 .collect_pages(
@@ -272,7 +274,10 @@ impl VulnerabilityQuery {
         };
         // Direct text reports follow the ranked findings. JSON source arrays retain page order.
         if !self.json_output {
-            project::sort_advisories(&mut advisories);
+            advisories.sort_by(project::compare_for_text);
+            if let Some(related) = &mut related {
+                related.entries.sort_by(project::compare_for_text);
+            }
         }
         let sources = if self.details {
             details::Sources::load(api, &advisories, &bundled_advisories, related.as_ref()).await?

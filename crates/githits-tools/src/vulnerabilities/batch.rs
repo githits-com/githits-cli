@@ -1,6 +1,10 @@
 use super::{
     VulnerabilitySyntax, VulnerabilityTextOptions, malformed,
-    project::severity_band,
+    outcome::{
+        AFFECTED_VERSION, Bundled, NONE_CONFIRMED, NONE_KNOWN, affected_outcome, package_spread,
+        unchecked_package,
+    },
+    project::{candidate_status, upgrade_status},
     text::{
         advisory_sources, batch_advisory_blocks, batch_bundled_lines, compact_coverage_gaps,
         keep_lookup_whole, prose, upgrade_review_action, verbose_coverage_gaps, verbose_flag,
@@ -137,6 +141,63 @@ impl VulnerabilityBatchOutcome<'_> {
         self
     }
 
+    /// How many targets are affected, then how many results are incomplete.
+    fn summary(&self) -> String {
+        let total = self.items.len();
+        let failed = self.failed();
+        if failed == total {
+            return format!("Vulnerability assessments incomplete: all {total} lookups failed.");
+        }
+        let (mut affected, mut clear, mut unchecked, mut unconfirmed, mut incomplete) =
+            (0, 0, 0, 0, 0);
+        for assessment in self
+            .items
+            .iter()
+            .filter_map(|item| item.result.as_ref().ok())
+        {
+            let complete = is_complete(assessment);
+            incomplete += usize::from(!complete);
+            let status = assessment.assessment_status.as_str();
+            let outcome = if status == "affected"
+                || assessment.affected_vulnerability_count > 0
+                || !assessment.bundled_advisory_groups.is_empty()
+            {
+                &mut affected
+            } else if complete {
+                &mut clear
+            } else if matches!(status, "unsupported" | "not_assessed") {
+                &mut unchecked
+            } else {
+                &mut unconfirmed
+            };
+            *outcome += 1;
+        }
+        let mut outcomes = vec![format!(
+            "Vulnerabilities: {affected} of {total} {} affected",
+            if total == 1 { "target" } else { "targets" }
+        )];
+        for (count, label) in [
+            (clear, "with no known advisories"),
+            (unconfirmed, "with none confirmed"),
+            (unchecked, "not checked"),
+        ] {
+            if count > 0 {
+                outcomes.push(format!("{count} {label}"));
+            }
+        }
+        let mut summary = outcomes.join(", ");
+        for (count, one, many, state) in [
+            (incomplete, "assessment", "assessments", "incomplete"),
+            (failed, "lookup", "lookups", "failed"),
+        ] {
+            if count > 0 {
+                let noun = if count == 1 { one } else { many };
+                summary.push_str(&format!("; {count} {noun} {state}"));
+            }
+        }
+        format!("{summary}.")
+    }
+
     pub fn failed(&self) -> usize {
         self.items
             .iter()
@@ -161,6 +222,14 @@ impl VulnerabilityBatchOutcome<'_> {
                         if let Some(score) = group.component_severity_summary.highest_score {
                             row["assessment"]["bundledAdvisoryGroups"][index]["componentSeveritySummary"]
                                 ["highestScore"] = crate::format::json_score(score);
+                        }
+                    }
+                    if let Some(guidance) = &assessment.bundled_upgrade_guidance {
+                        let projected = &mut row["assessment"]["bundledUpgradeGuidance"];
+                        projected["status"] = upgrade_status(&guidance.status);
+                        for (index, candidate) in guidance.candidates.iter().enumerate() {
+                            projected["candidates"][index]["status"] =
+                                candidate_status(&candidate.status);
                         }
                     }
                     if let Some(data) =
@@ -197,23 +266,8 @@ impl VulnerabilityBatchOutcome<'_> {
         } else {
             options.width.max(20)
         };
-        let total = self.items.len();
-        let complete = self
-            .items
-            .iter()
-            .filter(|item| item.result.as_ref().is_ok_and(is_complete))
-            .count();
-        let failed = self.failed();
-        let summary = if failed == total {
-            format!("Vulnerability assessments incomplete: all {total} lookups failed.")
-        } else {
-            format!(
-                "Vulnerability assessments: {complete}/{total} complete, {} incomplete, {failed} failed",
-                total - complete - failed
-            )
-        };
         let wrap = |line: &str| wrap_terminal_prose(line, options.width);
-        let mut output = vec![wrap(&summary)];
+        let mut output = vec![wrap(&self.summary())];
         // One numbered sources section for the batch, as in single reports.
         let mut links = Links::default();
         for (
@@ -276,6 +330,15 @@ fn target_body(
     let body_width = body_width(options);
     let wrap = |line: &str| keep_lookup_whole(line, |line| wrap_terminal_prose(line, body_width));
     let mut lines = Vec::new();
+    let notice = super::reviewed_fix_notice(&assessment.assessment_reasons);
+    let disputed = |finding: &VulnerabilityFinding| {
+        notice.is_some()
+            && finding.assessment_status == "affected"
+            && assessment
+                .version
+                .as_ref()
+                .is_some_and(|version| finding.fixed_in_versions.contains(version))
+    };
     let requested = target.rsplit_once('@').map(|(_, version)| version.trim());
     match assessment.version.as_deref() {
         Some(version) if Some(version) != requested => {
@@ -284,7 +347,12 @@ fn target_body(
         None => lines.push("Inspected version unconfirmed.".into()),
         _ => {}
     }
-    lines.push(assessment_summary(assessment));
+    let rows: Vec<_> = assessment
+        .findings
+        .iter()
+        .map(|finding| batch_advisory(finding, disputed(finding)))
+        .collect();
+    lines.extend(opening(assessment, &rows));
     let notices = crate::format::lifecycle::release_sections(
         assessment.lifecycle.as_ref(),
         assessment.version.as_deref().unwrap_or_default(),
@@ -294,14 +362,6 @@ fn target_body(
         verbose_flag(options.syntax),
     );
     let summary_end = lines.len();
-    let notice = super::reviewed_fix_notice(&assessment.assessment_reasons);
-    let matches = |finding: &VulnerabilityFinding| {
-        finding.assessment_status == "affected"
-            && assessment
-                .version
-                .as_ref()
-                .is_some_and(|version| finding.fixed_in_versions.contains(version))
-    };
     if options.verbose || assessment.coverage_gaps.is_empty() {
         let reasons = assessment
             .assessment_reasons
@@ -310,8 +370,18 @@ fn target_body(
                 super::text::report_assessment_reason(reason, &assessment.coverage_gaps)
             })
             .collect::<Vec<_>>();
-        if !assessment.assessment_complete
-            && !assessment.assessment_reasons.is_empty()
+        // Some line has to say what the missing part of an incomplete result is.
+        if !is_complete(assessment)
+            && assessment.version.is_some()
+            && !matches!(
+                assessment.assessment_status.as_str(),
+                "unsupported" | "not_assessed"
+            )
+            && assessment.unknown_vulnerability_count == 0
+            && assessment
+                .findings
+                .iter()
+                .all(|finding| finding.assessment_complete)
             && notice.is_none()
             && reasons.is_empty()
             && assessment.coverage_gaps.is_empty()
@@ -327,7 +397,7 @@ fn target_body(
         compact_coverage_gaps(&assessment.coverage_gaps, lookup)
     });
     let mut head = lines.iter().map(|line| wrap(line)).collect::<Vec<_>>();
-    if notice.is_some() && !assessment.findings.iter().any(matches) {
+    if notice.is_some() && !assessment.findings.iter().any(disputed) {
         let inspected = match (target.rsplit_once('@'), assessment.version.as_ref()) {
             (Some((name, _)), Some(version)) => format!("{name}@{version}"),
             _ => target.to_string(),
@@ -344,11 +414,6 @@ fn target_body(
             wrap(&format!("\n{}{separator}", notices.join("\n\n"))),
         );
     }
-    let rows: Vec<_> = assessment
-        .findings
-        .iter()
-        .map(|finding| batch_advisory(finding, notice.is_some() && matches(finding)))
-        .collect();
     let listed = batch_advisory_blocks(links, &rows, options);
     // Rows are located by ID; full blocks also name a source without a publication.
     let findings: Vec<String> = if listed.rows {
@@ -526,34 +591,6 @@ fn bundled_review_target(assessment: &VulnerabilityAssessment) -> Option<&str> {
     }
 }
 
-fn finding_breakdown(findings: &[VulnerabilityFinding]) -> String {
-    if findings.len() < 2 {
-        return String::new();
-    }
-    let mut counts = [0usize; 6];
-    for finding in findings {
-        let index = if finding.is_malicious {
-            0
-        } else {
-            match severity_band(finding.severity_score) {
-                Some("critical") => 1,
-                Some("high") => 2,
-                Some("medium") => 3,
-                Some("low") => 4,
-                _ => 5,
-            }
-        };
-        counts[index] += 1;
-    }
-    let parts: Vec<_> = ["MALWARE", "critical", "high", "medium", "low", "unrated"]
-        .iter()
-        .zip(counts)
-        .filter(|(_, count)| *count > 0)
-        .map(|(label, count)| format!("{count} {label}"))
-        .collect();
-    format!(" | {}", parts.join(", "))
-}
-
 /// Keep the indexed problem's metadata while using the single-report recovery contract.
 fn version_error(
     target: &str,
@@ -624,38 +661,48 @@ fn is_complete(assessment: &VulnerabilityAssessment) -> bool {
             .all(|finding| finding.assessment_complete)
 }
 
-fn assessment_summary(assessment: &VulnerabilityAssessment) -> String {
-    let complete = is_complete(assessment);
-    match assessment.assessment_status.as_str() {
-        "unsupported" => return "Direct vulnerability assessment unsupported.".into(),
-        "not_assessed" => return "Direct vulnerability assessment unavailable.".into(),
-        "non_affecting" if complete && assessment.findings.is_empty() => {
-            return "No known direct vulnerabilities found.".into();
+/// The target's verdict, as a single report opens, and its undecided advisories.
+fn opening(assessment: &VulnerabilityAssessment, rows: &[VulnerabilityAdvisory]) -> Vec<String> {
+    let status = assessment.assessment_status.as_str();
+    let unassessed = matches!(status, "unsupported" | "not_assessed");
+    let direct = assessment.affected_vulnerability_count;
+    let groups = assessment.bundled_advisory_groups.as_slice();
+    let bundled = match groups {
+        [] => Bundled::None,
+        [only] => Bundled::Counted(only.advisory_count, String::new()),
+        // The batch response has no advisory IDs, and components can share some.
+        _ => Bundled::Uncounted,
+    };
+    let outcome = affected_outcome(
+        (direct > 0 || (assessment.version.is_some() && !unassessed)).then_some(direct),
+        &package_spread(rows.iter().filter(|row| row.affects_inspected_version)),
+        bundled,
+    );
+    let affected = outcome.is_some();
+    let mut lines: Vec<_> = outcome.into_iter().collect();
+    if unassessed {
+        lines.push(unchecked_package(
+            status == "unsupported",
+            !groups.is_empty(),
+        ));
+    } else if affected || !is_complete(assessment) {
+        if !affected {
+            lines.push(NONE_CONFIRMED.into());
         }
-        _ => {}
-    }
-    let affected = assessment.affected_vulnerability_count;
-    let unknown = assessment.unknown_vulnerability_count;
-    let bundled = !assessment.bundled_advisory_groups.is_empty();
-    let bundled_only = bundled && affected == 0 && assessment.assessment_status == "affected";
-    let direct = if bundled { " direct" } else { "" };
-    let breakdown = finding_breakdown(&assessment.findings);
-    if complete {
-        if bundled_only {
-            "Affected through bundled code.".into()
-        } else {
-            format!("{affected}{direct} affected{breakdown}")
+        match assessment.unknown_vulnerability_count {
+            0 => {}
+            1 => lines.push("1 package advisory undecided.".into()),
+            count => lines.push(format!("{count} package advisories undecided.")),
         }
     } else {
-        let bundled_verdict = if bundled_only {
-            "Affected through bundled code.\n"
+        let verdict = if status == "non_affecting" {
+            NONE_KNOWN
         } else {
-            ""
+            AFFECTED_VERSION
         };
-        format!(
-            "{bundled_verdict}Assessment incomplete | {affected}{direct} affected, {unknown}{direct} unknown{breakdown}"
-        )
+        lines.push(verdict.into());
     }
+    lines
 }
 
 #[cfg(test)]
@@ -701,7 +748,7 @@ mod tests {
             let gaps = ids
                 .iter()
                 .map(|id| {
-                    json!({"check": "shipped_components", "reason": "diverged_git_fix_boundary",
+                    json!({"advisory_count": null,"sample_advisory_ids": null,"check": "shipped_components", "reason": "diverged_git_fix_boundary",
                         "message": "GitHits needs release evidence.",
                         "next_step": "Check the publisher's affected releases.",
                         "retry_at": null, "advisory_id": id})
@@ -771,7 +818,7 @@ mod tests {
         let gaps = ids
             .iter()
             .map(|id| {
-                json!({"check": "shipped_components", "reason": "invalid_range",
+                json!({"advisory_count": null,"sample_advisory_ids": null,"check": "shipped_components", "reason": "invalid_range",
                     "message": format!("{id} — The range is invalid."),
                     "next_step": "Check the publisher's ranges.",
                     "retry_at": null, "advisory_id": id})
@@ -1071,14 +1118,14 @@ mod tests {
                     "GHSA-c-1",
                     "GHSA-c-2",
                     "GHSA-c-3",
+                    "GHSA-h-3",
                     "GHSA-h-1",
                     "GHSA-h-2",
-                    "GHSA-h-3",
                     "GHSA-m-1",
                     "GHSA-m-2",
                     "GHSA-m-3",
-                    "GHSA-l-1",
                     "GHSA-l-2",
+                    "GHSA-l-1",
                     "GHSA-l-3",
                     "GHSA-z-low",
                 ]
@@ -1127,7 +1174,7 @@ mod tests {
         bundled.as_object_mut().unwrap().extend(
             json!({
                 "version": "3.0.0", "assessment_complete": false,
-                "coverage_gaps": [{"check": "range", "reason": "invalid_events",
+                "coverage_gaps": [{"advisory_count": null,"sample_advisory_ids": null,"check": "range", "reason": "invalid_events",
                     "message": "CVE-gap — The advisory gives no usable commits.",
                     "next_step": "Ask the publisher for ranges.", "retry_at": null,
                     "advisory_id": "CVE-gap"}],
@@ -1171,23 +1218,22 @@ mod tests {
         assert_eq!(
             cli,
             [
-                "Vulnerability assessments: 1/2 complete, 1 incomplete, 0",
-                "failed",
+                "Vulnerabilities: 2 of 2 targets affected; 1 assessment",
+                "incomplete.",
                 "",
                 "[1] npm:tool@3.0.0",
-                "  Affected through bundled code.",
-                "  Assessment incomplete | 0 direct affected, 0 direct",
-                "  unknown",
+                "  1 advisory affects bundled components; none are known to",
+                "  affect the package itself.",
                 "  1 unresolved advisory check",
                 "    The advisory gives no usable commits. Ask the publisher",
                 "    for ranges.",
                 "    Details: githits vulns CVE-gap",
-                "  Potentially affected bundled components",
+                "  Affected bundled components",
                 "    tar 6.2.1: 1 advisory | highest critical 9.2",
                 "  githits pkg upgrade-review 'npm:tool@3.0.0' --to TARGET",
                 "",
                 "[2] npm:lib@1.0.0",
-                "  2 affected | 1 high, 1 medium",
+                "  2 advisories affect this version (1 high, 1 medium).",
                 "",
                 "  Verified upgrade: 2.0.1",
                 "  githits pkg upgrade-review 'npm:lib@1.0.0' --to '2.0.1'",
@@ -1196,7 +1242,7 @@ mod tests {
                 "    Code injection through templates in a deliberately long",
                 "    advisory title",
                 "    fixed in 2.0.0, 2.0.1 (source-reported)",
-                "    GITHUB_PROJECT  https://project.example/GHSA-high",
+                "    GitHub  https://project.example/GHSA-high",
                 "",
                 "  medium  GHSA-medium",
                 "    ReDoS",
@@ -1246,7 +1292,7 @@ mod tests {
                 "    a deliberately long advisory title",
                 "    fixed in 2.0.0",
                 "             2.0.1 (source-reported)",
-                "    GITHUB_PROJECT",
+                "    GitHub",
                 "      https://project.example/GHSA-high",
                 "",
             ]
@@ -1268,8 +1314,9 @@ mod tests {
             ]
         );
         assert!(!verbose.contains("https://osv.example/GHSA-high"));
-        assert!(verbose.ends_with(
-            "\n\nAdvisory sources\n  [1] GHSA-high (GITHUB_PROJECT) -\n      https://project.example/GHSA-high"
-        ));
+        assert!(
+            verbose
+                .ends_with("\n\nAdvisory sources\n  [1] GitHub: https://project.example/GHSA-high")
+        );
     }
 }

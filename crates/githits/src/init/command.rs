@@ -27,7 +27,6 @@ enum ActionCommand {
 
 #[derive(Args)]
 #[command(
-    args_override_self = true,
     disable_help_subcommand = true,
     after_help = "Choose hosted MCP, local MCP with opt-in experimental features, or direct CLI
 use with supporting skills. MCP setup asks whether to install supporting

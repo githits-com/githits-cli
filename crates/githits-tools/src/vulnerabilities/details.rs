@@ -105,6 +105,8 @@ pub(super) struct Sources {
     direct: Vec<(String, String)>,
     bundled: Vec<(String, String)>,
     related: Vec<(String, String)>,
+    /// The report has a related list, which can be empty.
+    has_related: bool,
     reports: HashMap<String, SourceResult>,
 }
 
@@ -128,12 +130,12 @@ impl Sources {
             ));
         }
         for row in bundled {
-            sources.bundled.push((
-                row.osv_id.clone(),
-                "Potentially applicable bundled advisory".into(),
-            ));
+            sources
+                .bundled
+                .push((row.osv_id.clone(), "Affects bundled components".into()));
         }
         if let Some(related) = related {
+            sources.has_related = true;
             for row in &related.entries {
                 sources.related.push((
                     row.osv_id.clone(),
@@ -181,7 +183,7 @@ impl Sources {
         if !self.bundled.is_empty() {
             result["bundledSourceDetails"] = rows(&self.bundled);
         }
-        if !self.related.is_empty() {
+        if self.has_related {
             result["related"]["sourceDetails"] = rows(&self.related);
         }
     }

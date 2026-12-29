@@ -12,7 +12,7 @@ use githits_api::{
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-const BUNDLED_COMPONENTS_HEADING: &str = "Potentially affected bundled components";
+pub(super) const BUNDLED_COMPONENTS_HEADING: &str = "Affected bundled components";
 const CHECKS_PENDING: &str =
     "GitHits has not finished checking newer package releases for these fixes.";
 
@@ -56,6 +56,8 @@ fn batch_gap_lines(gaps: &[VulnerabilityUpgradeGap], verbose: bool, lookup: bool
             next_step: gap.next_step.clone(),
             retry_at: gap.retry_at.clone(),
             advisory_id: gap.advisory_id.clone(),
+            advisory_count: gap.advisory_count,
+            sample_advisory_ids: gap.sample_advisory_ids.clone(),
         })
         .collect();
     if verbose {
@@ -539,6 +541,20 @@ fn compare_score(a: &Score, b: &Score) -> std::cmp::Ordering {
     band_order(&a.band)
         .cmp(&band_order(&b.band))
         .then_with(|| b.score.unwrap_or(-1.).total_cmp(&a.score.unwrap_or(-1.)))
+}
+
+/// A group's advisories, most severe first, then those without a score.
+pub(super) fn ranked_ids(group: &Group) -> Vec<&String> {
+    let scores: HashMap<_, _> = bundled_scores(group).collect();
+    let mut ids: Vec<_> = group.advisory_ids.iter().collect();
+    ids.sort_by(|a, b| {
+        match (scores.get(a.as_str()), scores.get(b.as_str())) {
+            (Some(left), Some(right)) => compare_score(left, right),
+            (left, right) => right.is_some().cmp(&left.is_some()),
+        }
+        .then_with(|| a.cmp(b))
+    });
+    ids
 }
 
 fn summary(

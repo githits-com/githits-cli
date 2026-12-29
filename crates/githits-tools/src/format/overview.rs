@@ -100,12 +100,24 @@ pub(super) fn changes(release: &SelectedVersion) -> Option<Vec<Value>> {
     (!entries.is_empty()).then_some(entries)
 }
 
-pub(super) fn history_text(report: &PackageInfo, heading: impl Fn(&str) -> String) -> Vec<String> {
+pub(super) fn history_text(
+    report: &PackageInfo,
+    width: usize,
+    heading: impl Fn(&str) -> String,
+) -> Vec<String> {
     let mut sections = Vec::new();
     let rows = advisories(report);
     if !rows.is_empty() {
-        let mut lines = vec![heading("Native advisory history (all versions)")];
-        let width = rows
+        let total = report.advisory_history.as_ref().map_or(0, |h| h.total);
+        let mut lines = vec![heading(&if (rows.len() as u64) < total {
+            format!(
+                "Recent advisories for the package itself ({} of {total}, all versions)",
+                rows.len()
+            )
+        } else {
+            "Advisories for the package itself (all versions)".into()
+        })];
+        let label_width = rows
             .iter()
             .filter_map(|r| r["severityLabel"].as_str())
             .map(str::len)
@@ -114,14 +126,19 @@ pub(super) fn history_text(report: &PackageInfo, heading: impl Fn(&str) -> Strin
         for row in rows {
             let mut fields = Vec::new();
             if let Some(label) = row["severityLabel"].as_str() {
-                fields.push(format!("{label:width$}"));
+                fields.push(format!("{label:label_width$}"));
             }
             fields.extend(
-                ["id", "publishedAt", "summary"]
+                ["id", "publishedAt"]
                     .into_iter()
                     .filter_map(|k| row[k].as_str().map(sanitize)),
             );
             lines.push(format!("  {}", fields.join("  ")));
+            // Titles take their own row, as in the vulnerability report.
+            if let Some(summary) = row["summary"].as_str() {
+                let title = super::text::wrap(summary, width.saturating_sub(4).max(1), true);
+                lines.extend(title.lines().map(|line| format!("    {line}")));
+            }
         }
         sections.push(lines.join("\n"));
     }

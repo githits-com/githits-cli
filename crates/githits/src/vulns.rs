@@ -190,6 +190,13 @@ impl Lookup {
             }
             AdvisoryError::Problem(problem) => {
                 let mut p = problem.common;
+                // A 404 is the public API's only form of an ID that no publisher recorded.
+                if p.status == 404 && p.code == "NOT_FOUND" {
+                    self.canonical.get_or_insert_with(|| AdvisoryResult {
+                        status: "not_found".into(),
+                        advisory: None,
+                    });
+                }
                 // The HTTP summary wraps a source diagnostic. Use the specific
                 // message from this response, never an earlier page or display warning.
                 if let Some(source) = problem
