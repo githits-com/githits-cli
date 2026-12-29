@@ -472,13 +472,20 @@ fn gap_detail(gap: &VulnerabilityCoverageGap, partial: bool) -> String {
     )
 }
 
+/// What a component's upstream releases and the package's upgrades do for it.
+pub(super) struct ReleaseDetails {
+    pub lines: Vec<String>,
+    /// It has upstream releases, but no upgrade row says what brings them.
+    pub needs_fix_hint: bool,
+}
+
 pub(super) fn release_details(
     guidance: &Guidance,
     component: &str,
     name: &str,
     groups: &[Group],
     installed: &[Installed<'_>],
-) -> Vec<String> {
+) -> ReleaseDetails {
     let mut lines = Vec::new();
     let mut rows = guidance
         .upstream_releases
@@ -592,12 +599,16 @@ pub(super) fn release_details(
         }
     }
     // The opening says when there is no newer release.
+    let mut needs_fix_hint = false;
     if guidance.status != "no_newer_stable_release" {
-        lines.extend(upgrades::component_rows(
-            name, component, installed, guidance,
-        ));
+        let upgrades = upgrades::component_rows(name, component, installed, guidance);
+        needs_fix_hint = upgrades.is_empty() && !rows.is_empty();
+        lines.extend(upgrades);
     }
-    lines
+    ReleaseDetails {
+        lines,
+        needs_fix_hint,
+    }
 }
 
 pub(super) const UPSTREAM_FIX_HINT: &str =

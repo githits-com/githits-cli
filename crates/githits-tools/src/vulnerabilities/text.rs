@@ -910,21 +910,15 @@ impl VulnerabilityOutcome {
         for (component, _) in bundled::by_component(installed) {
             lines.extend(rows.component(component, links));
             if let Some(guidance) = &self.guidance {
-                lines.extend(bundled::release_details(
+                let details = bundled::release_details(
                     guidance,
                     component,
                     &self.package.name,
                     &self.bundled,
                     installed,
-                ));
-                // The opening says when there is no newer release to wait for.
-                if guidance.status != "no_newer_stable_release"
-                    && guidance.candidates.is_empty()
-                    && guidance
-                        .upstream_releases
-                        .iter()
-                        .any(|release| release.component == component)
-                {
+                );
+                lines.extend(details.lines);
+                if details.needs_fix_hint {
                     last_release = Some(lines.len());
                 }
             }
