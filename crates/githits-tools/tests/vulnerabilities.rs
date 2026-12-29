@@ -807,7 +807,7 @@ async fn compact_text_separates_bundled_advisories_from_regular_findings() {
             "package itself.\n\n",
             "Affected bundled components (Linux x64)\n",
             "  Go standard library 1.22.10: 1 advisory, 1 unscored\n",
-            "    IDs: bundled\n",
+            "    IDs: bundled\n\n",
             "Use --verbose for files and evidence.\n",
         )
     );
