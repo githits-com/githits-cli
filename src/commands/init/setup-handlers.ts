@@ -59,6 +59,7 @@ import {
   describeConfigAsUnchanged,
   formatCliCommand,
   formatConfigPath,
+  restoreHomePrefix,
   type SetupChange,
   type UninstallChange,
 } from "./setup-format.js";
@@ -1644,7 +1645,7 @@ async function fileReadStatus(
   ) {
     if (onProblem) {
       try {
-        const missing = await fs.danglingLink(path);
+        const missing = await missingLinkTarget(path, fs);
         if (missing) onProblem({ path, kind: "link", missing });
       } catch {
         onProblem({ kind: "file", path });
@@ -2140,12 +2141,26 @@ function encodingMessage(
   );
 }
 
+/** The broken link on the way to `path`, with its target ready to display. */
+async function missingLinkTarget(
+  path: string,
+  fs: FileSystemService,
+): Promise<{ link: string; target: string } | undefined> {
+  const missing = await fs.danglingLink(path);
+  return (
+    missing && {
+      ...missing,
+      target: await restoreHomePrefix(missing.target, fs),
+    }
+  );
+}
+
 export async function linkProblem(
   path: string,
   fs: FileSystemService,
   unchanged = "Nothing was changed.",
 ): Promise<string | undefined> {
-  const missing = await fs.danglingLink(path);
+  const missing = await missingLinkTarget(path, fs);
   if (missing)
     return fileProblemMessage(
       { path, kind: "link", missing },

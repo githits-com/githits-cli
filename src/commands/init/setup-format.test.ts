@@ -16,6 +16,7 @@ import {
   formatConfigPath,
   formatPiExecutable,
   renderChangeRows,
+  restoreHomePrefix,
   wrapInitProse,
 } from "./setup-format.js";
 
@@ -25,6 +26,52 @@ function fsWith(home: string, cwd: string) {
     getCwd: mock(() => cwd),
   });
 }
+
+describe("restoreHomePrefix", () => {
+  const linked = (home: string, resolved: string, cwd: string) =>
+    createMockFileSystemService({
+      getHomeDir: mock(() => home),
+      getCwd: mock(() => cwd),
+      realpath: mock(async (path: string) => (path === home ? resolved : path)),
+    });
+
+  it("puts a resolved path back under a linked home folder", async () => {
+    const fs = linked("/home/user", "/data/user", "/work");
+    expect(await restoreHomePrefix("/data/user/.claude/CLAUDE.md", fs)).toBe(
+      "/home/user/.claude/CLAUDE.md",
+    );
+    expect(await restoreHomePrefix("/data/user2/file", fs)).toBe(
+      "/data/user2/file",
+    );
+  });
+
+  it("handles Windows paths", async () => {
+    const fs = linked("C:\\Users\\me", "D:\\Profiles\\me", "C:\\work");
+    expect(await restoreHomePrefix("d:\\profiles\\me\\mcp.json", fs)).toBe(
+      "C:\\Users\\me\\mcp.json",
+    );
+  });
+
+  it("keeps a path in the project relative to the project", async () => {
+    const fs = linked("/home/user", "/data/user", "/data/user/repo");
+    expect(await restoreHomePrefix("/data/user/repo/.mcp.json", fs)).toBe(
+      "/data/user/repo/.mcp.json",
+    );
+  });
+
+  it("keeps the path when the home folder cannot be resolved", async () => {
+    const fs = createMockFileSystemService({
+      getHomeDir: mock(() => "/home/user"),
+      getCwd: mock(() => "/work"),
+      realpath: mock(async () => {
+        throw new Error("ENOENT");
+      }),
+    });
+    expect(await restoreHomePrefix("/data/user/file", fs)).toBe(
+      "/data/user/file",
+    );
+  });
+});
 
 describe("formatConfigPath", () => {
   it("collapses the home directory to ~", () => {

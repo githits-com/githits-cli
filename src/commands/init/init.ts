@@ -120,6 +120,7 @@ import {
   formatPiExecutable,
   type RemovalRecovery,
   renderChangeRows,
+  restoreHomePrefix,
   type SetupChange,
   type UninstallChange,
   wrapInitProse,
@@ -4282,7 +4283,7 @@ async function removeUserMcp(
   );
   if (shared) {
     rejectUninstall(
-      `${shared.selected} and ${shared.retained} share the GitHits entry in \`${formatConfigPath(shared.path, fileSystemService)}\`.`,
+      `${shared.selected} and ${shared.retained} share the GitHits entry in \`${formatConfigPath(await restoreHomePrefix(shared.path, fileSystemService), fileSystemService)}\`.`,
       "To remove GitHits from only one tool, give them separate config files.\n  To choose again, run:",
       options,
       useColors,
@@ -5415,7 +5416,7 @@ async function keptProjectLink(
     at = fs.getDirname(at)
   ) {
     if (!(await fs.isSymbolicLink(at))) continue;
-    const target = await fs.realpath(at);
+    const target = await restoreHomePrefix(await fs.realpath(at), fs);
     const kind = (await fs.isDirectory(at)) ? "folder" : "file";
     return `Kept \`${formatConfigPath(at, fs)}\`: it links to your user ${kind} \`${formatConfigPath(target, fs)}\`.`;
   }

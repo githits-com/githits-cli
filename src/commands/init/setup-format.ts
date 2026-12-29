@@ -10,7 +10,10 @@
 
 import { colorize, type colors, shellQuoteExact } from "@githits/mcp/internal";
 
-export { formatConfigPath } from "../../services/config-diagnostics.js";
+export {
+  formatConfigPath,
+  restoreHomePrefix,
+} from "../../services/config-diagnostics.js";
 
 import type { CliCommand, SetupConfig } from "./agent-definitions.js";
 
