@@ -2811,8 +2811,10 @@ async function runUpgradeReviewCliSubset(
           typeof actual === "string" &&
             (mcp.verbose
               ? actual.startsWith("Upgrade review - ")
-              : actual.includes("Changes:") &&
-                actual.includes("Full evidence:")),
+              : label === "unknown version"
+                ? actual.includes("Not reviewed:")
+                : actual.includes("Changes:") &&
+                  actual.includes("Full evidence:")),
           `${context}: missing report headline`,
         );
         if (label === "bundled software")
