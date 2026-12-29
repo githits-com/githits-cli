@@ -13,9 +13,10 @@ use crate::format::escape_line_value;
 use crate::publications::{Links, publisher_name};
 use crate::sanitize;
 use githits_api::{
-    VulnerabilityAdvisory, VulnerabilityBundledAdvisory as Matched,
-    VulnerabilityBundledGroup as Group, VulnerabilityComponentCoverage as Coverage,
-    VulnerabilityCoverageGap as Gap, VulnerabilityDistributionOrigin as Origin,
+    VulnerabilityAdvisory, VulnerabilityBatchAdvisory, VulnerabilityBundledAdvisory as Matched,
+    VulnerabilityBundledComponentScoreGroup as Score, VulnerabilityBundledGroup as Group,
+    VulnerabilityComponentCoverage as Coverage, VulnerabilityCoverageGap as Gap,
+    VulnerabilityDistributionOrigin as Origin,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -379,27 +380,12 @@ impl<'a> Rows<'a> {
             .and_then(|row| row.advisory_publications.as_ref())
             .map(|own| links.references(own.iter(), usize::MAX))
             .unwrap_or_default();
-        let score = bundled_scores(&group.component_severity)
-            .find(|(known, _)| *known == id)
-            .map_or_else(String::new, |(_, row)| {
-                let band = match row.band.as_str() {
-                    "unscored" => "unrated".into(),
-                    band => prose(band).to_ascii_lowercase().replace('_', " "),
-                };
-                let value = row
-                    .score
-                    .map_or_else(String::new, |score| format!(" {score}"));
-                let label = if row.score_type.as_deref() == Some("SEVERITY_LABEL") {
-                    " (publisher label)"
-                } else {
-                    ""
-                };
-                format!(" | {band}{value}{label}")
-            });
-        let mut lines = vec![format!("    {}{references}{score}", sanitize(id))];
-        lines.extend(
-            row.and_then(|row| visible_summary(row.summary.as_deref()))
-                .and_then(title_line),
+        let score = bundled_scores(&group.component_severity).find(|(known, _)| *known == id);
+        let mut lines = advisory_lines(
+            id,
+            &references,
+            score.map(|(_, score)| score),
+            row.and_then(|row| row.summary.as_deref()),
         );
         let own: Vec<_> = row
             .into_iter()
@@ -467,6 +453,93 @@ impl<'a> Rows<'a> {
 
 fn wheel(group: &Group) -> (&str, &str) {
     (&group.platform, &group.artifact_path)
+}
+
+/// An affected bundled advisory in verbose text, for single reports and
+/// batches: its ID and severity, then its title on a row of its own.
+fn advisory_lines(
+    id: &str,
+    references: &str,
+    score: Option<&Score>,
+    summary: Option<&str>,
+) -> Vec<String> {
+    let score = score.map_or_else(String::new, |row| {
+        let band = match row.band.as_str() {
+            "unscored" => "unrated".into(),
+            band => prose(band).to_ascii_lowercase().replace('_', " "),
+        };
+        let value = row
+            .score
+            .map_or_else(String::new, |score| format!(" {score}"));
+        let label = if row.score_type.as_deref() == Some("SEVERITY_LABEL") {
+            " (publisher label)"
+        } else {
+            ""
+        };
+        format!(" | {band}{value}{label}")
+    });
+    let mut lines = vec![format!("    {}{references}{score}", sanitize(id))];
+    lines.extend(visible_summary(summary).and_then(title_line));
+    lines
+}
+
+/// The titles of a batch target's bundled advisories, which its groups list by
+/// ID alone.
+pub(in crate::vulnerabilities) struct Titles<'a> {
+    titles: HashMap<&'a str, Option<&'a str>>,
+    described: Described<'a>,
+}
+
+impl<'a> Titles<'a> {
+    /// `listed` are the package's own advisories above the section.
+    pub fn new(
+        advisories: &'a [VulnerabilityBatchAdvisory],
+        listed: &'a [VulnerabilityAdvisory],
+    ) -> Self {
+        let titles = advisories.iter();
+        Self {
+            titles: titles
+                .map(|row| (row.osv_id.as_str(), row.summary.as_deref()))
+                .collect(),
+            described: Described::new(listed),
+        }
+    }
+
+    /// Whether a title was read. Without one a row lists its IDs.
+    pub fn any(&self) -> bool {
+        !self.titles.is_empty()
+    }
+
+    /// The advisories `ids` of a component row that covers `groups`.
+    pub fn lines(&mut self, groups: &[&Installed<'a>], ids: &[&'a str]) -> Vec<String> {
+        let entries: Vec<_> = ids
+            .iter()
+            .map(|id| {
+                let scores = groups
+                    .iter()
+                    .flat_map(|group| bundled_scores(group.severity));
+                // Platforms can rate an advisory differently; the row has the highest.
+                let score = scores
+                    .filter(|(known, _)| known == id)
+                    .map(|(_, score)| score)
+                    .max_by(|a, b| a.score.unwrap_or(-1.).total_cmp(&b.score.unwrap_or(-1.)));
+                let title = self.titles.get(id).copied().flatten();
+                Entry {
+                    id,
+                    lines: advisory_lines(id, "", score, title),
+                    note: String::new(),
+                    files: Vec::new(),
+                }
+            })
+            .collect();
+        let name = format!(
+            "{} {}",
+            prose(groups[0].component),
+            sanitize(groups[0].version)
+        );
+        let entries = entries.iter().map(|entry| (entry, Vec::new()));
+        self.described.lines(name, entries.collect())
+    }
 }
 
 fn title_line(summary: &str) -> Option<String> {

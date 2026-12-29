@@ -8,6 +8,7 @@ use super::super::platforms::{
 use super::super::project::version_key;
 use super::super::severity::{compare_libraries, highest, ranked, spread};
 use super::super::upgrades::{self, Installed, distinct, group_by, platform_name};
+use super::matches::Titles;
 use super::{format_advisory_ids, plural, prose, sanitize};
 use githits_api::{
     VulnerabilityBundledGroup as Group, VulnerabilityComponentCoverage as Coverage,
@@ -20,14 +21,16 @@ pub(super) const BUNDLED_COMPONENTS_HEADING: &str = "Affected bundled components
 
 /// The affected components of a compact report or a batch target, the most
 /// severe first. With an upgrade `verified` to fix everything, upstream releases
-/// add nothing. `checks` are those about an affected component.
-pub(in crate::vulnerabilities) fn compact_section(
-    installed: &[Installed<'_>],
+/// add nothing. `checks` are those about an affected component. With `titles`
+/// each advisory has its own row where the section first lists it.
+pub(in crate::vulnerabilities) fn compact_section<'a>(
+    installed: &'a [Installed<'a>],
     coverage: &[Coverage],
     checks: &[&VulnerabilityCoverageGap],
     guidance: Option<&Guidance>,
     verified: bool,
     verbose: bool,
+    mut titles: Option<Titles<'a>>,
 ) -> Vec<String> {
     let entries: Vec<_> = installed.iter().collect();
     let platforms = distinct(installed.iter().map(|group| group.platform));
@@ -87,7 +90,9 @@ pub(in crate::vulnerabilities) fn compact_section(
                 );
             }
             rows.extend(upstream_line(&own, "    "));
-            if !ids.is_empty() {
+            if let Some(titles) = titles.as_mut().filter(|titles| titles.any()) {
+                rows.extend(titles.lines(&own, &ids));
+            } else if !ids.is_empty() {
                 rows.push(id_line(&ids, "    "));
             }
             rows.extend(caveats(&own).map(|text| format!("    {text}")));
@@ -664,7 +669,7 @@ mod tests {
 
     fn section(groups: &[VulnerabilityPlatformGroup], coverage: &[Coverage]) -> Vec<String> {
         let installed: Vec<_> = groups.iter().map(Installed::from).collect();
-        compact_section(&installed, coverage, &[], None, false, false)
+        compact_section(&installed, coverage, &[], None, false, false, None)
     }
 
     #[test]
