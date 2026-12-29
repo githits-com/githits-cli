@@ -342,8 +342,12 @@ pub struct VulnerabilityCoverageGap {
     pub undecided_advisory_ids: Option<Vec<String>>,
     #[serde(default, skip_serializing)]
     pub distribution_origins: Vec<VulnerabilityDistributionOrigin>,
-    /// Every advisory of the check. This and the boundary arrive only with
+    /// What the message says beyond the reasons of the check's component row;
+    /// empty when they explain it. This and the fields below arrive only with
     /// `VulnerabilityGroup::ComponentDetails`.
+    #[serde(default, skip_serializing)]
+    pub additional_message: Option<String>,
+    /// Every advisory of the check.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub advisory_ids: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]

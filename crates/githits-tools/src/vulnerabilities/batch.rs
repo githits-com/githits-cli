@@ -6,10 +6,11 @@ use super::{
         AFFECTED_VERSION, NONE_CONFIRMED, NONE_KNOWN, affected_outcome, bundled_total,
         package_spread, unchecked_package,
     },
+    platforms::At,
     project::{guidance_json, path_details_json},
     text::{
         advisory_sources, batch_advisory_blocks, batch_checks, compact_section, keep_lookup_whole,
-        prose, upgrade_review_action, verbose_coverage_gaps, verbose_flag, wrap_lines,
+        prose, upgrade_review_action, verbose_flag, wrap_lines,
     },
     upgrade_paths::Paths,
     upgrades::{self, Installed},
@@ -18,8 +19,9 @@ use crate::format::sanitize;
 use crate::publications::{Links, primary};
 use crate::{Format, Target, ToolError, has_retry_guidance, wrap_terminal_prose};
 use githits_api::{
-    VulnerabilityAdvisory, VulnerabilityAssessment, VulnerabilityBatchApi, VulnerabilityFinding,
-    VulnerabilityGroup, VulnerabilityPlatformGroup, VulnerabilityProblem, VulnerabilityPublication,
+    VulnerabilityAdvisory, VulnerabilityAssessment, VulnerabilityBatchApi,
+    VulnerabilityComponentCoverage, VulnerabilityFinding, VulnerabilityGroup,
+    VulnerabilityPlatformGroup, VulnerabilityProblem, VulnerabilityPublication,
     VulnerabilityResult, VulnerabilityTarget,
 };
 use serde_json::{Value, json};
@@ -95,15 +97,14 @@ impl<'a> VulnerabilityBatchQuery<'a> {
         {
             fields.push(VulnerabilityGroup::UpgradeProfiles);
         }
-        // Verbose text still shows each check on its own.
+        // Verbose text still shows the checks of an upgrade on their own.
         if format == Format::Json {
-            fields.extend([
-                VulnerabilityGroup::UpgradeCoverage,
-                VulnerabilityGroup::Components,
-                VulnerabilityGroup::ComponentDetails,
-            ]);
-        } else if !verbose {
-            fields.push(VulnerabilityGroup::Components);
+            fields.push(VulnerabilityGroup::UpgradeCoverage);
+        }
+        fields.push(VulnerabilityGroup::Components);
+        // Compact text says how many are undecided, not why.
+        if format == Format::Json || verbose {
+            fields.push(VulnerabilityGroup::ComponentDetails);
         }
         let mut results = api
             .package_vulnerabilities_batch(&self.targets, &fields)
@@ -113,6 +114,9 @@ impl<'a> VulnerabilityBatchQuery<'a> {
             return Err(malformed());
         }
         for assessment in results.iter_mut().flatten() {
+            if format == Format::Text {
+                super::coverage::beside_reasons(&mut assessment.coverage_gaps);
+            }
             // The REST response retains uppercase GraphQL reason names.
             for reason in &mut assessment.assessment_reasons {
                 reason.make_ascii_lowercase();
@@ -431,11 +435,10 @@ fn target_body(
         paths.unpublished(),
     ];
     let coverage = &assessment.component_coverage;
-    let open = if options.verbose {
-        Open::default()
-    } else {
-        open_checks(assessment, &installed, target, options)
-    };
+    // The line above the affected components names their unchecked patches.
+    let patches_stated =
+        |row: &VulnerabilityComponentCoverage| installed.iter().any(|group| group.same_place(row));
+    let open = open_checks(assessment, &installed, target, &patches_stated, options);
     lines.extend(opening(
         assessment,
         &rows,
@@ -486,9 +489,6 @@ fn target_body(
         lines.extend(reasons.into_iter().map(|reason| format!("{reason}.")));
     }
     let lookup = options.syntax == VulnerabilitySyntax::Cli;
-    if options.verbose {
-        lines.extend(verbose_coverage_gaps(&assessment.coverage_gaps, lookup));
-    }
     let mut head = lines.iter().map(|line| wrap(line)).collect::<Vec<_>>();
     if notice.is_some() && !assessment.findings.iter().any(disputed) {
         let inspected = match (target.rsplit_once('@'), assessment.version.as_ref()) {
@@ -566,6 +566,7 @@ fn target_body(
             &open.component_checks,
             guidance,
             verified,
+            options.verbose,
         );
         if let Some(guidance) = guidance.filter(|_| options.verbose) {
             section.extend(upgrades::batch_rows(package_name, &installed, guidance));
@@ -739,6 +740,7 @@ fn open_checks<'a>(
     assessment: &'a VulnerabilityAssessment,
     installed: &'a [Installed<'a>],
     target: &str,
+    patches_stated: &'a dyn Fn(&VulnerabilityComponentCoverage) -> bool,
     options: VulnerabilityTextOptions,
 ) -> Open<'a> {
     fn names(finding: &VulnerabilityFinding) -> Vec<&str> {
@@ -776,6 +778,8 @@ fn open_checks<'a>(
         confirmed: assessment.affected_vulnerability_count > 0 || !installed.is_empty(),
         shows_bundled: true,
         severity_filtered: false,
+        verbose: options.verbose,
+        patches_stated,
         target: assessment
             .version
             .as_ref()
@@ -958,15 +962,8 @@ mod tests {
             assert!(!mcp.contains("Details:"));
             assert!(!mcp.contains("not shown"));
             let verbose = render(VulnerabilitySyntax::Cli, true);
-            let lookups = verbose
-                .lines()
-                .filter(|line| line.contains("Details: "))
-                .collect::<Vec<_>>();
-            let expected = ids
-                .iter()
-                .map(|id| format!("  Details: githits vulns {id}"))
-                .collect::<Vec<_>>();
-            assert_eq!(lookups, expected);
+            assert_eq!(cli.lines().last(), verbose.lines().last());
+            assert_eq!(verbose.matches("CVE-").count(), count);
         }
     }
 
@@ -1456,7 +1453,7 @@ mod tests {
         ));
         let verbose = outcome.text(options(VulnerabilitySyntax::Cli, true), |_| String::new());
         let lines: Vec<_> = verbose.lines().collect();
-        assert!(lines.contains(&"  Details: githits vulns CVE-gap"));
+        assert!(lines.contains(&"    Details: githits vulns CVE-gap"));
         let high = lines
             .iter()
             .position(|line| *line == "  high    GHSA-high [1]  CVE-high, CVE-high-2, +1 alias")

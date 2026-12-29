@@ -1536,16 +1536,14 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
             Lifecycle,
             VulnerabilityGroup::UpgradeGuidance,
         ];
-        // Compact text groups the open checks by component, and JSON has all of
-        // their coverage.
+        // Text groups the open checks by component, verbose text with their
+        // reasons, and JSON has all of their coverage.
         if format == Format::Json {
-            fields.extend([
-                VulnerabilityGroup::UpgradeCoverage,
-                VulnerabilityGroup::Components,
-                VulnerabilityGroup::ComponentDetails,
-            ]);
-        } else if !verbose {
-            fields.push(VulnerabilityGroup::Components);
+            fields.push(VulnerabilityGroup::UpgradeCoverage);
+        }
+        fields.push(VulnerabilityGroup::Components);
+        if format == Format::Json || verbose {
+            fields.push(VulnerabilityGroup::ComponentDetails);
         }
         fields.extend([TransitiveAdvisories, Evidence]);
         assert_eq!(calls[0].fields, fields);
@@ -3573,6 +3571,75 @@ async fn unknown_scope_says_when_nothing_is_undecided() {
                 );
             }
         }
+    }
+}
+
+/// The undecided list names the bundled components that alone leave a finding
+/// open, after the package's own, and prints no general reason under them.
+#[tokio::test]
+async fn undecided_scope_says_what_is_only_about_bundled_components() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let ids = ["A", "B", "C"];
+    let undecided = ids.map(|id| {
+        let mut finding = row(id);
+        finding["assessment_status"] = json!("unknown");
+        finding["assessment_complete"] = json!(false);
+        finding
+    });
+    let mut report = page(&undecided, 3, None, false);
+    summary(&mut report, 1, &[]);
+    report["filters"]["advisory_scope"] = json!("unknown");
+    let evidence = &mut report["vulnerabilities"];
+    evidence["upgrade_paths"] = json!([]);
+    evidence["summary"]["unknown_vulnerability_count"] = json!(3);
+    evidence["undecided_outside_components_count"] = json!(1);
+    evidence["component_coverage"] = json!([{
+        "component":"krb5","component_version":"1.21","platform":"linux-x64",
+        "unresolved_advisory_count":2,"continuing_advisory_count":0,
+        "member_count":1,"unchecked_vendor_patch_member_count":0,
+        "advisory_ids":["A","C"],"version_matched_advisory_ids":[],
+        "version_matched_severity":{
+            "highest_score":null,"critical":0,"high":0,"medium":0,"low":0,"unscored":0
+        },
+        "distribution_origins":[]
+    }]);
+    for verbose in [false, true] {
+        let mut query = input("npm:fixture@2.0.0", Format::Text);
+        query.advisory_scope = Some("unknown".into());
+        query.verbose = Some(verbose);
+        let text = query
+            .prepare()
+            .unwrap()
+            .run(&Fixture::new([Ok(report.clone())]))
+            .await
+            .unwrap()
+            .text(VulnerabilityTextOptions {
+                syntax: VulnerabilitySyntax::Cli,
+                verbose,
+                color: false,
+                width: 300,
+            });
+        assert!(
+            text.contains("Showing 3 undecided advisories, 2 of them only for bundled components."),
+            "{text}"
+        );
+        let heading = text
+            .find("Undecided for bundled krb5 1.21 (Linux x64):")
+            .unwrap_or_else(|| panic!("{text}"));
+        let at = |id: &str| {
+            text.find(&format!("  {id}  "))
+                .unwrap_or_else(|| panic!("{text}"))
+        };
+        assert!(
+            at("B") < heading && heading < at("A") && heading < at("C"),
+            "{text}"
+        );
+        assert_eq!(
+            text.matches("Some advisory results could not be determined")
+                .count(),
+            1,
+            "{text}"
+        );
     }
 }
 
