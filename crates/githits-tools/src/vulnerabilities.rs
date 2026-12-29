@@ -268,16 +268,49 @@ impl VulnerabilityQuery {
         let page_fields = [Advisories, evidence, Coverage];
         request.fields = &page_fields;
         request.transitive_advisory_limit = None;
-        let bundled_matches = match first_matches {
-            Some(first) if matches && !bundled.is_empty() => {
-                let listed = vulnerabilities.advisories.as_ref();
-                let listed = listed.map_or(&[][..], |page| &page.entries);
-                self.collect_matches(api, &package, &request, &bundled, listed, first)
-                    .await?
+        let matched = async {
+            match first_matches {
+                Some(first) if matches && !bundled.is_empty() => {
+                    let listed = vulnerabilities.advisories.as_ref();
+                    let listed = listed.map_or(&[][..], |page| &page.entries);
+                    self.collect_matches(api, &package, &request, &bundled, listed, first)
+                        .await
+                }
+                None if matches && !bundled.is_empty() => Err(malformed()),
+                _ => Ok(Vec::new()),
             }
-            None if matches && !bundled.is_empty() => return Err(malformed()),
-            _ => Vec::new(),
         };
+        // Verbose text has all it prints in the matches. JSON adds the dates and
+        // aliases of the records, and source reports need their IDs.
+        let records = async {
+            let wanted = (self.details || self.json_output && self.verbose)
+                && !(matches && !self.json_output)
+                && matches!(filters.advisory_scope, Affected | All)
+                && !bundled.is_empty();
+            if !wanted {
+                return Ok(Vec::new());
+            }
+            let request = VulnerabilityRequest {
+                fields: if self.json_output {
+                    &[Advisories, VulnerabilityGroup::Evidence]
+                } else {
+                    &[Advisories]
+                },
+                scope: Some(Affected),
+                include_bundled_only_findings: Some(true),
+                ..request
+            };
+            let first = self.fetch(api, &request).await?;
+            if first.package != package {
+                return Err(changed_report());
+            }
+            let page = first.vulnerabilities.advisories.ok_or_else(malformed)?;
+            self.collect_pages(api, &package, &request, page, Some(bundled_ids))
+                .await
+        };
+        // Both can take several pages of a large report.
+        let (bundled_matches, bundled_advisories) =
+            futures_util::future::try_join(matched, records).await?;
         let mut advisories = self
             .collect_pages(
                 api,
@@ -312,35 +345,6 @@ impl VulnerabilityQuery {
             None
         };
 
-        // Verbose text has all it prints in the matches. JSON adds the dates and
-        // aliases of the records, and source reports need their IDs.
-        let bundled_advisories = if (self.details || self.json_output && self.verbose)
-            && !(matches && !self.json_output)
-            && matches!(filters.advisory_scope, Affected | All)
-            && !bundled.is_empty()
-        {
-            request.fields = if self.json_output {
-                &[Advisories, VulnerabilityGroup::Evidence]
-            } else {
-                &[Advisories]
-            };
-            request.scope = Some(Affected);
-            request.include_bundled_only_findings = Some(true);
-            let first = self.fetch(api, &request).await?;
-            if first.package != package {
-                return Err(changed_report());
-            }
-            self.collect_pages(
-                api,
-                &package,
-                &request,
-                first.vulnerabilities.advisories.ok_or_else(malformed)?,
-                Some(bundled_ids),
-            )
-            .await?
-        } else {
-            Vec::new()
-        };
         // Direct text reports follow the ranked findings. JSON source arrays retain page order.
         if !self.json_output {
             advisories.sort_by(project::compare_for_text);

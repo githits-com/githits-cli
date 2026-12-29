@@ -5700,7 +5700,8 @@ fn verbose_text_lists_each_bundled_file_and_origin_once() {
     }
 }
 
-/// A file says which build has it unless all of them do.
+/// A file says which build has it unless all of them do. Groups of one place can
+/// match different files, and share its origins.
 #[test]
 fn verbose_text_names_the_build_of_a_file_that_only_one_has() {
     let build = |release: &str, files: &[&str]| {
@@ -5713,28 +5714,22 @@ fn verbose_text_names_the_build_of_a_file_that_only_one_has() {
     let mut first = krb5_report("affected", &[]);
     let report = &mut first["vulnerabilities"];
     report["component_coverage"][0]["distribution_origins"] = origins.clone();
-    for group in report["bundled"]["groups"].as_array_mut().unwrap() {
-        group["member_paths"] = serde_json::json!(["a.so", "b.so", "c.so"]);
+    let groups = report["bundled"]["groups"].as_array_mut().unwrap();
+    for (group, files) in groups.iter_mut().zip([&["a.so", "c.so"][..], &["b.so"]]) {
+        group["member_paths"] = files.into();
         group["distribution_origins"] = origins.clone();
     }
-    for advisory in report["bundled"]["advisories"]["entries"]
-        .as_array_mut()
-        .unwrap()
-    {
-        let files = [0, 1, 2].map(|at| serde_json::json!({"member_index":at}));
-        advisory["matches"]["entries"][0]["members"] = files.as_slice().into();
-    }
+    report["bundled"]["advisories"]["entries"][0]["matches"]["entries"][0]["members"] =
+        serde_json::json!([{"member_index":0},{"member_index":1}]);
     for text in vulnerability_texts(&[first], &["npm:demo@2.0.0"], &["--verbose"]) {
         for fact in [
             "Verified distribution builds: centos:7 krb5-libs 1-50, 1-51 (x86_64)\n",
             "      File: a.so (matched from OSV)\n",
-            "      File: b.so (1-51; matched from OSV)\n",
+            "      File: b.so (1-51)\n",
             "\n    File: c.so (matched from OSV)\n",
+            "\n    File: b.so (listed above; matched from OSV)\n",
         ] {
             assert_eq!(text.matches(fact).count(), 1, "{fact}\n{text}");
-        }
-        for file in ["a.so", "b.so", "c.so"] {
-            assert_eq!(text.matches(file).count(), 1, "{file}\n{text}");
         }
     }
 }

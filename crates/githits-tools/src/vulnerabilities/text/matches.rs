@@ -293,9 +293,21 @@ impl<'a> Rows<'a> {
                 .iter()
                 .map(|block| {
                     let platform = block.group.platform.as_str();
-                    let rows = block.files.iter().filter(|row| match row {
-                        Row::File { path, .. } => !placed_files.contains(&(platform, *path)),
-                        Row::Fix(_) => true,
+                    let rows = block.files.iter().filter_map(|row| match row {
+                        Row::File { path, .. } if placed_files.contains(&(platform, *path)) => None,
+                        // An earlier row has the file with its build.
+                        Row::File { path, notes }
+                            if affected_origins(block.group, coverage)
+                                .iter()
+                                .any(|origin| {
+                                    origin.member_paths.iter().any(|own| own == path)
+                                }) =>
+                        {
+                            let mut all = vec!["listed above".to_owned()];
+                            all.extend(notes.iter().cloned());
+                            Some(Row::File { path, notes: all })
+                        }
+                        _ => Some(row.clone()),
                     });
                     rows.collect()
                 })
@@ -305,7 +317,7 @@ impl<'a> Rows<'a> {
         let entries = first.entries.iter().enumerate().map(|(index, entry)| {
             let files: Vec<Vec<_>> = wheels
                 .iter()
-                .map(|block| block.entries[index].files.iter().collect())
+                .map(|block| block.entries[index].files.clone())
                 .collect();
             (entry, wheel_files(&files, &names, "      "))
         });
@@ -545,11 +557,11 @@ fn share_files<'a>(
 }
 
 /// Each wheel's rows once, naming the wheels unless all have the row.
-fn wheel_files(files: &[Vec<&Row<'_>>], platforms: &[String], indent: &str) -> Vec<String> {
+fn wheel_files(files: &[Vec<Row<'_>>], platforms: &[String], indent: &str) -> Vec<String> {
     let rows = files
         .iter()
         .zip(platforms)
-        .flat_map(|(own, platform)| own.iter().map(move |row| (*row, platform.as_str())));
+        .flat_map(|(own, platform)| own.iter().map(move |row| (row, platform.as_str())));
     group_by(rows, |(row, _)| *row)
         .into_iter()
         .map(|(row, having)| match row {
