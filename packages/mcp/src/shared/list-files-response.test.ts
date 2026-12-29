@@ -418,3 +418,26 @@ describe("legacy file list source rows", () => {
     );
   });
 });
+
+describe("formatListFilesTerminal byte-size boundaries", () => {
+  it("promotes rounded integer sizes while preserving lower-unit values", () => {
+    const envelope = buildListFilesSuccessPayload(
+      {
+        ...baseResult,
+        files: [
+          { path: "near-boundary.js", byteSize: 1048575 },
+          { path: "control.js", byteSize: 524288 },
+        ],
+        total: 2,
+      },
+      baseOptions,
+    );
+    const { stdout } = formatListFilesTerminal(envelope, {
+      verbose: true,
+      useColors: false,
+    });
+
+    expect(stdout).toContain("near-boundary.js  · 1.0 MB");
+    expect(stdout).toContain("512.0 KB");
+  });
+});
