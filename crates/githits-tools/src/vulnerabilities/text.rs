@@ -284,6 +284,10 @@ impl VulnerabilityOutcome {
                 options.width,
             ));
         }
+        // The verdicts stand without their explanation.
+        if options.verbose && self.analysis_error.is_some() {
+            lines.push(wrap_terminal_prose(super::analysis::UNREAD, options.width));
+        }
         let mut links = Links::default();
         let release_check = !self.query.details
             && !options.verbose
@@ -1713,7 +1717,6 @@ fn advisory_text(
     }
     let explained = Explained {
         analysis: row.analysis.as_ref(),
-        unavailable: row.analysis_error.is_some(),
         publications: &row.advisory_publications,
     };
     lines.extend(explained.lines(options.verbose, prefix, options.width));

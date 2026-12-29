@@ -3,9 +3,9 @@ use super::{VulnerabilityAdvisory, VulnerabilityOutcome, VulnerabilityScope};
 use crate::format::{date, json_score};
 use crate::publications::{primary, publication_json, publisher};
 use githits_api::{
-    PackageFacetError, VulnerabilityBundledComponentScoreGroup,
-    VulnerabilityBundledComponentSeverity, VulnerabilityBundledGroup, VulnerabilityFindingAnalysis,
-    VulnerabilityUpgradeGuidance, VulnerabilityUpgradePathDetail,
+    VulnerabilityBundledComponentScoreGroup, VulnerabilityBundledComponentSeverity,
+    VulnerabilityBundledGroup, VulnerabilityFindingAnalysis, VulnerabilityUpgradeGuidance,
+    VulnerabilityUpgradePathDetail,
 };
 use serde_json::{Value, json};
 use std::cmp::{Ordering, Reverse};
@@ -268,7 +268,7 @@ impl VulnerabilityOutcome {
                                 "advisoryPublications":publications(row), "id":id,"aliases":some_items(&row.aliases),"summary":advisory_summary(row),
                                 "publishedAt":published,"modifiedAt":modified,"withdrawnAt":withdrawn,
                             }));
-                            add_analysis(&mut advisory, row.analysis.as_ref(), row.analysis_error.as_ref(), false);
+                            add_analysis(&mut advisory, row.analysis.as_ref(), false);
                             advisory
                         } else { json!({"id":id}) };
                         self.add_matches(&mut advisory, id, index);
@@ -307,6 +307,9 @@ impl VulnerabilityOutcome {
             result["upgradePathsStatus"] = json!("candidates_only");
             result["upgradePaths"] = json!(self.upgrade_paths);
             result["upgradePathDetails"] = path_details_json(&self.upgrade_path_details);
+        }
+        if let Some(error) = &self.analysis_error {
+            result["analysisError"] = super::analysis::error_json(error);
         }
         self.sources.project(&mut result);
         result
@@ -435,18 +438,14 @@ pub(super) fn bundled_severity_counts(group: &VulnerabilityBundledGroup) -> Vec<
         .collect()
 }
 
-/// Why the finding has its conclusion, or why that could not be read.
+/// Why the finding has its conclusion.
 pub(super) fn add_analysis(
     finding: &mut Value,
     analysis: Option<&VulnerabilityFindingAnalysis>,
-    error: Option<&PackageFacetError>,
     compact: bool,
 ) {
     if let Some(analysis) = analysis {
         finding["analysis"] = super::analysis::json(analysis, compact);
-    }
-    if let Some(error) = error {
-        finding["analysisError"] = super::analysis::error_json(error);
     }
 }
 
@@ -484,12 +483,7 @@ fn advisory(row: &VulnerabilityAdvisory, compact: bool) -> Value {
         "withdrawnAt":withdrawn,
         "isMalicious":row.is_malicious.filter(|value| *value),
     }));
-    add_analysis(
-        &mut result,
-        row.analysis.as_ref(),
-        row.analysis_error.as_ref(),
-        compact,
-    );
+    add_analysis(&mut result, row.analysis.as_ref(), compact);
     if compact {
         citation_json(&mut result, &row.osv_id, &row.advisory_publications);
     } else {

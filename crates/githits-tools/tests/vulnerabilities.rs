@@ -4040,46 +4040,81 @@ async fn an_affected_report_points_to_its_disputed_exclusions() {
     assert_eq!(report.json()["summary"]["nonAffectingDisagreementCount"], 2);
 }
 
-/// JSON takes the analysis of a bundled advisory from its record, so that
-/// `--details` has it without the matches that only verbose output reads.
+/// A failed read names no finding, and a bundled advisory can have no analysis
+/// without one, so only the report says that some could not be read.
+fn unread() -> Value {
+    json!([{
+        "facet":"vulnerabilities.analysis","code":"BACKEND_UNAVAILABLE",
+        "detail":"Could not read it.","retryable":true
+    }])
+}
+
+fn unread_json() -> Value {
+    json!({"message":"Could not read it.","code":"UPSTREAM_ERROR","retryable":true})
+}
+
+/// JSON takes the analysis of a bundled advisory from its record. Its matches
+/// say what it affects, with `--details` alone too.
 #[tokio::test]
 async fn json_explains_bundled_advisories_from_their_records() {
     let analysis =
         disputed_page()["vulnerabilities"]["advisories"]["entries"][0]["analysis"].take();
+    let ids = ["explained", "failed", "without"];
     for verbose in [false, true] {
         for failed in [false, true] {
             let mut first = page(&[], 0, None, false);
-            summary(&mut first, 0, &["bundled"]);
-            let mut record = row("bundled");
-            record["analysis"] = if failed {
-                json!(null)
-            } else {
-                analysis.clone()
-            };
-            let mut records = page(&[record], 1, None, true);
+            summary(&mut first, 0, &ids);
+            let open = &mut first["vulnerabilities"]["bundled"]["advisories"]["entries"][2];
+            assert_eq!(open["osv_id"], "without");
+            open["matches"]["entries"][0]["complete"] = json!(false);
+            let mut rows = ids.map(row);
+            rows[0]["analysis"] = analysis.clone();
+            let mut records = page(&rows, 3, None, true);
             if failed {
-                records["facet_errors"] = json!([{
-                    "facet":"vulnerabilities.analysis","code":"backend_unavailable",
-                    "detail":"Could not read it.","retryable":true
-                }]);
+                records["facet_errors"] = unread();
             }
-            let source = json!({"requested_id":"bundled","advisory":null,"affected_packages":null,"diagnostics":[]});
-            let api = Fixture::new([Ok(first), Ok(records), Ok(source)]);
+            let source = |id: &str| {
+                Ok(
+                    json!({"requested_id":id,"advisory":null,"affected_packages":null,"diagnostics":[]}),
+                )
+            };
+            let api = Fixture::new([
+                Ok(first),
+                Ok(records),
+                source("explained"),
+                source("failed"),
+                source("without"),
+            ]);
             let mut args = input("npm:fixture@2", Format::Json);
             args.details = Some(true);
             args.verbose = Some(verbose);
             let report = args.prepare().unwrap().run(&api).await.unwrap().json();
-            let own = &report["bundledAdvisoryGroups"][0]["advisories"][0];
-            if failed {
-                assert_eq!(own["analysisError"]["code"], "BACKEND_UNAVAILABLE", "{own}");
-                assert!(own.get("analysis").is_none());
-            } else {
-                assert_eq!(own["analysis"]["claims"].as_array().unwrap().len(), 2);
-                assert_eq!(own["analysis"]["conflicts"].as_array().unwrap().len(), 1);
-                assert!(own.get("analysisError").is_none());
+            let own = report["bundledAdvisoryGroups"][0]["advisories"]
+                .as_array()
+                .unwrap();
+            assert_eq!(own.len(), 3);
+            assert_eq!(own[0]["analysis"]["claims"].as_array().unwrap().len(), 2);
+            assert_eq!(own[0]["analysis"]["conflicts"].as_array().unwrap().len(), 1);
+            for row in own {
+                assert!(row.get("analysisError").is_none(), "{row}");
+                assert_eq!(row["matches"].as_array().unwrap().len(), 1, "{row}");
+            }
+            for row in &own[1..] {
+                assert!(row.get("analysis").is_none(), "{row}");
+            }
+            assert!(own[0].get("assessmentComplete").is_none());
+            assert_eq!(own[2]["assessmentComplete"], false);
+            let expected = failed.then(unread_json);
+            assert_eq!(report.get("analysisError"), expected.as_ref());
+            let calls = api.calls.lock().unwrap();
+            for field in [
+                VulnerabilityGroup::BundledDetails,
+                VulnerabilityGroup::EvidenceReferences,
+            ] {
+                assert!(calls[0].fields.contains(&field));
             }
             assert!(
-                api.calls.lock().unwrap()[1]
+                calls[1]
                     .fields
                     .contains(&VulnerabilityGroup::AnalysisClaims)
             );
@@ -4089,13 +4124,15 @@ async fn json_explains_bundled_advisories_from_their_records() {
 
 /// The verdict stands when only its explanation could not be read.
 #[tokio::test]
-async fn a_failed_analysis_read_is_reported_for_its_finding() {
+async fn a_failed_analysis_read_is_reported_once() {
     let mut first = disputed_page();
-    first["vulnerabilities"]["advisories"]["entries"][0]["analysis"] = json!(null);
-    first["facet_errors"] = json!([{
-        "facet":"vulnerabilities.analysis","code":"backend_unavailable",
-        "detail":"Could not read it.","retryable":true
-    }]);
+    let explained = first["vulnerabilities"]["advisories"]["entries"][0].clone();
+    let mut other = explained.clone();
+    other["osv_id"] = json!("CVE-other");
+    other["analysis"] = json!(null);
+    first["vulnerabilities"]["advisories"]["entries"] = json!([explained, other]);
+    first["vulnerabilities"]["advisories"]["page_info"]["total_count"] = json!(2);
+    first["facet_errors"] = unread();
     let run = async |first: Value, format, verbose| {
         let mut args = input("npm:fixture@2", format);
         args.advisory_scope = Some("disputed".into());
@@ -4105,44 +4142,22 @@ async fn a_failed_analysis_read_is_reported_for_its_finding() {
             .run(&Fixture::new([Ok(first)]))
             .await
     };
-    let json = run(first.clone(), Format::Json, false)
-        .await
-        .unwrap()
-        .json();
-    assert_eq!(
-        json["advisories"][0]["analysisError"],
-        json!({"message":"Could not read it.","code":"BACKEND_UNAVAILABLE","retryable":true})
-    );
     for verbose in [false, true] {
+        let report = run(first.clone(), Format::Json, verbose).await.unwrap();
+        let json = report.json();
+        assert_eq!(json["analysisError"], unread_json());
+        for row in json["advisories"].as_array().unwrap() {
+            assert!(row.get("analysisError").is_none(), "{row}");
+        }
         let report = run(first.clone(), Format::Text, verbose).await.unwrap();
         let text = report.text(githits_tools::VulnerabilityTextOptions {
             verbose,
             ..text_options(githits_tools::VulnerabilitySyntax::Cli)
         });
-        assert_eq!(
-            text.contains("Unavailable for this finding"),
-            verbose,
-            "{text}"
-        );
+        let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let said = "The analysis of some findings could not be read (UPSTREAM_ERROR); read the report again later.";
+        assert_eq!(words.matches(said).count(), usize::from(verbose), "{text}");
     }
-
-    // Bundled advisories have none, so a failed read says nothing about them.
-    let mut mixed = page(&[row("own")], 1, None, false);
-    summary(&mut mixed, 1, &["bundled"]);
-    mixed["facet_errors"] = first["facet_errors"].clone();
-    let mut args = input("npm:fixture@2", Format::Text);
-    args.verbose = Some(true);
-    let api = Fixture::new([Ok(mixed)]);
-    let report = args.prepare().unwrap().run(&api).await.unwrap();
-    let text = report.text(githits_tools::VulnerabilityTextOptions {
-        verbose: true,
-        ..text_options(githits_tools::VulnerabilitySyntax::Cli)
-    });
-    assert_eq!(
-        text.matches("Unavailable for this finding").count(),
-        1,
-        "{text}"
-    );
 
     let mut unknown = disputed_page();
     unknown["vulnerabilities"]["advisories"]["entries"][0]["analysis"]["conflicts"][0]["claim_ids"] =

@@ -132,11 +132,9 @@ impl<'a> VulnerabilityBatchQuery<'a> {
             return Err(malformed());
         }
         for assessment in results.iter_mut().flatten() {
-            let findings = assessment.findings.iter_mut();
-            super::analysis::settle(
-                findings.map(|row| (&row.analysis, &mut row.analysis_error)),
-                &assessment.facet_errors,
-            )?;
+            for analysis in assessment.findings.iter().flat_map(|row| &row.analysis) {
+                super::analysis::check(analysis)?;
+            }
             if format == Format::Text {
                 super::coverage::beside_reasons(&mut assessment.coverage_gaps);
                 if let Some(guidance) = &mut assessment.upgrade_guidance {
@@ -299,9 +297,11 @@ impl VulnerabilityBatchOutcome<'_> {
                             add_analysis(
                                 &mut row["assessment"]["findings"][index],
                                 finding.analysis.as_ref(),
-                                finding.analysis_error.as_ref(),
                                 !verbose,
                             );
+                        }
+                        if let Some(error) = super::analysis::failed(&assessment.facet_errors) {
+                            row["assessment"]["analysisError"] = super::analysis::error_json(error);
                         }
                         row["assessment"]["upgradePathDetails"] =
                             path_details_json(&assessment.upgrade_path_details);
@@ -513,6 +513,9 @@ fn target_body(
             .flat_map(|text| text.split('\n'))
             .map(str::to_owned),
     ));
+    if options.verbose && super::analysis::failed(&assessment.facet_errors).is_some() {
+        lines.push(super::analysis::UNREAD.into());
+    }
     let notices = crate::format::lifecycle::release_sections(
         assessment.lifecycle.as_ref(),
         assessment.version.as_deref().unwrap_or_default(),
@@ -813,7 +816,6 @@ fn batch_advisory(finding: &VulnerabilityFinding, disputed: bool) -> Vulnerabili
         withdrawn_at: None,
         verified_source_fix: None,
         analysis: finding.analysis.clone(),
-        analysis_error: finding.analysis_error.clone(),
     }
 }
 
@@ -1618,6 +1620,48 @@ mod tests {
         let own = |index: usize| &json["results"][index]["assessment"]["upstreamAdvisories"];
         assert_eq!(own(0)["entries"][0]["commitStatus"], "AFFECTED");
         assert_eq!(own(2), &json!(null));
+    }
+
+    /// The error names no finding, so the target states it once.
+    #[tokio::test]
+    async fn a_failed_analysis_read_is_reported_once_for_its_target() {
+        let specs = ["npm:lib@1.0.0".to_owned()];
+        let api = Fixture(json!({"results": [{
+            "version": "1.0.0", "assessment_status": "affected", "assessment_complete": true,
+            "assessment_reasons": [], "coverage_gaps": [],
+            "affected_vulnerability_count": 2, "non_affecting_vulnerability_count": 0,
+            "upgrade_guidance": null, "unknown_vulnerability_count": 0,
+            "upgrade_paths": [], "upgrade_path_details": [],
+            "findings": [finding("CVE-1", "One", 5.0), finding("CVE-2", "Two", 5.0)],
+            "bundled": {"platform_groups": []},
+            "facet_errors": [{"facet": "vulnerabilities.analysis", "code": "TIMEOUT",
+                "detail": "Could not read it.", "retryable": true}]
+        }]}));
+        for verbose in [false, true] {
+            let query = VulnerabilityBatchQuery::prepare(&specs).unwrap();
+            let outcome = query.run(&api, Format::Json, verbose).await.unwrap();
+            let json = outcome.json(verbose, str::to_owned);
+            let assessment = &json["results"][0]["assessment"];
+            assert_eq!(
+                assessment["analysisError"],
+                json!({"message": "Could not read it.", "code": "UPSTREAM_ERROR", "retryable": true})
+            );
+            for row in assessment["findings"].as_array().unwrap() {
+                assert!(row.get("analysisError").is_none(), "{row}");
+            }
+            let query = VulnerabilityBatchQuery::prepare(&specs).unwrap();
+            let outcome = query.run(&api, Format::Text, verbose).await.unwrap();
+            let options = VulnerabilityTextOptions {
+                width: 80,
+                color: false,
+                verbose,
+                syntax: VulnerabilitySyntax::Cli,
+            };
+            let text = outcome.text(options, str::to_owned);
+            let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let said = words.matches("The analysis of some findings could not be read");
+            assert_eq!(said.count(), usize::from(verbose), "{text}");
+        }
     }
 
     /// Mirrors the TypeScript test: findings follow report order, not service order.
