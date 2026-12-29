@@ -274,8 +274,9 @@ upstream commit and files. Guidance JSON retains all public comparison
 fields, including installed versions. The public guidance response omits Git
 fix boundaries.
 JSON preserves the corresponding fields, including the artifact path and full
-commit, and lists advisory IDs. Verbose reports can select advisory metadata from the combined affected page
-and join it by group member ID. The public API owns registry admission, distinct
+commit, and lists advisory IDs. Verbose reports name the files, sources and
+verified fixes of each bundled advisory. Full JSON adds its dates and aliases
+from the combined affected page, joined by group member ID. The public API owns registry admission, distinct
 counts, group membership and row classification. It supplies each bundled
 group's highest score and advisory IDs grouped by severity band, score and
 score type under `component_severity`. Both formats separate Related rows
@@ -331,7 +332,8 @@ The client reads up to four IDs concurrently and checks each group for fatal
 errors before starting the next. Missing OSV records are null results.
 Source arrays preserve advisory page order in JSON. Direct text reports follow
 the ranked findings. Bundled reports use the combined affected page filtered
-to group IDs in both formats. Non-verbose details text requests only the
+to group IDs in JSON and non-verbose text, and the order of the matches in
+verbose text. Non-verbose details text requests only the
 advisory list for that ordering. Whole severity scores use integer JSON numbers.
 The current OSV record is independent of the assessed release. Missing
 records and source diagnostics remain visible alongside successful reports.

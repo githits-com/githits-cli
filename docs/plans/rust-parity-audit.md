@@ -84,9 +84,8 @@ The differences found by the audit are fixed.
 The deployed public API had none of these fields when the audit ran. Its main
 branch now serves the rows marked **on main**, after two changes merged on
 2026-12-29. Native reads the rows marked **adopted**, which work against
-production only once both changes are deployed there. One further
-API change is approved. It adds bundled advisory details, evidence references
-and upgrade review assessments. GraphQL names are the fields the TypeScript client selects.
+production only once these changes are deployed there. Later changes added bundled
+advisory details, evidence references and upgrade review assessments. GraphQL names are the fields the TypeScript client selects.
 
 | User-visible loss | GraphQL field | Public API field | State |
 | --- | --- | --- | --- |
@@ -99,12 +98,13 @@ and upgrade review assessments. GraphQL names are the fields the TypeScript clie
 | Whether GitHub data is current | `github.availability`, `availabilityCheckedAt` and `observedAt` | The same fields in snake case on `PackageInfoGithubRepository` | On main |
 | Component version, platform and advisory IDs in batch reports | Batch `bundledAdvisoryGroups` and candidate `components` | `platform_groups` on `BatchVulnerabilityBundled`; `package_check` on the batch candidate; candidate versions and advisory outcome IDs on the batch component comparison | Adopted |
 | Where a bundled library came from and which distribution fixes were checked | `distributionOrigins`, `memberCount` and `uncheckedVendorPatchMemberCount` | `distribution_origins` on bundled groups, component rows and coverage gaps; `member_count` and `unchecked_vendor_patch_member_count` on component rows | Adopted. |
-| References that support a source's record | `supportingReferences` | `supporting_references` on original checks and bundled matches | Next change |
+| References that support a source's record | `supportingReferences` | `supporting_references` on original checks and bundled matches | Adopted |
 | Which upgrade fixes what on each platform. | `bundledUpgradeGuidance.candidates.profiles` and `bundledAdvisoryGroups.replacementCheck` | `profiles` on `VulnerabilityUpgradeCandidate` and the batch candidate, and `replacement_check` on bundled groups | Adopted |
 | Why sources disagree, and the `disputed` scope | `analysis`, `nonAffectingDisagreementCount` and the `disputedOnly` argument | `analysis` on advisories and batch findings, `non_affecting_disagreement_count`, and a `disputed_only=true` query parameter used with `advisory_scope=non_affecting`. The scope enum is closed in v1 and gains no value. | On main |
 | Upstream advisories for a vcpkg port | `upstreamAdvisories` | `upstream_advisories` on `VulnerabilityEvidence` and `BatchVulnerabilityAssessment` | On main |
 | Examples of non-affecting advisories in a clean verbose report | `nonAffectingExamples` and `latestAdvisoryModifiedAt` | `non_affecting_examples` on `VulnerabilityEvidence`, with `latest_advisory_modified_at` | On main |
-| Matching file, source and verified fix for each bundled advisory | `evidence.bundledArtifact` | Per-advisory matches on `VulnerabilityBundled`, embedded through the bundled details selector | Next change |
+| Matching file, source and verified fix for each bundled advisory | `evidence.bundledArtifact` | Per-advisory matches on `VulnerabilityBundled`, embedded through the bundled details selector | Adopted |
+| Title of each bundled advisory in verbose batches. Native lists the IDs. | Batch `bundledAdvisoryGroups` advisory titles | None. The batch response has IDs and scores for bundled advisories, not titles. | Not planned yet |
 | Whether each upgrade review advisory was fully assessed | `assessmentStatus` and `assessmentReasons` | The same fields in snake case on upgrade review advisories | Next change |
 | `example --explain` | `includeExplanation` on the REST request | An explanation option on `ExampleRequest`. Native returns `UNSUPPORTED_OPTION` before generation. | Not planned yet |
 
@@ -146,7 +146,7 @@ accepted. List them in the cutover release notes.
 
 | Omitted data | Reason |
 | --- | --- |
-| Linked symbol names and counts in bundled matches | Internal matching detail. The file, source and verdict carry the evidence. |
+| Linked symbol names in bundled matches | Internal matching detail. The file, source and verdict carry the evidence. |
 | `contentDigest` and `assessedContentDigest` | Copied source fingerprints. Native keeps `sourceContentChanged`, which states the consequence. |
 | `affectedEntryIndices` and `sourceModifiedNs` | Internal positions and nanosecond timestamps. |
 | Finding `relationship` | Always `PACKAGE` for these rows. Related advisories have their own list. |
