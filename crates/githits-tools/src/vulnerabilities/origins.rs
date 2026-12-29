@@ -132,11 +132,13 @@ fn facts(origin: &Origin) -> impl Iterator<Item = String> {
 
 /// The origins of a row's `platforms` in full, each fact once: the releases of a
 /// package, then its files and declaration details. A file or detail names its
-/// platforms or releases only when it is not in all of them.
+/// platforms or releases only when it is not in all of them. A file that the
+/// report already lists for a platform, by `files_stated`, is left out.
 pub(super) fn merged_lines(
     placed: &[(&str, &Origin)],
     platforms: &[&str],
     indent: &str,
+    files_stated: &dyn Fn(&str, &str) -> bool,
 ) -> Vec<String> {
     let packages = group_by(placed.iter().copied(), |(_, origin)| {
         (
@@ -155,7 +157,10 @@ pub(super) fn merged_lines(
         );
         let checked = distinct(own.iter().map(|(platform, _)| *platform));
         let files = own.iter().flat_map(|&(platform, origin)| {
-            let paths = origin.member_paths.iter();
+            let paths = origin
+                .member_paths
+                .iter()
+                .filter(move |path| !files_stated(platform, path));
             paths.map(move |path| {
                 (
                     format!("File: {}", escape_line_value(path)),

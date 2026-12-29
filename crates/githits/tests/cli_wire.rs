@@ -5528,6 +5528,185 @@ fn resolved_dependency_scope_and_limit_reach_the_wire_from_both_hosts() {
     assert_eq!(reports[0], reports[1]);
 }
 
+/// The text of the CLI and of MCP for a report read in one request per body.
+fn vulnerability_texts(
+    bodies: &[serde_json::Value],
+    targets: &[&str],
+    arguments: &[&str],
+) -> [String; 2] {
+    let serve = || {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let bodies: Vec<_> = bodies.iter().map(ToString::to_string).collect();
+        let server = std::thread::spawn(move || {
+            for body in bodies {
+                let mut client = accept_fixture_client(&listener);
+                read_request(&mut client);
+                respond(&mut client, "200 OK", &body);
+            }
+        });
+        (url, server)
+    };
+    let (url, server) = serve();
+    let output = without_npm_update_check()
+        .env("GITHITS_ENV", "prod")
+        .env("GITHITS_PUBLIC_API_URL", url)
+        .env("GITHITS_API_TOKEN", "local-cli-wire-fixture")
+        .args(["pkg", "vulns"])
+        .args(targets)
+        .args(arguments)
+        .output()
+        .unwrap();
+    server.join().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let cli = String::from_utf8(output.stdout).unwrap();
+    let mut call = serde_json::json!({"format":"text","verbose":arguments.contains(&"--verbose")});
+    match targets {
+        [target] => call["target"] = (*target).into(),
+        _ => call["targets"] = targets.into(),
+    }
+    if let Some(at) = arguments.iter().position(|value| *value == "--scope") {
+        call["advisory_scope"] = arguments[at + 1].replace('-', "_").into();
+    }
+    let (url, server) = serve();
+    let result = call_mcp_tool(
+        without_npm_update_check()
+            .env("GITHITS_ENV", "prod")
+            .env("GITHITS_PUBLIC_API_URL", url)
+            .env("GITHITS_API_TOKEN", "local-cli-wire-fixture"),
+        "pkg_vulns",
+        call,
+    );
+    server.join().unwrap();
+    [
+        cli,
+        result["content"][0]["text"].as_str().unwrap().to_owned(),
+    ]
+}
+
+fn krb5_origin() -> serde_json::Value {
+    serde_json::json!({
+        "evidence_kind":"verified_build","distribution":"centos","package_type":"rpm",
+        "package_name":"krb5-libs","release":"1.15.1-55","source_package":"krb5",
+        "stream":"centos:7","architecture":"x86_64","member_paths":["demo.libs/libkrb5.so.3"]
+    })
+}
+
+fn krb5_coverage(undecided: &[&str]) -> serde_json::Value {
+    serde_json::json!({
+        "component":"MIT Kerberos","component_version":"1.15.1","platform":"linux-x64",
+        "unresolved_advisory_count":undecided.len(),"continuing_advisory_count":0,
+        "member_count":2,"unchecked_vendor_patch_member_count":0,
+        "advisory_ids":undecided,"version_matched_advisory_ids":[],
+        "version_matched_severity":{
+            "highest_score":null,"critical":0,"high":0,"medium":0,"low":0,"unscored":0
+        },
+        "reasons":[],"distribution_origins":[krb5_origin()]
+    })
+}
+
+fn krb5_report(scope: &str, undecided: &[&str]) -> serde_json::Value {
+    let group = |id: &str, flags: &[&str]| {
+        serde_json::json!({
+            "component":"MIT Kerberos","component_version":"1.15.1","platform":"linux-x64",
+            "artifact_path":"/demo.whl","match_basis":"linked_code","uncertainty_flags":flags,
+            "member_paths":["demo.libs/libkrb5.so.3"],"advisory_count":1,"advisory_ids":[id],
+            "component_severity":{"highest_score":7.5,"scores":[
+                {"band":"high","score":7.5,"score_type":"CVSS_V3","advisory_ids":[id]}
+            ]},
+            "distribution_origins":[krb5_origin()]
+        })
+    };
+    serde_json::json!({
+        "package":{"registry":"npm","name":"demo","version":"2.0.0"},
+        "filters":{"advisory_scope":scope,"include_withdrawn":false,"include_bundled_only_findings":false},
+        "vulnerabilities":{
+            "summary":{
+                "affected_vulnerability_count":2,"regular_affected_vulnerability_count":0,
+                "bundled_group_count":2,"bundled_advisory_count":2,"non_affecting_vulnerability_count":0,
+                "all_vulnerability_count":2,"unknown_vulnerability_count":0,"current_version_affected":true,
+                "assessment_status":"affected","assessment_reasons":[],
+                "coverage_gaps":[{
+                    "check":"artifact","reason":"incomplete","message":"Some symbols were not read.",
+                    "next_step":"Inspect the wheel.","component":"MIT Kerberos",
+                    "component_version":"1.15.1","retry_at":null,"advisory_id":null,"advisory_count":null,"sample_advisory_ids":null
+                }]
+            },
+            "advisories":{"entries":[],"page_info":{"total_count":0,"has_next_page":false}},
+            "bundled":{"groups":[group("CVE-A", &[]), group("CVE-B", &["optional_feature_applicability"])]},
+            "component_coverage":[krb5_coverage(undecided)],
+            "undecided_outside_components_count":0
+        }
+    })
+}
+
+/// Each fact about where a file came from, and each file, is in a report once.
+fn assert_origin_once(text: &str) {
+    for fact in [
+        "Verified distribution build: centos:7 krb5-libs 1.15.1-55 (x86_64)",
+        "Source package: krb5",
+        "demo.libs/libkrb5.so.3",
+    ] {
+        assert_eq!(text.matches(fact).count(), 1, "{fact}\n{text}");
+    }
+}
+
+/// The affected rows list the file, so the component entry adds only its origin,
+/// whether or not the component has undecided advisories.
+#[test]
+fn verbose_text_lists_each_bundled_file_and_origin_once() {
+    let entries = ["CVE-A", "CVE-B"].map(|id| {
+        serde_json::json!({
+            "osv_id":id,"affects_inspected_version":true,"assessment_status":"affected",
+            "assessment_reasons":[],"matched_affected_version_ranges":[],"duplicate_ids":[]
+        })
+    });
+    for undecided in [&[][..], &["CVE-C"]] {
+        let first = krb5_report("affected", undecided);
+        let mut second = first.clone();
+        second["filters"]["include_bundled_only_findings"] = true.into();
+        second["vulnerabilities"] = serde_json::json!({
+            "advisories":{"entries":entries,"page_info":{"total_count":2,"has_next_page":false}}
+        });
+        for text in vulnerability_texts(&[first, second], &["npm:demo@2.0.0"], &["--verbose"]) {
+            assert_origin_once(&text);
+            let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert_eq!(
+                flat.matches("1 matching file (listed above)").count(),
+                1,
+                "{text}"
+            );
+        }
+    }
+}
+
+/// A scope without affected components still explains a check of one.
+#[test]
+fn a_component_check_stays_visible_where_affected_components_are_hidden() {
+    for scope in ["unknown", "non-affecting"] {
+        for verbose in [false, true] {
+            let mut arguments = vec!["--scope", scope];
+            if verbose {
+                arguments.push("--verbose");
+            }
+            let report = krb5_report(&scope.replace('-', "_"), &[]);
+            for text in vulnerability_texts(
+                std::slice::from_ref(&report),
+                &["npm:demo@2.0.0"],
+                &arguments,
+            ) {
+                let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                assert!(!flat.contains("Affected bundled components"), "{text}");
+                assert_eq!(
+                    flat.matches("Incomplete checks for bundled components MIT Kerberos 1.15.1: Some symbols were not read. Inspect the wheel.").count(),
+                    1,
+                    "{text}"
+                );
+            }
+        }
+    }
+}
+
 mod vulnerability_batch {
     use super::*;
     use serde_json::json;
@@ -5615,6 +5794,34 @@ mod vulnerability_batch {
                 "next_step":"Check upstream","retry_at":null}]);
         }
         json!({"index":index,"assessment":assessment})
+    }
+
+    /// Compact text names the build with the affected row, verbose text only with
+    /// the component's entry.
+    #[test]
+    fn batch_text_states_a_bundled_origin_once() {
+        let mut row = result(0, "affected", Some("4.0.6"));
+        let assessment = &mut row["assessment"];
+        assessment["bundled"]["platform_groups"] = json!([platform_group(
+            "MIT Kerberos",
+            "1.15.1",
+            &["CVE-A"],
+            Some(9.8)
+        )]);
+        assessment["component_coverage"] = json!([super::krb5_coverage(&["CVE-C"])]);
+        let body = json!({"results":[row,result(1,"non_affecting",Some("1.2"))]});
+        for verbose in [false, true] {
+            let arguments = if verbose { &["--verbose"][..] } else { &[] };
+            for text in
+                super::vulnerability_texts(std::slice::from_ref(&body), &SPECS[..2], arguments)
+            {
+                if verbose {
+                    super::assert_origin_once(&text);
+                } else {
+                    assert_eq!(text.matches("krb5-libs").count(), 1, "{text}");
+                }
+            }
+        }
     }
 
     #[test]

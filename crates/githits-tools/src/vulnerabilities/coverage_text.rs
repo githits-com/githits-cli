@@ -28,6 +28,8 @@ pub(super) struct Components<'a> {
     pub possible_listed: bool,
     /// Whether an affected row already names a row's unchecked vendor patches.
     pub patches_stated: &'a dyn Fn(&Coverage) -> bool,
+    /// Whether an affected row already lists a file of a platform.
+    pub files_stated: &'a dyn Fn(&str, &str) -> bool,
 }
 
 /// A reason of a row, by its index there.
@@ -262,7 +264,12 @@ impl Components<'_> {
                 .map(|origin| (row.platform.as_str(), origin))
         });
         let platforms = distinct(merged.iter().map(|row| row.platform.as_str()));
-        let mut lines = merged_lines(&origins.collect::<Vec<_>>(), &platforms, "    ");
+        let mut lines = merged_lines(
+            &origins.collect::<Vec<_>>(),
+            &platforms,
+            "    ",
+            self.files_stated,
+        );
         let patches: Vec<_> = merged
             .iter()
             .map(|row| {
@@ -734,6 +741,7 @@ mod tests {
             gap_origins: HashSet::new(),
             possible_listed: true,
             patches_stated: &|_| patches_stated,
+            files_stated: &|_, _| false,
         }
         .lines()
     }

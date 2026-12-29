@@ -174,7 +174,14 @@ impl VulnerabilityOutcome {
                 && row.unchecked_vendor_patch_member_count == row.member_count
                 && files.len() as u64 >= row.member_count
         };
-        let open = self.open(&installed, &patches_stated, options);
+        let files_stated = |platform: &str, path: &str| {
+            show_bundled
+                && self.bundled.iter().any(|group| {
+                    group.platform == platform
+                        && group.member_paths.iter().any(|known| known == path)
+                })
+        };
+        let open = self.open(&installed, &patches_stated, &files_stated, options);
         if count == 0 {
             let filtered =
                 self.query.min_severity.is_some() || self.query.include_withdrawn == Some(true);
@@ -423,6 +430,7 @@ impl VulnerabilityOutcome {
         &'a self,
         installed: &'a [Installed<'a>],
         patches_stated: &'a dyn Fn(&VulnerabilityComponentCoverage) -> bool,
+        files_stated: &'a dyn Fn(&str, &str) -> bool,
         options: VulnerabilityTextOptions,
     ) -> Open<'a> {
         fn names(row: &VulnerabilityAdvisory) -> Vec<&str> {
@@ -471,6 +479,7 @@ impl VulnerabilityOutcome {
             severity_filtered: self.query.min_severity.is_some(),
             verbose: options.verbose,
             patches_stated,
+            files_stated,
             target: format!("{}:{}{version}", package.registry, package.name),
             syntax: options.syntax,
         })
@@ -855,14 +864,32 @@ impl VulnerabilityOutcome {
     ) -> String {
         let entries: Vec<_> = installed.iter().collect();
         let mut lines = vec![bundled::BUNDLED_COMPONENTS_HEADING.into()];
+        // Another row of the same library can have the same files, such as one
+        // for an optional feature. They are listed once.
+        let mut listed = HashSet::new();
         for component in bundled::unique(self.bundled.iter().map(|g| g.component.as_str())) {
             let groups = self.bundled.iter().zip(installed);
             for (group, entry) in groups.filter(|(group, _)| group.component == component) {
                 let platform = platform_name(&group.platform);
                 let members = group.member_paths.len() as u64;
+                let keys: Vec<_> = group
+                    .member_paths
+                    .iter()
+                    .map(|path| {
+                        (
+                            component,
+                            &group.component_version,
+                            &group.artifact_path,
+                            path,
+                        )
+                    })
+                    .collect();
+                let repeated = !keys.is_empty() && keys.iter().all(|key| listed.contains(key));
+                listed.extend(keys);
                 let files = group
                     .member_paths
                     .iter()
+                    .filter(|_| !repeated)
                     .map(|path| format!("    File: {}", escape_line_value(path)));
                 let count = group.advisory_count;
                 let noun = plural(count, "advisory", "advisories");
@@ -913,8 +940,9 @@ impl VulnerabilityOutcome {
                     .collect::<Vec<_>>();
                 proof.extend(uncertainty);
                 let mut line = format!(
-                    "  {identity} | {group_count}, {members} matching {}",
-                    plural(members, "file", "files")
+                    "  {identity} | {group_count}, {members} matching {}{}",
+                    plural(members, "file", "files"),
+                    if repeated { " (listed above)" } else { "" }
                 );
                 if !proof.is_empty() {
                     line.push_str(" | ");
