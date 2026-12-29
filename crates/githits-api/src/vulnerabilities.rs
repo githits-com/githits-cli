@@ -128,7 +128,7 @@ pub struct VulnerabilityEvidence {
 
 /// What GitHits could not finish checking for one bundled component version on
 /// one platform. A row can have nothing unresolved and carry only its other facts.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct VulnerabilityComponentCoverage {
     pub component: String,
     pub component_version: String,
@@ -150,7 +150,7 @@ pub struct VulnerabilityComponentCoverage {
 }
 
 /// One reason why advisories of a component are unresolved.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct VulnerabilityCoverageReason {
     pub reason_code: String,
     pub summary: String,
@@ -180,7 +180,7 @@ pub struct VulnerabilityDistributionOrigin {
     pub original_path: Option<String>,
 }
 
-#[derive(Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct VulnerabilityMatchedSeverity {
     #[serde(deserialize_with = "Deserialize::deserialize")]
     pub highest_score: Option<f64>,

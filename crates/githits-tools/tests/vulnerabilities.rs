@@ -695,16 +695,19 @@ async fn normalizes_scope_and_blank_severity_without_requesting_unselected_evide
     let mut input = input("npm:fixture@2", Format::Text);
     input.advisory_scope = Some(" NON-AFFECTING ".into());
     input.min_severity = Some(" ".into());
+    input.verbose = Some(true);
     let outcome = input.prepare().unwrap().run(&api).await.unwrap().json();
     assert_eq!(outcome["filter"], json!({"advisoryScope":"non_affecting"}));
     let calls = api.calls.lock().unwrap();
     assert_eq!(calls[0].min_severity, None);
     assert_eq!(calls[0].scope, Some(VulnerabilityScope::NonAffecting));
-    assert!(
-        !calls[0]
-            .fields
-            .contains(&VulnerabilityGroup::UpgradeGuidance)
-    );
+    // Not even verbose text has upgrades to explain in this scope.
+    for upgrades in [
+        VulnerabilityGroup::UpgradeGuidance,
+        VulnerabilityGroup::UpgradeCoverage,
+    ] {
+        assert!(!calls[0].fields.contains(&upgrades));
+    }
 }
 
 #[test]
@@ -1536,9 +1539,9 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
             Lifecycle,
             VulnerabilityGroup::UpgradeGuidance,
         ];
-        // Text groups the open checks by component, verbose text with their
-        // reasons, and JSON has all of their coverage.
-        if format == Format::Json {
+        // Text groups the open checks by component. Verbose text and JSON have
+        // their reasons, and the checks of each upgrade.
+        if format == Format::Json || verbose {
             fields.push(VulnerabilityGroup::UpgradeCoverage);
         }
         fields.push(VulnerabilityGroup::Components);

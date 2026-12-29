@@ -17,7 +17,7 @@ use super::upgrades::{Installed, distinct, group_by, platform_name};
 use crate::sanitize;
 use githits_api::{
     VulnerabilityComponentCoverage as Coverage, VulnerabilityCoverageGap as Gap,
-    VulnerabilityMatchedSeverity as Severity,
+    VulnerabilityMatchedSeverity as Severity, VulnerabilityUpgradeGuidance,
 };
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -66,6 +66,8 @@ pub(super) struct Open<'a> {
     pub component_checks: Vec<&'a Gap>,
     /// Each undecided component with its reasons, in verbose text.
     pub components: Vec<String>,
+    /// The checks that those rows can print.
+    pub component_gaps: Vec<Gap>,
     /// Undecided advisories that nothing else in the report lists.
     pub advisories: Vec<String>,
     /// Checks about the release, or about components it lists nowhere.
@@ -167,22 +169,13 @@ impl<'a> Open<'a> {
         } else {
             ""
         };
-        let mut undecided = undecided_statement(rows, known.installed, kind, |id| {
+        let checked = checked_platforms(known.installed, rows);
+        let mut undecided = undecided_statement(rows, &[], &checked, kind, |id| {
             !confirmed.contains(id) && !listed.contains(id)
         });
-        // The rows that follow in verbose text hold these too.
-        let both = rows
-            .iter()
-            .flat_map(|row| &row.advisory_ids)
-            .filter(|id| known.verbose && confirmed.contains(id.as_str()))
-            .collect::<HashSet<_>>()
-            .len() as u64;
-        if both > 0 {
-            let both = format!(
-                "{both} of the affected advisories {} also undecided for another component, version or platform.",
-                plural(both, "is", "are")
-            );
-            undecided = Some(undecided.map_or(both.clone(), |text| format!("{text} {both}")));
+        if known.verbose {
+            let ids = rows.iter().flat_map(|row| &row.advisory_ids);
+            undecided = with_affected(undecided, ids.map(String::as_str), &confirmed);
         }
         let again = (!known.verbose
             && gaps.iter().any(|gap| {
@@ -249,6 +242,7 @@ impl<'a> Open<'a> {
                     .collect(),
                 possible_listed: known.shows_bundled,
                 patches_stated: known.patches_stated,
+                upgrade: None,
             }
             .lines();
         }
@@ -277,6 +271,7 @@ impl<'a> Open<'a> {
                 let open = rest.iter().filter(|gap| !in_component_row(gap, rows));
                 coverage_gaps(open, lookup, rows, false)
             },
+            component_gaps: if known.verbose { rest } else { Vec::new() },
             release_checks: release_checks(&release, known.verbose),
             outside: outside.len(),
             // Where a row has others that the statement counts, that one says it.
@@ -288,7 +283,7 @@ impl<'a> Open<'a> {
                     })
             }),
             possible_rows,
-            checked_platforms: checked_platforms(known.installed, rows),
+            checked_platforms: checked,
             severity_filtered: known.severity_filtered,
             confirmed: known.confirmed,
             verbose: known.verbose,
@@ -539,12 +534,35 @@ fn most_severe(severity: &Severity) -> Rated<'static> {
     )
 }
 
+/// The statement with how many affected advisories are among `ids` too, for text
+/// that lists all of these below.
+pub(super) fn with_affected<'i>(
+    statement: Option<String>,
+    ids: impl Iterator<Item = &'i str>,
+    confirmed: &HashSet<&str>,
+) -> Option<String> {
+    let both = ids
+        .filter(|id| confirmed.contains(id))
+        .collect::<HashSet<_>>()
+        .len() as u64;
+    if both == 0 {
+        return statement;
+    }
+    let both = format!(
+        "{both} of the affected advisories {} also undecided for another component, version or platform.",
+        plural(both, "is", "are")
+    );
+    Some(statement.map_or(both.clone(), |text| format!("{text} {both}")))
+}
+
 /// The one statement about bundled advisories GitHits could not decide. Rows for
 /// several platforms can share an advisory, so it counts each `counted` one once,
-/// then per platform where they differ.
-fn undecided_statement(
+/// then per platform where they differ. `unlisted` ones are in no row, so with any
+/// there are no counts per platform.
+pub(super) fn undecided_statement(
     rows: &[Coverage],
-    installed: &[Installed<'_>],
+    unlisted: &[&str],
+    checked: &[&str],
     kind: &str,
     counted: impl Fn(&str) -> bool,
 ) -> Option<String> {
@@ -556,7 +574,14 @@ fn undecided_statement(
             .collect()
     };
     let all: Vec<_> = rows.iter().collect();
-    let count = ids(&all).len();
+    let mut every = ids(&all);
+    every.extend(
+        unlisted
+            .iter()
+            .filter(|id| counted(id))
+            .map(|id| (*id).to_owned()),
+    );
+    let count = every.len();
     if count == 0 {
         return None;
     }
@@ -585,10 +610,9 @@ fn undecided_statement(
         };
         format!(" ({running} still being checked; read again later)")
     };
-    let checked = checked_platforms(installed, rows);
     // A file for any platform is part of each platform's result.
     let mut places = Vec::new();
-    if !checked.contains(&"any") {
+    if unlisted.is_empty() && !checked.contains(&"any") {
         let open = rows.iter().filter(|row| row.unresolved_advisory_count > 0);
         let platforms = group_by(open, |row| row.platform.as_str())
             .into_iter()
@@ -598,7 +622,7 @@ fn undecided_statement(
             .into_iter()
             .map(|(ids, own)| {
                 let own = own.iter().map(|(platform, _)| *platform);
-                (ids.len(), platform_names(own, &checked))
+                (ids.len(), platform_names(own, checked))
             })
             .collect();
     }
@@ -620,7 +644,7 @@ fn undecided_statement(
     ))
 }
 
-fn advisory_id(gap: &Gap) -> Option<&str> {
+pub(super) fn advisory_id(gap: &Gap) -> Option<&str> {
     gap.advisory_id.as_deref().filter(|id| !id.is_empty())
 }
 
@@ -666,7 +690,7 @@ fn listed_ids<'g>(
 /// The checks about these entries. Each goes to the first one it is about, so
 /// that it prints once, and is returned when that one is `own`. A check without
 /// a version goes with none: only the backend knows which one it is about.
-fn checks_of<'g, 'e, T: At + 'e>(
+pub(super) fn checks_of<'g, 'e, T: At + 'e>(
     checks: &[&'g Gap],
     entries: impl Iterator<Item = &'e T> + Clone,
     own: impl Fn(&'e T) -> bool,
@@ -740,7 +764,7 @@ fn origins(gaps: &[&Gap], indent: &str, verbose: bool) -> Vec<String> {
     distinct(own.flat_map(|gap| gap_lines(&gap.distribution_origins, indent)))
 }
 
-fn release_checks(checks: &[&Gap], verbose: bool) -> Vec<String> {
+pub(super) fn release_checks(checks: &[&Gap], verbose: bool) -> Vec<String> {
     let (components, release): (Vec<_>, Vec<_>) = checks
         .iter()
         .copied()
@@ -916,10 +940,20 @@ pub(super) fn beside_reasons(gaps: &mut [Gap]) {
     }
 }
 
+/// The same for the checks of each suggested upgrade.
+pub(super) fn upgrades_beside_reasons(guidance: &mut VulnerabilityUpgradeGuidance) {
+    for candidate in &mut guidance.candidates {
+        beside_reasons(&mut candidate.coverage_gaps);
+        for profile in candidate.profiles.iter_mut().flatten() {
+            beside_reasons(&mut profile.coverage_gaps);
+        }
+    }
+}
+
 /// Checks grouped by guidance under the number of advisories they leave
 /// undecided. Checks overlap, so the header counts IDs, and gives no number when
 /// a group names none. Checks about no advisory follow, uncounted.
-fn coverage_gaps<'g>(
+pub(super) fn coverage_gaps<'g>(
     gaps: impl Iterator<Item = &'g Gap>,
     lookup: bool,
     rows: &[Coverage],

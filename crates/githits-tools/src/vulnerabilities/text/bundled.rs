@@ -8,7 +8,7 @@ use super::super::platforms::{
 use super::super::project::version_key;
 use super::super::severity::{compare_libraries, highest, ranked, spread};
 use super::super::upgrades::{self, Installed, distinct, group_by, platform_name};
-use super::{format_advisory_ids, plural, prose, sanitize, verbose_coverage_gaps};
+use super::{format_advisory_ids, plural, prose, sanitize};
 use githits_api::{
     VulnerabilityBundledGroup as Group, VulnerabilityComponentCoverage as Coverage,
     VulnerabilityCoverageGap, VulnerabilityUpgradeGuidance as Guidance,
@@ -344,33 +344,6 @@ fn caveats(row: &[&Installed<'_>]) -> Option<String> {
     let mut text = caveats.join("; ");
     text.get_mut(..1)?.make_ascii_uppercase();
     Some(format!("{text}."))
-}
-
-/// The open checks of a batch target's bundled components, then of each suggested
-/// upgrade. Compact text leaves them to verbose text.
-pub(in crate::vulnerabilities) fn batch_checks(
-    name: &str,
-    guidance: &Guidance,
-    lookup: bool,
-) -> Vec<Vec<String>> {
-    let mut blocks = vec![verbose_coverage_gaps(&guidance.coverage_gaps, lookup)];
-    for candidate in &guidance.candidates {
-        let gaps = verbose_coverage_gaps(&candidate.coverage_gaps, lookup);
-        if !gaps.is_empty() {
-            let heading = format!(
-                "Upgrade to {} {}",
-                sanitize(name),
-                sanitize(&candidate.version)
-            );
-            blocks.push(
-                std::iter::once(heading)
-                    .chain(gaps.into_iter().map(|line| format!("  {line}")))
-                    .collect(),
-            );
-        }
-    }
-    blocks.retain(|block| !block.is_empty());
-    blocks
 }
 
 pub(super) fn unique<'a>(values: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
