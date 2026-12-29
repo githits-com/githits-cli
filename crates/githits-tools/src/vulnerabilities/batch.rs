@@ -925,6 +925,45 @@ mod tests {
         }
     }
 
+    /// One advisory can affect the package and several components. The batch
+    /// response cannot show that, so the opening must not imply separate sets.
+    #[tokio::test]
+    async fn shared_bundled_advisory_is_not_counted_as_another() {
+        let component = |name: &str| {
+            json!({"component": name, "installed_versions": ["1.0.0"],
+                "advisory_count": 1, "component_severity": {"highest_score": 7.5}})
+        };
+        let api = Fixture(json!({"results": [{
+            "version": "1.0.0", "assessment_status": "affected", "assessment_complete": true,
+            "assessment_reasons": [], "coverage_gaps": [], "affected_vulnerability_count": 1,
+            "non_affecting_vulnerability_count": 0, "upgrade_guidance": null,
+            "unknown_vulnerability_count": 0, "upgrade_paths": [],
+            "findings": [finding("CVE-shared", "Shared parser flaw", 7.5)],
+            "bundled": {"groups": [component("libxml2"), component("libxslt")]}
+        }]}));
+        let specs = ["npm:lib@1.0.0".to_owned()];
+        let outcome = VulnerabilityBatchQuery::prepare(&specs)
+            .unwrap()
+            .run(&api)
+            .await
+            .unwrap();
+        let text = outcome.text(
+            VulnerabilityTextOptions {
+                syntax: VulnerabilitySyntax::Cli,
+                verbose: false,
+                color: false,
+                width: 200,
+            },
+            |_| String::new(),
+        );
+        assert!(
+            text.contains("1 advisory affects the package itself (1 high); advisories also affect bundled components."),
+            "{text}"
+        );
+        assert!(!text.contains("2 advisories"), "{text}");
+        assert!(!text.contains("others"), "{text}");
+    }
+
     /// Mirrors the TypeScript batch layout test so both hosts render the same text.
     #[tokio::test]
     async fn every_finding_renders_as_a_row_after_the_upgrade() {

@@ -7853,6 +7853,7 @@ async function runVersionAndFlagSmoke(
       ["--version"],
       ["-V"],
       ["pkg", "vulns", "npm:express", "--version"],
+      ["grep", "needle", "npm:express", "--path", "--version"],
       ["pkg", "vulns", "npm:express", "--json", "--json"],
       ["pkg", "info", "npm:express", "--verbose", "--verbose", "--json"],
     ]) {

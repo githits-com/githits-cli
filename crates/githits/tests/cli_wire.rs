@@ -2337,6 +2337,7 @@ fn version_is_bare_and_an_operand_after_the_delimiter() {
         &["--no-color", "-V"],
         &["grep", "-V"],
         &["pkg", "vulns", "npm:x", "--version"],
+        &["grep", "needle", "npm:x", "--path", "--version"],
     ] {
         let output = run(args);
         assert!(output.status.success(), "{args:?}");
@@ -2347,9 +2348,14 @@ fn version_is_bare_and_an_operand_after_the_delimiter() {
             "{args:?}"
         );
     }
-    let operand = run(&["pkg", "vulns", "--", "-V"]);
-    assert_eq!(operand.status.code(), Some(1));
-    assert!(operand.stdout.is_empty());
+    for args in [
+        &["pkg", "vulns", "--", "-V"][..],
+        &["grep", "needle", "npm:x", "--path=--version"],
+    ] {
+        let operand = run(args);
+        assert_eq!(operand.status.code(), Some(1), "{args:?}");
+        assert!(operand.stdout.is_empty(), "{args:?}");
+    }
 }
 
 /// TypeScript accepts a repeated flag, and the last repeated value wins.

@@ -197,7 +197,9 @@ async fn main() -> ExitCode {
 
 async fn run_cli(argv: &[OsString]) -> ExitCode {
     // Commander handles version before dispatching any command, even after
-    // another option, and prints it bare. A literal "--" ends option processing.
+    // another option, and prints it bare. This includes a separate option value:
+    // `--path --version` prints the version, and `--path=--version` searches.
+    // A literal "--" ends option processing.
     if argv
         .iter()
         .skip(1)

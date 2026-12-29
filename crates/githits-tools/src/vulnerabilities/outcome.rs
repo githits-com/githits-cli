@@ -33,7 +33,8 @@ pub(super) enum Bundled {
     None,
     /// Distinct advisories across components, with their severity counts.
     Counted(u64, String),
-    /// Affected, but the response cannot say how many distinct advisories.
+    /// Affected, but the response cannot say how many distinct advisories, or
+    /// whether they also affect the package itself.
     Uncounted,
 }
 
@@ -83,7 +84,7 @@ pub(super) fn affected_outcome(
         Bundled::Uncounted if affected.is_empty() => {
             affected.push("Advisories affect bundled components".into());
         }
-        Bundled::Uncounted => affected.push("others affect bundled components".into()),
+        Bundled::Uncounted => affected.push("advisories also affect bundled components".into()),
     }
     if direct == Some(0) && !matches!(bundled, Bundled::None) {
         affected.push("none are known to affect the package itself".into());
@@ -192,7 +193,9 @@ mod tests {
                 Some(2),
                 "",
                 Bundled::Uncounted,
-                Some("2 advisories affect the package itself; others affect bundled components."),
+                Some(
+                    "2 advisories affect the package itself; advisories also affect bundled components.",
+                ),
             ),
             (
                 Some(0),
