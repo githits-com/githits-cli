@@ -2636,7 +2636,7 @@ async fn verbose_guidance_distinguishes_unchecked_ids_and_pending_packages() {
     // The hint follows the releases, before a check about no listed component.
     regular["vulnerabilities"]["upgrade_guidance"]["coverage_gaps"][0]["advisory_id"] =
         json!("OTHER");
-    let text = render(regular).await;
+    let text = render(regular.clone()).await;
     let hint = text.find("    An upstream fix helps only once").unwrap();
     assert!(
         text.find("Fixed in 3.10: A, B, C").unwrap() < hint,
@@ -2646,6 +2646,11 @@ async fn verbose_guidance_distinguishes_unchecked_ids_and_pending_packages() {
         hint < text.find("Incomplete check: OTHER.").unwrap(),
         "{text}"
     );
+    // The opening already says that there is no newer release.
+    regular["vulnerabilities"]["upgrade_guidance"]["status"] = json!("no_newer_stable_release");
+    let text = render(regular).await;
+    assert!(text.contains("Fixed in 3.10: A, B, C"), "{text}");
+    assert!(!text.contains("An upstream fix helps only once"), "{text}");
 }
 
 #[tokio::test]

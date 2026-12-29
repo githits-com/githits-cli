@@ -917,7 +917,9 @@ impl VulnerabilityOutcome {
                     &self.bundled,
                     installed,
                 ));
-                if guidance.candidates.is_empty()
+                // The opening says when there is no newer release to wait for.
+                if guidance.status != "no_newer_stable_release"
+                    && guidance.candidates.is_empty()
                     && guidance
                         .upstream_releases
                         .iter()

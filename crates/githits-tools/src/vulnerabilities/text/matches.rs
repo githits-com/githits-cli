@@ -900,55 +900,100 @@ mod tests {
         assert!(headers[1].ends_with("| artifact /other.whl"));
     }
 
+    /// Each case gives the matches of every group, by source, and what the last
+    /// group shows.
     #[test]
     fn a_group_points_to_files_that_an_earlier_one_listed() {
-        let osv = found(0, "osv", &[0, 1]);
-        let other = |source: &str, files: &[usize]| found(1, source, files);
-        let files = ["a.so", "b.so"];
-        for (second, count, rows) in [
+        type Matches = &'static [(&'static str, &'static [usize])];
+        const OSV: Matches = &[("osv", &[0, 1])];
+        const BOTH: Matches = &[("osv", &[0, 1]), ("cve_list", &[0, 1])];
+        const BY_FILE: Matches = &[("osv", &[0, 1]), ("cve_list", &[0])];
+        const ONE_FILE: Matches = &[("osv", &[0])];
+        let cases: [(&[Matches], &str, &[&str]); 8] = [
+            (&[OSV, OSV], " (listed above)", &[]),
             (
-                vec![other("osv", &[0, 1])],
-                "2 matching files (listed above) |",
-                &[][..],
-            ),
-            (
-                vec![other("osv", &[0, 1]), other("cve_list", &[0, 1])],
-                "2 matching files (listed above; matched from CVE List, OSV) |",
+                &[OSV, BOTH],
+                " (listed above; matched from CVE List, OSV)",
                 &[],
             ),
             (
-                vec![other("osv", &[0, 1]), other("cve_list", &[0])],
-                "2 matching files |",
+                &[OSV, BY_FILE],
+                "",
                 &[
                     "    File: a.so (matched from CVE List, OSV)",
                     "    File: b.so (matched from OSV)",
                 ],
             ),
+            (&[OSV, &[]], "", &["    File: a.so", "    File: b.so"]),
+            // One file has a match and the other has none.
             (
-                vec![],
-                "2 matching files |",
-                &["    File: a.so", "    File: b.so"],
+                &[OSV, ONE_FILE],
+                "",
+                &["    File: b.so", "      File: a.so (matched from OSV)"],
             ),
-        ] {
-            let mut optional = group("1", X64, &files, &["B"]);
-            optional["uncertainty_flags"] = json!(["optional_feature_applicability"]);
-            let groups = [group("1", X64, &files, &["A"]), optional];
-            let matches = [
-                matched("A", std::slice::from_ref(&osv)),
-                matched("B", &second),
-            ];
-            let text = lines(&groups, &matches);
-            let at = text
-                .iter()
-                .rposition(|line| line.starts_with("  ssl"))
-                .unwrap();
-            assert!(at > 0 && text[0].contains("2 matching files |"), "{text:?}");
-            assert!(text[at].contains(count), "{text:?}");
-            let own: Vec<_> = text[at..]
-                .iter()
-                .filter(|line| line.contains("File:"))
+            // A pointer prints no row, so later groups compare with the first.
+            (
+                &[OSV, BOTH, BOTH],
+                " (listed above; matched from CVE List, OSV)",
+                &[],
+            ),
+            (&[OSV, BOTH, OSV], " (listed above)", &[]),
+            // The rows above differ from each other, so the pointer says which.
+            (
+                &[OSV, BY_FILE, OSV],
+                " (listed above; matched from OSV)",
+                &[],
+            ),
+        ];
+        for (all, pointer, rows) in cases {
+            let ids = ["A", "B", "C"];
+            let groups: Vec<_> = (0..all.len())
+                .map(|at| {
+                    let mut own = group("1", X64, &["a.so", "b.so"], &[ids[at]]);
+                    let flags = ["optional_feature_applicability", "build_options"];
+                    own["uncertainty_flags"] = json!(flags[..at]);
+                    own
+                })
                 .collect();
+            let matches: Vec<_> = all
+                .iter()
+                .enumerate()
+                .map(|(at, own)| {
+                    let own: Vec<_> = own
+                        .iter()
+                        .map(|(source, files)| found(at, source, files))
+                        .collect();
+                    matched(ids[at], &own)
+                })
+                .collect();
+            let text = lines(&groups, &matches);
+            let headers: Vec<_> = (0..text.len())
+                .filter(|at| text[*at].starts_with("  ssl"))
+                .collect();
+            assert_eq!(headers.len(), all.len(), "{text:?}");
+            let last = &text[headers[all.len() - 1]..];
+            assert!(
+                last[0].contains(&format!("2 matching files{pointer} |")),
+                "{text:?}"
+            );
+            let own: Vec<_> = last.iter().filter(|line| line.contains("File:")).collect();
             assert_eq!(own, rows, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn files_with_and_without_notes_are_not_reduced_to_a_pointer() {
+        let file = |path, notes: &str| (("1", X64, "/a.whl", path), notes.to_owned());
+        let osv = "matched from OSV";
+        for (a, b) in [(osv, ""), ("", osv)] {
+            let mut printed = PrintedFiles::new();
+            let first = vec![
+                file("a.so", "matched from CVE List"),
+                file("b.so", "matched from CVE List"),
+            ];
+            assert_eq!(listed_above(first, &mut printed), None);
+            let mixed = vec![file("a.so", a), file("b.so", b)];
+            assert_eq!(listed_above(mixed, &mut printed), None);
         }
     }
 
