@@ -124,6 +124,9 @@ struct View<'a> {
     package_check: &'a str,
     glibc: Option<&'a str>,
     rows: Vec<Row<'a>>,
+    /// The components the backend says the upgrade fixes. Clearing every
+    /// installed advisory is not enough: the upgrade can add others.
+    fixes: HashSet<&'a str>,
 }
 
 impl<'a> View<'a> {
@@ -134,6 +137,12 @@ impl<'a> View<'a> {
             package_check: &candidate.package_check,
             glibc: candidate.required_glibc_version.as_deref(),
             rows: candidate.components.iter().map(Row::from).collect(),
+            fixes: candidate
+                .components
+                .iter()
+                .filter(|row| row.fixes_component == Some(true))
+                .map(|row| row.component.as_str())
+                .collect(),
         }
     }
 
@@ -543,11 +552,12 @@ pub(super) fn batch_rows(name: &str, groups: &[Installed<'_>], guidance: &Guidan
         .candidates
         .iter()
         .map(|candidate| {
-            let result = compare(&installed, &View::new(candidate), false);
+            let view = View::new(candidate);
+            let result = compare(&installed, &view, false);
             let mut parts = vec![result.line(name)];
             let (fixed, left): (Vec<_>, Vec<_>) = installed
                 .iter()
-                .partition(|(_, ids)| result.blocker.is_none() && result.cleared(ids) == ids.len());
+                .partition(|(name, _)| result.blocker.is_none() && view.fixes.contains(name));
             let names = |rows: &[&(&str, HashSet<&str>)]| {
                 rows.iter()
                     .map(|(name, _)| prose(name))
@@ -797,5 +807,28 @@ mod tests {
             .0,
             format!("Upgrade to 2 fixes 1 of 2 bundled advisories. {CHECKS_PENDING}")
         );
+    }
+
+    #[test]
+    fn a_batch_counts_the_components_the_backend_calls_fixed() {
+        let groups = [group("OpenSSL", "ab")];
+        let installed: Vec<_> = groups.iter().map(Installed::from).collect();
+        let line = |fixes: bool, added: &str, open: &str| {
+            let mut compared = row(2, "", added, "");
+            compared["fixes_component"] = json!(fixes);
+            compared["unresolved_candidate_advisory_ids"] = json!(letters(open));
+            let guidance: Guidance = serde_json::from_value(json!({
+                "status": "no_verified_replacement", "coverage_gaps": [], "upstream_releases": [],
+                "candidates": [upgrade("2", "partial", &[compared])]
+            }))
+            .unwrap();
+            batch_rows("pkg", &installed, &guidance).join("\n")
+        };
+        assert!(line(true, "", "").contains("fixes 1 of 1 component"));
+        // Every installed advisory is cleared, but the upgrade brings its own.
+        for (added, open) in [("x", ""), ("", "y")] {
+            let text = line(false, added, open);
+            assert!(!text.contains("component"), "{text}");
+        }
     }
 }

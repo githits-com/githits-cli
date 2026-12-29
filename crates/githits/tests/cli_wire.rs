@@ -5557,6 +5557,7 @@ mod vulnerability_batch {
     fn comparison(component: &str, version: &str, cleared: usize, remaining: &[&str]) -> Value {
         json!({
             "component":component,"installed_versions":[version],"candidate_versions":[],
+            "fixes_component":remaining.is_empty(),
             "cleared_advisory_count":cleared,"remaining_advisory_ids":remaining,
             "unresolved_advisory_ids":[],"introduced_advisory_ids":[],
             "unresolved_candidate_advisory_ids":[]
