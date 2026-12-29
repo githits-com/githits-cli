@@ -28,7 +28,7 @@ pub(crate) struct VulnerabilityArgs {
     /// Filter by minimum severity (low, medium, high, or critical).
     #[arg(short, long)]
     severity: Option<String>,
-    /// Select affected, non_affecting, unknown, or all advisories.
+    /// Advisory rows to return: affected, non_affecting, disputed, unknown, all (default: affected).
     #[arg(long)]
     scope: Option<String>,
     /// Include withdrawn advisories.

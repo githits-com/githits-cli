@@ -264,10 +264,12 @@ impl VulnerabilityOutcome {
                     projected["advisories"] = Value::Array(group.advisory_ids.iter().map(|id| {
                         let mut advisory = if let Some(row) = self.bundled_advisories.get(id) {
                             let (published, modified, withdrawn) = advisory_dates(row);
-                            omit_nulls(json!({
+                            let mut advisory = omit_nulls(json!({
                                 "advisoryPublications":publications(row), "id":id,"aliases":some_items(&row.aliases),"summary":advisory_summary(row),
                                 "publishedAt":published,"modifiedAt":modified,"withdrawnAt":withdrawn,
-                            }))
+                            }));
+                            add_analysis(&mut advisory, row.analysis.as_ref(), row.analysis_error.as_ref(), false);
+                            advisory
                         } else { json!({"id":id}) };
                         self.add_matches(&mut advisory, id, index);
                         if let Some(severity) = scores.get(id.as_str()) {
@@ -320,7 +322,6 @@ impl VulnerabilityOutcome {
         if own.iter().any(|found| !found.complete) {
             advisory["assessmentComplete"] = json!(false);
         }
-        add_analysis(advisory, row.analysis.as_ref(), None, false);
         if own.is_empty() {
             return;
         }

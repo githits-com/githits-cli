@@ -296,7 +296,14 @@ async fn separates_regular_and_bundled_rows_and_joins_only_group_ids() {
             ]
         );
         assert_eq!(calls[0].bundled_only, Some(false));
-        assert_eq!(calls[1].fields, [Advisories, VulnerabilityGroup::Evidence]);
+        assert_eq!(
+            calls[1].fields,
+            [
+                Advisories,
+                VulnerabilityGroup::Evidence,
+                VulnerabilityGroup::AnalysisClaims
+            ]
+        );
         assert_eq!(calls[1].bundled_only, Some(true));
         assert_eq!(calls[1].version.as_deref(), Some("2.0.0"));
     }
@@ -713,7 +720,6 @@ async fn bundled_matches_continue_with_only_their_own_selector() {
             next.fields,
             [
                 VulnerabilityGroup::BundledDetails,
-                VulnerabilityGroup::AnalysisClaims,
                 VulnerabilityGroup::EvidenceReferences
             ]
         );
@@ -4032,6 +4038,53 @@ async fn an_affected_report_points_to_its_disputed_exclusions() {
         assert_eq!(words.matches(option).count(), 1, "{text}");
     }
     assert_eq!(report.json()["summary"]["nonAffectingDisagreementCount"], 2);
+}
+
+/// JSON takes the analysis of a bundled advisory from its record, so that
+/// `--details` has it without the matches that only verbose output reads.
+#[tokio::test]
+async fn json_explains_bundled_advisories_from_their_records() {
+    let analysis =
+        disputed_page()["vulnerabilities"]["advisories"]["entries"][0]["analysis"].take();
+    for verbose in [false, true] {
+        for failed in [false, true] {
+            let mut first = page(&[], 0, None, false);
+            summary(&mut first, 0, &["bundled"]);
+            let mut record = row("bundled");
+            record["analysis"] = if failed {
+                json!(null)
+            } else {
+                analysis.clone()
+            };
+            let mut records = page(&[record], 1, None, true);
+            if failed {
+                records["facet_errors"] = json!([{
+                    "facet":"vulnerabilities.analysis","code":"backend_unavailable",
+                    "detail":"Could not read it.","retryable":true
+                }]);
+            }
+            let source = json!({"requested_id":"bundled","advisory":null,"affected_packages":null,"diagnostics":[]});
+            let api = Fixture::new([Ok(first), Ok(records), Ok(source)]);
+            let mut args = input("npm:fixture@2", Format::Json);
+            args.details = Some(true);
+            args.verbose = Some(verbose);
+            let report = args.prepare().unwrap().run(&api).await.unwrap().json();
+            let own = &report["bundledAdvisoryGroups"][0]["advisories"][0];
+            if failed {
+                assert_eq!(own["analysisError"]["code"], "BACKEND_UNAVAILABLE", "{own}");
+                assert!(own.get("analysis").is_none());
+            } else {
+                assert_eq!(own["analysis"]["claims"].as_array().unwrap().len(), 2);
+                assert_eq!(own["analysis"]["conflicts"].as_array().unwrap().len(), 1);
+                assert!(own.get("analysisError").is_none());
+            }
+            assert!(
+                api.calls.lock().unwrap()[1]
+                    .fields
+                    .contains(&VulnerabilityGroup::AnalysisClaims)
+            );
+        }
+    }
 }
 
 /// The verdict stands when only its explanation could not be read.

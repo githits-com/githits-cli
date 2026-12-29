@@ -286,14 +286,15 @@ impl VulnerabilityQuery {
                 Some(first) if matches && !bundled.is_empty() => {
                     let listed = vulnerabilities.advisories.as_ref();
                     let listed = listed.map_or(&[][..], |page| &page.entries);
-                    let fields = [
-                        VulnerabilityGroup::BundledDetails,
-                        analysis,
-                        VulnerabilityGroup::EvidenceReferences,
-                    ];
+                    // Only JSON gives the references of a match, and it takes
+                    // the analysis from the records.
+                    let extra = if self.json_output {
+                        VulnerabilityGroup::EvidenceReferences
+                    } else {
+                        analysis
+                    };
                     let request = VulnerabilityRequest {
-                        // Only JSON gives the references of a match.
-                        fields: &fields[..if self.json_output { 3 } else { 2 }],
+                        fields: &[VulnerabilityGroup::BundledDetails, extra],
                         // These filters belong to the package list only.
                         scope: None,
                         include_bundled_only_findings: None,
@@ -306,8 +307,8 @@ impl VulnerabilityQuery {
                 _ => Ok(Vec::new()),
             }
         };
-        // Verbose text has all it prints in the matches. JSON adds the dates and
-        // aliases of the records, and source reports need their IDs.
+        // Verbose text has all it prints in the matches. JSON adds the dates,
+        // aliases and analysis of the records, and source reports need their IDs.
         let records = async {
             let wanted = (self.details || self.json_output && self.verbose)
                 && !(matches && !self.json_output)
@@ -318,7 +319,7 @@ impl VulnerabilityQuery {
             }
             let request = VulnerabilityRequest {
                 fields: if self.json_output {
-                    &[Advisories, VulnerabilityGroup::Evidence]
+                    &[Advisories, VulnerabilityGroup::Evidence, analysis]
                 } else {
                     &[Advisories]
                 },
