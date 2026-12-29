@@ -1,8 +1,9 @@
 //! The opening verdict of a report or batch target. Both name the package
 //! itself and its bundled components in the same words.
 use super::project::{bundled_scores, severity_band, severity_counts};
+use super::upgrades::Installed;
 use crate::sanitize;
-use githits_api::{VulnerabilityAdvisory, VulnerabilityBundledGroup};
+use githits_api::VulnerabilityAdvisory;
 use std::collections::HashMap;
 
 pub(super) const AFFECTED_VERSION: &str = "This version is affected.";
@@ -28,23 +29,14 @@ pub(super) fn unchecked_package(unsupported: bool, bundled: bool) -> String {
     }
 }
 
-/// The affected bundled components of one release.
-pub(super) enum Bundled {
-    None,
-    /// Distinct advisories across components, with their severity counts.
-    Counted(u64, String),
-    /// Affected, but the response cannot say how many distinct advisories, or
-    /// whether they also affect the package itself.
-    Uncounted,
-}
-
 /// What is affected and how severe it is, or `None` with nothing affected.
 /// `direct` is `None` when the package itself was not assessed, or only partly
-/// selected, so that nothing claims it has no advisories.
+/// selected, so that nothing claims it has no advisories. `bundled` counts the
+/// distinct advisories of affected bundled components, with their severities.
 pub(super) fn affected_outcome(
     direct: Option<u64>,
     direct_spread: &str,
-    bundled: Bundled,
+    bundled: Option<(u64, String)>,
 ) -> Option<String> {
     let spread = |text: &str| {
         if text.is_empty() {
@@ -60,7 +52,7 @@ pub(super) fn affected_outcome(
     };
     let mut affected = Vec::new();
     if let Some(count) = direct.filter(|count| *count > 0) {
-        let subject = if matches!(bundled, Bundled::None) {
+        let subject = if bundled.is_none() {
             "this version"
         } else {
             "the package itself"
@@ -71,23 +63,16 @@ pub(super) fn affected_outcome(
             spread(direct_spread)
         ));
     }
-    match &bundled {
-        Bundled::None => {}
-        Bundled::Counted(count, bands) => {
-            let count = if affected.is_empty() {
-                advisories(*count)
-            } else {
-                format!("{count} {}", verb(*count))
-            };
-            affected.push(format!("{count} bundled components{}", spread(bands)));
+    if let Some((count, bands)) = &bundled {
+        let count = if affected.is_empty() {
+            advisories(*count)
+        } else {
+            format!("{count} {}", verb(*count))
+        };
+        affected.push(format!("{count} bundled components{}", spread(bands)));
+        if direct == Some(0) {
+            affected.push("none are known to affect the package itself".into());
         }
-        Bundled::Uncounted if affected.is_empty() => {
-            affected.push("Advisories affect bundled components".into());
-        }
-        Bundled::Uncounted => affected.push("advisories also affect bundled components".into()),
-    }
-    if direct == Some(0) && !matches!(bundled, Bundled::None) {
-        affected.push("none are known to affect the package itself".into());
     }
     (!affected.is_empty()).then(|| format!("{}.", affected.join("; ")))
 }
@@ -105,15 +90,15 @@ pub(super) fn package_spread<'a>(
 
 /// Count each bundled advisory once at its highest severity. Artifact groups
 /// and platforms can repeat an advisory.
-pub(super) fn bundled_total(groups: &[VulnerabilityBundledGroup]) -> Bundled {
+pub(super) fn bundled_total(groups: &[Installed<'_>]) -> Option<(u64, String)> {
     if groups.is_empty() {
-        return Bundled::None;
+        return None;
     }
     let mut bands = vec!["critical", "high", "medium", "low", "unrated"];
     let mut ranks: HashMap<&str, usize> = HashMap::new();
     for group in groups {
-        let scores: HashMap<_, _> = bundled_scores(group).collect();
-        for id in &group.advisory_ids {
+        let scores: HashMap<_, _> = bundled_scores(group.severity).collect();
+        for id in group.ids {
             let band =
                 scores
                     .get(id.as_str())
@@ -139,10 +124,10 @@ pub(super) fn bundled_total(groups: &[VulnerabilityBundledGroup]) -> Bundled {
     for rank in ranks.values() {
         counts[*rank] += 1;
     }
-    Bundled::Counted(
+    Some((
         ranks.len() as u64,
         spread_text(bands.into_iter().zip(counts)),
-    )
+    ))
 }
 
 fn spread_text<'a>(counts: impl Iterator<Item = (&'a str, usize)>) -> String {
@@ -159,7 +144,7 @@ mod tests {
 
     #[test]
     fn states_each_combination_in_the_typescript_words() {
-        let counted = |count, spread: &str| Bundled::Counted(count, spread.into());
+        let counted = |count, spread: &str| Some((count, spread.to_owned()));
         for (direct, spread, bundled, expected) in [
             (
                 Some(2),
@@ -172,7 +157,7 @@ mod tests {
             (
                 Some(1),
                 "1 high",
-                Bundled::None,
+                None,
                 Some("1 advisory affects this version (1 high)."),
             ),
             (
@@ -189,23 +174,7 @@ mod tests {
                 counted(3, ""),
                 Some("3 advisories affect bundled components."),
             ),
-            (
-                Some(2),
-                "",
-                Bundled::Uncounted,
-                Some(
-                    "2 advisories affect the package itself; advisories also affect bundled components.",
-                ),
-            ),
-            (
-                Some(0),
-                "",
-                Bundled::Uncounted,
-                Some(
-                    "Advisories affect bundled components; none are known to affect the package itself.",
-                ),
-            ),
-            (Some(0), "", Bundled::None, None),
+            (Some(0), "", None, None),
         ] {
             assert_eq!(
                 affected_outcome(direct, spread, bundled).as_deref(),

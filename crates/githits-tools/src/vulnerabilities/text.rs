@@ -3,14 +3,16 @@ mod bundled;
 use super::outcome;
 use super::project::{
     advisory_dates, advisory_summary, bundled_scores, bundled_severity_counts, compare_for_text,
-    severity_band, upgrade_paths,
+    severity_band,
 };
 use super::source_checks::clock;
+use super::upgrade_paths::Paths;
+use super::upgrades::{self, Installed, platform_name};
 use super::{
     VulnerabilityAdvisory, VulnerabilityOutcome, VulnerabilityScope, VulnerabilitySeverity,
 };
 use crate::format::{escape_line_value, sanitize, shell_quote, wrap_terminal_prose};
-pub(super) use bundled::batch_bundled_lines;
+pub(super) use bundled::{batch_checks, compact_section};
 use githits_api::VulnerabilityCoverageGap;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
@@ -129,6 +131,26 @@ impl VulnerabilityOutcome {
             lines.push("Filter  include withdrawn".into());
         }
         let count = self.summary.affected_vulnerability_count;
+        let show_bundled = matches!(
+            scope,
+            VulnerabilityScope::Affected | VulnerabilityScope::All
+        );
+        let installed: Vec<_> = self.bundled.iter().map(Installed::from).collect();
+        let direct = self.direct_affected();
+        let upgrade = upgrades::outcome(
+            &package.name,
+            &installed,
+            self.guidance.as_ref(),
+            direct > 0,
+        )
+        .filter(|_| show_bundled);
+        let stated = upgrade
+            .as_ref()
+            .map_or_else(Vec::new, |upgrade| upgrade.stated(self.guidance.as_ref()));
+        let paths = Paths {
+            versions: &self.upgrade_paths,
+            details: &self.upgrade_path_details,
+        };
         if count == 0 {
             let filtered =
                 self.query.min_severity.is_some() || self.query.include_withdrawn == Some(true);
@@ -164,10 +186,21 @@ impl VulnerabilityOutcome {
             }
         } else {
             lines.push(paint(
-                &wrap_terminal_prose(&self.affected(), options.width),
+                &wrap_terminal_prose(&self.affected(&installed), options.width),
                 33,
                 options.color && self.summary.current_version_affected == Some(true),
             ));
+            let bundled = !installed.is_empty();
+            let guidance = [
+                upgrade.as_ref().map(|upgrade| upgrade.sentence.clone()),
+                paths
+                    .sentence(&stated, direct, bundled)
+                    .filter(|_| package.version.is_some()),
+                paths.unpublished(),
+            ];
+            for sentence in guidance.iter().flatten().flat_map(|text| text.split('\n')) {
+                lines.push(wrap_terminal_prose(sentence, options.width));
+            }
             let selected = self.advisories.len() as u64;
             let noun = plural(selected, "advisory", "advisories");
             match scope {
@@ -223,8 +256,34 @@ impl VulnerabilityOutcome {
         if !notice.is_empty() {
             blocks.push(notice);
         }
-        // The fix and its review lead the findings unless bundled guidance names their target.
-        let findings_at = blocks.len();
+        // The upgrade review leads the findings.
+        let review = upgrade.as_ref().and_then(|upgrade| upgrade.review_target);
+        if count > 0
+            && let Some(version) = &package.version
+            && (review.is_some()
+                || !self.upgrade_paths.is_empty()
+                || self
+                    .advisories
+                    .iter()
+                    .any(|a| a.assessment_status == "affected"))
+        {
+            let action = upgrade_review_action(
+                &package.registry,
+                &package.name,
+                version,
+                paths.review_target(&stated).or(review),
+                options.syntax,
+            );
+            blocks.push(if inline_details {
+                let details = match options.syntax {
+                    VulnerabilitySyntax::Cli => "Details: --details",
+                    VulnerabilitySyntax::Mcp => "Details: details=true",
+                };
+                format!("{details}\n{action}")
+            } else {
+                action
+            });
+        }
         if !self.advisories.is_empty() {
             blocks.push(advisory_list(
                 &mut links,
@@ -237,92 +296,24 @@ impl VulnerabilityOutcome {
                 },
             ));
         }
-        let show_bundled = !self.bundled.is_empty()
-            && matches!(
-                scope,
-                VulnerabilityScope::Affected | VulnerabilityScope::All
-            );
-        let choices = self.decisions();
-        if show_bundled {
-            blocks.push(if options.verbose {
-                self.bundled_text(options, &mut links)
+        if show_bundled && !installed.is_empty() {
+            if options.verbose {
+                blocks.push(self.bundled_text(&installed, options, &mut links));
             } else {
-                self.compact_bundled(options, &choices)
-            });
-        }
-        self.sources.append_bundled(&mut blocks, options.width);
-        let paths = upgrade_paths(&self.upgrade_paths);
-        let bundled_target = if show_bundled {
-            bundled::review_target(&choices)
-        } else {
-            None
-        };
-        if count > 0
-            && (bundled_target.is_some()
-                || !paths.is_empty()
-                || self
-                    .advisories
+                let verified = upgrade.as_ref().is_some_and(|upgrade| upgrade.verified);
+                let section = compact_section(&installed, self.guidance.as_ref(), verified)
                     .iter()
-                    .any(|a| a.assessment_status == "affected"))
-        {
-            let mut guidance = Vec::new();
-            if !paths.is_empty() {
-                let repeated = release_check
-                    && self.advisories.len() == 1
-                    && self.advisories[0].fixed_in_versions.len() == paths.len()
-                    && paths
-                        .iter()
-                        .all(|v| self.advisories[0].fixed_in_versions.iter().any(|f| f == v));
-                let shown = show_bundled
-                    && paths.iter().all(|version| {
-                        choices
-                            .iter()
-                            .any(|row| row.verified && row.candidate.version == *version)
-                    });
-                if !repeated && !shown {
-                    let versions = paths
-                        .iter()
-                        .map(|value| sanitize(value))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    guidance.push(format!(
-                        "Candidate fix {}: {versions}.",
-                        plural(paths.len() as u64, "version", "versions")
-                    ));
-                }
-            }
-            if inline_details {
-                guidance.push(
-                    match options.syntax {
-                        VulnerabilitySyntax::Cli => "Details: --details",
-                        VulnerabilitySyntax::Mcp => "Details: details=true",
-                    }
-                    .into(),
-                );
-            }
-            if let Some(version) = &package.version {
-                let target = match paths.as_slice() {
-                    [only] => Some(*only),
-                    [] => bundled_target,
-                    _ => None,
-                };
-                guidance.push(upgrade_review_action(
-                    &package.registry,
-                    &package.name,
-                    version,
-                    target,
-                    options.syntax,
+                    .map(|line| wrap_indented(line, options.width))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                blocks.push(section);
+                blocks.push(format!(
+                    "Use {} for files and evidence.",
+                    verbose_flag(options.syntax)
                 ));
             }
-            if !guidance.is_empty() {
-                let guidance = guidance.join("\n");
-                if show_bundled {
-                    blocks.push(guidance);
-                } else {
-                    blocks.insert(findings_at, guidance);
-                }
-            }
         }
+        self.sources.append_bundled(&mut blocks, options.width);
         if let Some(related) = &self.related
             && related.total_count > 0
         {
@@ -533,14 +524,19 @@ impl VulnerabilityOutcome {
             )
     }
 
-    /// What is affected and how severe it is.
-    fn affected(&self) -> String {
-        let summary = &self.summary;
-        let direct = if self.bundled.is_empty() {
-            summary.affected_vulnerability_count
+    /// The advisories that affect the package itself.
+    fn direct_affected(&self) -> u64 {
+        if self.bundled.is_empty() {
+            self.summary.affected_vulnerability_count
         } else {
-            summary.regular_affected_vulnerability_count
-        };
+            self.summary.regular_affected_vulnerability_count
+        }
+    }
+
+    /// What is affected and how severe it is.
+    fn affected(&self, installed: &[Installed<'_>]) -> String {
+        let summary = &self.summary;
+        let direct = self.direct_affected();
         // A severity filter counts only the package advisories it matches.
         let checked = self.query.min_severity.is_none()
             && self.package.version.is_some()
@@ -562,7 +558,7 @@ impl VulnerabilityOutcome {
         outcome::affected_outcome(
             (direct > 0 || checked).then_some(direct),
             &spread,
-            outcome::bundled_total(&self.bundled),
+            outcome::bundled_total(installed),
         )
         .unwrap_or_else(|| outcome::AFFECTED_VERSION.into())
     }
@@ -704,15 +700,16 @@ impl VulnerabilityOutcome {
         }
     }
 
-    fn bundled_text(&self, options: VulnerabilityTextOptions, links: &mut Links) -> String {
+    fn bundled_text(
+        &self,
+        installed: &[Installed<'_>],
+        options: VulnerabilityTextOptions,
+        links: &mut Links,
+    ) -> String {
         let mut lines = vec![bundled::BUNDLED_COMPONENTS_HEADING.into()];
         for component in bundled::unique(self.bundled.iter().map(|g| g.component.as_str())) {
             for group in self.bundled.iter().filter(|g| g.component == component) {
-                let platform = if group.platform == "linux-x64" {
-                    "Linux x64".into()
-                } else {
-                    sanitize(&group.platform)
-                };
+                let platform = platform_name(&group.platform);
                 let members = group.member_paths.len() as u64;
                 let files = group
                     .member_paths
@@ -779,7 +776,7 @@ impl VulnerabilityOutcome {
                     sanitize(&group.artifact_path)
                 ));
                 lines.extend(files);
-                let scores: HashMap<_, _> = bundled_scores(group).collect();
+                let scores: HashMap<_, _> = bundled_scores(&group.component_severity).collect();
                 for id in bundled::ranked_ids(group) {
                     let summary = self
                         .bundled_advisories
@@ -817,6 +814,7 @@ impl VulnerabilityOutcome {
                     component,
                     &self.package.name,
                     &self.bundled,
+                    installed,
                 ));
             }
         }
@@ -2087,7 +2085,7 @@ pub(super) fn prose(value: &str) -> String {
         .join(" ")
 }
 
-fn plural<'a>(count: u64, one: &'a str, many: &'a str) -> &'a str {
+pub(super) fn plural<'a>(count: u64, one: &'a str, many: &'a str) -> &'a str {
     if count == 1 { one } else { many }
 }
 

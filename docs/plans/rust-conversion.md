@@ -22,9 +22,8 @@ The native defects that needed no new API data are fixed.
 2. **Public API catch-up.** Add the fields under
    [Package reports](#package-reports) and deploy them to production.
    All are additive to v1.
-3. **Native port.** Select and render the new fields, and close the remaining
-   [native defect](rust-parity-audit.md#native-defects). Remove each smoke exception and the `disputed` rejection with the
-   fix that closes it.
+3. **Native port.** Select and render the new fields, and remove each smoke
+   exception and the `disputed` rejection with the fix that closes it.
 4. **Signing.** Set up macOS signing and notarization and Windows Authenticode,
    and measure keychain prompts under the signed identity.
 5. **Candidate qualification on five targets.** Run the
@@ -161,10 +160,11 @@ shared JSON contract.
 names each field and its state. All additions are opt-in through `fields`
 selectors.
 
-1. **Merged, not yet in production.** Component coverage for single, batch and
-   `pkg info` reports, component and progress fields on coverage gaps, upgrade
-   path details, distribution origins, batch platform groups, `pkg info`
-   severity and bundled counts, and GitHub availability. Finding `analysis`, the
+1. **Merged, not yet in production.** Vulnerability reports read upgrade path
+   details and batch platform groups. Still to adopt: component coverage for
+   single, batch and `pkg info` reports, component and progress fields on
+   coverage gaps, distribution origins, `pkg info` severity and bundled counts,
+   and GitHub availability. Finding `analysis`, the
    disagreement count, per-platform `profiles` and component coverage on upgrade
    candidates, vcpkg upstream advisories, and examples for a clean report. After
    production deployment, apply the
