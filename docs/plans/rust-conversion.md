@@ -160,10 +160,8 @@ shared JSON contract.
 names each field and its state. All additions are opt-in through `fields`
 selectors.
 
-All of them are merged but not yet in production. `pkg vulns` reads every one. `pkg info`
-still lacks component coverage, the component and progress of each check,
-severity and bundled counts, and GitHub availability. `pkg upgrade-review` still
-lacks the assessment status and reasons of each advisory.
+All of them are merged but not yet in production. `pkg vulns` and `pkg info` read every one. `pkg upgrade-review` still lacks the
+assessment status and reasons of each advisory.
 
 `example --explain` needs an option on the example request and is not in these
 changes.

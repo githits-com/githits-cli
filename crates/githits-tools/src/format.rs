@@ -1,6 +1,7 @@
 mod license;
 pub(crate) mod lifecycle;
 mod overview;
+mod security;
 pub(crate) mod source;
 mod text;
 
@@ -143,6 +144,9 @@ pub fn format_json(result: &PackageResult) -> Value {
             "language": data.language.as_deref().filter(|value| !value.is_empty()),
             "topics": data.topics.as_ref().filter(|topics| !topics.is_empty()),
             "lastPushedAt": date(data.pushed_at.as_deref()),
+            "observedAt": data.observed_at,
+            "availability": data.availability.as_ref().map(|value| value.to_ascii_uppercase()),
+            "availabilityCheckedAt": data.availability_checked_at,
         }))
     });
     let changelog = release

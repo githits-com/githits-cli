@@ -16,9 +16,9 @@ use super::text::{
 use super::upgrades::{Installed, distinct, group_by, platform_name};
 use crate::sanitize;
 use githits_api::{
-    VulnerabilityComponentCoverage as Coverage, VulnerabilityCoverageGap as Gap,
-    VulnerabilityDistributionOrigin, VulnerabilityMatchedSeverity as Severity,
-    VulnerabilityUpgradeGuidance,
+    PackageComponentCoverage, VulnerabilityComponentCoverage as Coverage,
+    VulnerabilityCoverageGap as Gap, VulnerabilityDistributionOrigin,
+    VulnerabilityMatchedSeverity as Severity, VulnerabilityUpgradeGuidance,
 };
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -514,16 +514,18 @@ fn components_heading(names: &[&str], rows: &[Coverage]) -> Option<String> {
     (!components.is_empty()).then(|| format!("Undecided for bundled {}:", components.join("; ")))
 }
 
-const REASONS_AND_IDS: &str = "Reasons and IDs: ";
+pub(crate) const FINDINGS_LABEL: &str = "Advisories and fixes: ";
+pub(crate) const REASONS_AND_IDS: &str = "Reasons and IDs: ";
 /// When the text already lists every ID.
 const REASONS: &str = "Reasons: ";
 
 /// A row with a command stays whole, so that it can be pasted.
-pub(super) fn is_command_row(line: &str) -> bool {
+pub(crate) fn is_command_row(line: &str) -> bool {
     let row = line.trim_start();
     row.starts_with("Details: githits vulns ")
         || row.starts_with(REASONS_AND_IDS)
         || row.starts_with(REASONS)
+        || row.starts_with(FINDINGS_LABEL)
 }
 
 fn bands(severity: &Severity) -> impl Iterator<Item = (&'static str, u64)> {
@@ -648,10 +650,27 @@ pub(super) fn undecided_statement(
             format!(": {}", several.join("; "))
         }
     };
-    let noun = plural(count as u64, "advisory applies", "advisories apply");
-    Some(format!(
-        "GitHits could not determine whether {count}{kind} bundled {noun}{continuing}{places}."
-    ))
+    Some(undecided_sentence(count as u64, kind, &continuing, &places))
+}
+
+/// `kind` is empty, ` more` or ` other`, by what the count adds to.
+pub(crate) fn undecided_sentence(count: u64, kind: &str, continuing: &str, places: &str) -> String {
+    let noun = plural(count, "advisory applies", "advisories apply");
+    format!("GitHits could not determine whether {count}{kind} bundled {noun}{continuing}{places}.")
+}
+
+/// ` (1 malware, 2 high)`, or nothing when every count is zero.
+pub(crate) fn severity_split(severity: &Severity, malware: u64) -> String {
+    let counts: Vec<_> = std::iter::once(("malware", malware))
+        .chain(bands(severity))
+        .filter(|(_, count)| *count > 0)
+        .map(|(band, count)| format!("{count} {band}"))
+        .collect();
+    if counts.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", counts.join(", "))
+    }
 }
 
 pub(super) fn advisory_id(gap: &Gap) -> Option<&str> {
@@ -772,6 +791,22 @@ pub(super) fn component_check_lines<T: At>(
 fn origins(gaps: &[&Gap], indent: &str, verbose: bool) -> Vec<String> {
     let own = gaps.iter().filter(|_| verbose);
     distinct(own.flat_map(|gap| gap_lines(&gap.distribution_origins, indent)))
+}
+
+/// The checks of a package overview that name no advisory. Its counts of the
+/// undecided components (`rows`) stand for theirs, except in verbose text.
+pub(crate) fn release_check_lines(
+    gaps: &[Gap],
+    rows: &[PackageComponentCoverage],
+    verbose: bool,
+) -> Vec<String> {
+    let mut checks: Vec<_> = gaps.iter().filter(|gap| is_release_check(gap)).collect();
+    if !verbose {
+        let rows = rows.iter().filter(|row| row.unresolved_advisory_count > 0);
+        let counted = checks_of(&checks, rows, |_| true);
+        checks.retain(|check| !counted.iter().any(|other| std::ptr::eq(*other, *check)));
+    }
+    release_checks(&checks, verbose)
 }
 
 pub(super) fn release_checks(checks: &[&Gap], verbose: bool) -> Vec<String> {
@@ -929,12 +964,8 @@ fn group_guidance<T: Ord + Copy>(
         .collect()
 }
 
-pub(crate) fn compact_coverage_gaps(gaps: &[Gap], lookup: bool) -> Vec<String> {
-    coverage_gaps(gaps.iter(), lookup, &[], false)
-}
-
 /// Whether a check is about the release rather than any advisory.
-pub(super) fn is_release_check(gap: &Gap) -> bool {
+pub(crate) fn is_release_check(gap: &Gap) -> bool {
     advisory_id(gap).is_none()
         && gap.advisory_count.is_none()
         && gap.undecided_advisory_ids.is_none()
@@ -1144,6 +1175,10 @@ pub(super) mod tests {
     const STEP: &str = "Check the publisher's affected releases.";
 
     /// A check about `id`, or about the release without one.
+    fn compact_coverage_gaps(gaps: &[Gap], lookup: bool) -> Vec<String> {
+        coverage_gaps(gaps.iter(), lookup, &[], false)
+    }
+
     pub fn gap(reason: &str, message: &str, next_step: &str, id: Option<&str>) -> Gap {
         serde_json::from_value(json!({
             "check": "shipped_components", "reason": reason, "message": message,

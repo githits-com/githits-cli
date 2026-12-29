@@ -1234,6 +1234,8 @@ const REFRESHING_PKG_INFO_FIELDS = [
   "github.stars",
   "github.forks",
   "github.openIssues",
+  "github.observedAt",
+  "github.availabilityCheckedAt",
 ] as const;
 
 function asComparisonRecord(

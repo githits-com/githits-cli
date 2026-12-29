@@ -3,7 +3,7 @@
 use crate::format::json_score;
 use githits_api::{
     VulnerabilityComponentCoverage as Coverage, VulnerabilityCoverageGap as Gap,
-    VulnerabilityDistributionOrigin as Origin,
+    VulnerabilityDistributionOrigin as Origin, VulnerabilityMatchedSeverity,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -68,14 +68,7 @@ pub(super) fn rows(rows: &[Coverage], codes: Codes) -> Value {
                 })).collect::<Vec<_>>(),
                 "versionMatchedAdvisoryIds": row.version_matched_advisory_ids,
                 "versionMatchedAdvisoryCount": row.version_matched_advisory_ids.len(),
-                "versionMatchedSeveritySummary": {
-                    "highestScore": severity.highest_score.map(json_score),
-                    "critical": severity.critical,
-                    "high": severity.high,
-                    "medium": severity.medium,
-                    "low": severity.low,
-                    "unscored": severity.unscored,
-                },
+                "versionMatchedSeveritySummary": severity_json(severity),
                 "memberCount": row.member_count,
                 "uncheckedVendorPatchMemberCount": row.unchecked_vendor_patch_member_count,
             });
@@ -215,6 +208,18 @@ pub(super) fn compact_gaps(gaps: &[Gap], summary: &mut Map<String, Value>) {
         })
         .collect();
     summary.insert("coverageGapCounts".into(), counts);
+}
+
+/// The counts of a severity summary. A null score means no advisory has one.
+pub(crate) fn severity_json(severity: &VulnerabilityMatchedSeverity) -> Value {
+    json!({
+        "highestScore": severity.highest_score.map(json_score),
+        "critical": severity.critical,
+        "high": severity.high,
+        "medium": severity.medium,
+        "low": severity.low,
+        "unscored": severity.unscored,
+    })
 }
 
 #[cfg(test)]

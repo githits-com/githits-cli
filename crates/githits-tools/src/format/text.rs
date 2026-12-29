@@ -1,6 +1,6 @@
 use super::{changelog_summary, date, publisher_reason, publisher_replacement, timestamp};
 use crate::PackageResult;
-use githits_api::{Lifecycle, PackageInfo};
+use githits_api::Lifecycle;
 use regex::Regex;
 use std::borrow::Cow;
 use std::sync::LazyLock;
@@ -18,8 +18,6 @@ pub struct TextOptions {
     pub now: SystemTime,
     /// Syntax for license file actions and full publisher statement hints.
     pub read_syntax: crate::ReadSyntax,
-    /// Host-formatted command for a release with unresolved advisories.
-    pub unresolved_advisory_action: Option<fn(&str) -> String>,
 }
 
 impl Default for TextOptions {
@@ -30,7 +28,6 @@ impl Default for TextOptions {
             vulnerability_syntax: None,
             now: SystemTime::now(),
             read_syntax: crate::ReadSyntax::Cli,
-            unresolved_advisory_action: None,
         }
     }
 }
@@ -170,6 +167,10 @@ pub(super) fn format_package_text(
         }
     }
     let popularity = popularity.join(", ");
+    let repository_note = package
+        .github_repository
+        .as_ref()
+        .and_then(repository_availability);
     if let Some(repository) = package
         .repository_url
         .as_deref()
@@ -180,7 +181,7 @@ pub(super) fn format_package_text(
             repository.push_str(&format!(" ({popularity})"));
         }
         fields.push(("Repository", repository));
-    } else if !popularity.is_empty() {
+    } else if !popularity.is_empty() || repository_note.is_some() {
         fields.push(("GitHub", popularity));
     }
     if let Some(registry) = &release.registry_repository {
@@ -225,7 +226,7 @@ pub(super) fn format_package_text(
     }
     fields.push((
         "Vulnerabilities",
-        vulnerability_status(report, options.vulnerability_syntax),
+        super::security::status(report, options.vulnerability_syntax),
     ));
 
     let label_width = fields
@@ -243,41 +244,32 @@ pub(super) fn format_package_text(
                     .lines()
                     .map(|line| {
                         // A command pastes as one line.
-                        if line.starts_with(FINDINGS_LABEL) {
+                        if crate::vulnerabilities::is_command_row(line) {
                             sanitize(line)
                         } else {
                             wrap(line, value_width, true)
                         }
                     })
                     .collect::<Vec<_>>()
-                    .join("\n")
-                    .replace('\n', &format!("\n{indent}")),
+                    .join("\n"),
+                "Repository" | "GitHub" => match &repository_note {
+                    Some(note) => [value, wrap(note, value_width, true)]
+                        .into_iter()
+                        .filter(|text| !text.is_empty())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    None => value,
+                },
                 _ => value,
-            };
+            }
+            .replace('\n', &format!("\n{indent}"));
             format!("{label:label_width$}  {value}")
         })
         .collect::<Vec<_>>();
     sections.push(lines.join("\n"));
 
-    let mut coverage =
-        advisory_coverage(report, result.verbose, width, options.vulnerability_syntax);
-    if let Some(action) = options.unresolved_advisory_action
-        && crate::vulnerabilities::supports_registry(&package.registry)
-        && report
-            .security
-            .as_ref()
-            .is_some_and(|security| security.unknown_vulnerability_count > 0)
-    {
-        let target = sanitize(&format!(
-            "{}:{}@{}",
-            package.registry, package.name, release.resolved_version
-        ));
-        coverage.push(format!(
-            "Inspect unresolved advisories: {}",
-            sanitize(&action(&target))
-        ));
-    }
-
+    let coverage =
+        super::security::coverage(report, result.verbose, width, options.vulnerability_syntax);
     if !coverage.is_empty() {
         sections.push(coverage.join("\n"));
     }
@@ -345,11 +337,12 @@ pub(super) fn format_package_text(
                     .unwrap_or(10)
                     .max(10);
                 let mut lines = vec![color("GitHub", "1;36")];
-                lines.extend(
-                    fields
-                        .into_iter()
-                        .map(|(label, value)| format!("  {label:padding$}  {value}")),
-                );
+                lines.extend(fields.into_iter().map(|(label, value)| {
+                    let indent = " ".repeat(padding + 4);
+                    let value = wrap(&value, width.saturating_sub(indent.len()), true);
+                    let value = value.replace('\n', &format!("\n{indent}"));
+                    format!("  {label:padding$}  {value}")
+                }));
                 sections.push(lines.join("\n"));
             }
         }
@@ -378,183 +371,33 @@ pub(super) fn format_package_text(
     format!("{}\n", sections.join("\n\n"))
 }
 
-fn advisory_coverage(
-    report: &PackageInfo,
-    verbose: bool,
-    width: usize,
-    syntax: Option<crate::VulnerabilitySyntax>,
-) -> Vec<String> {
-    let Some(security) = &report.security else {
-        return Vec::new();
-    };
-    let gaps = security.coverage_gaps.as_deref().unwrap_or_default();
-    let cli = syntax == Some(crate::VulnerabilitySyntax::Cli);
-    let mut lines = crate::vulnerabilities::source_checks::lines(
-        &security.source_checks,
-        verbose,
-        width,
-        !gaps.is_empty(),
-    );
-    if let Some(notice) = crate::vulnerabilities::reviewed_fix_notice(
-        security.assessment_reasons.as_deref().unwrap_or_default(),
-    ) {
-        if let Some(syntax) = syntax {
-            let target = format!(
-                "{}:{}@{}",
-                report.package.registry,
-                report.package.name,
-                report.selected_version.resolved_version
-            );
-            lines.push(crate::vulnerabilities::reviewed_fix_pointer(
-                &target, syntax, width,
-            ));
-        } else {
-            lines.push(wrap_terminal_prose(notice, width));
+/// Explain a repository that is gone or replaced. GitHub answers the same for
+/// private and removed projects, so the text must not claim deletion. Other
+/// values, including ones this client does not know, add nothing.
+fn repository_availability(github: &githits_api::GithubRepository) -> Option<String> {
+    let read = date(github.observed_at.as_deref());
+    let as_of = date(github.availability_checked_at.as_deref())
+        .map(|day| format!(" as of {day}"))
+        .unwrap_or_default();
+    match github.availability.as_deref()? {
+        "not_found" => {
+            let read = read
+                .map(|day| format!(" Repository facts last read {day}."))
+                .unwrap_or_default();
+            Some(format!(
+                "Not found on GitHub{as_of} (made private or removed).{read}"
+            ))
         }
-    }
-    if !verbose
-        && gaps
-            .iter()
-            .any(|gap| gap.advisory_id.is_some() || gap.retry_at.is_none())
-    {
-        lines.extend(
-            crate::vulnerabilities::compact_coverage_gaps(gaps, cli)
-                .iter()
-                // Overview rows are flush left, as wrap leaves them.
-                .map(|line| {
-                    crate::vulnerabilities::keep_lookup_whole(line.trim_start(), |line| {
-                        wrap(line, width, true)
-                    })
-                }),
-        );
-        return lines;
-    }
-    for gap in gaps {
-        let mut explanation = format!(
-            "{} {}",
-            crate::vulnerabilities::advisory_gap_message(gap),
-            gap.next_step
-        );
-        if let Some(retry) = &gap.retry_at {
-            explanation.push_str(&format!(" Scheduled retry: {retry}."));
+        "replaced" => {
+            let read = read
+                .map(|day| format!(", last read {day}"))
+                .unwrap_or_default();
+            Some(format!(
+                "Another project uses this address{as_of}. Repository facts describe the original project{read}."
+            ))
         }
-        let line = wrap(&explanation, width, true);
-        if !lines.contains(&line) {
-            lines.push(line);
-        }
+        _ => None,
     }
-    // CLI readers can open each unresolved advisory; MCP has no lookup tool.
-    let mut ids: Vec<&str> = Vec::new();
-    for id in gaps.iter().filter_map(|gap| gap.advisory_id.as_deref()) {
-        if !ids.contains(&id) {
-            ids.push(id);
-        }
-    }
-    if cli && !ids.is_empty() {
-        lines.push(format!(
-            "Details: {}",
-            crate::vulnerabilities::advisory_lookup_command(&ids)
-        ));
-    }
-    if gaps.is_empty() && security.assessment_complete == Some(false) {
-        let unsupported = security.assessment_status == "unsupported";
-        let reasons = security
-            .assessment_reasons
-            .iter()
-            .flatten()
-            .filter(|reason| {
-                !unsupported || !reason.eq_ignore_ascii_case("unsupported_native_corpus")
-            })
-            .filter_map(|reason| crate::vulnerabilities::assessment_reason(reason))
-            .collect::<Vec<_>>();
-        if !reasons.is_empty() {
-            lines.push(wrap(&format!("{}.", reasons.join("; ")), width, true));
-        } else if !unsupported
-            && (security.unknown_vulnerability_count == 0
-                || security
-                    .assessment_reasons
-                    .as_ref()
-                    .is_some_and(|r| !r.is_empty()))
-        {
-            lines.push(wrap(
-                "Some advisory results could not be determined.",
-                width,
-                true,
-            ));
-        }
-    }
-    lines
-}
-
-const FINDINGS_LABEL: &str = "Advisories and fixes: ";
-
-fn vulnerability_status(
-    report: &PackageInfo,
-    syntax: Option<crate::VulnerabilitySyntax>,
-) -> String {
-    let security = report.security.as_ref();
-    let mut lines = Vec::new();
-    if let Some(security) = security {
-        let total = security.affected_vulnerability_count;
-        let unknown = security.unknown_vulnerability_count;
-        let status = if total > 0 {
-            let verb = if total == 1 { "affects" } else { "affect" };
-            format!("{total} {verb} this version")
-        } else {
-            match security.assessment_status.as_str() {
-                "unsupported" => "Advisory checks are not supported for this registry".into(),
-                "not_assessed" => "This version was not checked".into(),
-                "unknown" => "None confirmed to affect this version".into(),
-                "affected" | "non_affecting"
-                    if unknown > 0 || security.assessment_complete == Some(false) =>
-                {
-                    "None confirmed to affect this version".into()
-                }
-                "affected" | "non_affecting" => "None known to affect this version".into(),
-                status => status.to_ascii_uppercase(),
-            }
-        };
-        lines.push(status);
-        if total > 0
-            && let Some(syntax) = syntax
-            && crate::vulnerabilities::supports_registry(&report.package.registry)
-        {
-            let target = format!(
-                "{}:{}@{}",
-                report.package.registry,
-                report.package.name,
-                report.selected_version.resolved_version
-            );
-            lines.push(format!(
-                "{FINDINGS_LABEL}{}",
-                crate::vulnerabilities::report_call(&target, syntax)
-            ));
-        }
-        if unknown > 0 {
-            let noun = if unknown == 1 {
-                "advisory"
-            } else {
-                "advisories"
-            };
-            lines.push(format!(
-                "{unknown} {noun} could not be evaluated for this version."
-            ));
-        }
-    } else {
-        lines.push("Not available".into());
-    }
-    let history = match report
-        .advisory_history
-        .as_ref()
-        .map(|history| history.total)
-    {
-        Some(0) => "no known advisories for the package itself".into(),
-        Some(1) => "1 known advisory for the package itself".into(),
-        Some(total) => format!("{total} known advisories for the package itself"),
-        None => "not available".into(),
-    };
-    lines.push(format!("All versions: {history}"));
-    lines.join("\n")
 }
 
 /// `verbose_flag` is the surface's spelling of verbose output, such as

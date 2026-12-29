@@ -32,6 +32,18 @@ impl At for Installed<'_> {
     }
 }
 
+impl At for githits_api::PackageComponentCoverage {
+    fn component(&self) -> &str {
+        &self.component
+    }
+    fn version(&self) -> &str {
+        &self.component_version
+    }
+    fn platform(&self) -> &str {
+        &self.platform
+    }
+}
+
 impl At for Coverage {
     fn component(&self) -> &str {
         &self.component
