@@ -29,6 +29,7 @@ import {
   formatChangelogVersionStatements,
   type LeanChangelogStatements,
   normaliseChangelogStatements,
+  renderStatementText,
 } from "./package-changelog-response.js";
 import {
   buildLifecyclePayload,
@@ -987,9 +988,15 @@ function compactText(
       const quote = shortened
         ? Array.from(item.text).slice(0, 240).join("")
         : item.text;
-      line(
-        `${item.version}${item.source === "generated" ? " (generated from commits)" : ""} [${label?.tier === "must_act" ? "action" : label?.tier === "should_know" ? "review" : label?.tier === "no_impact" ? "no impact" : (label?.tier ?? "unclassified")}${label?.ambiguous ? ", uncertain" : ""}] ${[item.heading, item.context?.heading === item.heading ? undefined : item.context?.heading, item.context?.text, quote].filter(Boolean).join(" ")}${item.textTruncated || shortened ? "..." : ""}`,
-      );
+      const intro = `${item.version}${item.source === "generated" ? " (generated from commits)" : ""} [${label?.tier === "must_act" ? "action" : label?.tier === "should_know" ? "review" : label?.tier === "no_impact" ? "no impact" : (label?.tier ?? "unclassified")}${label?.ambiguous ? ", uncertain" : ""}] ${[item.heading, item.context?.heading === item.heading ? undefined : item.context?.heading, item.context?.text].filter(Boolean).join(" ")}`;
+      const text = `${quote.replace(/^(?:[^\S\n]*\n)+/, "").trimEnd()}${item.textTruncated || shortened ? "..." : ""}`;
+      // Nested items and code keep their lines, as in the verbose statements.
+      if (text.includes("\n"))
+        renderStatementText(lines, text, `${safeRiskText(intro)} `, width, {
+          base: "  ",
+          marker: true,
+        });
+      else line(`${intro} ${text}`);
       if (shortened) line("Excerpt. Use verbose for the full bounded quote.");
       if (item.textTruncated || item.context?.textTruncated)
         line(

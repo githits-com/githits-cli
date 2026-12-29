@@ -2135,9 +2135,17 @@ export function formatUpgradeCoverage(
       ),
       installed,
     ),
-    reasons: openResultLines(upgrades[index]?.results ?? []),
+    statement: part.statement,
+    results: upgrades[index]?.results ?? [],
   }));
-  const own = parts.map(({ rows, reasons }) => [...reasons, ...rows]);
+  const own = parts.map(({ rows, statement, results }) => {
+    const [first, ...rest] = rows;
+    // Without advisories of its own, an upgrade has no statement to explain.
+    if (first === undefined || first !== statement)
+      return [...openResultLines(results).above, ...rows];
+    const { above, below } = openResultLines(results, true);
+    return [...above, first, ...below, ...rest];
+  });
   const shared = new Map<string, { versions: string[]; lines: string[] }>();
   const share = (
     indexes: readonly number[],
@@ -2221,33 +2229,69 @@ export function formatUpgradeCoverage(
 
 /**
  * Why results are open, each reason once with the platforms it is for. One
- * that the component rows of its platform give in the same words is left to
- * them, and so is a next step they have. They do not have its retry time.
+ * that the component rows of its platform give is left to them, in the same
+ * words or as the cause of each advisory, and so is a next step they have. They
+ * do not have its retry time. With a `statement` of the undecided advisories,
+ * the reason of a platform that has some goes `below` it, as its explanation.
  */
-function openResultLines(results: UpgradeCoverage["results"]): string[] {
-  const open = results.flatMap(({ platform, reason, componentCoverage }) => {
+function openResultLines(
+  results: UpgradeCoverage["results"],
+  statement = false,
+): { above: string[]; below: string[] } {
+  const open = results.flatMap((result) => {
+    const { platform, reason } = result;
     if (!reason) return [];
-    const same = undecidedComponentRows(componentCoverage ?? [])
+    const rows = undecidedComponentRows(result.componentCoverage ?? []);
+    const same = rows
       .flatMap((row) => row.reasons)
       .filter(({ nextStep }) => nextStep === reason.nextStep);
     const listed = {
-      summary: same.some(({ summary }) => summary === reason.summary),
+      summary:
+        same.some(({ summary }) => summary === reason.summary) ||
+        (same.length > 0 && detailedByRows(result, reason)),
       step: same.length > 0,
     };
+    const explains =
+      statement &&
+      (rows.length > 0 ||
+        unlistedAdvisoryIds(result.components, () => []).length > 0);
     return listed.summary && !reason.retryAt
       ? []
-      : { platform, reason, listed };
+      : { platform, reason, listed, explains };
   });
-  const groups = groupBy(open, ({ reason, listed }) => [
-    openResultKey(reason),
-    listed,
-  ]);
-  return [...groups.values()].flatMap((own) => {
-    const [first] = own;
-    if (!first) return [];
-    const names = platformNames(own, checkedPlatforms(results));
-    return `Undecided${names ? ` (${names})` : ""}: ${openResultText(first.reason, true, first.listed)}`;
-  });
+  const lines = (explains: boolean): string[] =>
+    [
+      ...groupBy(
+        open.filter((result) => result.explains === explains),
+        ({ reason, listed }) => [openResultKey(reason), listed],
+      ).values(),
+    ].flatMap((own) => {
+      const [first] = own;
+      if (!first) return [];
+      const names = platformNames(own, checkedPlatforms(results));
+      const text = openResultText(first.reason, true, first.listed);
+      return explains
+        ? `  ${names ? `${names}: ` : ""}${text}`
+        : `Undecided${names ? ` (${names})` : ""}: ${text}`;
+    });
+  return { above: lines(false), below: lines(true) };
+}
+
+/**
+ * Whether the rows give the cause of each advisory behind the platform's
+ * reason. The backend's reason is the general form of the checks with its code,
+ * and those that the row reasons explain completely have no message of their own.
+ */
+function detailedByRows(
+  { coverageGaps }: CandidateCoverage,
+  { code, nextStep }: OpenResultReason,
+): boolean {
+  return coverageGaps.some(
+    (gap) =>
+      explainedByReasons(gap) &&
+      gap.reason?.toLowerCase() === code.toLowerCase() &&
+      gap.nextStep === nextStep,
+  );
 }
 
 /**
@@ -2315,6 +2359,8 @@ function upgradeEvidence(results: UpgradeCoverage["results"]): {
     unlisted: readonly UnlistedAdvisories[],
     installed?: ListedRelease,
   ) => string[];
+  /** The first line of `rows`, unless they have no advisories. */
+  statement: string | undefined;
   unlisted: UnlistedAdvisories[];
   checks: UpgradeCheck[];
 } {
@@ -2388,6 +2434,7 @@ function upgradeEvidence(results: UpgradeCoverage["results"]): {
         checked: results,
         installed,
       }),
+    statement,
     unlisted,
     checks: parts.flatMap((part) => part.checks),
   };
