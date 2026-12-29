@@ -600,6 +600,10 @@ pub(super) fn release_details(
     lines
 }
 
+pub(super) const UPSTREAM_FIX_HINT: &str =
+    "    An upstream fix helps only once this package ships a build that includes it.";
+
+/// Checks of the guidance that belong to no listed component.
 pub(super) fn guidance_notes(guidance: &Guidance, groups: &[Group]) -> Vec<String> {
     let mut lines = Vec::new();
     for gap in guidance
@@ -608,12 +612,6 @@ pub(super) fn guidance_notes(guidance: &Guidance, groups: &[Group]) -> Vec<Strin
         .filter(|gap| gap_owner(gap, groups).is_none())
     {
         lines.push(format!("  {}", gap_detail(gap, true)));
-    }
-    if !guidance.upstream_releases.is_empty() && guidance.candidates.is_empty() {
-        lines.push(
-            "    An upstream fix helps only once this package ships a build that includes it."
-                .into(),
-        );
     }
     lines
 }

@@ -2630,9 +2630,22 @@ async fn verbose_guidance_distinguishes_unchecked_ids_and_pending_packages() {
     let release = |ids: Vec<&str>| json!({"component":"SQLite","advisory_ids":ids,"fixed_release":"3.10","newest_release":"3.11","checked_at":"2026-12-15T00:00:00Z"});
     regular["vulnerabilities"]["upgrade_guidance"]["upstream_releases"] =
         json!([release(vec!["A"]), release(vec!["B", "C"])]);
-    let text = render(regular).await;
+    let text = render(regular.clone()).await;
     assert!(text.contains("Fixed in 3.10: A, B, C"));
     assert!(text.contains("Incomplete check: A. Tags unavailable. Retry."));
+    // The hint follows the releases, before a check about no listed component.
+    regular["vulnerabilities"]["upgrade_guidance"]["coverage_gaps"][0]["advisory_id"] =
+        json!("OTHER");
+    let text = render(regular).await;
+    let hint = text.find("    An upstream fix helps only once").unwrap();
+    assert!(
+        text.find("Fixed in 3.10: A, B, C").unwrap() < hint,
+        "{text}"
+    );
+    assert!(
+        hint < text.find("Incomplete check: OTHER.").unwrap(),
+        "{text}"
+    );
 }
 
 #[tokio::test]

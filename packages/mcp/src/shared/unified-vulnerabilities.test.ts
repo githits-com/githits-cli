@@ -807,6 +807,91 @@ describe("ordinary package and Related output", () => {
       ]);
     });
 
+    /** A second group of the same wheel, such as one for an optional feature. */
+    const withSecondGroup = (
+      first: Record<string, string[]>,
+      second: Record<string, string[]>,
+    ): VulnerabilityReport => {
+      const flag = "OPTIONAL_FEATURE_APPLICABILITY";
+      const report = reportOf({ "CVE-2030-1": first });
+      const other = reportOf({ "CVE-2030-2": second });
+      const [group] = other.security!.bundledAdvisoryGroups!;
+      report.security!.bundledAdvisoryGroups!.push({
+        ...group!,
+        uncertaintyFlags: [...group!.uncertaintyFlags, flag],
+      });
+      for (const { evidence } of other.bundled!.vulnerabilities)
+        for (const { bundledArtifact } of evidence!)
+          bundledArtifact!.uncertaintyFlags = [
+            ...bundledArtifact!.uncertaintyFlags,
+            flag,
+          ];
+      report.bundled!.vulnerabilities.push(...other.bundled!.vulnerabilities);
+      return report;
+    };
+
+    it.each([
+      [
+        "the same publishers",
+        { OSV: paths },
+        { OSV: paths },
+        "2 matching files (listed above) |",
+        [],
+      ],
+      [
+        "other publishers",
+        { OSV: paths },
+        { CVE_LIST: paths, OSV: paths },
+        "2 matching files (listed above; matched from CVE List, OSV) |",
+        [],
+      ],
+      [
+        "publishers that differ by file",
+        { OSV: paths },
+        { CVE_LIST: [paths[0]!], OSV: paths },
+        "2 matching files |",
+        [
+          "    File: lib/libcrypto.so.3 (matched from CVE List, OSV)",
+          "    File: lib/libssl.so.3 (matched from OSV)",
+        ],
+      ],
+      [
+        "no publisher",
+        { OSV: paths },
+        { "": paths },
+        "2 matching files |",
+        ["    File: lib/libcrypto.so.3", "    File: lib/libssl.so.3"],
+      ],
+    ] as [
+      string,
+      Record<string, string[]>,
+      Record<string, string[]>,
+      string,
+      string[],
+    ][])(
+      "points to files that an earlier group listed, with %s",
+      (_, first, second, count, files) => {
+        for (const surface of ["cli", "mcp"] as const) {
+          const text = formatPackageVulnerabilitiesTerminal(
+            withSecondGroup(first, second),
+            { verbose: true, surface, terminalWidth: 200 },
+          );
+          const lines = text.split("\n");
+          const headers = lines.filter((line) =>
+            line.startsWith("  OpenSSL 3.1.1 ("),
+          );
+          expect(headers).toHaveLength(2);
+          expect(headers[0]).toContain("2 matching files |");
+          expect(headers[1]).toContain(count);
+          expect(
+            lines
+              .slice(lines.indexOf(headers[1]!))
+              .filter((line) => line.includes("File:")),
+          ).toEqual(files);
+        }
+      },
+    );
+
     it("gives no publisher to an advisory that has none", () => {
       expect(
         rows(

@@ -180,7 +180,7 @@ impl<'a> Rows<'a> {
             )
         });
         let mut lines = Vec::new();
-        let mut files = Vec::new();
+        let mut files = HashMap::new();
         let mut origins = Vec::new();
         for (_, wheels) in same {
             let platforms = distinct(wheels.iter().map(|block| &block.group.platform));
@@ -199,7 +199,7 @@ impl<'a> Rows<'a> {
         &mut self,
         lines: &mut Vec<String>,
         wheels: Vec<Block<'a>>,
-        listed_files: &mut Vec<(&'a String, &'a str, &'a str, Row<'a>)>,
+        printed: &mut PrintedFiles<'a>,
         listed_origins: &mut Vec<(&'a String, &'a str, &'a [Origin])>,
     ) {
         let Findings {
@@ -212,17 +212,18 @@ impl<'a> Rows<'a> {
             .map(|block| block.group.platform.as_str())
             .collect();
         let names: Vec<_> = platforms.iter().map(|name| platform_name(name)).collect();
-        let keys: Vec<_> = wheels
-            .iter()
-            .flat_map(|block| {
-                let (platform, artifact) = wheel(block.group);
-                let version = &block.group.component_version;
-                let rows = block.files.iter().cloned();
-                rows.map(move |row| (version, platform, artifact, row))
+        let files = wheels.iter().flat_map(|block| {
+            let (platform, artifact) = wheel(block.group);
+            let version = block.group.component_version.as_str();
+            block.files.iter().filter_map(move |row| match row {
+                Row::File { path, notes } => {
+                    Some(((version, platform, artifact, *path), notes.join("; ")))
+                }
+                Row::Fix(_) => None,
             })
-            .collect();
-        let repeated = !keys.is_empty() && keys.iter().all(|key| listed_files.contains(key));
-        listed_files.extend(keys);
+        });
+        let above = listed_above(files.collect(), printed);
+        let repeated = above.is_some();
 
         let artifact = |block: &Block<'_>| {
             self.several
@@ -236,11 +237,7 @@ impl<'a> Rows<'a> {
                 sanitize(&group.component_version),
                 names.join(", ")
             ),
-            format!(
-                "{}{}",
-                first.counts,
-                if repeated { " (listed above)" } else { "" }
-            ),
+            format!("{}{}", first.counts, above.unwrap_or_default()),
         ];
         if !first.basis.is_empty() {
             header.push(first.basis.clone());
@@ -452,6 +449,38 @@ impl<'a> Rows<'a> {
             .collect();
         (entry, Files(files))
     }
+}
+
+/// A file of a wheel: component version, platform, artifact and path.
+type FileKey<'a> = (&'a str, &'a str, &'a str, &'a str);
+
+/// The notes on each row printed for a file.
+type PrintedFiles<'a> = HashMap<FileKey<'a>, HashSet<String>>;
+
+/// Points to the rows above when they have all of a group's files. Notes that
+/// differ from those rows move into the pointer, if all of the files have the
+/// same. Otherwise the files get their own rows, recorded in `printed`.
+fn listed_above<'a>(
+    files: Vec<(FileKey<'a>, String)>,
+    printed: &mut PrintedFiles<'a>,
+) -> Option<String> {
+    let (_, first) = files.first()?;
+    if files.iter().all(|(key, _)| printed.contains_key(key)) {
+        let known = files.iter().all(|(key, notes)| {
+            let rows = &printed[key];
+            rows.len() == 1 && rows.contains(notes)
+        });
+        if known {
+            return Some(" (listed above)".into());
+        }
+        if !first.is_empty() && files.iter().all(|(_, notes)| notes == first) {
+            return Some(format!(" (listed above; {})", sanitize(first)));
+        }
+    }
+    for (key, notes) in files {
+        printed.entry(key).or_default().insert(notes);
+    }
+    None
 }
 
 fn wheel(group: &Group) -> (&str, &str) {
@@ -869,6 +898,58 @@ mod tests {
         assert_eq!(headers.len(), 2, "{text:?}");
         assert!(headers[0].ends_with("| artifact /manylinux_2_28_x86_64.whl"));
         assert!(headers[1].ends_with("| artifact /other.whl"));
+    }
+
+    #[test]
+    fn a_group_points_to_files_that_an_earlier_one_listed() {
+        let osv = found(0, "osv", &[0, 1]);
+        let other = |source: &str, files: &[usize]| found(1, source, files);
+        let files = ["a.so", "b.so"];
+        for (second, count, rows) in [
+            (
+                vec![other("osv", &[0, 1])],
+                "2 matching files (listed above) |",
+                &[][..],
+            ),
+            (
+                vec![other("osv", &[0, 1]), other("cve_list", &[0, 1])],
+                "2 matching files (listed above; matched from CVE List, OSV) |",
+                &[],
+            ),
+            (
+                vec![other("osv", &[0, 1]), other("cve_list", &[0])],
+                "2 matching files |",
+                &[
+                    "    File: a.so (matched from CVE List, OSV)",
+                    "    File: b.so (matched from OSV)",
+                ],
+            ),
+            (
+                vec![],
+                "2 matching files |",
+                &["    File: a.so", "    File: b.so"],
+            ),
+        ] {
+            let mut optional = group("1", X64, &files, &["B"]);
+            optional["uncertainty_flags"] = json!(["optional_feature_applicability"]);
+            let groups = [group("1", X64, &files, &["A"]), optional];
+            let matches = [
+                matched("A", std::slice::from_ref(&osv)),
+                matched("B", &second),
+            ];
+            let text = lines(&groups, &matches);
+            let at = text
+                .iter()
+                .rposition(|line| line.starts_with("  ssl"))
+                .unwrap();
+            assert!(at > 0 && text[0].contains("2 matching files |"), "{text:?}");
+            assert!(text[at].contains(count), "{text:?}");
+            let own: Vec<_> = text[at..]
+                .iter()
+                .filter(|line| line.contains("File:"))
+                .collect();
+            assert_eq!(own, rows, "{text:?}");
+        }
     }
 
     #[test]
