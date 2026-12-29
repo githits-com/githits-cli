@@ -1,10 +1,13 @@
 use super::{VulnerabilityAdvisory, VulnerabilityOutcome, VulnerabilityScope};
 use crate::format::{date, json_score};
 use crate::publications::{primary, publication_json, publisher};
-use githits_api::{VulnerabilityBundledComponentScoreGroup, VulnerabilityBundledGroup};
+use githits_api::{
+    VulnerabilityBundledComponentScoreGroup, VulnerabilityBundledComponentSeverity,
+    VulnerabilityBundledGroup, VulnerabilityUpgradeGuidance, VulnerabilityUpgradePathDetail,
+};
 use serde_json::{Value, json};
 use std::cmp::{Ordering, Reverse};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write;
 
 // Keep unknown wire values intact while matching established JSON spellings.
@@ -16,10 +19,25 @@ fn guidance_status(value: &str, known: &[&str]) -> Value {
     }
 }
 
-/// The JSON spelling of a report's upgrade status, single or batch.
-pub(super) fn upgrade_status(status: &str) -> Value {
-    guidance_status(
-        status,
+/// Upgrade guidance as JSON names it, for single reports and batches.
+pub(super) fn guidance_json(guidance: &VulnerabilityUpgradeGuidance) -> Value {
+    let candidate_status = |status: &str| {
+        guidance_status(
+            status,
+            &[
+                "verified",
+                "partial",
+                "still_affected",
+                "incompatible_platform",
+                "conditional_platform",
+                "checks_in_progress",
+                "unverified",
+            ],
+        )
+    };
+    let mut projected = json!(guidance);
+    projected["status"] = guidance_status(
+        &guidance.status,
         &[
             "verified_replacement_available",
             "checks_in_progress",
@@ -27,23 +45,32 @@ pub(super) fn upgrade_status(status: &str) -> Value {
             "no_newer_stable_release",
             "no_verified_replacement",
         ],
-    )
+    );
+    for (index, candidate) in guidance.candidates.iter().enumerate() {
+        let row = &mut projected["candidates"][index];
+        row["status"] = candidate_status(&candidate.status);
+        row["packageCheck"] = guidance_status(
+            &candidate.package_check,
+            &[
+                "affected",
+                "non_affecting",
+                "unknown",
+                "unsupported",
+                "not_assessed",
+            ],
+        );
+    }
+    projected
 }
 
-/// The JSON spelling of one upgrade candidate's status, single or batch.
-pub(super) fn candidate_status(status: &str) -> Value {
-    guidance_status(
-        status,
-        &[
-            "verified",
-            "partial",
-            "still_affected",
-            "incompatible_platform",
-            "conditional_platform",
-            "checks_in_progress",
-            "unverified",
-        ],
-    )
+/// The evidence of each verified upgrade as JSON names it, single or batch.
+pub(super) fn path_details_json(details: &[VulnerabilityUpgradePathDetail]) -> Value {
+    let mut projected = json!(details);
+    for (index, path) in details.iter().enumerate() {
+        projected[index]["direction"] = json!(path.direction.to_ascii_uppercase());
+        projected[index]["publication"] = json!(path.publication.to_ascii_uppercase());
+    }
+    projected
 }
 
 impl VulnerabilityOutcome {
@@ -212,7 +239,7 @@ impl VulnerabilityOutcome {
                     projected["upstreamCommit"] = json!(group.upstream_commit);
                 }
                 if !compact {
-                    let scores: HashMap<_, _> = bundled_scores(group).collect();
+                    let scores: HashMap<_, _> = bundled_scores(&group.component_severity).collect();
                     let mut severity_summary = json!({});
                     for (band, count) in bundled_severity_counts(group) {
                         severity_summary[band] = json!(count);
@@ -249,27 +276,12 @@ impl VulnerabilityOutcome {
             }).collect());
         }
         if let Some(guidance) = &self.guidance {
-            let mut projected = json!(guidance);
-            projected["status"] = upgrade_status(&guidance.status);
-            for (index, candidate) in guidance.candidates.iter().enumerate() {
-                let row = &mut projected["candidates"][index];
-                row["status"] = candidate_status(&candidate.status);
-                row["packageCheck"] = guidance_status(
-                    &candidate.package_check,
-                    &[
-                        "affected",
-                        "non_affecting",
-                        "unknown",
-                        "unsupported",
-                        "not_assessed",
-                    ],
-                );
-            }
-            result["bundledUpgradeGuidance"] = projected;
+            result["bundledUpgradeGuidance"] = guidance_json(guidance);
         }
         if !self.upgrade_paths.is_empty() {
             result["upgradePathsStatus"] = json!("candidates_only");
-            result["upgradePaths"] = json!(upgrade_paths(&self.upgrade_paths));
+            result["upgradePaths"] = json!(self.upgrade_paths);
+            result["upgradePathDetails"] = path_details_json(&self.upgrade_path_details);
         }
         self.sources.project(&mut result);
         result
@@ -345,9 +357,9 @@ impl VulnerabilityOutcome {
 }
 
 pub(super) fn bundled_scores(
-    group: &VulnerabilityBundledGroup,
+    severity: &VulnerabilityBundledComponentSeverity,
 ) -> impl Iterator<Item = (&str, &VulnerabilityBundledComponentScoreGroup)> {
-    group.component_severity.scores.iter().flat_map(|score| {
+    severity.scores.iter().flat_map(|score| {
         score
             .advisory_ids
             .iter()
@@ -597,17 +609,6 @@ pub(super) fn version_key(version: &str) -> (Vec<u64>, bool, Option<String>) {
         segments.pop();
     }
     (segments, pre.is_none(), pre.map(str::to_owned))
-}
-
-pub(super) fn upgrade_paths(paths: &[String]) -> Vec<&str> {
-    let mut seen = HashSet::new();
-    let mut unique: Vec<_> = paths
-        .iter()
-        .map(String::as_str)
-        .filter(|path| seen.insert(*path))
-        .collect();
-    unique.sort_by_cached_key(|path| version_key(path));
-    unique
 }
 
 #[cfg(test)]

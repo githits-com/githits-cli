@@ -7,6 +7,8 @@ pub(crate) use project::severity_band;
 pub use project::{encode_uri_component, visible_summary};
 pub(crate) mod source_checks;
 mod text;
+mod upgrade_paths;
+mod upgrades;
 
 pub(crate) use text::{
     INCOMPLETE_ASSESSMENT, NO_DEPENDENCY_MATCH, advisory_gap_message, advisory_lookup_command,
@@ -71,6 +73,7 @@ pub struct VulnerabilityOutcome {
     bundled: Vec<VulnerabilityBundledGroup>,
     bundled_advisories: HashMap<String, VulnerabilityAdvisory>,
     upgrade_paths: Vec<String>,
+    upgrade_path_details: Vec<githits_api::VulnerabilityUpgradePathDetail>,
     guidance: Option<githits_api::VulnerabilityUpgradeGuidance>,
 }
 
@@ -164,6 +167,7 @@ impl VulnerabilityQuery {
             VulnerabilityGroup::SourceChecks,
             Advisories,
             UpgradePaths,
+            VulnerabilityGroup::UpgradePathDetails,
             Bundled,
             Related,
             VulnerabilityGroup::Lifecycle,
@@ -303,6 +307,7 @@ impl VulnerabilityQuery {
                 .collect(),
             guidance: vulnerabilities.upgrade_guidance,
             upgrade_paths: vulnerabilities.upgrade_paths.unwrap_or_default(),
+            upgrade_path_details: vulnerabilities.upgrade_path_details.unwrap_or_default(),
         })
     }
 

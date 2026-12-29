@@ -259,7 +259,7 @@ async fn separates_regular_and_bundled_rows_and_joins_only_group_ids() {
     assert!(group.get("artifactDigest").is_none());
     assert_eq!(
         report["upgradePaths"],
-        json!(["2.1.0-rc1", "2.1.0", "2.10.0"])
+        json!(["2.10.0", "2.1.0", "2.1.0-rc1", "2.1.0"])
     );
     {
         let calls = api.calls.lock().unwrap();
@@ -270,6 +270,7 @@ async fn separates_regular_and_bundled_rows_and_joins_only_group_ids() {
                 VulnerabilityGroup::SourceChecks,
                 Advisories,
                 UpgradePaths,
+                VulnerabilityGroup::UpgradePathDetails,
                 Bundled,
                 Related,
                 Lifecycle,
@@ -380,6 +381,7 @@ async fn json_keeps_coverage_and_paginates_related_independently() {
                 VulnerabilityGroup::SourceChecks,
                 Advisories,
                 UpgradePaths,
+                VulnerabilityGroup::UpgradePathDetails,
                 Bundled,
                 Related,
                 Lifecycle,
@@ -594,6 +596,7 @@ async fn empty_bundle_projection_keeps_the_regular_report_across_registries() {
                 VulnerabilityGroup::SourceChecks,
                 Advisories,
                 UpgradePaths,
+                VulnerabilityGroup::UpgradePathDetails,
                 Bundled,
                 Related,
                 Lifecycle,
@@ -804,7 +807,7 @@ async fn compact_text_separates_bundled_advisories_from_regular_findings() {
             "package itself.\n\n",
             "Affected bundled components (Linux x64)\n",
             "  Go standard library 1.22.10: 1 advisory, 1 unscored\n",
-            "    IDs: bundled\n",
+            "    IDs: bundled\n\n",
             "Use --verbose for files and evidence.\n",
         )
     );
@@ -1160,7 +1163,7 @@ async fn report_orders_active_malware_severity_dates_and_withdrawal() {
     );
     assert_eq!(
         report["upgradePaths"],
-        json!(["2.1.0-rc1", "v2.1.0", "2.1", "2.10.0"])
+        json!(["v2.1.0", "2.10.0", "2.1", "2.1.0-rc1", "v2.1.0"])
     );
 }
 
@@ -1519,6 +1522,7 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
                 VulnerabilityGroup::SourceChecks,
                 Advisories,
                 UpgradePaths,
+                VulnerabilityGroup::UpgradePathDetails,
                 Bundled,
                 Related,
                 Lifecycle,
@@ -2077,7 +2081,7 @@ async fn unknown_dependency_rows_only_promise_reasons_when_present() {
 }
 
 #[tokio::test]
-async fn upgrade_review_prefills_only_a_single_distinct_report_candidate() {
+async fn upgrade_review_prefills_the_first_verified_version() {
     use githits_tools::{
         VulnerabilitySyntax::{Cli, Mcp},
         VulnerabilityTextOptions,
@@ -2085,8 +2089,7 @@ async fn upgrade_review_prefills_only_a_single_distinct_report_candidate() {
 
     for (paths, cli, mcp) in [
         (json!(["3.3.10"]), "'3.3.10'", r#""3.3.10""#),
-        (json!(["3.3.10", "3.3.10"]), "'3.3.10'", r#""3.3.10""#),
-        (json!(["3.3.10", "4.0.0"]), "TARGET", r#""TARGET""#),
+        (json!(["3.3.10", "4.0.0"]), "'3.3.10'", r#""3.3.10""#),
         (json!([]), "TARGET", r#""TARGET""#),
         (json!(["2.1.0"]), "'2.1.0'", r#""2.1.0""#),
         (json!([r#"3'rc"1"#]), r#"'3'"'"'rc"1'"#, r#""3'rc\"1""#),
@@ -2148,7 +2151,7 @@ async fn compact_text_offers_full_source_reports_with_the_surface_option() {
             .position(|line| *line == format!("Details: {option}"))
             .unwrap_or_else(|| panic!("{text}"));
         assert!(
-            lines[hint - 1].starts_with("Candidate fix version"),
+            text.contains("affects this version (1 high).\nVersion 3.3.10 fixes it.\n"),
             "{text}"
         );
         assert!(lines[hint + 1].contains("upgrade"), "{text}");
@@ -2219,7 +2222,11 @@ async fn package_decisions_deduplicate_across_components_and_preserve_pending_ch
     }));
     candidates.push(json!({"status":"checks_in_progress","version":"3","package_check":"unknown","components":[],"coverage_gaps":[]}));
     let text = compact_guidance(regular).await;
-    assert!(text.contains("Upgrade: fixture 2.1 fixes 2 of 4 (1 unresolved, 1 new) Upgrade: fixture 3 checks in progress"));
+    // A copy still undecided in the other component leaves the advisory open.
+    assert!(
+        text.contains("Upgrade to 2.1 fixes 2 of 4 bundled advisories and adds 1 (outcome unknown for 1 of the 4); 3 is still being checked."),
+        "{text}"
+    );
     assert!(text.contains("SQLite 1.22.10 (Linux x64): 4 advisories"));
     assert!(text.contains("Other 1.22.10 (macOS): 2 advisories"));
     assert!(text.contains("Vendor patches not checked for Other."));
@@ -2262,8 +2269,12 @@ async fn verified_conditional_incomplete_and_unknown_verdicts_stay_distinct() {
     candidate["status"] = json!("verified");
     regular["vulnerabilities"]["upgrade_paths"] = json!(["2.1"]);
     let text = compact_guidance(regular.clone()).await;
-    assert!(text.contains("Upgrade: fixture 2.1 (SQLite 3.10) fixes 4 of 4"));
-    assert!(!text.contains("Candidate fix version"));
+    assert!(
+        text.contains("Upgrade to 2.1 (SQLite 3.10) fixes all 4 bundled advisories (verified)."),
+        "{text}"
+    );
+    // The bundled sentence names the verified version once.
+    assert!(!text.contains("Version 2.1"), "{text}");
     assert!(!text.contains("Upstream:"));
     regular["vulnerabilities"]["upgrade_paths"] = json!([]);
     for (status, check, expected) in [
@@ -2279,8 +2290,8 @@ async fn verified_conditional_incomplete_and_unknown_verdicts_stay_distinct() {
             "non_affecting",
             "other checks failed or incomplete",
         ),
-        ("unverified", "unknown", "unverified"),
-        ("future", "unknown", "verdict unknown"),
+        ("unverified", "unknown", "2.1 is unverified"),
+        ("future", "unknown", "2.1 has an unknown verdict"),
     ] {
         let candidate = &mut regular["vulnerabilities"]["upgrade_guidance"]["candidates"][0];
         candidate["status"] = json!(status);

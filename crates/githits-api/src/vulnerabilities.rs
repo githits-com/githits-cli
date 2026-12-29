@@ -34,6 +34,7 @@ pub enum VulnerabilityGroup {
     Advisories,
     Related,
     UpgradePaths,
+    UpgradePathDetails,
     UpgradeGuidance,
     Bundled,
     Transitive,
@@ -52,6 +53,7 @@ impl VulnerabilityGroup {
             Self::Related => "vulnerabilities.related",
             Self::UpgradeGuidance => "vulnerabilities.upgrade_guidance",
             Self::UpgradePaths => "vulnerabilities.upgrade_paths",
+            Self::UpgradePathDetails => "vulnerabilities.upgrade_paths.details",
             Self::Transitive => "vulnerabilities.transitive",
             Self::TransitiveAdvisories => "vulnerabilities.transitive.advisories",
             Self::Evidence => "vulnerabilities.evidence",
@@ -110,6 +112,23 @@ pub struct VulnerabilityEvidence {
     pub upgrade_guidance: Option<VulnerabilityUpgradeGuidance>,
     pub transitive: Option<VulnerabilityTransitive>,
     pub upgrade_paths: Option<Vec<String>>,
+    pub upgrade_path_details: Option<Vec<VulnerabilityUpgradePathDetail>>,
+}
+
+/// What the registry says about one version of `upgrade_paths`.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct VulnerabilityUpgradePathDetail {
+    pub version: String,
+    /// `upgrade`, `downgrade`, `same` or `unordered`.
+    pub direction: String,
+    /// `None` when the version cannot be classified.
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub prerelease: Option<bool>,
+    /// `published`, `not_published`, `unverified` or `not_checked`.
+    pub publication: String,
+    /// The build an advisory names, when this version is another build of that release.
+    pub source_named_version: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -376,6 +395,8 @@ pub struct VulnerabilityUpgradeCandidate {
 #[serde(rename_all(serialize = "camelCase"))]
 pub struct VulnerabilityUpgradeComparison {
     pub component: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fixes_component: Option<bool>,
     pub installed_versions: Vec<String>,
     pub candidate_versions: Vec<String>,
     pub cleared_advisory_count: u64,
@@ -413,6 +434,17 @@ pub struct VulnerabilityUpgradeGap {
     pub sample_advisory_ids: Option<Vec<String>>,
 }
 
+/// The `fields` value of a request; none selects the endpoint's default.
+pub(crate) fn selectors(fields: &[VulnerabilityGroup]) -> Option<String> {
+    (!fields.is_empty()).then(|| {
+        fields
+            .iter()
+            .map(|field| field.selector())
+            .collect::<Vec<_>>()
+            .join(",")
+    })
+}
+
 impl VulnerabilityApi for ApiClient {
     async fn package_vulnerabilities(
         &self,
@@ -433,14 +465,7 @@ impl VulnerabilityApi for ApiClient {
         let url = self.package_url(request.registry, request.name, Some("vulnerabilities"))?;
         let parameters = Parameters {
             version: request.version,
-            fields: (!request.fields.is_empty()).then(|| {
-                request
-                    .fields
-                    .iter()
-                    .map(|field| field.selector())
-                    .collect::<Vec<_>>()
-                    .join(",")
-            }),
+            fields: selectors(request.fields),
             advisory_scope: request.scope,
             min_severity: request.min_severity,
             include_withdrawn: request.include_withdrawn,
