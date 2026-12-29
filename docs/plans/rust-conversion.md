@@ -8,8 +8,8 @@ host. The [macOS parity audit](rust-parity-audit.md) compared both release
 builds against production. Code, discovery, changelog and dependency tools
 match apart from small error, rounding and input differences. The gap that
 blocks cutover is package reports: `pkg vulns`, `pkg info` and verbose
-`pkg upgrade-review`. Some of the missing evidence is on the public API's main
-branch but not in production, and the rest needs two more approved API changes.
+`pkg upgrade-review`. Most of the missing evidence is on the public API's main
+branch but not in production, and the rest needs one more approved API change.
 Some text and JSON differences are native defects that can be fixed today.
 
 ### Recommended order of work
@@ -165,17 +165,18 @@ selectors.
 1. **Merged, not yet in production.** Component coverage for single, batch and
    `pkg info` reports, component and progress fields on coverage gaps, upgrade
    path details, distribution origins, batch platform groups, `pkg info`
-   severity and bundled counts, and GitHub availability. After production
-   deployment, apply the
+   severity and bundled counts, and GitHub availability. Finding `analysis`, the
+   disagreement count, per-platform `profiles` and component coverage on upgrade
+   candidates, vcpkg upstream advisories, and examples for a clean report. After
+   production deployment, apply the
    [TypeScript layout](../implementation/package-vulnerability-assessments.md).
-2. **Next API change.** Finding `analysis`, the disagreement count,
-   per-platform `profiles` and component coverage on upgrade candidates,
-   vcpkg upstream advisories, and examples for a clean report. Disputed findings
-   use `disputed_only=true` with `advisory_scope=non_affecting`. The scope enum
-   is closed in v1, so native maps `--scope disputed` to that parameter. Cover
-   unavailable analysis on one finding and a report with actual disputed rows.
-3. **Last API change.** Per-advisory bundled matches with their files, sources
-   and verified fixes, `supporting_references`, and assessment status and
+   Disputed findings use `disputed_only=true` with
+   `advisory_scope=non_affecting`. The scope enum is closed in v1, so native maps
+   `--scope disputed` to that parameter. Cover unavailable analysis on one
+   finding and a report with actual disputed rows.
+2. **Next API change.** Per-advisory bundled matches with their files, sources
+   and verified fixes, read from a new `bundledMatches` field on the backend's
+   advisory page. Also `supporting_references`, and assessment status and
    reasons on upgrade review advisories.
 
 `example --explain` needs an option on the example request and is not in these
