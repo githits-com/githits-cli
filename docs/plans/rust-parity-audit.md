@@ -36,9 +36,9 @@ within the 400-second limit of the test runner.
 In the previous audit 48 CLI and 51 MCP texts matched. Most of the drop is new
 TypeScript wording that native did not receive.
 
-The production public API was last deployed on 2026-12-27. Newer changes on its
-main branch await production approval and add none of the fields below. The gap
-table was checked against both schemas.
+The production public API was last deployed on 2026-12-27. A later change on its
+main branch adds some of the missing fields and is not in production yet. The
+[gap table](#public-api-gaps) says which.
 
 ### Reproducing the comparisons
 
@@ -98,27 +98,34 @@ responses and `githits` the command line.
 
 ## Public API gaps
 
-None of these public fields exists in the deployed schema or on the public
-API's main branch. GraphQL names are the fields the TypeScript client selects.
+The deployed public API had none of these fields when the audit ran. Its main
+branch now serves the rows marked **on main**, after a change merged on
+2026-12-29. That change must reach production before native can read them. Two
+further API changes are approved. The next adds finding analysis, disputed
+findings, platform comparisons, vcpkg advisories and clean-report examples. The
+last adds bundled advisory details, evidence references and upgrade review
+assessments. GraphQL names are the fields the TypeScript client selects.
 
-| User-visible loss | GraphQL field | Missing public API field |
-| --- | --- | --- |
-| Which upgrade fixes what on each platform. For `cryptography` 42.0.0 TypeScript says 51.0.1 fixes every bundled advisory, and native says `comparison incomplete`. | `bundledUpgradeGuidance.candidates.profiles` | `profiles` on `VulnerabilityUpgradeCandidate` and the batch candidate |
-| Whether a fix version is an upgrade, a prerelease and published | `upgradePathDetails` | `upgrade_path_details` beside `upgrade_paths` |
-| Grouped undecided checks. Native compact opencv has 186 lines against 72. | `componentCoverage` | `component_coverage` on `VulnerabilitySummary`, `BatchVulnerabilityAssessment` and both upgrade candidates |
-| Component and progress of each check, and the scheduled retry wording | `coverageGaps` fields `component`, `componentVersion`, `platform`, `progress`, `advisoryIds`, `undecidedAdvisoryIds` and `divergedFixBoundary` | The same fields in snake case on `PackageInfoCoverageGap` |
-| Undecided advisories that no component row covers | `undecidedOutsideComponentsCount` | `undecided_outside_components_count` on `VulnerabilitySummary` |
-| Severity and bundled uncertainty in `pkg info` | `affectedSeveritySummary`, `affectedMalwareCount`, `undecidedBundledAdvisoryCount`, `versionMatchedBundledAdvisoryCount` and `versionMatchedBundledSeveritySummary` | The same fields in snake case on `PackageInfoSecurity` |
-| Why sources disagree, and the `disputed` scope | `analysis`, `nonAffectingDisagreementCount` and the `disputedOnly` argument | `analysis` on `VulnerabilityAdvisory` and `BatchVulnerabilityFinding`, a disagreement count on both reports, and a `disputed` value in `VulnerabilityAdvisoryScope`. Audit reports already return finding analysis. |
-| Matching file, source and verified fix for each bundled advisory | `evidence.bundledArtifact` | Per-advisory matches on `VulnerabilityBundled` |
-| Where a bundled library came from and which distribution fixes were checked | `distributionOrigins`, `supportingReferences`, `memberCount` and `uncheckedVendorPatchMemberCount` | The same fields in snake case on bundled groups, component rows and evidence |
-| Component version, platform and advisory IDs in batch reports | Batch `bundledAdvisoryGroups` and candidate `components` | `component_version`, `platform`, `uncertainty_flags` and `advisory_ids` on `BatchVulnerabilityBundledGroup`; `package_check` on the batch candidate; candidate versions and advisory outcome IDs on the batch component comparison |
-| Dates and ranges of transitive findings | `calculatedAt`, `nonAffectingCount`, `publishedAt`, `modifiedAt` and `affectedRanges` | The same fields on `VulnerabilityTransitive` and `VulnerabilityTransitiveAdvisory` |
-| Whether GitHub data is current | `github.availability`, `availabilityCheckedAt` and `observedAt` | The same fields on `PackageInfoGithubRepository` |
-| `example --explain` | `includeExplanation` on the REST request | An explanation option on `ExampleRequest`. Native returns `UNSUPPORTED_OPTION` before generation. |
+| User-visible loss | GraphQL field | Public API field | State |
+| --- | --- | --- | --- |
+| Whether a fix version is an upgrade, a prerelease and published | `upgradePathDetails` | `upgrade_path_details` beside `upgrade_paths`, single and batch | On main |
+| Grouped undecided checks. Native compact opencv has 186 lines against 72. | `componentCoverage` | `component_coverage` on `VulnerabilityEvidence`, `BatchVulnerabilityAssessment` and `PackageInfoSecurity` | On main |
+| Component coverage of each upgrade candidate | `bundledUpgradeGuidance.candidates.componentCoverage` | `component_coverage` on `VulnerabilityUpgradeCandidate` and the batch candidate | Next change, with platform comparisons |
+| Component and progress of each check, and the scheduled retry wording | `coverageGaps` fields `component`, `componentVersion`, `platform`, `progress`, `advisoryIds`, `undecidedAdvisoryIds` and `divergedFixBoundary` | The same fields in snake case on `PackageInfoCoverageGap` | On main |
+| Undecided advisories that no component row covers | `undecidedOutsideComponentsCount` | `undecided_outside_components_count` on the single report and `PackageInfoSecurity`. The backend has no batch value and the TypeScript batch does not read one. | On main |
+| Severity and bundled uncertainty in `pkg info` | `affectedSeveritySummary`, `affectedMalwareCount`, `undecidedBundledAdvisoryCount`, `versionMatchedBundledAdvisoryCount` and `versionMatchedBundledSeveritySummary` | `affected_severity`, `affected_malware_count`, `undecided_bundled_advisory_count`, `version_matched_bundled_advisory_count` and `version_matched_bundled_severity` on `PackageInfoSecurity` | On main |
+| Whether GitHub data is current | `github.availability`, `availabilityCheckedAt` and `observedAt` | The same fields in snake case on `PackageInfoGithubRepository` | On main |
+| Component version, platform and advisory IDs in batch reports | Batch `bundledAdvisoryGroups` and candidate `components` | `platform_groups` on `BatchVulnerabilityBundled`; `package_check` on the batch candidate; candidate versions and advisory outcome IDs on the batch component comparison | On main |
+| Where a bundled library came from and which distribution fixes were checked | `distributionOrigins`, `memberCount` and `uncheckedVendorPatchMemberCount` | `distribution_origins` on bundled groups, component rows and coverage gaps; `member_count` and `unchecked_vendor_patch_member_count` on component rows | On main |
+| References that support a source's record | `supportingReferences` | `supporting_references` on original checks and bundled matches | Last change |
+| Which upgrade fixes what on each platform. For `cryptography` 42.0.0 TypeScript says 51.0.1 fixes every bundled advisory, and native says `comparison incomplete`. | `bundledUpgradeGuidance.candidates.profiles` | `profiles` on `VulnerabilityUpgradeCandidate` and the batch candidate | Next change |
+| Why sources disagree, and the `disputed` scope | `analysis`, `nonAffectingDisagreementCount` and the `disputedOnly` argument | `analysis` on advisories and batch findings, `non_affecting_disagreement_count`, and a `disputed_only=true` query parameter used with `advisory_scope=non_affecting`. The scope enum is closed in v1 and gains no value. | Next change |
+| Matching file, source and verified fix for each bundled advisory | `evidence.bundledArtifact` | Per-advisory matches on `VulnerabilityBundled` | Last change |
+| `example --explain` | `includeExplanation` on the REST request | An explanation option on `ExampleRequest`. Native returns `UNSUPPORTED_OPTION` before generation. | Not planned yet |
 
 This confirms the three expected gaps: component coverage rows, distribution
-origins and upgrade path details.
+origins and upgrade path details. All three are closed on main, except component
+coverage on upgrade candidates.
 
 Return bundled matches inside the advisory page. TypeScript fetches evidence
 beyond the first five entries with one request per advisory. Verbose
@@ -140,11 +147,11 @@ beyond the first five entries with one request per advisory. Verbose
 - `pkg deps` accepts a Packagist `v` tag in Rust. The rule for TypeScript is
   [still open](open-backlog.md#packagist-v-prefixed-versions).
 
-### Accepted-change candidates
+### Accepted verbose data cuts
 
-The switch to Rust is the cut-off for verbose data that no reader needs.
-Native omits the following from full JSON or verbose output. They are not
-native defects. Confirm each one, then list it in the cutover release notes.
+The switch to Rust is the cut-off for verbose data that no reader needs. Native
+omits the following from full JSON or verbose output. These omissions are
+accepted. List them in the cutover release notes.
 
 | Omitted data | Reason |
 | --- | --- |
@@ -152,6 +159,7 @@ native defects. Confirm each one, then list it in the cutover release notes.
 | `contentDigest` and `assessedContentDigest` | Copied source fingerprints. Native keeps `sourceContentChanged`, which states the consequence. |
 | `affectedEntryIndices` and `sourceModifiedNs` | Internal positions and nanosecond timestamps. |
 | Finding `relationship` | Always `PACKAGE` for these rows. Related advisories have their own list. |
+| Transitive `calculatedAt`, per-package `nonAffectingCount`, and `publishedAt` and `modifiedAt` on each row | JSON only. The approved public API design leaves them out. |
 | `changelog.sampledEntries` | Repeated all four entries of `changelog.entries` in the Express 5.0.0 to 5.2.1 report. |
 
 SHA-512 values of replacement artifacts and archive reader revisions belong to

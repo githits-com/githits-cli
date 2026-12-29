@@ -8,8 +8,9 @@ host. The [macOS parity audit](rust-parity-audit.md) compared both release
 builds against production. Code, discovery, changelog and dependency tools
 match apart from small error, rounding and input differences. The gap that
 blocks cutover is package reports: `pkg vulns`, `pkg info` and verbose
-`pkg upgrade-review`. Most missing evidence has no public API field yet. Some
-text and JSON differences are native defects that can be fixed today.
+`pkg upgrade-review`. Some of the missing evidence is on the public API's main
+branch but not in production, and the rest needs two more approved API changes.
+Some text and JSON differences are native defects that can be fixed today.
 
 ### Recommended order of work
 
@@ -157,39 +158,33 @@ cases for both adapters. That table names the source field and the missing
 public field for each gap. Preserve useful native fields when aligning the
 shared JSON contract.
 
-**Public API fields to add**, in order of user impact:
+**Public API fields.** The audit's [gap table](rust-parity-audit.md#public-api-gaps)
+names each field and its state. All additions are opt-in through `fields`
+selectors.
 
-1. **Platform comparisons and upgrade details.** `profiles` on bundled upgrade
-   candidates and `upgrade_path_details` beside `upgrade_paths`. Without them
-   native reports an incomplete comparison where TypeScript names the upgrade
-   that fixes every bundled advisory.
-2. **Component coverage.** `component_coverage` rows on the single report
-   summary, each batch assessment and each bundled upgrade candidate. Add
-   `component`, `component_version`, `platform`, `progress`, `advisory_ids`,
-   `undecided_advisory_ids` and `diverged_fix_boundary` to
-   `PackageInfoCoverageGap`, and `undecided_outside_components_count` to the
-   summary. Then apply the
+1. **Merged, not yet in production.** Component coverage for single, batch and
+   `pkg info` reports, component and progress fields on coverage gaps, upgrade
+   path details, distribution origins, batch platform groups, `pkg info`
+   severity and bundled counts, and GitHub availability. After production
+   deployment, apply the
    [TypeScript layout](../implementation/package-vulnerability-assessments.md).
-3. **Package overview counts.** Severity and malware counts for affected
-   advisories, and undecided and version-matched bundled counts, on
-   `PackageInfoSecurity`.
-4. **Disputed findings.** Finding `analysis`, the disagreement count and the
-   `disputed` scope on package vulnerability reports. Cover unavailable
-   analysis on one finding and a report with actual disputed rows.
-5. **Bundled matches and origins.** Per-advisory matching files with their
-   source and verified fixes, `distribution_origins`, `supporting_references`, and the
-   component rows' `member_count` and `unchecked_vendor_patch_member_count`.
-6. **Batch detail.** Component version, platform, uncertainty flags and
-   advisory IDs on batch groups, and candidate versions and advisory outcomes
-   on batch upgrade comparisons.
-7. **Dates and ranges.** Occurrence dates and affected ranges, non-affecting
-   package counts and calculation time for transitive reports. GitHub
-   availability and observation time.
+2. **Next API change.** Finding `analysis`, the disagreement count,
+   per-platform `profiles` and component coverage on upgrade candidates,
+   vcpkg upstream advisories, and examples for a clean report. Disputed findings
+   use `disputed_only=true` with `advisory_scope=non_affecting`. The scope enum
+   is closed in v1, so native maps `--scope disputed` to that parameter. Cover
+   unavailable analysis on one finding and a report with actual disputed rows.
+3. **Last API change.** Per-advisory bundled matches with their files, sources
+   and verified fixes, `supporting_references`, and assessment status and
+   reasons on upgrade review advisories.
+
+`example --explain` needs an option on the example request and is not in these
+changes.
 
 **Cut at the switch.** Cutover drops verbose data that no reader needs. Do not
 add public API fields for the audit's
-[accepted-change candidates](rust-parity-audit.md#accepted-change-candidates).
-List the confirmed ones in the cutover release notes.
+[accepted cuts](rust-parity-audit.md#accepted-verbose-data-cuts). List them in
+the cutover release notes.
 
 **Pagination.** Match [churn handling](../implementation/package-vulnerability-assessments.md)
 across all advisory streams. Rust returns a retryable error on changed
