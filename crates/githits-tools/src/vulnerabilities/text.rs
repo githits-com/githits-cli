@@ -661,11 +661,13 @@ impl VulnerabilityOutcome {
     }
 
     /// Whether the backend settled every advisory. An empty list proves
-    /// nothing while a check is incomplete, and neither does a missing count.
+    /// nothing while a check is incomplete or under a severity filter, which
+    /// also applies to the counts. A missing count proves nothing either. The
+    /// backend can keep a check whose advisories are all decided.
     fn nothing_undecided(&self) -> bool {
         self.summary.assessment_complete == Some(true)
+            && self.query.min_severity.is_none()
             && self.summary.unknown_vulnerability_count == 0
-            && self.summary.coverage_gaps.is_empty()
             && self.undecided_outside_components == Some(0)
             && self
                 .component_coverage
