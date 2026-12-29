@@ -14,24 +14,17 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-/// Mark the package findings whose analysis the backend could not read. The
-/// error does not name them, so this is each one without an analysis.
-pub(super) fn settle<'a>(
-    findings: impl IntoIterator<Item = (&'a Option<Analysis>, &'a mut Option<PackageFacetError>)>,
-    errors: &[PackageFacetError],
-) -> Result<(), ToolError> {
-    let failed = errors
+/// Why the backend could not read some analysis of a response. The error names
+/// no finding, and a finding can have none without a failure, so reports state
+/// it once for all.
+pub(super) fn failed(errors: &[PackageFacetError]) -> Option<&PackageFacetError> {
+    errors
         .iter()
-        .find(|error| error.facet == "vulnerabilities.analysis");
-    for (analysis, error) in findings {
-        let Some(analysis) = analysis else {
-            *error = failed.cloned();
-            continue;
-        };
-        check(analysis)?;
-    }
-    Ok(())
+        .find(|error| error.facet == "vulnerabilities.analysis")
 }
+
+/// What verbose text says of such a failure.
+pub(super) const UNREAD: &str = "The analysis of some findings could not be read (UPSTREAM_ERROR); read the report again later.";
 
 /// Reject a conflict that names a claim the response does not have.
 pub(super) fn check(analysis: &Analysis) -> Result<(), ToolError> {
@@ -126,11 +119,12 @@ pub(super) fn json(analysis: &Analysis, compact: bool) -> Value {
     result
 }
 
+/// The one code and retry hint that every client gives for a failed read.
 pub(super) fn error_json(error: &PackageFacetError) -> Value {
     json!({
         "message": error.detail,
-        "code": error.code.to_ascii_uppercase(),
-        "retryable": error.retryable,
+        "code": "UPSTREAM_ERROR",
+        "retryable": true,
     })
 }
 
@@ -182,8 +176,6 @@ impl Row {
 #[derive(Clone, Copy)]
 pub(super) struct Explained<'a> {
     pub analysis: Option<&'a Analysis>,
-    /// The backend could not read the analysis.
-    pub unavailable: bool,
     /// Their links are listed with the finding already.
     pub publications: &'a [VulnerabilityPublication],
 }
@@ -230,13 +222,7 @@ impl Explained<'_> {
     /// claims, and each open check.
     fn rows(&self, verbose: bool) -> Vec<Row> {
         let Some(analysis) = self.analysis else {
-            // The verdict stands without its explanation.
-            return if verbose && self.unavailable {
-                let text = "Unavailable for this finding; read the report again later.";
-                vec![Row::new("analysis", text.into())]
-            } else {
-                Vec::new()
-            };
+            return Vec::new();
         };
         // These sentences only restate the verdict.
         let plain = matches!(
@@ -674,7 +660,6 @@ mod tests {
     fn lines(analysis: &Analysis, verbose: bool) -> Vec<String> {
         let explained = Explained {
             analysis: Some(analysis),
-            unavailable: false,
             publications: &[],
         };
         explained.lines(verbose, |label| format!("  {label:<9}"), 600)

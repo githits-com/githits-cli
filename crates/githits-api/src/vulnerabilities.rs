@@ -445,10 +445,6 @@ pub struct VulnerabilityAdvisory {
     pub verified_source_fix: Option<VulnerabilityVerifiedSourceFix>,
     /// With `VulnerabilityGroup::Analysis`, on package advisories.
     pub analysis: Option<VulnerabilityFindingAnalysis>,
-    /// Why the analysis is missing. `VulnerabilityReport::facet_errors` has it
-    /// for the whole response.
-    #[serde(skip)]
-    pub analysis_error: Option<PackageFacetError>,
 }
 
 /// The conclusion of one finding, with the source claims behind it. Codes are
