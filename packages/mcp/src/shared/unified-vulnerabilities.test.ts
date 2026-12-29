@@ -807,6 +807,130 @@ describe("ordinary package and Related output", () => {
       ]);
     });
 
+    type Matches = Record<string, string[]>;
+
+    /** Groups of one wheel, such as one for an optional feature. */
+    const reportOfGroups = (all: readonly Matches[]): VulnerabilityReport => {
+      const flags = ["OPTIONAL_FEATURE_APPLICABILITY", "BUILD_OPTIONS"];
+      const [report, ...others] = all.map((matches, at) => {
+        const own = reportOf({ [`CVE-2030-${at + 1}`]: matches });
+        const extra = flags.slice(0, at);
+        for (const group of own.security!.bundledAdvisoryGroups!)
+          group.uncertaintyFlags = [...group.uncertaintyFlags, ...extra];
+        for (const { evidence } of own.bundled!.vulnerabilities)
+          for (const { bundledArtifact } of evidence!)
+            bundledArtifact!.uncertaintyFlags = [
+              ...bundledArtifact!.uncertaintyFlags,
+              ...extra,
+            ];
+        return own;
+      });
+      for (const { security, bundled } of others) {
+        report!.security!.bundledAdvisoryGroups!.push(
+          ...security!.bundledAdvisoryGroups!,
+        );
+        report!.bundled!.vulnerabilities.push(...bundled!.vulnerabilities);
+      }
+      return report!;
+    };
+
+    const osv: Matches = { OSV: paths };
+    const both: Matches = { CVE_LIST: paths, OSV: paths };
+    const byFile: Matches = { CVE_LIST: [paths[0]!], OSV: paths };
+    const pointerCases: [string, Matches[], string, string[]][] = [
+      ["the same publishers", [osv, osv], " (listed above)", []],
+      [
+        "other publishers",
+        [osv, both],
+        " (listed above; matched from CVE List, OSV)",
+        [],
+      ],
+      [
+        "publishers that differ by file",
+        [osv, byFile],
+        "",
+        [
+          "    File: lib/libcrypto.so.3 (matched from CVE List, OSV)",
+          "    File: lib/libssl.so.3 (matched from OSV)",
+        ],
+      ],
+      [
+        "no publisher",
+        [osv, { "": paths }],
+        "",
+        ["    File: lib/libcrypto.so.3", "    File: lib/libssl.so.3"],
+      ],
+      [
+        "a match for only one file",
+        [osv, { OSV: [paths[0]!] }],
+        "",
+        [
+          "    File: lib/libssl.so.3",
+          "      File: lib/libcrypto.so.3 (matched from OSV)",
+        ],
+      ],
+      [
+        "a publisher for only the first file",
+        [both, { OSV: [paths[0]!], "": [paths[1]!] }],
+        "",
+        [
+          "    File: lib/libcrypto.so.3 (matched from OSV)",
+          "    File: lib/libssl.so.3",
+        ],
+      ],
+      [
+        "a publisher for only the last file",
+        [both, { "": [paths[0]!], OSV: [paths[1]!] }],
+        "",
+        [
+          "    File: lib/libcrypto.so.3",
+          "    File: lib/libssl.so.3 (matched from OSV)",
+        ],
+      ],
+      // A pointer prints no row, so later groups compare with the first.
+      [
+        "other publishers in two later groups",
+        [osv, both, both],
+        " (listed above; matched from CVE List, OSV)",
+        [],
+      ],
+      [
+        "the first publishers again after a pointer",
+        [osv, both, osv],
+        " (listed above)",
+        [],
+      ],
+      // The rows above differ from each other, so the pointer says which.
+      [
+        "rows above that differ from each other",
+        [osv, byFile, osv],
+        " (listed above; matched from OSV)",
+        [],
+      ],
+    ];
+    it.each(pointerCases)(
+      "points to files that an earlier group listed, with %s",
+      (_, all, pointer, files) => {
+        for (const surface of ["cli", "mcp"] as const) {
+          const lines = formatPackageVulnerabilitiesTerminal(
+            reportOfGroups(all),
+            { verbose: true, surface, terminalWidth: 240 },
+          ).split("\n");
+          const headers = lines.filter((line) =>
+            line.startsWith("  OpenSSL 3.1.1 ("),
+          );
+          expect(headers).toHaveLength(all.length);
+          const last = headers.at(-1)!;
+          expect(last).toContain(`2 matching files${pointer} |`);
+          expect(
+            lines
+              .slice(lines.indexOf(last))
+              .filter((line) => line.includes("File:")),
+          ).toEqual(files);
+        }
+      },
+    );
+
     it("gives no publisher to an advisory that has none", () => {
       expect(
         rows(
