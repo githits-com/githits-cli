@@ -16,6 +16,15 @@ pub(super) struct Rated<'a> {
 }
 
 impl<'a> Rated<'a> {
+    /// A row of which only the most severe advisory is known, for ordering.
+    pub fn of(band: &'a str, score: Option<f64>) -> Self {
+        Self {
+            id: "",
+            band,
+            score,
+        }
+    }
+
     fn rank(&self) -> usize {
         BANDS
             .iter()

@@ -936,7 +936,7 @@ async fn default_selection_explains_registry_latest_without_reselecting_a_versio
 }
 
 #[tokio::test]
-async fn long_overview_lookup_stays_on_one_line_and_keeps_the_separator() {
+async fn overview_lists_every_grouped_advisory() {
     let mut fixture: Value = serde_json::from_str(MINIMAL).unwrap();
     let ids = std::iter::once("-GHSA-dash".to_owned())
         .chain((1..=9).map(|index| format!("CVE-2026-10000{index}")))
@@ -978,17 +978,15 @@ async fn long_overview_lookup_stays_on_one_line_and_keeps_the_separator() {
     let lines: Vec<_> = text.lines().collect();
     let row = lines
         .iter()
-        .position(|line| *line == "10 unresolved advisory checks")
+        .position(|line| *line == "10 undecided advisories")
         .unwrap_or_else(|| panic!("{text}"));
-    // The command pastes as one line; a leading-dash ID keeps the `--` separator.
-    let command = format!("Details: githits vulns -- {}", ids.join(" "));
-    assert!(command.len() > 80);
     assert_eq!(
-        lines[row + 1..row + 3],
-        [
-            "The range is invalid. Check the publisher's ranges.",
-            command.as_str(),
-        ],
+        lines[row + 1],
+        "The range is invalid. Check the publisher's ranges."
+    );
+    let listed = lines[row + 2..].join(" ");
+    assert!(
+        listed.starts_with(&format!("IDs: {}", ids.join(", "))),
         "{text}"
     );
     assert!(!text.contains("not shown"));
@@ -1039,17 +1037,17 @@ async fn overview_groups_gap_guidance_and_preserves_each_explanation_in_detailed
         })
     );
     let single = format_text(&compact, TextOptions::default());
-    assert!(
-        single.contains("Advisory sources: records found in OSV (last update incomplete).\n4 unresolved advisory checks")
-    );
+    assert!(single.contains(
+        "Advisory sources: records found in OSV (last update incomplete).\n4 undecided advisories"
+    ));
     assert!(!single.contains("Check current maintainer"));
     // CLI readers get the advisory lookup; MCP and embedded text have no such command.
-    // Compact text looks up every ID in place of the ID label; verbose does too.
+    // Compact text lists the IDs of a group; verbose text looks them up.
     use githits_tools::VulnerabilitySyntax::{Cli, Mcp};
     for (report, details) in [
         (
             &compact,
-            "\nInvalid range. Check the release.\nDetails: githits vulns A B C D\n",
+            "\nInvalid range. Check the release.\nIDs: A, B, C, D\n",
         ),
         (&detailed, "\nDetails: githits vulns A B C D"),
     ] {
@@ -1072,9 +1070,7 @@ async fn overview_groups_gap_guidance_and_preserves_each_explanation_in_detailed
         TextOptions::default(),
     );
     assert!(
-        text.contains(
-            "4 unresolved advisory checks\nA, B, C, D: Invalid range. Check the release."
-        )
+        text.contains("4 undecided advisories\nInvalid range. Check the release.\nIDs: A, B, C, D")
     );
     let verbose = format_text(&detailed, TextOptions::default());
     assert!(verbose.contains("D — Invalid range. Check the release."));

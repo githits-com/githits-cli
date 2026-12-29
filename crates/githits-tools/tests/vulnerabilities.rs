@@ -1314,7 +1314,7 @@ async fn compact_text_wraps_pypi_advisory_summaries_and_identifies_withdrawn_row
 }
 
 #[tokio::test]
-async fn support_and_advisory_gaps_precede_the_findings() {
+async fn support_precedes_the_findings_and_open_checks_follow_them() {
     use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
     let mut report = page(&[row("GHSA-example")], 1, None, false);
     summary(&mut report, 1, &[]);
@@ -1358,8 +1358,9 @@ async fn support_and_advisory_gaps_precede_the_findings() {
                 width: 80,
             });
             let gap = text.find("CVE-other").unwrap();
-            assert!(text.find(heading).unwrap() < gap);
-            assert!(gap < text.find("GHSA-example").unwrap());
+            let finding = text.find("GHSA-example").unwrap();
+            assert!(text.find(heading).unwrap() < finding);
+            assert!(finding < gap);
         }
     }
 }
@@ -1526,7 +1527,7 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
             Lifecycle,
             VulnerabilityGroup::UpgradeGuidance,
         ];
-        // Only the compact component section uses the component rows.
+        // Only compact text groups the open checks by component.
         if format == Format::Text && !verbose {
             fields.push(VulnerabilityGroup::Components);
         }
@@ -2147,16 +2148,14 @@ async fn compact_text_offers_full_source_reports_with_the_surface_option() {
             width: 100,
         });
         let lines: Vec<_> = text.lines().collect();
-        let hint = lines
-            .iter()
-            .position(|line| *line == format!("Details: {option}"))
-            .unwrap_or_else(|| panic!("{text}"));
+        assert_eq!(
+            *lines.last().unwrap(),
+            format!("Use {option} for full advisory texts.")
+        );
         assert!(
             text.contains("affects this version (1 high).\nVersion 3.3.10 fixes it.\n"),
             "{text}"
         );
-        assert!(lines[hint + 1].contains("upgrade"), "{text}");
-        assert!(!text.contains("Full reports:"), "{text}");
     }
 }
 
@@ -2468,13 +2467,10 @@ async fn cli_offers_a_direct_report_without_publications() {
         color: false,
         width: 80,
     };
-    assert!(report.text(options).contains("Full advisory report: githits vulns --verbose --json -- 'GHSA-direct'\nFull reports: add --details for selected package advisories."));
-    let narrow = report.text(VulnerabilityTextOptions {
-        width: 60,
-        ..options
-    });
     assert!(
-        narrow.contains("Full advisory report:\ngithits vulns --verbose --json -- 'GHSA-direct'\n")
+        report
+            .text(options)
+            .contains("Use --details for full advisory texts.")
     );
     assert!(
         !report
@@ -2535,9 +2531,9 @@ async fn related_only_reports_offer_the_cli_action_and_keep_verbose_fix_commits(
                 width: 80,
             });
             if syntax == VulnerabilitySyntax::Cli {
-                assert!(text.contains("Full advisory report: githits vulns --verbose --json -- 'CVE-related'\nFull reports: add --details for selected package and Related advisories."));
+                assert!(text.contains("Use --details for full advisory texts."));
             } else {
-                assert!(text.contains("use details=true"));
+                assert!(text.contains("Use details=true for full advisory texts."));
                 assert!(!text.contains("githits vulns"));
             }
             assert!(text.contains("Upstream fix verified in vcpkg source: 8.20.0#0"));
@@ -3082,7 +3078,7 @@ async fn disagreement_names_only_filters_excluding_affected_rows() {
 }
 
 #[tokio::test]
-async fn long_lookup_stays_on_one_line_and_keeps_the_separator() {
+async fn lists_every_grouped_advisory() {
     use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
     let mut report = page(&[], 0, None, false);
     summary(&mut report, 0, &[]);
@@ -3115,19 +3111,23 @@ async fn long_lookup_stays_on_one_line_and_keeps_the_separator() {
     let lines: Vec<_> = text.lines().collect();
     let row = lines
         .iter()
-        .position(|line| *line == "10 unresolved advisory checks")
+        .position(|line| *line == "10 undecided advisories")
         .unwrap_or_else(|| panic!("{text}"));
-    // The command pastes as one line; a leading-dash ID keeps the `--` separator.
-    let command = format!("  Details: githits vulns -- {}", ids.join(" "));
-    assert!(command.len() > 80);
     assert_eq!(
-        lines[row + 1..row + 4],
-        [
-            "  The range is invalid. Check the publisher's ranges.",
-            command.as_str(),
-            "Use --verbose for complete evidence.",
-        ],
-        "{text}"
+        lines[row + 1],
+        "  The range is invalid. Check the publisher's ranges."
+    );
+    let listed = lines[row + 2..]
+        .iter()
+        .map(|line| line.trim())
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert_eq!(
+        listed,
+        format!(
+            "IDs: {}  Use --verbose for complete evidence.",
+            ids.join(", ")
+        )
     );
     assert!(!text.contains("not shown"));
 }
@@ -3377,5 +3377,67 @@ async fn requests_upgrades_per_platform_only_where_the_layout_shows_them() {
             expected,
             "{registry} {format:?} verbose={verbose} details={details}"
         );
+    }
+}
+
+/// A release where one bundled advisory possibly applies and others are open.
+#[tokio::test]
+async fn compact_text_separates_possibly_affected_from_undecided_components() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let mut report = page(&[], 0, None, false);
+    summary(&mut report, 0, &[]);
+    let evidence = &mut report["vulnerabilities"];
+    evidence["summary"]["assessment_status"] = json!("unknown");
+    evidence["summary"]["current_version_affected"] = json!(null);
+    evidence["upgrade_paths"] = json!([]);
+    evidence["component_coverage"] = json!([{
+        "component":"krb5","component_version":"1.21","platform":"linux-x64",
+        "unresolved_advisory_count":3,"continuing_advisory_count":0,
+        "member_count":1,"unchecked_vendor_patch_member_count":0,
+        "advisory_ids":["A","B","C"],"version_matched_advisory_ids":["A"],
+        "version_matched_severity":{
+            "highest_score":7.5,"critical":0,"high":1,"medium":0,"low":0,"unscored":0
+        },
+        "distribution_origins":[]
+    }]);
+    evidence["undecided_outside_components_count"] = json!(2);
+    let options = VulnerabilityTextOptions {
+        syntax: VulnerabilitySyntax::Mcp,
+        verbose: false,
+        color: false,
+        width: 300,
+    };
+    for scope in [None, Some("unknown")] {
+        let mut query = input("npm:fixture@2.0.0", Format::Text);
+        query.advisory_scope = scope.map(Into::into);
+        let mut response = report.clone();
+        response["filters"]["advisory_scope"] = json!(scope.unwrap_or("affected"));
+        let api = Fixture::new([Ok(response)]);
+        let text = query
+            .prepare()
+            .unwrap()
+            .run(&api)
+            .await
+            .unwrap()
+            .text(options);
+        let shown = scope.is_none();
+        // Only a scope that shows bundled components has a section for them;
+        // otherwise the advisory stays in the undecided count.
+        assert_eq!(
+            text.contains("Possibly affected bundled components (Linux x64)"),
+            shown,
+            "{text}"
+        );
+        assert_eq!(
+            text.contains("krb5 1.21: 1 advisory, 1 high (highest 7.5)"),
+            shown,
+            "{text}"
+        );
+        let undecided = if shown { "2 other" } else { "3" };
+        assert!(
+            text.contains(&format!("whether {undecided} bundled advisories apply")),
+            "{text}"
+        );
+        assert!(!text.contains("No known advisories"), "{text}");
     }
 }

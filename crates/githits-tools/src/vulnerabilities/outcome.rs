@@ -33,10 +33,12 @@ pub(super) fn unchecked_package(unsupported: bool, bundled: bool) -> String {
 /// `direct` is `None` when the package itself was not assessed, or only partly
 /// selected, so that nothing claims it has no advisories. `bundled` counts the
 /// distinct advisories of affected bundled components, with their severities.
+/// `undecided` says that other bundled advisories are open or possibly affecting.
 pub(super) fn affected_outcome(
     direct: Option<u64>,
     direct_spread: &str,
     bundled: Option<(u64, String)>,
+    undecided: bool,
 ) -> Option<String> {
     let spread = |text: &str| {
         if text.is_empty() {
@@ -52,7 +54,7 @@ pub(super) fn affected_outcome(
     };
     let mut affected = Vec::new();
     if let Some(count) = direct.filter(|count| *count > 0) {
-        let subject = if bundled.is_none() {
+        let subject = if bundled.is_none() && !undecided {
             "this version"
         } else {
             "the package itself"
@@ -141,7 +143,7 @@ mod tests {
             (Some(0), "", None, None),
         ] {
             assert_eq!(
-                affected_outcome(direct, spread, bundled).as_deref(),
+                affected_outcome(direct, spread, bundled, false).as_deref(),
                 expected
             );
         }

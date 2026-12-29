@@ -1,4 +1,5 @@
 //! Affected bundled components: risk and upstream fixes belong to one installed version.
+use super::super::coverage::component_check_lines;
 use super::super::origins;
 use super::super::platforms::{
     At, ComponentRow, checked_platforms, every_platform_line, fold_rows, folded_line, heading,
@@ -7,9 +8,7 @@ use super::super::platforms::{
 use super::super::project::{bundled_scores, version_key};
 use super::super::severity::{compare_libraries, highest, ranked, spread};
 use super::super::upgrades::{self, Installed, distinct, group_by, platform_name};
-use super::{
-    compact_coverage_gaps, format_advisory_ids, plural, prose, sanitize, verbose_coverage_gaps,
-};
+use super::{format_advisory_ids, plural, prose, sanitize, verbose_coverage_gaps};
 use githits_api::{
     VulnerabilityBundledComponentScoreGroup as Score, VulnerabilityBundledGroup as Group,
     VulnerabilityComponentCoverage as Coverage, VulnerabilityCoverageGap, VulnerabilityUpgradeGap,
@@ -21,10 +20,11 @@ pub(super) const BUNDLED_COMPONENTS_HEADING: &str = "Affected bundled components
 
 /// The affected components of a compact report or a batch target, the most
 /// severe first. With an upgrade `verified` to fix everything, upstream releases
-/// add nothing.
+/// add nothing. `checks` are those about an affected component.
 pub(in crate::vulnerabilities) fn compact_section(
     installed: &[Installed<'_>],
     coverage: &[Coverage],
+    checks: &[&VulnerabilityCoverageGap],
     guidance: Option<&Guidance>,
     verified: bool,
 ) -> Vec<String> {
@@ -89,6 +89,7 @@ pub(in crate::vulnerabilities) fn compact_section(
                 rows.push(id_line(&ids, "    "));
             }
             rows.extend(caveats(&own).map(|text| format!("    {text}")));
+            rows.extend(component_check_lines(checks, installed, &all));
             names.push(row.platforms);
             for smaller in &folded {
                 let own = ranked(smaller.iter().copied());
@@ -343,7 +344,7 @@ fn caveats(row: &[&Installed<'_>]) -> Option<String> {
     Some(format!("{text}."))
 }
 
-fn batch_gap_lines(gaps: &[VulnerabilityUpgradeGap], verbose: bool, lookup: bool) -> Vec<String> {
+fn batch_gap_lines(gaps: &[VulnerabilityUpgradeGap], lookup: bool) -> Vec<String> {
     let gaps: Vec<_> = gaps
         .iter()
         .map(|gap| VulnerabilityCoverageGap {
@@ -355,25 +356,26 @@ fn batch_gap_lines(gaps: &[VulnerabilityUpgradeGap], verbose: bool, lookup: bool
             advisory_id: gap.advisory_id.clone(),
             advisory_count: gap.advisory_count,
             sample_advisory_ids: gap.sample_advisory_ids.clone(),
+            component: None,
+            component_version: None,
+            platform: None,
+            progress: None,
+            undecided_advisory_ids: None,
         })
         .collect();
-    if verbose {
-        verbose_coverage_gaps(&gaps, lookup)
-    } else {
-        compact_coverage_gaps(&gaps, lookup)
-    }
+    verbose_coverage_gaps(&gaps, lookup)
 }
 
-/// The open checks of a batch target's bundled components, then of each suggested upgrade.
+/// The open checks of a batch target's bundled components, then of each suggested
+/// upgrade. Compact text leaves them to verbose text.
 pub(in crate::vulnerabilities) fn batch_checks(
     name: &str,
     guidance: &Guidance,
-    verbose: bool,
     lookup: bool,
 ) -> Vec<Vec<String>> {
-    let mut blocks = vec![batch_gap_lines(&guidance.coverage_gaps, verbose, lookup)];
+    let mut blocks = vec![batch_gap_lines(&guidance.coverage_gaps, lookup)];
     for candidate in &guidance.candidates {
-        let gaps = batch_gap_lines(&candidate.coverage_gaps, verbose, lookup);
+        let gaps = batch_gap_lines(&candidate.coverage_gaps, lookup);
         if !gaps.is_empty() {
             let heading = format!(
                 "Upgrade to {} {}",
@@ -725,7 +727,7 @@ mod tests {
 
     fn section(groups: &[VulnerabilityPlatformGroup], coverage: &[Coverage]) -> Vec<String> {
         let installed: Vec<_> = groups.iter().map(Installed::from).collect();
-        compact_section(&installed, coverage, None, false)
+        compact_section(&installed, coverage, &[], None, false)
     }
 
     #[test]

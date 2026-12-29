@@ -118,6 +118,8 @@ pub struct VulnerabilityEvidence {
     pub upgrade_paths: Option<Vec<String>>,
     pub upgrade_path_details: Option<Vec<VulnerabilityUpgradePathDetail>>,
     pub component_coverage: Option<Vec<VulnerabilityComponentCoverage>>,
+    /// Undecided advisories that no component row holds.
+    pub undecided_outside_components_count: Option<u64>,
 }
 
 /// What GitHits could not finish checking for one bundled component version on
@@ -268,7 +270,7 @@ pub struct SourceCheck {
 }
 
 /// An unresolved advisory check and the available recovery step.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all(serialize = "camelCase"))]
 pub struct VulnerabilityCoverageGap {
     pub check: String,
@@ -296,6 +298,21 @@ pub struct VulnerabilityCoverageGap {
         skip_serializing_if = "Option::is_none"
     )]
     pub sample_advisory_ids: Option<Vec<String>>,
+    /// The bundled component the check is about. These arrive only with
+    /// `VulnerabilityGroup::Components`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub component: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub component_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
+    /// `continuing`, `request_again` or `stopped`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress: Option<String>,
+    /// Empty when every advisory of the check is decided; absent for a check
+    /// of the whole report.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub undecided_advisory_ids: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
