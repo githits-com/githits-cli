@@ -160,9 +160,7 @@ shared JSON contract.
 names each field and its state. All additions are opt-in through `fields`
 selectors.
 
-All of them are merged but not yet in production. `pkg vulns` reads every one.
-Its batches do not read the related advisories and matched ranges yet, which the
-public API already serves. `pkg info`
+All of them are merged but not yet in production. `pkg vulns` reads every one. `pkg info`
 still lacks component coverage, the component and progress of each check,
 severity and bundled counts, and GitHub availability. `pkg upgrade-review` still
 lacks the assessment status and reasons of each advisory.
