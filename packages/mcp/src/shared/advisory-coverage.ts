@@ -1164,6 +1164,16 @@ function noteProgress(gap: GapGuidance): string {
     .join(", ");
 }
 
+/** The most specific reason that lists every one of the advisories. */
+function smallestReason(
+  reasons: readonly VulnerabilityComponentReason[],
+  ids: readonly string[],
+): VulnerabilityComponentReason | undefined {
+  return reasons
+    .filter(({ advisoryIds }) => ids.every((id) => advisoryIds.includes(id)))
+    .sort((a, b) => a.advisoryIds.length - b.advisoryIds.length)[0];
+}
+
 /**
  * The sentences of a gap that its row does not have verbatim for every
  * advisory of the gap. A reworded sentence can hold another action or cause,
@@ -1183,9 +1193,7 @@ function rowNote(
   );
   const covering = (id: string): VulnerabilityComponentReason[] =>
     matching.filter((reason) => reason.advisoryIds.includes(id));
-  const [reason] = row.reasons
-    .filter(({ advisoryIds }) => ids.every((id) => advisoryIds.includes(id)))
-    .sort((a, b) => a.advisoryIds.length - b.advisoryIds.length);
+  const reason = smallestReason(row.reasons, ids);
   const scope = [
     ...new Set((gap.distributionOrigins ?? []).map(originKey)),
   ].sort();
@@ -1272,13 +1280,20 @@ function rowNoteLines(
       notes.set(key, known);
     }
   }
-  // The same text about advisories of several reasons follows all of them.
+  // The same text about advisories of several reasons follows the smallest
+  // that lists all of them, else every reason.
   for (const same of groupBy([...notes.values()], (note) => [
     note.sentences,
     note.origins,
   ]).values())
-    if (new Set(same.map(({ at }) => at)).size > 1)
-      for (const note of same) note.at = undefined;
+    if (new Set(same.map(({ at }) => at)).size > 1) {
+      const reasons = merged[0]?.reasons ?? [];
+      const reason = smallestReason(
+        reasons,
+        same.flatMap(({ ids }) => ids),
+      );
+      for (const note of same) note.at = reason && reasons.indexOf(reason);
+    }
   return (reasons, indent, idLines, running = false) => {
     const own = [...notes.values()].filter(({ at }) => reasons.includes(at));
     const groups = groupBy(own, (note) => [
@@ -1598,16 +1613,17 @@ function reasonIdLines(
   ids: readonly string[],
   possible: readonly string[],
   indent: string,
-  printed: Set<string>,
+  /** The first ID of each list so far, by its sorted IDs. */
+  printed: Map<string, string>,
 ): string[] {
   const listed = new Set(possible);
   const key = [...ids].sort().join();
-  const [first] = ids;
-  if (first && ids.length > 2 && printed.has(key))
+  const first = printed.get(key);
+  if (first && ids.length > 2)
     return [
       `${indent}The same ${ids.length} as above, from ${sanitizeTerminalText(first)} on.`,
     ];
-  printed.add(key);
+  if (!first && ids[0]) printed.set(key, ids[0]);
   const rest = ids.filter((id) => !listed.has(id));
   if (listed.size < 3 || ids.length - rest.length < listed.size)
     return advisoryIdLines(ids, indent);
@@ -1864,7 +1880,7 @@ export function formatComponentCoverage(
         rowNoteKeys(installed, entry).has(noteKey(note)),
     );
     const possible = options.possibleListed ? possibleIdsOf(row, all) : [];
-    const printed = new Set<string>();
+    const printed = new Map<string, string>();
     const idLines = (ids: readonly string[], indent: string): string[] =>
       reasonIdLines(ids, possible, indent, printed);
     lines.push(
