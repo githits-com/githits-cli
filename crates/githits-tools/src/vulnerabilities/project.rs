@@ -59,6 +59,9 @@ pub(super) fn guidance_json(guidance: &VulnerabilityUpgradeGuidance) -> Value {
                 "not_assessed",
             ],
         );
+        for (index, profile) in candidate.profiles.iter().flatten().enumerate() {
+            row["profiles"][index]["status"] = candidate_status(&profile.status);
+        }
     }
     projected
 }
@@ -276,7 +279,14 @@ impl VulnerabilityOutcome {
             }).collect());
         }
         if let Some(guidance) = &self.guidance {
-            result["bundledUpgradeGuidance"] = guidance_json(guidance);
+            let mut projected = guidance_json(guidance);
+            // Single reports give this verdict only for each platform.
+            for candidate in projected["candidates"].as_array_mut().unwrap() {
+                for component in candidate["components"].as_array_mut().unwrap() {
+                    component.as_object_mut().unwrap().remove("fixesComponent");
+                }
+            }
+            result["bundledUpgradeGuidance"] = projected;
         }
         if !self.upgrade_paths.is_empty() {
             result["upgradePathsStatus"] = json!("candidates_only");

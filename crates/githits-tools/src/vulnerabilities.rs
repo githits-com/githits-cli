@@ -174,6 +174,12 @@ impl VulnerabilityQuery {
         ];
         if self.json_output || matches!(self.scope, None | Some(Affected | All)) {
             fields.push(VulnerabilityGroup::UpgradeGuidance);
+            // Only PyPI releases ship several wheels. Compact JSON keeps the
+            // comparison of each upgrade as a whole.
+            if self.target.registry == "pypi" && (!self.json_output || self.verbose || self.details)
+            {
+                fields.push(VulnerabilityGroup::UpgradeProfiles);
+            }
         }
         if self.include_transitive {
             fields.push(VulnerabilityGroup::TransitiveAdvisories);

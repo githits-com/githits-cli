@@ -161,18 +161,18 @@ names each field and its state. All additions are opt-in through `fields`
 selectors.
 
 1. **Merged, not yet in production.** Vulnerability reports read upgrade path
-   details and batch platform groups. Still to adopt: component coverage for
-   single, batch and `pkg info` reports, component and progress fields on
-   coverage gaps, distribution origins, `pkg info` severity and bundled counts,
-   and GitHub availability. Finding `analysis`, the
-   disagreement count, per-platform `profiles` and component coverage on upgrade
-   candidates, vcpkg upstream advisories, and examples for a clean report. After
-   production deployment, apply the
-   [TypeScript layout](../implementation/package-vulnerability-assessments.md).
-   Disputed findings use `disputed_only=true` with
-   `advisory_scope=non_affecting`. The scope enum is closed in v1, so native maps
-   `--scope disputed` to that parameter. Cover unavailable analysis on one
-   finding and a report with actual disputed rows.
+   details, batch platform groups and per-platform `profiles`. Still to adopt:
+   component coverage for single, batch and `pkg info` reports, component and
+   progress fields on coverage gaps, distribution origins, `pkg info` severity
+   and bundled counts, and GitHub availability. Finding `analysis`, the
+   disagreement count, component coverage on upgrade candidates, vcpkg upstream
+   advisories, and examples for a clean report. After production deployment,
+   apply the [TypeScript
+   layout](../implementation/package-vulnerability-assessments.md). Disputed
+   findings use `disputed_only=true` with `advisory_scope=non_affecting`. The
+   scope enum is closed in v1, so native maps `--scope disputed` to that
+   parameter. Cover unavailable analysis on one finding and a report with actual
+   disputed rows.
 2. **Next API change.** Per-advisory bundled matches with their files, sources
    and verified fixes. The bundled details selector embeds them from the
    advisory page's inline evidence, raised to eight entries on a larger bundled

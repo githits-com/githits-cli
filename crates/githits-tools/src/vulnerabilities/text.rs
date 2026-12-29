@@ -13,7 +13,7 @@ use super::{
 };
 use crate::format::{escape_line_value, sanitize, shell_quote, wrap_terminal_prose};
 pub(super) use bundled::{batch_checks, compact_section};
-use githits_api::VulnerabilityCoverageGap;
+use githits_api::{VulnerabilityCoverageGap, VulnerabilityUpgradeReason};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -142,6 +142,7 @@ impl VulnerabilityOutcome {
             &installed,
             self.guidance.as_ref(),
             direct > 0,
+            &self.upgrade_paths,
         )
         .filter(|_| show_bundled);
         let stated = upgrade
@@ -2030,6 +2031,29 @@ fn compact_retry_minute(value: &str) -> Option<OffsetDateTime> {
     } else {
         utc
     })
+}
+
+/// The backend's reason for an undecided upgrade, its next step, and when to
+/// read the result again.
+pub(super) fn open_reason(reason: &VulnerabilityUpgradeReason) -> String {
+    let retry = reason
+        .retry_at
+        .as_deref()
+        .map(|at| match compact_retry_minute(at) {
+            Some(utc) => format!(
+                "Read again after {} {:02}:{:02} UTC.",
+                utc.date(),
+                utc.hour(),
+                utc.minute()
+            ),
+            None => "GitHits is still checking; read again later.".into(),
+        });
+    [prose(&reason.summary), prose(&reason.next_step)]
+        .into_iter()
+        .chain(retry)
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Each gap keeps the backend's reason and next step. One advisory's reasons

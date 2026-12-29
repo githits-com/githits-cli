@@ -75,15 +75,22 @@ impl<'a> VulnerabilityBatchQuery<'a> {
         Ok(Self { specs, targets })
     }
 
+    /// `profiles` adds the comparison of each upgrade per platform, which
+    /// compact JSON leaves out.
     pub async fn run(
         self,
         api: &impl VulnerabilityBatchApi,
+        profiles: bool,
     ) -> Result<VulnerabilityBatchOutcome<'a>, ToolError> {
-        let fields = [
+        let mut fields = vec![
             VulnerabilityGroup::UpgradePathDetails,
             VulnerabilityGroup::UpgradeGuidance,
             VulnerabilityGroup::Bundled,
         ];
+        // Only PyPI releases ship several wheels.
+        if profiles && self.targets.iter().any(|target| target.registry == "pypi") {
+            fields.push(VulnerabilityGroup::UpgradeProfiles);
+        }
         let mut results = api
             .package_vulnerabilities_batch(&self.targets, &fields)
             .await
@@ -378,7 +385,13 @@ fn target_body(
         .collect();
     let guidance = assessment.upgrade_guidance.as_ref();
     let direct = assessment.affected_vulnerability_count;
-    let upgrade = upgrades::outcome(package_name, &installed, guidance, direct > 0);
+    let upgrade = upgrades::outcome(
+        package_name,
+        &installed,
+        guidance,
+        direct > 0,
+        &assessment.upgrade_paths,
+    );
     let stated = upgrade
         .as_ref()
         .map_or_else(Vec::new, |upgrade| upgrade.stated(guidance));
@@ -794,7 +807,7 @@ mod tests {
             let specs = ["npm:demo@1.0.0".to_owned()];
             let outcome = VulnerabilityBatchQuery::prepare(&specs)
                 .unwrap()
-                .run(&api)
+                .run(&api, true)
                 .await
                 .unwrap();
             let render = |syntax, verbose| {
@@ -864,7 +877,7 @@ mod tests {
         let specs = ["npm:demo@1.0.0".to_owned()];
         let outcome = VulnerabilityBatchQuery::prepare(&specs)
             .unwrap()
-            .run(&api)
+            .run(&api, true)
             .await
             .unwrap();
         let options = VulnerabilityTextOptions {
@@ -938,7 +951,7 @@ mod tests {
             let specs = ["npm:form-data@4.0.7".to_owned()];
             let outcome = VulnerabilityBatchQuery::prepare(&specs)
                 .unwrap()
-                .run(&api)
+                .run(&api, true)
                 .await
                 .unwrap();
             let text = outcome.text(
@@ -969,7 +982,7 @@ mod tests {
         let specs = ["npm:lib@1.0.0".to_owned()];
         let outcome = VulnerabilityBatchQuery::prepare(&specs)
             .unwrap()
-            .run(&api)
+            .run(&api, true)
             .await
             .unwrap();
         let text = outcome.text(
@@ -1007,7 +1020,7 @@ mod tests {
         let specs = ["npm:lib@1.0.0".to_owned()];
         let outcome = VulnerabilityBatchQuery::prepare(&specs)
             .unwrap()
-            .run(&api)
+            .run(&api, true)
             .await
             .unwrap();
         for syntax in [VulnerabilitySyntax::Cli, VulnerabilitySyntax::Mcp] {
@@ -1069,7 +1082,7 @@ mod tests {
         let specs = ["npm:lib@1.0.0".to_owned()];
         let outcome = VulnerabilityBatchQuery::prepare(&specs)
             .unwrap()
-            .run(&api)
+            .run(&api, true)
             .await
             .unwrap();
         for syntax in [VulnerabilitySyntax::Cli, VulnerabilitySyntax::Mcp] {
@@ -1150,7 +1163,7 @@ mod tests {
         let specs = ["npm:lib@1.0.0".to_owned()];
         let outcome = VulnerabilityBatchQuery::prepare(&specs)
             .unwrap()
-            .run(&api)
+            .run(&api, true)
             .await
             .unwrap();
         for syntax in [VulnerabilitySyntax::Cli, VulnerabilitySyntax::Mcp] {
@@ -1265,7 +1278,7 @@ mod tests {
         let specs = ["npm:tool@3.0.0".to_owned(), "npm:lib@1.0.0".to_owned()];
         let outcome = VulnerabilityBatchQuery::prepare(&specs)
             .unwrap()
-            .run(&api)
+            .run(&api, true)
             .await
             .unwrap();
         let sized = |syntax, verbose, width| VulnerabilityTextOptions {
