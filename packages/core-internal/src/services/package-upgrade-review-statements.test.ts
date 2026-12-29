@@ -977,3 +977,56 @@ it("selects only advisory component data and restores direct aliases without dup
     );
   }
 });
+
+describe("resolved releases", () => {
+  it.each([
+    ["compact single", packageUpgradeSummaryQuery(true)],
+    ["compact batch", packageUpgradeSummaryQuery(false)],
+    ...(["text", "json", "triage"] as const).map(
+      (changelogView) =>
+        [
+          changelogView,
+          packageUpgradeReviewQuery({
+            packages: [identity],
+            includeTransitiveSecurity: true,
+            includeDependencyIssues: false,
+            changelogLimit: 20,
+            changelogView,
+          } as unknown as PackageUpgradeReviewParams),
+        ] as const,
+    ),
+  ])(
+    "selects the request and the resolved releases once in the %s query",
+    (_, query) => {
+      for (const field of [
+        "currentVersion",
+        "targetVersion",
+        "currentResolvedVersion",
+        "targetResolvedVersion",
+      ])
+        expect(query.match(new RegExp(`\\b${field}\\b`, "g"))).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    [{}, {}],
+    [{ currentResolvedVersion: null, targetResolvedVersion: null }, {}],
+    [
+      { currentResolvedVersion: "0.0.0", targetResolvedVersion: "1.2.3" },
+      { currentResolvedVersion: "0.0.0", targetResolvedVersion: "1.2.3" },
+    ],
+  ])("reads %j in compact and detailed reviews", async (served, expected) => {
+    const row = { ...review(evidence(0)), ...served };
+    for (const compact of [true, false]) {
+      const { compact: summary, run } = setup([initial([row])]);
+      const result = await (compact ? summary() : run());
+      const got = result.reviews[0];
+      expect(got).toMatchObject({ ...identity, ...expected });
+      for (const field of [
+        "currentResolvedVersion",
+        "targetResolvedVersion",
+      ] as const)
+        if (!(field in expected)) expect(got?.[field]).toBeUndefined();
+    }
+  });
+});

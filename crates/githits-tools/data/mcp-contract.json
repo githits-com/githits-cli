@@ -808,7 +808,7 @@
     },
     {
       "name": "pkg_upgrade_review",
-      "description": "Compare package releases for advisories, breaking changes and upstream support. Start with one summary call. Compare current and target releases for direct exposure, action counts and evidence gaps without verbose. Text warns on ended support. Summary JSON also includes ordinary support schedules when available. Review vulnerabilities, deprecation, peer requirements, dependency changes and optional transitive evidence. Reports facts only: changelog statements in source order with nearby URLs and coverage, not package-level risk or an accept decision. Use this instead of inferring acceptability from semver, including patch bumps; start assessments here and add pkg_changelog or code_diff only for missing details. If GitHits hasn't finished checking the notes or commits, keep any returned unclassified statements and retry pkg_changelog with the exact target. Keep commit-based analysis and its availability distinct from publisher notes. Only expand individual pairs with verbose=true when you need all matching quotes or detailed findings. Single mode: target with from/to (as in code_diff), a target range (as in pkg_changelog), or registry/package_name/current_version/target_version; batch: packages[] (at most 30).\n\n",
+      "description": "Compare package releases for advisories, breaking changes and upstream support. Start with one summary call. Compare current and target releases for direct exposure, action counts and evidence gaps without verbose. Text warns on ended support. Summary JSON also includes ordinary support schedules when available. Review vulnerabilities, deprecation, peer requirements, dependency changes and optional transitive evidence. Reports facts only: changelog statements in source order with nearby URLs and coverage, not package-level risk or an accept decision. Use this instead of inferring acceptability from semver, including patch bumps; start assessments here and add pkg_changelog or code_diff only for missing details. If GitHits hasn't finished checking the notes or commits, keep any returned unclassified statements and retry pkg_changelog with the exact target. Keep commit-based analysis and its availability distinct from publisher notes. Only expand individual pairs with verbose=true when you need all matching quotes or detailed findings. Single mode: target with from/to (as in code_diff), a target range (as in pkg_changelog), or registry/package_name/current_version/target_version; batch: packages[] (at most 30). Versions can be exact, latest, short (5 or 0.9) or wildcards (5.x), not semver ranges. Reports name the release each one resolved to.\n\n",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -817,11 +817,11 @@
             "type": "string"
           },
           "from": {
-            "description": "Current version, with target.",
+            "description": "Current version, with target: exact, latest, short such as 5 or 0.9, or a wildcard such as 5.x.",
             "type": "string"
           },
           "to": {
-            "description": "Target version, with target.",
+            "description": "Target version, with target: exact, latest, short such as 5 or 0.9, or a wildcard such as 5.x.",
             "type": "string"
           },
           "registry": {
@@ -833,11 +833,11 @@
             "type": "string"
           },
           "current_version": {
-            "description": "Currently used version for single-package mode.",
+            "description": "Currently used version for single-package mode: exact, latest, short such as 5 or 0.9, or a wildcard such as 5.x.",
             "type": "string"
           },
           "target_version": {
-            "description": "Target version for single-package mode.",
+            "description": "Target version for single-package mode: exact, latest, short such as 5 or 0.9, or a wildcard such as 5.x.",
             "type": "string"
           },
           "packages": {
@@ -856,11 +856,11 @@
                 },
                 "current_version": {
                   "type": "string",
-                  "description": "Current version."
+                  "description": "Current version; see top-level current_version for accepted forms."
                 },
                 "target_version": {
                   "type": "string",
-                  "description": "Target version."
+                  "description": "Target version; see top-level target_version for accepted forms."
                 }
               },
               "required": [

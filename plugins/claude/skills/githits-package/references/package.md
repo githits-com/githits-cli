@@ -55,6 +55,10 @@ deployment behavior and application reachability need their own evidence.
   Use the default transitive check. Use `--no-transitive-security` only when
   the requested scope explicitly limits the assessment to direct advisories.
   `--dependency-issues` adds dependency-issue analysis when relevant.
+- Either version can be exact, `latest`, short such as `5` or `0.9`, or a
+  wildcard such as `5.x`. Semver ranges and other dist-tags do not resolve.
+  The report names the release it used, as in `5.1.0 (requested 5.1)`. An entry
+  marked `Not reviewed` gives the reason. The other entries stand.
 - Batch up to 30 upgrades by repeating
   `--package <registry:name@current>..<target>` on one `upgrade-review`.
   Add `--verbose` for full reports when a triage row leaves a concrete gap.

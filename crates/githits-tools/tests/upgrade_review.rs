@@ -1459,3 +1459,160 @@ fn rejects_invalid_target_forms_with_the_shared_messages() {
         assert_eq!(error.message, message);
     }
 }
+
+fn inspected(version: &str) -> Value {
+    json!({"version":version,"assessment_status":"not_affected","affected_count":0,
+        "unknown_count":0,"non_affecting_count":0,"all_count":0,"advisories":[]})
+}
+
+#[tokio::test]
+async fn names_resolved_releases_and_explains_unreviewed_entries() {
+    let mut resolved = review("npm", "sample", "4.x", "latest");
+    resolved["security"]["current"] = inspected("4.22.3");
+    resolved["security"]["target"] = inspected("5.3.0");
+    let mut exact = review("npm", "exact", "4.22.3", "5.3.0");
+    exact["security"]["current"] = inspected("4.22.3");
+    exact["security"]["target"] = inspected("5.3.0");
+    let mut failed = review("npm", "missing", "1.0.0", "77");
+    failed["version_delta"] = json!("unknown");
+    failed["unknown_details"] = json!([
+        {"section":"package_metadata","code":"version_not_found",
+            "message":"No published release matches \"77\". Did you mean 5.3.0?"},
+        {"section":"changelog","code":"changelog_unavailable","message":"No range."}
+    ]);
+    for verbose in [false, true] {
+        let options = text_options(verbose);
+        let outcome = run_rows(
+            vec![resolved.clone(), failed.clone(), exact.clone()],
+            verbose,
+        )
+        .await;
+        let text = outcome.text(options);
+        assert!(
+            text.contains(
+                "npm:sample 4.22.3 (requested 4.x) -> 5.3.0 (requested latest) (major)\n"
+            )
+        );
+        assert!(text.contains("npm:exact 4.22.3 -> 5.3.0 (major)\n"));
+        assert!(text.contains(
+            "npm:missing 1.0.0 -> 77 (unknown)\n  Not reviewed:\n    No published release matches \"77\". Did you mean 5.3.0?\n    changelog: No range.\n"
+        ), "{text}");
+        assert_eq!(text.contains("| not reviewed\n"), verbose);
+        assert_eq!(text.contains("Across packages: 1 not reviewed | "), verbose);
+        let json = outcome.json();
+        assert_eq!(json["reviews"][0]["currentVersion"], "4.x");
+        assert_eq!(json["reviews"][0]["currentResolvedVersion"], "4.22.3");
+        assert_eq!(json["reviews"][0]["targetVersion"], "latest");
+        assert_eq!(json["reviews"][0]["targetResolvedVersion"], "5.3.0");
+        assert!(json["reviews"][1].get("targetResolvedVersion").is_none());
+
+        let mut single = failed.clone();
+        single["unknown_details"].as_array_mut().unwrap().pop();
+        let alone = run_rows(vec![single], verbose).await.text(options);
+        assert!(
+            alone.ends_with(
+                "npm:missing 1.0.0 -> 77 (unknown)\n  Not reviewed: No published release matches \"77\". Did you mean 5.3.0?\n"
+            ),
+            "{alone}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn partial_evidence_is_never_labelled_unreviewed() {
+    let mut base = review("npm", "sample", "1", "2");
+    base["unknown_details"] = json!([{"section":"package_metadata","code":"unavailable",
+        "message":"Metadata unavailable."}]);
+    let mut bundled = base.clone();
+    bundled["security"]["bundled_components"] = json!([{"component":"OpenSSL",
+        "current_versions":["3.3.1"],"target_versions":null,"fixed_count":0,
+        "unchanged_count":11,"introduced_count":0,"target_affected_count":null}]);
+    let mut issues = base.clone();
+    issues["dependency_issues"] = json!({"current_total":1,"target_total":2,
+        "introduced_deprecated":["npm:old@1.0.0"],"introduced_duplicates":[],
+        "introduced_conflicts":[],"introduced_outdated":[]});
+    let mut guides = base.clone();
+    guides["migration_guides"] = json!([{"url":"https://example.org/guide","label":"Guide"}]);
+    for (row, shown) in [
+        (bundled, "OpenSSL"),
+        (issues, "Dependency issues"),
+        (guides, "https://example.org/guide"),
+    ] {
+        for verbose in [false, true] {
+            for size in [1, 2] {
+                let text = run_rows(vec![row.clone(); size], verbose)
+                    .await
+                    .text(text_options(verbose));
+                assert!(text.contains(shown), "{text}");
+                assert!(text.contains("Metadata unavailable."), "{text}");
+                assert!(!text.to_lowercase().contains("not reviewed"), "{text}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn names_inspected_releases_for_both_sides_or_neither() {
+    let both = {
+        let mut row = review("npm", "sample", "1.x", "latest");
+        row["security"]["current"] = inspected("1.9.0");
+        row["security"]["target"] = inspected("2.3.0");
+        row
+    };
+    for missing in ["current", "target"] {
+        let mut row = both.clone();
+        row["security"][missing] = Value::Null;
+        for verbose in [false, true] {
+            let outcome = run_rows(vec![row.clone()], verbose).await;
+            let text = outcome.text(text_options(verbose));
+            assert!(
+                text.contains("npm:sample 1.x -> latest (major)\n"),
+                "{text}"
+            );
+            let json = &outcome.json()["reviews"][0];
+            assert_eq!(json["currentVersion"], "1.x");
+            assert_eq!(json["targetVersion"], "latest");
+            assert!(json.get("currentResolvedVersion").is_none());
+            assert!(json.get("targetResolvedVersion").is_none());
+        }
+    }
+    let json = run_rows(vec![both], false).await.json();
+    assert_eq!(json["reviews"][0]["currentResolvedVersion"], "1.9.0");
+    assert_eq!(json["reviews"][0]["targetResolvedVersion"], "2.3.0");
+}
+
+fn text_options(verbose: bool) -> UpgradeReviewTextOptions {
+    UpgradeReviewTextOptions {
+        syntax: UpgradeReviewSyntax::Cli,
+        width: 80,
+        color: false,
+        verbose,
+    }
+}
+
+async fn run_rows(rows: Vec<Value>, verbose: bool) -> githits_tools::UpgradeReviewOutcome {
+    let packages: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            json!({"registry":row["registry"],"package_name":row["name"],
+                "current_version":row["current_version"],"target_version":row["target_version"]})
+        })
+        .collect();
+    input(json!({"packages":packages,"verbose":verbose}))
+        .prepare()
+        .unwrap()
+        .run(&AnyRequest(json!({"total":rows.len(),"reviews":rows})))
+        .await
+        .unwrap()
+}
+
+struct AnyRequest(Value);
+
+impl UpgradeReviewApi for AnyRequest {
+    async fn review_package_upgrades(
+        &self,
+        _: UpgradeReviewRequest<'_>,
+    ) -> Result<UpgradeReviewBatch, githits_tools::ApiError> {
+        Ok(serde_json::from_value(self.0.clone()).unwrap())
+    }
+}

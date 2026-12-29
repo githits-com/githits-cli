@@ -77,6 +77,13 @@ describe("createPackageUpgradeReviewTool", () => {
     });
     expect(inputSchema.properties?.packages).not.toHaveProperty("maxItems");
     expect(tool.description).toContain("at most 30");
+    expect(tool.description).toContain(
+      "Versions can be exact, latest, short (5 or 0.9) or wildcards (5.x), not semver ranges.",
+    );
+    for (const field of ["from", "to", "current_version", "target_version"])
+      expect(tool.schema[field]?.description).toContain(
+        "exact, latest, short such as 5 or 0.9, or a wildcard such as 5.x",
+      );
   });
 
   it.each([

@@ -816,8 +816,12 @@ export interface PackageUpgradeReview {
   } | null;
   registry: string;
   name: string;
+  /** The version as requested. It can be a selector such as latest or 5.x. */
   currentVersion: string;
   targetVersion: string;
+  /** The release the request resolved to. Missing when the backend named none. */
+  currentResolvedVersion?: string;
+  targetResolvedVersion?: string;
   latestVersion?: string;
   versionDelta: string;
   migrationGuides?: PackageUpgradeMigrationGuide[];
@@ -3035,6 +3039,8 @@ const packageUpgradeReviewSchema = z.object({
   name: z.string(),
   currentVersion: z.string(),
   targetVersion: z.string(),
+  currentResolvedVersion: z.string().nullish(),
+  targetResolvedVersion: z.string().nullish(),
   latestVersion: z.string().nullable().optional(),
   versionDelta: z.string(),
   migrationGuides: z
@@ -3160,7 +3166,7 @@ export function packageUpgradeSummaryQuery(
  packageUpgradeReview(packages:$packages,includeTransitiveSecurity:$includeTransitiveSecurity,minSeverity:$minSeverity,changelogLimit:$changelogLimit){
  summary { total withUnknowns withAddedAdvisories withDirectDependencyChanges withTransitiveVulnerabilityAdditions }
  reviews {
- registry name currentVersion targetVersion latestVersion versionDelta
+ registry name currentVersion targetVersion currentResolvedVersion targetResolvedVersion latestVersion versionDelta
  lifecycle { current { ${lifecycle} } target { ${lifecycle} } }
  migrationGuides { url label }
  security {
@@ -3331,6 +3337,8 @@ query PackageUpgradeReview(
       name
       currentVersion
       targetVersion
+      currentResolvedVersion
+      targetResolvedVersion
       latestVersion
       versionDelta
       lifecycle { current { ${lifecycle} } target { ${lifecycle} } }

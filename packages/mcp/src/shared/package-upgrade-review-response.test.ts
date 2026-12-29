@@ -2083,3 +2083,287 @@ it("labels batch triage deltas as severity matches", () => {
   expect(text).toContain("direct matches:");
   expect(text).toContain("transitive matches:");
 });
+
+describe("resolved releases and unreviewed entries", () => {
+  type WireRow = PackageUpgradeReviewResponse["reviews"][number];
+  const row = (overrides: Partial<WireRow> = {}): WireRow => ({
+    ...backendResponse.reviews[0]!,
+    unknowns: [],
+    unknownDetails: undefined,
+    ...overrides,
+  });
+  const noCoverage = {
+    versionsClassified: 0,
+    versionsNotAssessed: 0,
+    versionsWithoutNotes: 0,
+    versionsUnparseable: 0,
+    unitsNoImpact: 0,
+    itemsMustActConfident: 0,
+    itemsMustActAmbiguous: 0,
+    itemsShouldKnowConfident: 0,
+    itemsShouldKnowAmbiguous: 0,
+    itemsUnclassified: 0,
+  };
+  const message =
+    'No published release of npm:zod matches the target version selector "77". Did you mean 4.4.3?';
+  const unresolved = (overrides: Partial<WireRow> = {}): WireRow =>
+    row({
+      targetVersion: "77",
+      currentResolvedVersion: "4.3.6",
+      versionDelta: "UNKNOWN",
+      security: {
+        added: [],
+        removed: [],
+        notAddressed: [],
+        introduced: [],
+        fixed: [],
+        unchanged: [],
+      },
+      compatibility: undefined,
+      dependencyChanges: undefined,
+      dependencyIssues: undefined,
+      changelog: {
+        ...backendResponse.reviews[0]!.changelog,
+        riskCoverage: noCoverage,
+        statements: {
+          items: [],
+          coverage: [],
+          totalCount: 0,
+          matchingCount: 0,
+        },
+        entries: [],
+        sampledEntries: [],
+      } as never,
+      unknownDetails: [
+        { section: "PACKAGE_METADATA", code: "version_not_found", message },
+      ],
+      ...overrides,
+    });
+  const render = (
+    rows: WireRow[],
+    options: {
+      verbose?: boolean;
+      json?: boolean;
+      surface?: "cli" | "mcp";
+      minSeverity?: string;
+    } = {},
+  ): Promise<string> =>
+    renderUpgradeReview(
+      createMockPackageIntelligenceService({
+        packageUpgradeReview: mock(() =>
+          Promise.resolve({
+            summary: { ...backendResponse.summary, total: rows.length },
+            reviews: rows,
+          }),
+        ),
+      }),
+      buildPackageUpgradeReviewRequest({
+        packages: rows.map((r) => ({
+          registry: "npm",
+          packageName: r.name,
+          currentVersion: r.currentVersion,
+          targetVersion: r.targetVersion,
+        })),
+        verbose: options.verbose,
+        format: options.json ? "json" : "text",
+        minSeverity: options.minSeverity,
+      }),
+      { json: options.json === true, surface: options.surface },
+    );
+  const header = (text: string): string | undefined =>
+    text.split("\n").find((line) => line.startsWith("npm:zod "));
+
+  it.each([
+    [
+      { targetVersion: "latest", targetResolvedVersion: "4.4.3" },
+      "npm:zod 4.3.6 -> 4.4.3 (requested latest) (minor)",
+    ],
+    [
+      {
+        currentVersion: "4.3",
+        currentResolvedVersion: "4.3.6",
+        targetVersion: "4.x",
+        targetResolvedVersion: "4.4.3",
+      },
+      "npm:zod 4.3.6 (requested 4.3) -> 4.4.3 (requested 4.x) (minor)",
+    ],
+    [
+      { currentResolvedVersion: "4.3.6", targetResolvedVersion: "4.4.3" },
+      "npm:zod 4.3.6 -> 4.4.3 (minor)",
+    ],
+    [{}, "npm:zod 4.3.6 -> 4.4.3 (minor)"],
+    [{ targetVersion: "latest" }, "npm:zod 4.3.6 -> latest (minor)"],
+  ])("names the releases for %j in both depths", async (versions, expected) => {
+    for (const verbose of [false, true])
+      expect(header(await render([row(versions)], { verbose }))).toBe(expected);
+  });
+
+  it("addresses follow-up commands to the resolved release", async () => {
+    const selected = row({
+      targetVersion: "latest",
+      targetResolvedVersion: "4.4.3",
+    });
+    for (const surface of ["cli", "mcp"] as const) {
+      const text = await render([selected], { surface });
+      expect(text).toContain("npm:zod@4.4.3");
+      expect(text).not.toContain("npm:zod@latest");
+    }
+  });
+
+  it("keeps request and resolved versions in both JSON shapes", async () => {
+    const versions = {
+      currentVersion: "4.3",
+      currentResolvedVersion: "4.3.6",
+      targetVersion: "latest",
+      targetResolvedVersion: "4.4.3",
+    };
+    for (const verbose of [false, true]) {
+      const parsed = JSON.parse(
+        await render([row(versions), unresolved()], { verbose, json: true }),
+      );
+      expect(parsed.reviews[0]).toMatchObject(versions);
+      expect(parsed.reviews[1]).toMatchObject({
+        currentResolvedVersion: "4.3.6",
+        targetVersion: "77",
+        unknownDetails: [{ code: "version_not_found", message }],
+      });
+      expect(parsed.reviews[1]).not.toHaveProperty("targetResolvedVersion");
+    }
+  });
+
+  it("states why a batch entry was not reviewed and keeps the others", async () => {
+    const text = await render([unresolved(), row()], {
+      minSeverity: "high",
+    });
+    const [failed, reviewed] = text.split("\n\n#2 ");
+    expect(failed).toBe(
+      [
+        "#1 npm:zod 4.3.6 -> 77 (unknown)",
+        "  Not reviewed: No published release of npm:zod matches the target version",
+        '    selector "77". Did you mean 4.4.3?',
+      ].join("\n"),
+    );
+    expect(reviewed).toContain("npm:zod 4.3.6 -> 4.4.3 (minor)");
+    expect(reviewed).toContain("Direct: ");
+    expect(reviewed).toContain("Full evidence: ");
+  });
+
+  it("does not offer more evidence when nothing was reviewed", async () => {
+    expect(await render([unresolved()])).toBe(
+      [
+        "npm:zod 4.3.6 -> 77 (unknown)",
+        "  Not reviewed: No published release of npm:zod matches the target version",
+        '    selector "77". Did you mean 4.4.3?',
+      ].join("\n"),
+    );
+  });
+
+  it("lists every reason and names the section of each evidence failure", async () => {
+    const text = await render([
+      unresolved({
+        unknownDetails: [
+          { section: "PACKAGE_METADATA", code: "a", message: "First." },
+          { section: "CHANGELOG", code: "b", message: "Second ".repeat(12) },
+        ],
+      }),
+    ]);
+    expect(text).toEndWith(
+      `\n  Not reviewed:\n    First.\n    changelog: ${"Second ".repeat(9)}\n      Second Second Second`.replace(
+        / \n/,
+        "\n",
+      ),
+    );
+  });
+
+  it("replaces empty tables in detailed batches", async () => {
+    const text = await render([row(), unresolved()], { verbose: true });
+    expect(text.replace(/\s+/g, " ")).toContain(
+      "Across packages: 1 not reviewed | ",
+    );
+    expect(text).toContain("  npm:zod 4.3.6 -> 77 (unknown) | not reviewed\n");
+    expect(text).toEndWith(
+      '\n\nnpm:zod 4.3.6 -> 77 (unknown)\n  Not reviewed: No published release of npm:zod matches the target version\n    selector "77". Did you mean 4.4.3?',
+    );
+    expect(text.match(/Not reviewed: /g)).toHaveLength(1);
+  });
+
+  it.each([
+    [
+      "bundled components",
+      {
+        security: {
+          ...unresolved().security,
+          bundledComponents: [
+            {
+              component: "OpenSSL",
+              currentVersions: ["3.3.1"],
+              targetVersions: null,
+              fixedCount: 0,
+              notAddressedCount: 11,
+              introducedCount: 0,
+              targetAffectedCount: null,
+            },
+          ],
+        },
+      },
+      "OpenSSL",
+    ],
+    [
+      "dependency issues",
+      {
+        dependencyIssues: {
+          currentTotal: 1,
+          targetTotal: 2,
+          introducedDeprecated: ["npm:old@1.0.0"],
+          introducedDuplicates: [],
+          introducedConflicts: [],
+          introducedOutdated: [],
+        },
+      },
+      "Dependency issues",
+    ],
+    [
+      "migration guides",
+      {
+        migrationGuides: [{ url: "https://example.org/guide", label: "Guide" }],
+      },
+      "https://example.org/guide",
+    ],
+  ])(
+    "keeps a partial review whose only evidence is %s",
+    async (_, evidence, shown) => {
+      for (const verbose of [false, true])
+        for (const rows of [
+          [unresolved(evidence)],
+          [unresolved(evidence), row()],
+        ]) {
+          const text = await render(rows, { verbose });
+          expect(text).toContain(shown);
+          expect(text).toContain("Did you mean 4.4.3?");
+          expect(text.toLowerCase()).not.toContain("not reviewed");
+          expect(text).toContain(verbose ? "Security\n" : "Full evidence: ");
+        }
+    },
+  );
+
+  it("still reviews a release the backend checked without naming it", async () => {
+    const text = await render([
+      row({
+        currentVersion: "1.0",
+        currentResolvedVersion: undefined,
+        targetResolvedVersion: "4.4.3",
+        unknownDetails: [
+          {
+            section: "CHANGELOG",
+            code: "release_metadata_unavailable",
+            message: "The registry lacks release metadata.",
+          },
+        ],
+      }),
+    ]);
+    expect(text).toContain("npm:zod 1.0 -> 4.4.3 (minor)");
+    expect(text).toContain("Direct: ");
+    expect(text).toContain("Coverage gaps");
+    expect(text).not.toContain("Not reviewed");
+  });
+});

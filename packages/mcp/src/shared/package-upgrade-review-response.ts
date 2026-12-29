@@ -203,8 +203,12 @@ export interface UpgradeReview {
   lifecycle?: { current?: LeanPackageLifecycle; target?: LeanPackageLifecycle };
   registry: string;
   name: string;
+  /** Echo of the request, which can be a selector such as latest or 5.x. */
   currentVersion: string;
   targetVersion: string;
+  /** Release the request resolved to, when the backend names one. */
+  currentResolvedVersion?: string;
+  targetResolvedVersion?: string;
   latestVersion?: string;
   versionDelta: VersionDelta;
   migrationGuides?: BackendPackageUpgradeReviewResponse["reviews"][number]["migrationGuides"];
@@ -356,6 +360,8 @@ function summarizeReview(
     name,
     currentVersion,
     targetVersion,
+    currentResolvedVersion,
+    targetResolvedVersion,
     latestVersion,
     versionDelta,
     migrationGuides,
@@ -486,6 +492,8 @@ function summarizeReview(
     name,
     currentVersion,
     targetVersion,
+    currentResolvedVersion,
+    targetResolvedVersion,
     latestVersion,
     versionDelta: versionDelta.toLowerCase(),
     lifecycle,
@@ -520,7 +528,7 @@ function summarizeReview(
         e &&
         summaryNotices(
           buildChangelogAnalysisNotices(e.coverage, `${registryName}:${name}`),
-          targetVersion,
+          reviewedVersion(row, "target"),
           !text,
         ),
       statements: e && {
@@ -605,6 +613,108 @@ function incompleteCoverage(
 function coverageGapText(detail: PackageUpgradeUnknownEvidence): string {
   const section = detail.section.toLowerCase().replaceAll("_", " ");
   return safeRiskText(`${section}: ${detail.message}`);
+}
+
+type ReviewVersions = Pick<
+  UpgradeReview,
+  | "currentVersion"
+  | "targetVersion"
+  | "currentResolvedVersion"
+  | "targetResolvedVersion"
+>;
+
+/** The release behind the evidence, or the request when none was named. */
+function reviewedVersion(
+  review: ReviewVersions,
+  side: "current" | "target",
+): string {
+  return side === "current"
+    ? (review.currentResolvedVersion ?? review.currentVersion)
+    : (review.targetResolvedVersion ?? review.targetVersion);
+}
+
+/** Name each reviewed release, and the request where it named something else. */
+function formatReviewIdentity(
+  review: ReviewVersions & {
+    registry: string;
+    name: string;
+    versionDelta: string;
+  },
+): string {
+  const release = (side: "current" | "target"): string => {
+    const version = reviewedVersion(review, side);
+    const requested =
+      side === "current" ? review.currentVersion : review.targetVersion;
+    return version === requested
+      ? version
+      : `${version} (requested ${requested})`;
+  };
+  return safeRiskText(
+    `${review.registry}:${review.name} ${release("current")} -> ${release("target")} (${review.versionDelta})`,
+  );
+}
+
+interface ReviewedEvidence {
+  security: {
+    current?: unknown;
+    target?: unknown;
+    transitive?: unknown;
+    bundledComponents?: unknown;
+  };
+  dependencyChanges?: unknown;
+  dependencyIssues?: unknown;
+  migrationGuides?: readonly unknown[];
+  compatibility?: unknown;
+  changelog: Pick<UpgradeChangelog, "riskCoverage">;
+  unknownDetails?: PackageUpgradeUnknownEvidence[];
+}
+
+/**
+ * The backend explains the failure but returned no evidence for the pair, so
+ * its zero counts mean nothing. A missing resolved version is not enough: a
+ * release without registry metadata still gets a vulnerability review.
+ */
+function nothingReviewed(review: ReviewedEvidence): boolean {
+  const { security, changelog } = review;
+  const c = changelog.riskCoverage;
+  return Boolean(
+    review.unknownDetails?.length &&
+      !security.current &&
+      !security.target &&
+      !security.transitive &&
+      !security.bundledComponents &&
+      !review.dependencyChanges &&
+      !review.dependencyIssues &&
+      !review.migrationGuides?.length &&
+      !review.compatibility &&
+      c.versionsClassified +
+        c.versionsNotAssessed +
+        c.versionsWithoutNotes +
+        c.versionsUnparseable ===
+        0,
+  );
+}
+
+function appendNotReviewed(
+  lines: string[],
+  review: Pick<ReviewedEvidence, "unknownDetails">,
+  width: number,
+  indent: string = "  ",
+): void {
+  const label = `${indent}Not reviewed:`;
+  // The entry itself failed, so its package section adds nothing.
+  const reasons = (review.unknownDetails ?? []).map((detail) =>
+    detail.section === "PACKAGE_METADATA"
+      ? safeRiskText(detail.message)
+      : coverageGapText(detail),
+  );
+  if (reasons.length === 1) {
+    appendWrappedText(lines, `${label} `, reasons.join(), width, `${indent}  `);
+    return;
+  }
+  lines.push(label);
+  for (const reason of reasons)
+    appendWrappedText(lines, `${indent}  `, reason, width, `${indent}    `);
 }
 
 interface FilteredSecurity {
@@ -708,9 +818,15 @@ function compactText(
       compatibility: compat,
     } = r;
     const id = `${r.registry}:${r.name}`;
-    line(
-      `${reviews.length > 1 ? `#${i + 1} ` : ""}${id} ${r.currentVersion} -> ${r.targetVersion} (${r.versionDelta})`,
-    );
+    line(`${reviews.length > 1 ? `#${i + 1} ` : ""}${formatReviewIdentity(r)}`);
+    if (nothingReviewed(r)) {
+      appendNotReviewed(lines, r, width);
+      appendSection(
+        lines,
+        formatReviewLifecycle(r, width, options, false, r[sameNotices]),
+      );
+      continue;
+    }
     appendSeverityFilter(lines, r, options);
     appendWrappedText(
       lines,
@@ -730,7 +846,7 @@ function compactText(
     ] as const) {
       const v = s[side];
       if (!v) continue;
-      const target = `${id}@${side === "current" ? r.currentVersion : r.targetVersion}`;
+      const target = `${id}@${reviewedVersion(r, side)}`;
       if (v.coverageIncomplete) line(`${label} coverage incomplete`, "  ");
       const uncertain = formatAssessmentUncertainty(
         v.assessmentStatus,
@@ -891,11 +1007,12 @@ function compactText(
   appendSection(lines, links.format(width));
   const single = reviews.length === 1 ? reviews[0] : undefined;
   if (single?.security.target?.affectedCount) {
-    const target = `${single.registry}:${single.name}@${single.targetVersion}`;
+    const target = `${single.registry}:${single.name}@${reviewedVersion(single, "target")}`;
     lines.push(
       `Target advisories: ${vulnerabilityFollowUp(target, options.surface)}`,
     );
   }
+  if (reviews.every(nothingReviewed)) return lines.join("\n");
   line(
     `Full evidence: ${options.surface === "mcp" ? "verbose=true" : "--verbose"} (use ${options.surface === "mcp" ? 'changes="actionable"' : "--changes actionable"} for required actions).`,
   );
@@ -971,6 +1088,8 @@ function normaliseBackendUpgradeReviewResponse(
       name: review.name,
       currentVersion: review.currentVersion,
       targetVersion: review.targetVersion,
+      currentResolvedVersion: review.currentResolvedVersion,
+      targetResolvedVersion: review.targetResolvedVersion,
       latestVersion: review.latestVersion,
       versionDelta: lowerEnum(review.versionDelta) as VersionDelta,
       migrationGuides: review.migrationGuides,
@@ -1278,12 +1397,12 @@ export function formatPackageUpgradeReviewTerminal(
   }
   for (const review of reviews) {
     lines.push("");
-    lines.push(
-      highlight(
-        `${review.registry}:${review.name} ${review.currentVersion} -> ${review.targetVersion} (${review.versionDelta})`,
-        useColors,
-      ),
-    );
+    lines.push(highlight(formatReviewIdentity(review), useColors));
+    if (nothingReviewed(review)) {
+      appendNotReviewed(lines, review, width);
+      appendSection(lines, formatReviewLifecycle(review, width, options));
+      continue;
+    }
     appendSection(lines, formatReviewLifecycle(review, width, options));
     if (review.unknownDetails?.length) {
       const unknownLines = [
@@ -1392,6 +1511,8 @@ function aggregateSummary(response: UpgradeReviewResponse): string {
     `${response.summary.withUnknowns} with reported unknowns`,
     `${response.summary.withAddedAdvisories} with added direct vulnerabilities`,
   ];
+  const notReviewed = response.reviews.filter(nothingReviewed).length;
+  if (notReviewed > 0) clauses.unshift(`${notReviewed} not reviewed`);
   const classificationGaps = response.reviews.filter(({ changelog }) => {
     const coverage = changelog.riskCoverage;
     return (
@@ -1402,7 +1523,7 @@ function aggregateSummary(response: UpgradeReviewResponse): string {
   }).length;
   if (classificationGaps > 0)
     clauses.splice(
-      1,
+      notReviewed > 0 ? 2 : 1,
       0,
       `${classificationGaps} with classification coverage gaps`,
     );
@@ -1422,7 +1543,7 @@ function aggregateSummary(response: UpgradeReviewResponse): string {
 }
 
 function formatReviewLifecycle(
-  review: Pick<UpgradeReview, "lifecycle" | "currentVersion" | "targetVersion">,
+  review: Pick<UpgradeReview, "lifecycle"> & ReviewVersions,
   width: number,
   {
     verbose = false,
@@ -1461,8 +1582,7 @@ function formatReviewLifecycle(
   const registryNotice = (side: "current" | "target"): string => {
     const raw = pair[side];
     if (!raw) return "";
-    const version =
-      side === "current" ? review.currentVersion : review.targetVersion;
+    const version = reviewedVersion(review, side);
     return verbose
       ? formatLifecycle(raw, contentWidth, version, "")
       : formatCompactLifecycle(raw, contentWidth, surface);
@@ -2149,6 +2269,11 @@ function formatBatchTriage(
   ];
   const width = normaliseTerminalWidth(options.terminalWidth);
   for (const review of reviews) {
+    if (nothingReviewed(review)) {
+      lines.push(`  ${formatReviewIdentity(review)} | not reviewed`);
+      if (!options.verbose) appendNotReviewed(lines, review, width, "    ");
+      continue;
+    }
     const c = review.changelog;
     const target = review.security.target;
     const deprecation = hasRegistryNotice(review, "target")
@@ -2208,7 +2333,7 @@ function formatBatchTriage(
       : undefined;
     // Rows stay intact as a table; prose footers use the caller's width.
     lines.push(
-      `  ${safeRiskText(`${review.registry}:${review.name} ${review.currentVersion} -> ${review.targetVersion} (${review.versionDelta})`)} | ${formatRiskTierCount(c, "must_act", "act")} | ${formatRiskTierCount(c, "should_know", "know")} | ${c.riskCoverage.itemsUnclassified} too long to classify | versions: ${riskCoverageText(c)} | ${c.riskCoverage.unitsNoImpact} labeled no impact${deprecation ? ` | ${deprecation}` : ""} | ${security} | ${transitiveText} | ${review.compatibility?.peerDependencyChanges.length ?? "not checked"} peer dependency changes | ${review.compatibility?.notes.length ?? "not checked"} compatibility notes | ${dependencyCount ?? "not checked"} direct dependency changes | ${issueCount ?? "not checked"} dependency issues | ${review.unknowns.length} unknowns`,
+      `  ${formatReviewIdentity(review)} | ${formatRiskTierCount(c, "must_act", "act")} | ${formatRiskTierCount(c, "should_know", "know")} | ${c.riskCoverage.itemsUnclassified} too long to classify | versions: ${riskCoverageText(c)} | ${c.riskCoverage.unitsNoImpact} labeled no impact${deprecation ? ` | ${deprecation}` : ""} | ${security} | ${transitiveText} | ${review.compatibility?.peerDependencyChanges.length ?? "not checked"} peer dependency changes | ${review.compatibility?.notes.length ?? "not checked"} compatibility notes | ${dependencyCount ?? "not checked"} direct dependency changes | ${issueCount ?? "not checked"} dependency issues | ${review.unknowns.length} unknowns`,
     );
     if (!options.verbose) {
       lines.push(
@@ -2226,7 +2351,7 @@ function formatBatchTriage(
     }
     if (!options.verbose && c.riskCoverage.versionsNotAssessed > 0) {
       const retry = buildChangelogRetry(
-        `${review.registry}:${review.name}@${review.targetVersion}`,
+        `${review.registry}:${review.name}@${reviewedVersion(review, "target")}`,
       );
       appendWrappedText(
         lines,
