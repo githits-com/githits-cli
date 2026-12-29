@@ -1,6 +1,8 @@
-//! What GitHits could not decide, for compact single reports and batch targets.
+//! What GitHits could not decide, for single reports and batch targets.
 //! The backend decides which advisories are undecided; text gives each one
 //! once, where a reader needs it.
+use super::coverage_text::{Components, is_in_rows};
+use super::origins::gap_lines;
 use super::platforms::{
     At, ComponentRow, checked_platforms, every_platform_line, fold_rows, folded_line, heading,
     id_line, merge_platforms, platform_names,
@@ -15,9 +17,9 @@ use super::upgrades::{Installed, distinct, group_by, platform_name};
 use crate::sanitize;
 use githits_api::{
     VulnerabilityComponentCoverage as Coverage, VulnerabilityCoverageGap as Gap,
-    VulnerabilityMatchedSeverity as Severity,
+    VulnerabilityDistributionOrigin, VulnerabilityMatchedSeverity as Severity,
 };
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// What a report knows and lists, against which its open checks are placed.
 pub(super) struct Known<'a> {
@@ -37,12 +39,17 @@ pub(super) struct Known<'a> {
     /// are possibly affected count as undecided.
     pub shows_bundled: bool,
     pub severity_filtered: bool,
+    pub verbose: bool,
+    /// Whether the text of an affected row names a row's unchecked patches.
+    pub patches_stated: &'a dyn Fn(&Coverage) -> bool,
+    /// Whether the text of an affected row lists a file of a platform.
+    pub origins_stated: HashSet<&'a VulnerabilityDistributionOrigin>,
     /// The release as `registry:name@version`.
     pub target: String,
     pub syntax: VulnerabilitySyntax,
 }
 
-/// The open checks of a compact report, each in the one place that prints it.
+/// The open checks of a report, each in the one place that prints it.
 #[derive(Default)]
 pub(super) struct Open<'a> {
     /// How many bundled advisories possibly affect the release.
@@ -54,8 +61,13 @@ pub(super) struct Open<'a> {
     /// Why each finding, and each related advisory, is undecided.
     pub findings: Vec<Option<String>>,
     pub related: Listed,
+    /// The bundled components that each finding is undecided for, when nothing
+    /// outside them leaves it open.
+    pub headings: Vec<Option<String>>,
     /// Checks about an affected component that name no advisory.
     pub component_checks: Vec<&'a Gap>,
+    /// Each undecided component with its reasons, in verbose text.
+    pub components: Vec<String>,
     /// Undecided advisories that nothing else in the report lists.
     pub advisories: Vec<String>,
     /// Checks about the release, or about components it lists nowhere.
@@ -67,6 +79,7 @@ pub(super) struct Open<'a> {
     checked_platforms: Vec<&'a str>,
     severity_filtered: bool,
     confirmed: bool,
+    verbose: bool,
 }
 
 /// Reasons for the entries of a list.
@@ -98,21 +111,27 @@ impl<'a> Open<'a> {
                     .is_none_or(|ids| !ids.is_empty())
             })
             .collect();
-        let (checks, advisory_gaps): (Vec<_>, Vec<_>) = gaps.iter().copied().partition(|gap| {
-            advisory_id(gap).is_none()
-                && gap.advisory_count.is_none()
-                && gap.undecided_advisory_ids.is_none()
-        });
+        let (checks, advisory_gaps): (Vec<_>, Vec<_>) =
+            gaps.iter().copied().partition(|gap| is_release_check(gap));
         let outside: HashSet<_> = listed_ids(advisory_gaps.iter().copied(), rows).collect();
         let owned: Vec<Gap> = advisory_gaps.iter().copied().cloned().collect();
-        let (direct, rest) = place(&owned, &known.findings);
+        let (direct, rest) = place(&owned, &known.findings, known.verbose);
         // The list of findings has no heading for a reason that several share.
         let (findings, rest) = if direct.shared.is_empty() {
             (direct.reasons, rest)
         } else {
             (Vec::new(), owned)
         };
-        let (related, rest) = place(&rest, &known.related);
+        let headings: Vec<_> = known
+            .findings
+            .iter()
+            .map(|names| {
+                (!names.iter().any(|id| outside.contains(id)))
+                    .then(|| components_heading(names, rows))
+                    .flatten()
+            })
+            .collect();
+        let (related, rest) = place(&rest, &known.related, known.verbose);
 
         let possible_rows: Vec<_> = rows
             .iter()
@@ -139,7 +158,9 @@ impl<'a> Open<'a> {
         // With nothing confirmed the statement opens the report and counts these.
         if known.confirmed {
             listed.extend(known.findings.iter().flatten().copied());
-            listed.extend(listed_ids(rest.iter(), rows));
+            if !known.verbose {
+                listed.extend(listed_ids(rest.iter(), rows));
+            }
         }
         let kind = if !listed.is_empty() {
             " other"
@@ -148,20 +169,33 @@ impl<'a> Open<'a> {
         } else {
             ""
         };
-        let undecided = undecided_statement(rows, known.installed, kind, |id| {
+        let mut undecided = undecided_statement(rows, known.installed, kind, |id| {
             !confirmed.contains(id) && !listed.contains(id)
         });
-        let again = gaps
+        // The rows that follow in verbose text hold these too.
+        let both = rows
             .iter()
-            .any(|gap| {
+            .flat_map(|row| &row.advisory_ids)
+            .filter(|id| known.verbose && confirmed.contains(id.as_str()))
+            .collect::<HashSet<_>>()
+            .len() as u64;
+        if both > 0 {
+            let both = format!(
+                "{both} of the affected advisories {} also undecided for another component, version or platform.",
+                plural(both, "is", "are")
+            );
+            undecided = Some(undecided.map_or(both.clone(), |text| format!("{text} {both}")));
+        }
+        let again = (!known.verbose
+            && gaps.iter().any(|gap| {
                 in_component_row(gap, rows) && gap.progress.as_deref() == Some("request_again")
-            })
-            .then(|| {
-                format!(
-                    "Some checks can be requested again; {} shows when.",
-                    verbose_flag(known.syntax)
-                )
-            });
+            }))
+        .then(|| {
+            format!(
+                "Some checks can be requested again; {} shows when.",
+                verbose_flag(known.syntax)
+            )
+        });
         let in_rows: HashSet<_> = rows.iter().flat_map(|row| &row.advisory_ids).collect();
         let bundled_findings = known.confirmed
             && known
@@ -187,11 +221,46 @@ impl<'a> Open<'a> {
                 .join(" ")
         });
 
-        let component_checks = checks_of(&checks, known.installed.iter(), |_| true);
+        // A scope without affected components has no section to hold their checks.
+        let shown = if known.shows_bundled {
+            known.installed
+        } else {
+            &[]
+        };
+        let mut component_checks = checks_of(&checks, shown.iter(), |_| true);
         // A check of a component whose undecided advisories are counted is left
-        // to verbose text, which lists those.
+        // to verbose text, which lists those with it.
         let undecided_rows = rows.iter().filter(|row| row.unresolved_advisory_count > 0);
         let counted = checks_of(&checks, undecided_rows, |_| true);
+        let mut components = Vec::new();
+        if known.verbose {
+            component_checks.retain(|check| !counted.iter().any(|own| std::ptr::eq(*own, *check)));
+            let heads = [
+                statement.clone().filter(|text| !text.is_empty()),
+                (!possible.is_empty()).then(|| {
+                    "The reasons below include those of the possibly affected advisories.".into()
+                }),
+                bundled_findings.then(|| {
+                    "The reasons below include those of the undecided advisories listed above."
+                        .into()
+                }),
+            ];
+            let heads: Vec<_> = heads.into_iter().flatten().collect();
+            components = Components {
+                rows,
+                gaps: &rest,
+                checks: &counted,
+                statement: (!heads.is_empty()).then(|| heads.join(" ")),
+                gap_origins: gaps
+                    .iter()
+                    .flat_map(|gap| &gap.distribution_origins)
+                    .collect(),
+                possible_listed: known.shows_bundled,
+                patches_stated: known.patches_stated,
+                origins_stated: &known.origins_stated,
+            }
+            .lines();
+        }
         let release: Vec<_> = checks
             .into_iter()
             .filter(|check| {
@@ -204,16 +273,20 @@ impl<'a> Open<'a> {
         Self {
             possible: possible.len(),
             statement: statement.filter(|text| !text.is_empty()),
-            command,
+            command: command.filter(|_| !known.verbose),
             findings,
+            headings,
             related,
             component_checks,
-            advisories: coverage_gaps(
-                rest.iter().filter(|gap| !in_component_row(gap, rows)),
-                lookup,
-                rows,
-            ),
-            release_checks: release_checks(&release),
+            components,
+            advisories: if known.verbose {
+                let open = rest.iter().filter(|gap| !is_in_rows(gap, rows));
+                coverage_gaps(open, lookup, &[], true)
+            } else {
+                let open = rest.iter().filter(|gap| !in_component_row(gap, rows));
+                coverage_gaps(open, lookup, rows, false)
+            },
+            release_checks: release_checks(&release, known.verbose),
             outside: outside.len(),
             // Where a row has others that the statement counts, that one says it.
             still_checked: possible_rows.iter().any(|row| {
@@ -227,6 +300,7 @@ impl<'a> Open<'a> {
             checked_platforms: checked_platforms(known.installed, rows),
             severity_filtered: known.severity_filtered,
             confirmed: known.confirmed,
+            verbose: known.verbose,
         }
     }
 
@@ -237,6 +311,7 @@ impl<'a> Open<'a> {
             || self.findings.iter().any(Option::is_some)
             || !self.related.is_empty()
             || !self.component_checks.is_empty()
+            || !self.components.is_empty()
             || !self.advisories.is_empty()
             || !self.release_checks.is_empty()
     }
@@ -286,7 +361,7 @@ impl<'a> Open<'a> {
 
     /// Bundled components whose version is in a published range while GitHits
     /// could not confirm the shipped code. `above` is the affected section.
-    /// The IDs stay in verbose text.
+    /// Only verbose text has the IDs.
     pub fn possible_section(&self, above: &[String]) -> Vec<String> {
         let possible = &self.possible_rows;
         if possible.is_empty() {
@@ -364,12 +439,24 @@ impl<'a> Open<'a> {
                     }
                     .line(),
                 );
+                let ids = &first.version_matched_advisory_ids;
+                if self.verbose {
+                    let ids: Vec<_> = ids.iter().map(String::as_str).collect();
+                    lines.push(id_line(&ids, "    "));
+                }
                 lines.extend(folded.iter().map(|smaller| {
+                    let own = &smaller[0].version_matched_advisory_ids;
+                    // Naming the others needs a list to compare them with.
+                    let missing: Vec<_> = ids
+                        .iter()
+                        .filter(|id| self.verbose && !own.contains(id))
+                        .map(String::as_str)
+                        .collect();
                     folded_line(
                         smaller.iter().map(|row| row.platform.as_str()),
-                        smaller[0].version_matched_advisory_ids.len(),
+                        own.len(),
                         smaller[0].version_matched_severity.highest_score,
-                        &[],
+                        &missing,
                     )
                 }));
             }
@@ -384,7 +471,9 @@ impl<'a> Open<'a> {
     /// What follows the findings: undecided advisories first, then checks about
     /// the release. With nothing confirmed the opening holds the statement.
     pub fn sections(&self) -> Vec<Vec<String>> {
-        let statement = if self.confirmed && (self.statement.is_some() || self.possible == 0) {
+        let statement = if self.verbose {
+            self.components.clone()
+        } else if self.confirmed && (self.statement.is_some() || self.possible == 0) {
             self.statement
                 .iter()
                 .chain(&self.command)
@@ -393,15 +482,40 @@ impl<'a> Open<'a> {
         } else {
             Vec::new()
         };
-        [
+        let mut sections = [
             self.advisories.clone(),
             statement,
             self.release_checks.clone(),
-        ]
-        .into_iter()
-        .filter(|section| !section.is_empty())
-        .collect()
+        ];
+        if self.verbose {
+            sections.swap(0, 1);
+        }
+        sections
+            .into_iter()
+            .filter(|section| !section.is_empty())
+            .collect()
     }
+}
+
+/// Names the bundled components, with their platforms, that leave one of these
+/// advisories undecided.
+fn components_heading(names: &[&str], rows: &[Coverage]) -> Option<String> {
+    let own = rows
+        .iter()
+        .filter(|row| row.advisory_ids.iter().any(|id| names.contains(&&**id)));
+    let components: Vec<_> = merge_platforms(own, |_| ())
+        .iter()
+        .map(|row| {
+            let platforms: Vec<_> = row.iter().map(|row| platform_name(&row.platform)).collect();
+            format!(
+                "{} {} ({})",
+                prose(&row[0].component),
+                sanitize(&row[0].component_version),
+                platforms.join(", ")
+            )
+        })
+        .collect();
+    (!components.is_empty()).then(|| format!("Undecided for bundled {}:", components.join("; ")))
 }
 
 const REASONS_AND_IDS: &str = "Reasons and IDs: ";
@@ -589,20 +703,27 @@ fn checks_of<'g, 'e, T: At + 'e>(
         .collect()
 }
 
-/// The checks of one affected row (`own`, of all `installed`) that name no
-/// advisory. A check that is not about every platform of the row names its own.
-pub(super) fn component_check_lines(
+/// The checks of one row (`own`, of all `entries`) that name no advisory. A
+/// check that is not about every platform of the row names its own.
+pub(super) fn component_check_lines<T: At>(
     checks: &[&Gap],
-    installed: &[Installed<'_>],
-    own: &[&Installed<'_>],
+    entries: &[&T],
+    own: &[&T],
+    verbose: bool,
 ) -> Vec<String> {
-    let checks = checks_of(checks, installed.iter(), |entry| {
+    let checks = checks_of(checks, entries.iter().copied(), |entry| {
         own.iter().any(|group| std::ptr::eq(*group, entry))
     });
-    let platforms = distinct(own.iter().map(|group| group.platform));
-    group_by(checks, |check| guidance(&[check]))
+    let platforms = distinct(own.iter().map(|group| group.platform()));
+    let text = |check: &&Gap| {
+        (
+            guidance(&[check], verbose),
+            origins(&[check], "      ", verbose),
+        )
+    };
+    group_by(checks, text)
         .into_iter()
-        .map(|(text, same)| {
+        .flat_map(|((text, origins), same)| {
             let about: Vec<_> = same
                 .iter()
                 .filter_map(|check| check.platform.as_deref())
@@ -617,16 +738,29 @@ pub(super) fn component_check_lines(
             } else {
                 format!(" ({names})")
             };
-            format!("    Check incomplete{names}: {text}")
+            std::iter::once(format!("    Check incomplete{names}: {text}")).chain(origins)
         })
         .collect()
 }
 
-fn release_checks(checks: &[&Gap]) -> Vec<String> {
+/// The origins of checks with the same guidance, each once.
+fn origins(gaps: &[&Gap], indent: &str, verbose: bool) -> Vec<String> {
+    let own = gaps.iter().filter(|_| verbose);
+    distinct(own.flat_map(|gap| gap_lines(&gap.distribution_origins, indent)))
+}
+
+fn release_checks(checks: &[&Gap], verbose: bool) -> Vec<String> {
     let (components, release): (Vec<_>, Vec<_>) = checks
         .iter()
         .copied()
         .partition(|check| check.component.is_some());
+    let with_origins = |text: String, check: &Gap| {
+        let origins = origins(&[check], "  ", verbose);
+        std::iter::once(text)
+            .chain(origins)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
     let mut lines = Vec::new();
     let mut section = |title: &str, own: Vec<String>| {
         if !own.is_empty() {
@@ -634,7 +768,9 @@ fn release_checks(checks: &[&Gap]) -> Vec<String> {
                 lines.push(String::new());
             }
             lines.push(title.to_owned());
-            lines.extend(distinct(own).iter().map(|line| format!("  {line}")));
+            let own = distinct(own);
+            let own = own.iter().flat_map(|text| text.split('\n'));
+            lines.extend(own.map(|line| format!("  {line}")));
         }
     };
     section(
@@ -649,13 +785,19 @@ fn release_checks(checks: &[&Gap]) -> Vec<String> {
                 if let Some(platform) = &check.platform {
                     name.push_str(&format!(" ({})", platform_name(platform)));
                 }
-                format!("{name}: {}", guidance(&[check]))
+                let text = format!("{name}: {}", guidance(&[check], verbose));
+                with_origins(text, check)
             })
             .collect(),
     );
     section(
         "Incomplete checks for this release",
-        coverage_gaps(release.into_iter(), false, &[]),
+        if verbose {
+            let text = |check: &&Gap| with_origins(guidance(&[check], true), check);
+            release.iter().map(text).collect()
+        } else {
+            coverage_gaps(release.into_iter(), false, &[], false)
+        },
     );
     lines
 }
@@ -663,11 +805,13 @@ fn release_checks(checks: &[&Gap]) -> Vec<String> {
 /// Put each check under the listed advisory it is about. `listed` holds each
 /// entry's names, its ID first. Guidance about several heads the list, and the
 /// checks of advisories the report does not list are returned.
-fn place(gaps: &[Gap], listed: &[Vec<&str>]) -> (Listed, Vec<Gap>) {
+/// Verbose text keeps a check with origins apart, to detail them.
+fn place(gaps: &[Gap], listed: &[Vec<&str>], verbose: bool) -> (Listed, Vec<Gap>) {
     let mut rest = Vec::new();
     let mut checks = Vec::new();
     for gap in gaps {
-        let ids = if gap.component.is_some() {
+        let detailed = verbose && !gap.distribution_origins.is_empty();
+        let ids = if gap.component.is_some() || detailed {
             Vec::new()
         } else {
             gap_ids(gap, &[])
@@ -695,14 +839,14 @@ fn place(gaps: &[Gap], listed: &[Vec<&str>]) -> (Listed, Vec<Gap>) {
         }
         checks.push((gap, entries));
     }
-    let groups = group_guidance(checks);
+    let groups = group_guidance(checks, verbose);
     // Under a shared reason, an entry without one of its own prints none.
-    let shared = groups.iter().any(|(_, members)| members.len() > 1);
+    let shared = groups.iter().any(|(_, members, _)| members.len() > 1);
     let mut placed = Listed {
         shared: Vec::new(),
         reasons: vec![shared.then(String::new); listed.len()],
     };
-    for (text, mut members) in groups {
+    for (text, mut members, _) in groups {
         if let [entry] = members.as_slice() {
             placed.reasons[*entry] = Some(text);
             continue;
@@ -726,8 +870,13 @@ fn place(gaps: &[Gap], listed: &[Vec<&str>]) -> (Listed, Vec<Gap>) {
 /// Each distinct guidance once, with every member it is about: an advisory ID
 /// or a list position. Guidance about the same members reads as one, and the
 /// widest comes first.
-fn group_guidance<T: Ord + Copy>(checks: Vec<(&Gap, Vec<T>)>) -> Vec<(String, Vec<T>)> {
-    let uses = group_by(checks, |(gap, _)| guidance(&[gap]));
+fn group_guidance<T: Ord + Copy>(
+    checks: Vec<(&Gap, Vec<T>)>,
+    verbose: bool,
+) -> Vec<(String, Vec<T>, Vec<&Gap>)> {
+    let uses = group_by(checks, |(gap, _)| {
+        (guidance(&[gap], verbose), origins(&[gap], "", verbose))
+    });
     let uses = uses.into_iter().map(|(_, own)| {
         let gap = own[0].0;
         (
@@ -750,13 +899,30 @@ fn group_guidance<T: Ord + Copy>(checks: Vec<(&Gap, Vec<T>)>) -> Vec<(String, Ve
         .into_iter()
         .map(|(_, mut own)| {
             let gaps: Vec<_> = own.iter().map(|(gap, _)| *gap).collect();
-            (guidance(&gaps), own.swap_remove(0).1)
+            (guidance(&gaps, verbose), own.swap_remove(0).1, gaps)
         })
         .collect()
 }
 
 pub(crate) fn compact_coverage_gaps(gaps: &[Gap], lookup: bool) -> Vec<String> {
-    coverage_gaps(gaps.iter(), lookup, &[])
+    coverage_gaps(gaps.iter(), lookup, &[], false)
+}
+
+/// Whether a check is about the release rather than any advisory.
+pub(super) fn is_release_check(gap: &Gap) -> bool {
+    advisory_id(gap).is_none()
+        && gap.advisory_count.is_none()
+        && gap.undecided_advisory_ids.is_none()
+}
+
+/// Verbose text prints a component's reasons beside its checks, so there a check
+/// says only what it adds to them.
+pub(super) fn beside_reasons(gaps: &mut [Gap]) {
+    for gap in gaps {
+        if let Some(message) = gap.additional_message.take() {
+            gap.message = message;
+        }
+    }
 }
 
 /// Checks grouped by guidance under the number of advisories they leave
@@ -766,14 +932,16 @@ fn coverage_gaps<'g>(
     gaps: impl Iterator<Item = &'g Gap>,
     lookup: bool,
     rows: &[Coverage],
+    verbose: bool,
 ) -> Vec<String> {
     let mut checks = Vec::new();
-    let mut unnamed = BTreeSet::new();
+    let mut unnamed = BTreeMap::new();
     let mut countable = true;
     for gap in gaps {
         let ids = gap_ids(gap, rows);
         if ids.is_empty() {
-            unnamed.insert(guidance(&[gap]));
+            let origins = origins(&[gap], "    ", verbose);
+            unnamed.insert(guidance(&[gap], verbose), origins);
             countable &=
                 gap.advisory_count.unwrap_or(0) == 0 || rows.iter().any(|row| is_about(gap, row));
         } else {
@@ -804,7 +972,7 @@ fn coverage_gaps<'g>(
             "Undecided advisories".into()
         });
     }
-    for (text, ids) in group_guidance(checks) {
+    for (text, ids, gaps) in group_guidance(checks, verbose) {
         match ids.as_slice() {
             [id] if lookup => {
                 lines.push(format!("  {text}"));
@@ -821,24 +989,55 @@ fn coverage_gaps<'g>(
                 lines.push(id_line(ids, "  "));
             }
         }
+        lines.extend(origins(&gaps, "    ", verbose));
     }
-    lines.extend(unnamed);
+    lines.extend(
+        unnamed
+            .into_iter()
+            .flat_map(|(text, origins)| std::iter::once(text).chain(origins)),
+    );
     lines
 }
 
 /// The message without its leading advisory ID, which the label or lookup of
 /// its group names: identical causes group only without it.
-fn message(gap: &Gap) -> &str {
+pub(super) fn message(gap: &Gap) -> &str {
     advisory_id(gap)
         .and_then(|id| gap.message.strip_prefix(id)?.strip_prefix(" — "))
         .unwrap_or(&gap.message)
+}
+
+/// When to come back to a check that did not stop. The backend's next step
+/// already says what to do, so only a time is added to it. Verbose text keeps
+/// the exact time.
+pub(super) fn retry_note(gap: &Gap, verbose: bool) -> Option<String> {
+    let at = gap.retry_at.as_deref().and_then(|at| {
+        if verbose {
+            Some(sanitize(at))
+        } else {
+            retry_minute(at)
+        }
+    });
+    let unsaid = gap.next_step.trim().is_empty();
+    match (gap.progress.as_deref(), at) {
+        (Some("continuing"), Some(at)) => Some(format!("Read again after {at}.")),
+        (Some("continuing"), None) if unsaid => {
+            Some("GitHits is still checking; read again later.".into())
+        }
+        (Some("request_again"), Some(at)) => Some(format!("Request again after {at}.")),
+        (Some("request_again"), None) if unsaid => {
+            Some("Request again to continue this check.".into())
+        }
+        (None, Some(at)) => Some(format!("(retry after {at}).")),
+        _ => None,
+    }
 }
 
 /// Each check keeps the backend's reason and next step. One advisory's reasons
 /// come first and a shared next step appears once; one with a time to come back
 /// stays whole. Reason-code, then text order (UTF-16, as in TypeScript) keeps
 /// identical guidance identical whatever the order of the checks.
-fn guidance(gaps: &[&Gap]) -> String {
+fn guidance(gaps: &[&Gap], verbose: bool) -> String {
     let mut gaps = gaps.to_vec();
     gaps.sort_by_cached_key(|gap| {
         (
@@ -848,22 +1047,7 @@ fn guidance(gaps: &[&Gap]) -> String {
     });
     let (mut reasons, mut steps, mut retries) = (Vec::new(), Vec::new(), BTreeSet::new());
     for gap in gaps {
-        let at = gap.retry_at.as_deref().and_then(retry_minute);
-        // The backend's next step already says what to do; only a time is added.
-        let unsaid = gap.next_step.trim().is_empty();
-        let note = match (gap.progress.as_deref(), at) {
-            (Some("continuing"), Some(at)) => Some(format!("Read again after {at}.")),
-            (Some("continuing"), None) if unsaid => {
-                Some("GitHits is still checking; read again later.".into())
-            }
-            (Some("request_again"), Some(at)) => Some(format!("Request again after {at}.")),
-            (Some("request_again"), None) if unsaid => {
-                Some("Request again to continue this check.".into())
-            }
-            (None, Some(at)) => Some(format!("(retry after {at}).")),
-            _ => None,
-        };
-        let Some(note) = note else {
+        let Some(note) = retry_note(gap, verbose) else {
             reasons.push(prose(message(gap)));
             steps.push(prose(&gap.next_step));
             continue;
@@ -938,6 +1122,9 @@ pub(super) mod tests {
             all_affected_known: true,
             confirmed: true,
             shows_bundled: true,
+            verbose: false,
+            patches_stated: &|_| false,
+            origins_stated: HashSet::new(),
             severity_filtered: false,
             target: "pypi:demo@1.0".into(),
             syntax: VulnerabilitySyntax::Cli,

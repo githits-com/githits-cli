@@ -1,6 +1,7 @@
 mod batch;
 mod coverage;
 mod coverage_json;
+mod coverage_text;
 mod details;
 pub use batch::{VulnerabilityBatchOutcome, VulnerabilityBatchQuery};
 mod origins;
@@ -189,15 +190,14 @@ impl VulnerabilityQuery {
                 fields.push(VulnerabilityGroup::UpgradeProfiles);
             }
         }
-        // Verbose text still shows each check on its own.
+        // Verbose text still shows the checks of an upgrade on their own.
         if self.json_output {
-            fields.extend([
-                VulnerabilityGroup::UpgradeCoverage,
-                VulnerabilityGroup::Components,
-                VulnerabilityGroup::ComponentDetails,
-            ]);
-        } else if !self.verbose {
-            fields.push(VulnerabilityGroup::Components);
+            fields.push(VulnerabilityGroup::UpgradeCoverage);
+        }
+        fields.push(VulnerabilityGroup::Components);
+        // Compact text says how many are undecided, not why.
+        if self.json_output || self.verbose {
+            fields.push(VulnerabilityGroup::ComponentDetails);
         }
         if self.include_transitive {
             fields.push(VulnerabilityGroup::TransitiveAdvisories);
@@ -222,7 +222,10 @@ impl VulnerabilityQuery {
             filters,
             mut vulnerabilities,
         } = self.fetch(api, &request).await?;
-        let summary = vulnerabilities.summary.take().ok_or_else(malformed)?;
+        let mut summary = vulnerabilities.summary.take().ok_or_else(malformed)?;
+        if !self.json_output {
+            coverage::beside_reasons(&mut summary.coverage_gaps);
+        }
         let bundled = vulnerabilities.bundled.ok_or_else(malformed)?.groups;
         let bundled_ids: HashSet<_> = bundled
             .iter()

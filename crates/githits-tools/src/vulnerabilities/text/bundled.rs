@@ -27,7 +27,9 @@ pub(in crate::vulnerabilities) fn compact_section(
     checks: &[&VulnerabilityCoverageGap],
     guidance: Option<&Guidance>,
     verified: bool,
+    verbose: bool,
 ) -> Vec<String> {
+    let entries: Vec<_> = installed.iter().collect();
     let platforms = distinct(installed.iter().map(|group| group.platform));
     // One affected platform is in the heading. A platform is checked when it has
     // any result, affected or not.
@@ -79,17 +81,20 @@ pub(in crate::vulnerabilities) fn compact_section(
             };
             let all: Vec<_> = own.iter().chain(folded.iter().flatten()).copied().collect();
             rows.push(row.line());
-            rows.extend(
-                origins::row_labels(&all, coverage)
-                    .iter()
-                    .map(|label| format!("    {label}")),
-            );
+            // Verbose text gives origins in full with the undecided components.
+            if !verbose {
+                rows.extend(
+                    origins::row_labels(&all, coverage)
+                        .iter()
+                        .map(|label| format!("    {label}")),
+                );
+            }
             rows.extend(upstream_line(&own, "    "));
             if !ids.is_empty() {
                 rows.push(id_line(&ids, "    "));
             }
             rows.extend(caveats(&own).map(|text| format!("    {text}")));
-            rows.extend(component_check_lines(checks, installed, &all));
+            rows.extend(component_check_lines(checks, &entries, &all, verbose));
             names.push(row.platforms);
             for smaller in &folded {
                 let own = ranked(smaller.iter().copied());
@@ -169,7 +174,7 @@ fn component_releases<'a>(
 }
 
 const OPTIONAL_FEATURE: &str = "optional_feature_applicability";
-const PATCH_STATE: &str = "downstream_patch_state";
+pub(super) const PATCH_STATE: &str = "downstream_patch_state";
 
 /// Each advisory with its flags, which must agree before platforms share a row.
 /// Two flags are not part of it, because the text names what they apply to.
@@ -678,7 +683,7 @@ mod tests {
 
     fn section(groups: &[VulnerabilityPlatformGroup], coverage: &[Coverage]) -> Vec<String> {
         let installed: Vec<_> = groups.iter().map(Installed::from).collect();
-        compact_section(&installed, coverage, &[], None, false)
+        compact_section(&installed, coverage, &[], None, false, false)
     }
 
     #[test]

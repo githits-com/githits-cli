@@ -1,8 +1,11 @@
 use crate::publications::{Links, primary, publisher_name};
 mod bundled;
-use super::coverage::{Known, Listed, Open, is_command_row};
+use super::coverage::{
+    Known, Listed, Open, component_check_lines, is_command_row, is_release_check,
+};
+use super::origins::{affected_origins, merged_lines};
 use super::outcome;
-use super::platforms::id_line;
+use super::platforms::{At, id_line};
 use super::project::{
     advisory_dates, advisory_summary, bundled_scores, bundled_severity_counts, compare_for_text,
     severity_band,
@@ -16,9 +19,10 @@ use super::{
 use crate::format::{escape_line_value, sanitize, shell_quote, wrap_terminal_prose};
 pub(super) use bundled::{batch_checks, compact_section};
 use githits_api::{
-    VulnerabilityComponentCoverage, VulnerabilityCoverageGap, VulnerabilityUpgradeReason,
+    VulnerabilityComponentCoverage, VulnerabilityCoverageGap, VulnerabilityDistributionOrigin,
+    VulnerabilityUpgradeReason,
 };
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -156,7 +160,29 @@ impl VulnerabilityOutcome {
             versions: &self.upgrade_paths,
             details: &self.upgrade_path_details,
         };
-        let open = self.open(&installed, options);
+        // Groups list only the files that match, so their flags speak for a
+        // component only with as many files as it has.
+        let patches_stated = |row: &VulnerabilityComponentCoverage| {
+            let own = self.bundled.iter().filter(|group| {
+                Installed::from(*group).same_place(row)
+                    && group
+                        .uncertainty_flags
+                        .iter()
+                        .flatten()
+                        .any(|flag| flag == bundled::PATCH_STATE)
+            });
+            let files: HashSet<_> = own.flat_map(|group| group.member_paths.iter()).collect();
+            show_bundled
+                && row.unchecked_vendor_patch_member_count == row.member_count
+                && files.len() as u64 >= row.member_count
+        };
+        let origins_stated = self
+            .bundled
+            .iter()
+            .filter(|_| show_bundled && options.verbose)
+            .flat_map(|group| affected_origins(group, &self.component_coverage))
+            .collect();
+        let open = self.open(&installed, &patches_stated, origins_stated, options);
         if count == 0 {
             let filtered =
                 self.query.min_severity.is_some() || self.query.include_withdrawn == Some(true);
@@ -285,12 +311,13 @@ impl VulnerabilityOutcome {
                     AdvisoryStyle::Package
                 },
                 &open.findings,
+                &open.headings,
             ));
         }
         let mut affected = Vec::new();
         if show_bundled && !installed.is_empty() {
             blocks.push(if options.verbose {
-                self.bundled_text(&installed, options, &mut links)
+                self.bundled_text(&installed, &open.component_checks, options, &mut links)
             } else {
                 let verified = upgrade.as_ref().is_some_and(|upgrade| upgrade.verified);
                 affected = compact_section(
@@ -299,6 +326,7 @@ impl VulnerabilityOutcome {
                     &open.component_checks,
                     self.guidance.as_ref(),
                     verified,
+                    false,
                 );
                 wrap_lines(&affected, options.width)
             });
@@ -323,6 +351,7 @@ impl VulnerabilityOutcome {
                     options,
                     AdvisoryStyle::Related,
                     &open.related.reasons,
+                    &[],
                 ));
             }
             self.sources.append_related(&mut section, options.width);
@@ -397,16 +426,14 @@ impl VulnerabilityOutcome {
         format!("{}\n", blocks.join("\n\n"))
     }
 
-    /// The checks compact text leaves open. Verbose text lists each check with
-    /// its evidence instead.
+    /// What GitHits could not decide, each in the one place that prints it.
     fn open<'a>(
         &'a self,
         installed: &'a [Installed<'a>],
+        patches_stated: &'a dyn Fn(&VulnerabilityComponentCoverage) -> bool,
+        origins_stated: HashSet<&'a VulnerabilityDistributionOrigin>,
         options: VulnerabilityTextOptions,
     ) -> Open<'a> {
-        if options.verbose {
-            return Open::default();
-        }
         fn names(row: &VulnerabilityAdvisory) -> Vec<&str> {
             std::iter::once(&row.osv_id)
                 .chain(&row.aliases)
@@ -451,6 +478,9 @@ impl VulnerabilityOutcome {
                 None | Some(VulnerabilityScope::Affected | VulnerabilityScope::All)
             ),
             severity_filtered: self.query.min_severity.is_some(),
+            verbose: options.verbose,
+            patches_stated,
+            origins_stated,
             target: format!("{}:{}{version}", package.registry, package.name),
             syntax: options.syntax,
         })
@@ -522,35 +552,6 @@ impl VulnerabilityOutcome {
                 &format!("{}.", reasons.join(". ")),
                 options.width,
             ));
-        }
-        if !self.summary.coverage_gaps.is_empty() && options.verbose {
-            let mut lines = vec!["Advisory coverage gaps".into()];
-            let mut recovery = Vec::new();
-            for gap in &self.summary.coverage_gaps {
-                lines.push(prose(&advisory_gap_message(gap)));
-                if let Some(id) = gap.advisory_id.as_deref().filter(|id| !id.is_empty()) {
-                    lines.extend(lookup_line(
-                        &[id],
-                        options.syntax == VulnerabilitySyntax::Cli,
-                        "",
-                    ));
-                }
-                let next_step = gap.retry_at.as_ref().map_or_else(
-                    || prose(&gap.next_step),
-                    |retry_at| prose(&format!("{} Scheduled retry: {retry_at}.", gap.next_step)),
-                );
-                if !recovery.contains(&next_step) {
-                    recovery.push(next_step);
-                }
-            }
-            lines.extend(recovery);
-            blocks.push(
-                lines
-                    .iter()
-                    .map(|line| keep_lookup_whole(line, |line| wrap_indented(line, options.width)))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            );
         }
         blocks.join("\n")
     }
@@ -722,8 +723,15 @@ impl VulnerabilityOutcome {
             .filter(|row| row.assessment_status == "unknown")
             .count() as u64;
         if selected && listed > 0 {
+            let bundled = open.headings.iter().flatten().count() as u64;
+            let only = match bundled {
+                0 => String::new(),
+                1 if listed == 1 => ", only for a bundled component".into(),
+                _ if bundled == listed => ", only for bundled components".into(),
+                _ => format!(", {bundled} of them only for bundled components"),
+            };
             sentences.push(format!(
-                "Showing {listed} undecided {}.",
+                "Showing {listed} undecided {}{only}.",
                 plural(listed, "advisory", "advisories")
             ));
         }
@@ -851,17 +859,57 @@ impl VulnerabilityOutcome {
     fn bundled_text(
         &self,
         installed: &[Installed<'_>],
+        checks: &[&VulnerabilityCoverageGap],
         options: VulnerabilityTextOptions,
         links: &mut Links,
     ) -> String {
+        let entries: Vec<_> = installed.iter().collect();
         let mut lines = vec![bundled::BUNDLED_COMPONENTS_HEADING.into()];
+        // Another row of the same library can have the same files, such as one
+        // for an optional feature. They are listed once.
+        let mut listed = HashSet::new();
+        let mut listed_origins = HashSet::new();
         for component in bundled::unique(self.bundled.iter().map(|g| g.component.as_str())) {
-            for group in self.bundled.iter().filter(|g| g.component == component) {
+            let groups = self.bundled.iter().zip(installed);
+            for (group, entry) in groups.filter(|(group, _)| group.component == component) {
                 let platform = platform_name(&group.platform);
                 let members = group.member_paths.len() as u64;
+                let keys: Vec<_> = group
+                    .member_paths
+                    .iter()
+                    .map(|path| {
+                        (
+                            component,
+                            &group.component_version,
+                            &group.artifact_path,
+                            path,
+                        )
+                    })
+                    .collect();
+                let repeated = !keys.is_empty() && keys.iter().all(|key| listed.contains(key));
+                listed.extend(keys);
+                // An origin lists its own files. Wheels of a platform share theirs.
+                let own = affected_origins(group, &self.component_coverage);
+                let place = (component, &group.component_version, &group.platform, own);
+                let origins: Vec<_> = own
+                    .iter()
+                    .filter(|_| !repeated)
+                    .map(|origin| (group.platform.as_str(), origin))
+                    .collect();
+                let shown = !origins.is_empty() && listed_origins.insert(place);
+                let origin_lines = if shown {
+                    merged_lines(&origins, &[&group.platform], "    ")
+                } else {
+                    Vec::new()
+                };
                 let files = group
                     .member_paths
                     .iter()
+                    .filter(|path| {
+                        !repeated
+                            && !(shown
+                                && own.iter().any(|origin| origin.member_paths.contains(path)))
+                    })
                     .map(|path| format!("    File: {}", escape_line_value(path)));
                 let count = group.advisory_count;
                 let noun = plural(count, "advisory", "advisories");
@@ -912,8 +960,9 @@ impl VulnerabilityOutcome {
                     .collect::<Vec<_>>();
                 proof.extend(uncertainty);
                 let mut line = format!(
-                    "  {identity} | {group_count}, {members} matching {}",
-                    plural(members, "file", "files")
+                    "  {identity} | {group_count}, {members} matching {}{}",
+                    plural(members, "file", "files"),
+                    if repeated { " (listed above)" } else { "" }
                 );
                 if !proof.is_empty() {
                     line.push_str(" | ");
@@ -923,6 +972,8 @@ impl VulnerabilityOutcome {
                     "{line} | artifact {}",
                     sanitize(&group.artifact_path)
                 ));
+                lines.extend(origin_lines);
+                lines.extend(component_check_lines(checks, &entries, &[entry], true));
                 lines.extend(files);
                 let scores: HashMap<_, _> = bundled_scores(&group.component_severity).collect();
                 for id in super::severity::ranked_ids(group) {
@@ -973,7 +1024,7 @@ impl VulnerabilityOutcome {
             .into_iter()
             // Keep each escaped path intact, including embedded spaces.
             .map(|line| {
-                if line.starts_with("    File: ") {
+                if line.trim_start().starts_with("File: ") {
                     line
                 } else {
                     keep_lookup_whole(&line, |line| wrap_indented(line, options.width))
@@ -1254,6 +1305,7 @@ fn advisory_list(
     options: VulnerabilityTextOptions,
     style: AdvisoryStyle,
     checks: &[Option<String>],
+    headings: &[Option<String>],
 ) -> String {
     let labels: Vec<_> = rows.iter().map(severity_label).collect();
     let label_width = labels.iter().map(String::len).max().unwrap_or_default();
@@ -1264,26 +1316,40 @@ fn advisory_list(
             .then(|| shared_evidence_context(rows))
             .flatten(),
     };
-    let mut blocks: Vec<_> = rows
-        .iter()
-        .zip(labels)
-        .enumerate()
-        .map(|(index, (row, label))| {
-            let check = checks.get(index).and_then(Option::as_deref);
-            advisory_text(
-                links,
-                row,
-                &label,
-                label_width,
-                options,
-                style,
-                &layout,
-                check,
-            )
-        })
-        .collect();
-    if layout.row {
-        blocks = vec![blocks.join("\n")];
+    // Rows without a heading come first, so that none reads as part of a group.
+    let heading = |index: usize| headings.get(index).and_then(Option::as_deref);
+    let mut groups = upgrades::group_by(rows.iter().zip(labels).enumerate(), |(index, _)| {
+        heading(*index)
+    });
+    groups.sort_by_key(|(heading, _)| heading.is_some());
+    let mut render = |(index, (row, label)): (usize, (&VulnerabilityAdvisory, String))| {
+        // The heading says what is undecided, so an entry without a check of
+        // its own has no reason to print.
+        let check = checks
+            .get(index)
+            .and_then(Option::as_deref)
+            .or_else(|| heading(index).map(|_| ""));
+        advisory_text(
+            links,
+            row,
+            &label,
+            label_width,
+            options,
+            style,
+            &layout,
+            check,
+        )
+    };
+    let mut blocks = Vec::new();
+    for (heading, own) in groups {
+        let mut own: Vec<_> = own.into_iter().map(&mut render).collect();
+        if layout.row {
+            own = vec![own.join("\n")];
+        }
+        if let (Some(heading), Some(first)) = (heading, own.first_mut()) {
+            *first = format!("{}\n{first}", wrap_prose(heading, options.width));
+        }
+        blocks.extend(own);
     }
     if let Some(shared) = &layout.shared_evidence {
         let mut head = vec!["Repository check referenced below:".to_owned()];
@@ -1534,13 +1600,12 @@ fn advisory_text(
         },
         str::to_owned,
     );
-    if incomplete
-        || (assessment == "unknown"
-            && !row.assessment_reasons.is_empty()
-            && reasons.is_empty()
-            && notice.is_none()
-            && style != AdvisoryStyle::Related)
-    {
+    let unexplained = assessment == "unknown"
+        && !row.assessment_reasons.is_empty()
+        && reasons.is_empty()
+        && notice.is_none()
+        && style != AdvisoryStyle::Related;
+    if check != Some("") && (incomplete || unexplained) {
         let message = if reasons.is_empty() {
             INCOMPLETE_ASSESSMENT
         } else {
@@ -1909,7 +1974,9 @@ pub(crate) fn reviewed_fix_notice(reasons: &[String]) -> Option<&'static str> {
 
 /// A report reason. Listed gaps state why shipped-code checks are incomplete,
 /// including a remainder gap for checks beyond the backend's display limit, so
-/// the summary reason is not repeated above them.
+/// the summary reason is not repeated above them. A reason about one advisory
+/// is left to the check that names the advisory: "Version could not be
+/// evaluated" is wrong for a release with other advisories confirmed.
 pub(crate) fn report_assessment_reason(
     reason: &str,
     gaps: &[VulnerabilityCoverageGap],
@@ -1918,6 +1985,12 @@ pub(crate) fn report_assessment_reason(
     if reason.eq_ignore_ascii_case("SHIPPED_COMPONENTS_INCOMPLETE")
         && !(gaps.is_empty() && rows.is_empty())
     {
+        return None;
+    }
+    let one_advisory = ["INVALID_VERSION", "RELATED_APPLICABILITY_UNPROVED"]
+        .iter()
+        .any(|own| reason.eq_ignore_ascii_case(own));
+    if one_advisory && !gaps.iter().all(is_release_check) {
         return None;
     }
     assessment_reason(reason)
@@ -1975,11 +2048,35 @@ pub(crate) fn assessment_reason(reason: &str) -> Option<&'static str> {
     })
 }
 
-/// Lines of a section, wrapped at their own indent. Command rows stay whole.
+/// A reason or a note, which continues under its text rather than its count.
+fn is_reason(line: &str) -> bool {
+    let Some((label, _)) = line.trim_start().split_once(": ") else {
+        return false;
+    };
+    let count = label.strip_suffix(", still being checked").unwrap_or(label);
+    let scope = label
+        .strip_prefix("Also (")
+        .and_then(|scope| scope.strip_suffix(')'));
+    label == "Also"
+        || scope.is_some_and(|scope| !scope.contains(')'))
+        || (!count.is_empty() && count.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+/// Lines of a section, wrapped at their own indent. Command and file rows stay
+/// whole.
 pub(super) fn wrap_lines(lines: &[String], width: usize) -> String {
     lines
         .iter()
-        .map(|line| keep_lookup_whole(line, |line| wrap_indented(line, width)))
+        .map(|line| {
+            if line.trim_start().starts_with("File: ") {
+                return sanitize(line);
+            }
+            keep_lookup_whole(line, |line| {
+                let prefix = &line[..line.len() - line.trim_start().len()];
+                let more = if is_reason(line) { "  " } else { "" };
+                wrap_words(line, width, prefix, &format!("{prefix}{more}"))
+            })
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -2276,6 +2373,45 @@ mod tests {
             assert_eq!(
                 advisory_gap_message(&gaps[0]),
                 format!("CVE-2024-25062 — {message}")
+            );
+        }
+    }
+
+    #[test]
+    fn a_wrapped_reason_continues_under_its_text() {
+        let lines = [
+            "    12, still being checked: No release tag matches the commit",
+            "    Also (any platform, stopped): No release tag matches it",
+            "    Check: the release notes for the affected versions first",
+            "    File: package/a deliberately long path/with spaces/lib.so",
+        ]
+        .map(str::to_owned);
+        assert_eq!(
+            wrap_lines(&lines, 40),
+            concat!(
+                "    12, still being checked: No release\n",
+                "      tag matches the commit\n",
+                "    Also (any platform, stopped): No\n",
+                "      release tag matches it\n",
+                "    Check: the release notes for the\n",
+                "    affected versions first\n",
+                "    File: package/a deliberately long path/with spaces/lib.so",
+            )
+        );
+    }
+
+    /// A reason about one advisory is wrong for a release with others confirmed.
+    #[test]
+    fn a_reason_about_one_advisory_is_left_to_its_check() {
+        let gap = |id| gap("invalid_range", "Unusable.", "Check it.", id);
+        for reason in ["INVALID_VERSION", "RELATED_APPLICABILITY_UNPROVED"] {
+            assert_eq!(
+                report_assessment_reason(reason, &[gap(Some("A"))], &[]),
+                None
+            );
+            assert_eq!(
+                report_assessment_reason(reason, &[gap(None)], &[]),
+                assessment_reason(reason)
             );
         }
     }
