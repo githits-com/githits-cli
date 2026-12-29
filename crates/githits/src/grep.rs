@@ -10,7 +10,6 @@ use std::process::ExitCode;
 
 #[derive(Args)]
 #[command(
-    args_override_self = true,
     after_help = r"Search indexed code and docs. Defaults are case-sensitive RE2 regex, zero
 context and all repository files. Package hosted docs are independent of
 repository filters. Use -- before a pattern starting with a dash.

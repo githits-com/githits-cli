@@ -1617,7 +1617,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
             .filter(|_| name == "cryptography")
             .map(|id| {
                 json!({
-                    "check":"shipped_components","reason":"diverged_git_fix_boundary",
+                    "advisory_count":null,"sample_advisory_ids":null,"check":"shipped_components","reason":"diverged_git_fix_boundary",
                     "message":diverged_reason,
                     "next_step":next_step,"retry_at":(id == "CVE-fixture").then_some(advisory_retry_at),
                     "advisory_id":id,
@@ -1631,27 +1631,27 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
         let new_gap_step = "Verify the component's publisher.";
         if name == "cryptography" {
             coverage_gaps.push(json!({
-                "check":"cve_list_package_claims","reason":"projection_incomplete",
+                "advisory_count":null,"sample_advisory_ids":null,"check":"cve_list_package_claims","reason":"projection_incomplete",
                 "message":importing_message,"next_step":importing_step,"retry_at":retry_at,"advisory_id":null,
             }));
             coverage_gaps.push(json!({
-                "check":"package_version_ranges","reason":"invalid_range",
+                "advisory_count":null,"sample_advisory_ids":null,"check":"package_version_ranges","reason":"invalid_range",
                 "message":"The package version range could not be evaluated.","next_step":next_step,
                 "retry_at":null,"advisory_id":null,
             }));
             coverage_gaps.extend([
                 json!({
-                    "check":"package_version_ranges","reason":"invalid_range","advisory_id":"CVE-2026-144970",
+                    "advisory_count":null,"sample_advisory_ids":null,"check":"package_version_ranges","reason":"invalid_range","advisory_id":"CVE-2026-144970",
                     "message":"An advisory range for this release could not be evaluated.","next_step":next_step,"retry_at":null,
                 }),
                 json!({
-                    "check":"shipped_components","reason":"related_component_unproved","advisory_id":"CVE-2026-144970",
+                    "advisory_count":null,"sample_advisory_ids":null,"check":"shipped_components","reason":"related_component_unproved","advisory_id":"CVE-2026-144970",
                     "message":"The affected component's inclusion is unverified.","next_step":next_step,"retry_at":null,
                 }),
             ]);
             coverage_gaps.extend(["CVE-fixture-future", "CVE-fixture-other"].map(|id| {
                 json!({
-                    "check":"shipped_components","reason":"unknown_registry_observation",
+                    "advisory_count":null,"sample_advisory_ids":null,"check":"shipped_components","reason":"unknown_registry_observation",
                     "message":format!("{id} — {new_gap_message}"),"next_step":new_gap_step,"advisory_id":id,"retry_at":null,
                 })
             }));
@@ -1847,7 +1847,14 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                 for (index, output) in outputs.into_iter().enumerate() {
                     let cli = index == 0;
                     let flat = output.split_whitespace().collect::<Vec<_>>().join(" ");
-                    assert!(flat.contains("0 regular package advisories affect this version"));
+                    let band = if name == "cryptography" {
+                        "high"
+                    } else {
+                        "unrated"
+                    };
+                    assert!(flat.contains(&format!(
+                        "1 advisory affects bundled components (1 {band}); none are known to affect the package itself."
+                    )), "{flat}");
                     assert!(flat.contains(&format!("{component} {component_version}")));
                     assert_eq!(
                         flat.contains("Advisory coverage gaps"),
@@ -2300,11 +2307,7 @@ fn pkg_info_json_reports_a_lookup_failure_in_stdout_with_exit_status_one() {
 
 #[test]
 fn help_and_version_are_available_with_invalid_network_configuration() {
-    for args in [
-        vec!["--help"],
-        vec!["--version"],
-        vec!["pkg", "info", "--help"],
-    ] {
+    for args in [vec!["--help"], vec!["pkg", "info", "--help"]] {
         let output = without_npm_update_check()
             .args(args)
             .env("GITHITS_ENV", "wrong")
@@ -2315,6 +2318,67 @@ fn help_and_version_are_available_with_invalid_network_configuration() {
         assert!(!output.stdout.is_empty());
         assert!(output.stderr.is_empty());
     }
+}
+
+/// TypeScript prints the bare version at the root and in every subcommand.
+#[test]
+fn version_is_bare_and_an_operand_after_the_delimiter() {
+    let run = |args: &[&str]| {
+        without_npm_update_check()
+            .args(args)
+            .env("GITHITS_ENV", "wrong")
+            .env("GITHITS_PUBLIC_API_URL", "wrong")
+            .output()
+            .unwrap()
+    };
+    for args in [
+        &["--version"][..],
+        &["-V"],
+        &["--no-color", "-V"],
+        &["grep", "-V"],
+        &["pkg", "vulns", "npm:x", "--version"],
+        &["grep", "needle", "npm:x", "--path", "--version"],
+    ] {
+        let output = run(args);
+        assert!(output.status.success(), "{args:?}");
+        assert!(output.stderr.is_empty(), "{args:?}");
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            concat!(env!("CARGO_PKG_VERSION"), "\n"),
+            "{args:?}"
+        );
+    }
+    for args in [
+        &["pkg", "vulns", "--", "-V"][..],
+        &["grep", "needle", "npm:x", "--path=--version"],
+    ] {
+        let operand = run(args);
+        assert_eq!(operand.status.code(), Some(1), "{args:?}");
+        assert!(operand.stdout.is_empty(), "{args:?}");
+    }
+}
+
+/// TypeScript accepts a repeated flag, and the last repeated value wins.
+#[test]
+fn repeated_options_are_accepted() {
+    let body: Value = serde_json::from_str(EXPRESS).unwrap();
+    let (url, server) = api_fixture_server("200 OK", body.to_string());
+    let output = without_npm_update_check()
+        .args(["pkg", "info", "npm:express@4.21.2"])
+        .args(["--json", "--json", "--verbose", "--verbose"])
+        .env("GITHITS_ENV", "prod")
+        .env("GITHITS_PUBLIC_API_URL", url)
+        .env("GITHITS_API_TOKEN", "local-cli-wire-fixture")
+        .output()
+        .unwrap();
+    server.join().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(data["results"][0]["info"]["version"], "4.21.2", "{data}");
 }
 
 #[test]
@@ -5497,7 +5561,7 @@ mod vulnerability_batch {
             }]);
         }
         if status == "unknown" {
-            assessment["coverage_gaps"] = json!([{"check":"range","reason":"unresolved",
+            assessment["coverage_gaps"] = json!([{"advisory_count":null,"sample_advisory_ids":null,"check":"range","reason":"unresolved",
                 "message":"Uncertain range","advisory_id":"GHSA-example",
                 "next_step":"Check upstream","retry_at":null}]);
         }
@@ -5534,7 +5598,10 @@ mod vulnerability_batch {
             assert_eq!(words.matches("fix none reported").count(), 2, "{text}");
             assert!(text.contains("GHSA-second") && text.contains("GHSA-third"));
             assert!(words.contains("fixed in 4.0.7 (source-reported)"));
-            assert!(words.contains("3 affected | 3 unrated"), "{text}");
+            assert!(
+                words.contains("3 advisories affect this version (3 unrated)."),
+                "{text}"
+            );
         }
     }
 
@@ -5648,6 +5715,12 @@ mod vulnerability_batch {
                     let candidate = &bundled["bundledUpgradeGuidance"]["candidates"][0];
                     assert_eq!(candidate["components"][0]["fixesComponent"], true);
                     assert_eq!(candidate["components"][0]["clearedAdvisoryCount"], 3);
+                    assert_eq!(candidate["status"], "PARTIAL");
+                    assert_eq!(
+                        bundled["bundledUpgradeGuidance"]["status"],
+                        "CHECKS_IN_PROGRESS"
+                    );
+                    assert_eq!(bundled["assessmentStatus"], "affected");
                     assert_eq!(candidate["coverageGaps"][0]["advisoryId"], "GHSA-bundle");
                     assert_eq!(
                         candidate["coverageGaps"][0].get("retryAt"),
@@ -5681,9 +5754,9 @@ mod vulnerability_batch {
                         "{text}"
                     );
                     let primary = if verbose {
-                        "  [3] GHSA-example (GITHUB_PROJECT) - https://example.org/original"
+                        "  [3] GHSA-example (GitHub) - https://example.org/original"
                     } else {
-                        "    GITHUB_PROJECT  https://example.org/original\n"
+                        "    GitHub  https://example.org/original\n"
                     };
                     assert!(text.contains(primary), "{text}");
                     // The unknown finding has no citable publication, so its source URL stays.
@@ -5705,8 +5778,8 @@ mod vulnerability_batch {
                         !words.contains("Bundled-component checks are incomplete"),
                         "{words}"
                     );
-                    assert!(words.contains("2/3 complete, 1 incomplete, 0 failed"));
-                    assert!(words.contains("Affected through bundled code."));
+                    assert!(words.contains("Vulnerabilities: 2 of 3 targets affected, 1 with none confirmed; 1 assessment incomplete."));
+                    assert!(words.contains("3 advisories affect bundled components; none are known to affect the package itself."));
                     assert!(words.contains("tar 6.2.1, 7.0.0: 3 advisories | highest critical 9"));
                     assert!(words.contains(
                         "Upgrade: form-data 5.0.0 fixes 1 of 1 component | other checks failed or incomplete"
@@ -6009,12 +6082,12 @@ mod vulnerability_batch {
                     "GHSA-example",
                     "4.0.7",
                     "unknown",
-                    "unsupported",
+                    "Advisory checks are not supported for this registry.",
                     "Lookup failed",
                     "Try again.",
                     "Check upstream",
                     "https://example.org/advisory",
-                    "4/7 complete, 2 incomplete, 1 failed",
+                    "Vulnerabilities: 2 of 7 targets affected, 2 with no known advisories, 1 with",
                 ] {
                     assert!(text.contains(expected), "{text}");
                 }
@@ -6362,7 +6435,10 @@ mod vulnerability_batch {
         assert!(request.contains(r#""version":"v1.0.0""#));
         assert!(output.status.success());
         let text = String::from_utf8(output.stdout).unwrap();
-        assert!(text.contains("0/2 complete, 2 incomplete"), "{text}");
+        assert!(
+            text.contains("0 of 2 targets affected, 1 with none confirmed, 1 not checked"),
+            "{text}"
+        );
         assert!(text.contains("Some advisory data is unavailable"));
         assert!(!text.contains("No known"));
 
@@ -6431,7 +6507,10 @@ mod vulnerability_batch {
                 );
             } else {
                 let text = String::from_utf8(output.stdout).unwrap();
-                assert!(text.contains("3/4 complete, 1 incomplete"), "{text}");
+                assert!(
+                    text.contains("0 of 4 targets affected, 3 with no known advisories, 1 not"),
+                    "{text}"
+                );
                 assert!(text.contains("pypi:demo@1.2\n  Inspected version: 1.2.0"));
                 assert!(text.contains("vcpkg:openssl@1.1.1n\n  Inspected version: 1.1.1n#2"));
                 assert!(text.contains("Inspected version unconfirmed"));
@@ -6836,11 +6915,40 @@ fn advisory_lookup_problem_keeps_one_detailed_diagnostic_and_ambiguity_candidate
         let d = &diagnostics[0];
         assert_eq!(d["message"], "Source diagnostic.");
         assert_eq!(d["section"], "ADVISORY");
+        let result = &serde_json::from_slice::<Value>(&output.stdout).unwrap()["results"][0];
+        if code == "NOT_FOUND" {
+            assert_eq!(result["advisoryResult"]["status"], "NOT_FOUND");
+        } else {
+            assert!(result.get("advisoryResult").is_none());
+        }
         if code == "AMBIGUOUS_VULNERABILITY_ID" {
             assert_eq!(d["candidateIds"], serde_json::json!(["OSV-a", "OSV-b"]));
             assert_eq!(d["candidateIdsTruncated"], true);
         }
     }
+}
+
+/// The recovery text of an unknown ID, as TypeScript prints it.
+#[test]
+fn unknown_advisory_keeps_its_recovery_text() {
+    let problem = json!({"code":"NOT_FOUND","detail":"Lookup summary.","retryable":false});
+    let (api, server) = api_fixture_server("404 Not Found", problem.to_string());
+    let output = without_npm_update_check()
+        .env("GITHITS_API_TOKEN", "fixture")
+        .env("GITHITS_PUBLIC_API_URL", api)
+        .args(["vulns", "CVE-2099-99999"])
+        .output()
+        .unwrap();
+    server.join().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let text = String::from_utf8(output.stdout).unwrap();
+    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        words.contains(
+            "NOT_FOUND: Lookup summary. No retained publisher record was found for this ID or its recorded aliases."
+        ),
+        "{text}"
+    );
 }
 
 #[test]

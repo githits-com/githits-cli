@@ -48,6 +48,7 @@ import {
   normalizePkgInfoComparisonJson,
   parseCliSmokeArgs,
   parseRootHelpCommands,
+  vulnerabilityOpening,
 } from "./cli-smoke.ts";
 import { FAKE_BROWSER_SCRIPT } from "./cli-smoke-login.ts";
 import { parseMcpCallArgs } from "./mcp-call.ts";
@@ -404,6 +405,16 @@ it("rejects missing advisory publications, report details and artifact evidence"
       compareVulnerabilityText("package\n", `package\n${line}\n`).unexpected,
     ).toEqual(["terminal text"]);
   }
+});
+
+it("compares the opening verdict of a vulnerability report", () => {
+  expect(
+    vulnerabilityOpening(
+      "pkg @ 1.0.0 | pypi\n2 advisories affect bundled components (1 high, 1\nlow); none are known to affect the package itself.\nAdvisory sources: x.\n",
+    ),
+  ).toBe(
+    "2 advisories affect bundled components (1 high, 1 low); none are known to affect the package itself.",
+  );
 });
 
 it("keeps vulnerability comparison gaps separate from changed package evidence", () => {

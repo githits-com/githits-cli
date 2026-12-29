@@ -671,7 +671,7 @@ async fn compact_rack_batch_links_only_confirmed_target_advisories() {
                 .split_whitespace()
                 .collect::<Vec<_>>()
                 .join(" "),
-            format!("[1] {ID} (GITHUB_PROJECT), SECOND-ORIGINAL (custom) - {URL}"),
+            format!("[1] {ID} (GitHub), SECOND-ORIGINAL (custom) - {URL}"),
         );
     }
 
@@ -917,6 +917,31 @@ async fn verifies_selected_items_and_excerpts_only_non_action_quotes() {
             .join(" ")
             .contains("Storage Connections Upgrade first")
     );
+    // The TypeScript rendering of a statement that contains a list and code.
+    let mut fenced = row.clone();
+    let items = &mut fenced["changelog_statements"]["items"];
+    items[1]["context"]["text"] = json!("Routes changed:\n");
+    items[1]["text"] = json!(
+        "\n* Wildcards need a name\n  ```js\n  app.get('/*splat', handler)\n    next()\n  ```"
+    );
+    let fenced = input(request.clone())
+        .prepare()
+        .unwrap()
+        .run(&fixture(&fenced))
+        .await
+        .unwrap()
+        .text(options);
+    assert!(
+        fenced.contains(concat!(
+            "Storage Connections Routes changed:\n",
+            "  * Wildcards need a name\n",
+            "    ```js\n",
+            "    app.get('/*splat', handler)\n",
+            "      next()\n",
+            "    ```...\n",
+        )),
+        "{fenced}"
+    );
     for syntax in [UpgradeReviewSyntax::Cli, UpgradeReviewSyntax::Mcp] {
         let nested = report.text(UpgradeReviewTextOptions {
             syntax,
@@ -933,7 +958,7 @@ async fn verifies_selected_items_and_excerpts_only_non_action_quotes() {
 
     assert_eq!(text.matches(&quote).count(), 1);
     assert!(text.contains(&format!("{}...", "界".repeat(240))));
-    assert!(text.contains("Excerpt; use verbose"));
+    assert!(text.contains("Excerpt. Use verbose for the full bounded quote."));
     assert!(text.contains("--verbose --json"));
     assert_eq!(
         report

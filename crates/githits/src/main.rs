@@ -50,7 +50,7 @@ const CLIENT_VERSION: &str = match PREVIEW_VERSION {
 };
 
 #[derive(Parser)]
-#[command(version = CLIENT_VERSION, about = "GitHits CLI", after_help = r#"Getting started:
+#[command(version = CLIENT_VERSION, args_override_self = true, about = "GitHits CLI", after_help = r#"Getting started:
   githits init
   githits login
   githits mcp
@@ -196,15 +196,15 @@ async fn main() -> ExitCode {
 }
 
 async fn run_cli(argv: &[OsString]) -> ExitCode {
-    // Commander handles version before dispatching setup or removal, even
-    // after another option. A literal "--" ends option processing.
+    // Commander handles version before dispatching any command, even after
+    // another option, and prints it bare. This includes a separate option value:
+    // `--path --version` prints the version, and `--path=--version` searches.
+    // A literal "--" ends option processing.
     if argv
-        .get(1)
-        .is_some_and(|arg| arg == "init" || arg == "uninstall")
-        && argv[2..]
-            .iter()
-            .take_while(|arg| *arg != "--")
-            .any(|arg| arg == "--version" || arg.as_encoded_bytes().starts_with(b"-V"))
+        .iter()
+        .skip(1)
+        .take_while(|arg| *arg != "--")
+        .any(|arg| arg == "--version" || arg.as_encoded_bytes().starts_with(b"-V"))
     {
         println!("{CLIENT_VERSION}");
         return ExitCode::SUCCESS;

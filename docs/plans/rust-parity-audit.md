@@ -77,24 +77,11 @@ means `npm:express@5.2.1`, `missing` means `npm:express@9999.0.0`, and
 
 ## Native defects
 
-The public API already serves what these need, or they need no data.
-`githits-tools` owns rendering and projection, `githits-api` the typed
-responses and `githits` the command line.
+The twelve differences found by the audit are fixed. This row remains.
 
 | Difference | Where to fix |
 | --- | --- |
-| The `pkg vulns` headline counts only regular package advisories when bundled components are affected. `bundled_advisory_count` and per-component severity are served. | `githits-tools`, `vulnerabilities/text.rs` |
-| Batch reports open with assessment counts instead of affected targets, and omit bundled advisories from each target's opening. | `githits-tools`, `vulnerabilities/batch.rs` |
-| Older wording: `Records:` for `Advisory sources:`, `Potentially affected` for `Affected`, and `Native history` in `pkg info`. Source rows repeat the advisory ID and show publisher codes such as `CVE_LIST`. | `githits-tools`, `vulnerabilities/source_checks.rs`, `vulnerabilities/text/bundled.rs`, `format/text.rs` and `publications.rs` |
-| Findings in one severity band are ordered by date. TypeScript text orders them by score and ID. | `githits-tools`, `vulnerabilities/text.rs` |
-| Upgrade comparisons drop the served `installed_versions`. | `githits-api`, `VulnerabilityUpgradeComparison` |
-| Report coverage gaps drop the served `advisory_count` and `sample_advisory_ids`. | `githits-api`, `VulnerabilityCoverageGap` |
-| Batch JSON lowercases bundled upgrade statuses. TypeScript and the native single report use uppercase. | `githits-tools`, `vulnerabilities/batch.rs` |
-| Details JSON omits an empty `related.sourceDetails` array. | `githits-tools`, `vulnerabilities` |
-| Upgrade statements collapse fenced code into prose. | `githits-tools`, `upgrade_review` |
-| An unknown advisory ID loses its status and recovery text. The API returns `404 NOT_FOUND`. | `githits`, `vulns.rs`, `Lookup::fail` |
-| `--version` prints `githits 0.50.0`. TypeScript prints `0.50.0`. | `githits`, `main.rs` |
-| Repeated `--json` or `--verbose` is rejected. TypeScript accepts it. | `githits`, `main.rs` |
+| A batch target with several affected bundled components has no advisory total or severity split in its opening. With one component it has the count but no split. The deployed batch response has a count for each component but no advisory IDs, and components can share advisories. | Read the IDs from batch `platform_groups` when the port selects the merged fields. See [Public API gaps](#public-api-gaps). `githits-tools`, `vulnerabilities/batch.rs`, `opening` |
 
 ## Public API gaps
 
@@ -120,22 +107,29 @@ and upgrade review assessments. GraphQL names are the fields the TypeScript clie
 | Why sources disagree, and the `disputed` scope | `analysis`, `nonAffectingDisagreementCount` and the `disputedOnly` argument | `analysis` on advisories and batch findings, `non_affecting_disagreement_count`, and a `disputed_only=true` query parameter used with `advisory_scope=non_affecting`. The scope enum is closed in v1 and gains no value. | On main |
 | Upstream advisories for a vcpkg port | `upstreamAdvisories` | `upstream_advisories` on `VulnerabilityEvidence` and `BatchVulnerabilityAssessment` | On main |
 | Examples of non-affecting advisories in a clean verbose report | `nonAffectingExamples` and `latestAdvisoryModifiedAt` | `non_affecting_examples` on `VulnerabilityEvidence`, with `latest_advisory_modified_at` | On main |
-| Matching file, source and verified fix for each bundled advisory | `evidence.bundledArtifact` | Per-advisory matches on `VulnerabilityBundled`, read from a new `bundledMatches` field on the backend's advisory page | Next change |
+| Matching file, source and verified fix for each bundled advisory | `evidence.bundledArtifact` | Per-advisory matches on `VulnerabilityBundled`, embedded through the bundled details selector | Next change |
 | Whether each upgrade review advisory was fully assessed | `assessmentStatus` and `assessmentReasons` | The same fields in snake case on upgrade review advisories | Next change |
 | `example --explain` | `includeExplanation` on the REST request | An explanation option on `ExampleRequest`. Native returns `UNSUPPORTED_OPTION` before generation. | Not planned yet |
 
 This confirms the three expected gaps: component coverage rows, distribution
 origins and upgrade path details. All three are closed on main.
 
-Return bundled matches inside the advisory page. TypeScript fetches evidence
-beyond the first five entries with one request per advisory. Verbose
-`opencv-python` needed 8 report pages and then 124 such requests.
+Return bundled matches inside the advisory page. At 0.50.0 TypeScript fetched
+evidence beyond the first five entries with one request per advisory. Verbose
+`opencv-python` needed 8 report pages and then 124 such requests. This needs no
+new backend field. The advisory page can carry eight evidence entries for each
+advisory on a larger bundled page. On the development service, a page of 40
+findings cost 466 of the 500 allowed. The public API's bundled details selector
+embeds evidence the same way.
 
 ## Accepted changes
 
 - Planned retirements: `docs`, `code files`, `code read` and `code grep`.
   Native routing, certificate stores and proxy handling are documented
   [migration differences](../implementation/config.md#native-proxy-settings).
+- Upgrade review JSON gives resolved versions only when both releases resolved.
+  For `npm:express@5.0.0..999.999.999` TypeScript returns
+  `currentResolvedVersion` alone. The paired smoke still reports this.
 - Useful native additions: `licenseInfo.explanation`, evidence `advisoryUrl`
   and `sourceContentChanged`, sample advisory IDs in batch gaps, and
   transitive severity buckets, affected package count, publications and

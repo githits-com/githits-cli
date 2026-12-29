@@ -232,7 +232,7 @@ async fn missing_facets_render_as_absent_and_unavailable() {
     };
     assert_eq!(
         host.call("pkg_info", json!({"target":"npm:tiny"})).await,
-        "tiny @ 1.0.0\n\nVulnerabilities  Latest: unavailable\n                 Native history: unavailable\n"
+        "tiny @ 1.0.0\n\nVulnerabilities  Not available\n                 All versions: not available\n"
     );
     host.api.groups = LATEST;
     assert_eq!(
@@ -266,7 +266,7 @@ async fn unresolved_advisories_include_the_host_action_for_the_resolved_release(
             ..TextOptions::default()
         },
     );
-    assert!(text.contains("Native history: 5 known advisories across all versions"));
+    assert!(text.contains("All versions: 5 known advisories for the package itself"));
     assert!(text.contains("Registry latest"));
     assert!(text.contains("Inspect unresolved advisories: fixture action npm:express@4.21.2"));
     let without_action = format_text(&result, TextOptions::default());
@@ -661,7 +661,7 @@ async fn detailed_overview_projects_license_and_history_without_claiming_release
     ]});
     let release = &mut fixture["selected_version"];
     release["license_info"] = json!({"identified_expression":null,"display_value":"MIT","release_value":null,"kind":"context","scope":"repository","status":"classified","explanation":"Repository only","limitations":[{"code":"relationship_unresolved","source":"repository","message":"No release match was established for the package with the supplied repository data and license expression."}],"policy_evidence":{"basis":"provider_detection","terms":["MIT"],"references":[{"label":"source"}]}});
-    release["recent_changelogs"] = json!([{"version":"1.0.0","body":"\n## Changes\nmore","published_at":"2026-01-03T00:00:00Z"},{"version":null,"normalized_version":"0.9.0"},{"version":null}]);
+    release["recent_changelogs"] = json!([{"version":"1.0.0","body":"\n## Changes to the route parser\nmore","published_at":"2026-01-03T00:00:00Z"},{"version":null,"normalized_version":"0.9.0"},{"version":null}]);
     let target = Target::parse("npm:tiny").unwrap();
     let result = target
         .run(
@@ -707,7 +707,7 @@ async fn detailed_overview_projects_license_and_history_without_claiming_release
     );
     assert_eq!(
         data["recentChanges"],
-        json!([{"version":"1.0.0","summary":"Changes","date":"2026-01-03"},{"version":"0.9.0"}])
+        json!([{"version":"1.0.0","summary":"Changes to the route parser","date":"2026-01-03"},{"version":"0.9.0"}])
     );
     let text = format_text(
         &result,
@@ -721,14 +721,16 @@ async fn detailed_overview_projects_license_and_history_without_claiming_release
         text.split_once("License evidence")
             .unwrap()
             .1
-            .split_once("Native advisory history")
+            .split_once("dvisories for the package itself (")
             .unwrap()
             .0
             .lines()
             .all(|line| line.len() <= 40)
     );
-    assert!(text.contains("critical  GHSA-one  2026-01-03"));
-    assert!(text.contains("Recent changes\n  1.0.0  2026-01-03  Changes"));
+    assert!(text.contains("  critical  GHSA-one  2026-01-03\n    "));
+    assert!(text.contains(
+        "Recent changes\n  1.0.0  2026-01-03  Changes to the\n                     route parser"
+    ));
     assert!(!text.contains('\u{1b}'));
     fixture["selected_version"]["requested_version"] = json!("1.0.0");
     fixture["selected_version"]["license"] = json!("MIT");
@@ -823,7 +825,7 @@ async fn overview_distinguishes_registry_provenance_and_an_incomplete_assessment
         .unwrap();
     let text = format_text(&report, TextOptions::default());
     assert!(text.contains("Package registry  Maven Central (https://repo1.maven.org/maven2)"));
-    assert!(text.contains("Vulnerabilities   Latest: 0 known to affect this release"));
+    assert!(text.contains("Vulnerabilities   None confirmed to affect this version"));
     assert!(text.contains("Advisory range could not be evaluated."));
     let report = target
         .run(
@@ -920,7 +922,8 @@ async fn default_selection_explains_registry_latest_without_reselecting_a_versio
                 .contains(explanation),
             "{text}"
         );
-        assert!(text.contains("Selected: none affected"));
+        let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(words.contains("Vulnerabilities None known to affect this version"));
         let info = format_json(&report);
         assert!(info["vulnerabilities"].get("affectsLatest").is_none());
         assert_eq!(info["vulnerabilities"]["affectsSelectedVersion"], false);
@@ -941,7 +944,7 @@ async fn long_overview_lookup_stays_on_one_line_and_keeps_the_separator() {
     let gaps: Vec<_> = ids
         .iter()
         .map(|id| {
-            json!({"check":"shipped_components","reason":"invalid_range",
+            json!({"advisory_count":null,"sample_advisory_ids":null,"check":"shipped_components","reason":"invalid_range",
                 "advisory_id":id,"message":format!("{id} — The range is invalid."),
                 "next_step":"Check the publisher's ranges.","retry_at":null})
         })
@@ -995,7 +998,7 @@ async fn long_overview_lookup_stays_on_one_line_and_keeps_the_separator() {
 async fn overview_groups_gap_guidance_and_preserves_each_explanation_in_detailed_output() {
     let mut fixture: Value = serde_json::from_str(MINIMAL).unwrap();
     let gaps: Vec<_> = ["A","B","C","D"].into_iter().map(|id| json!({
-        "check":"package_version_ranges","reason":"invalid_range","advisory_id":id,
+        "advisory_count":null,"sample_advisory_ids":null,"check":"package_version_ranges","reason":"invalid_range","advisory_id":id,
         "message":format!("{id} — Invalid range."),"next_step":"Check the release.","retry_at":null
     })).collect();
     fixture["security"] = json!({
@@ -1037,7 +1040,7 @@ async fn overview_groups_gap_guidance_and_preserves_each_explanation_in_detailed
     );
     let single = format_text(&compact, TextOptions::default());
     assert!(
-        single.contains("Records: OSV registry (refresh partial)\n4 unresolved advisory checks")
+        single.contains("Advisory sources: records found in OSV (last update incomplete).\n4 unresolved advisory checks")
     );
     assert!(!single.contains("Check current maintainer"));
     // CLI readers get the advisory lookup; MCP and embedded text have no such command.
@@ -1076,7 +1079,7 @@ async fn overview_groups_gap_guidance_and_preserves_each_explanation_in_detailed
     let verbose = format_text(&detailed, TextOptions::default());
     assert!(verbose.contains("D — Invalid range. Check the release."));
     let data = format_json(&detailed);
-    assert!(verbose.contains("OSV registry: records read, refresh partial, success 2026-01-02 00:00Z, full\n  2026-01-01 00:00Z"));
+    assert!(verbose.contains("OSV: records found (last update incomplete); last updated 2026-01-02 00:00Z,\n  last full import 2026-01-01 00:00Z"), "{verbose}");
     assert_eq!(
         data["vulnerabilities"]["corpusChecks"],
         json!([{
@@ -1123,7 +1126,7 @@ async fn explicit_latest_keeps_registry_ordering_evidence() {
 
 #[tokio::test]
 async fn incomplete_overviews_show_retry_guidance_once_and_avoid_generic_duplicates() {
-    let retry = json!({"check":"release_metadata","reason":"pending","message":"Waiting.",
+    let retry = json!({"advisory_count":null,"sample_advisory_ids":null,"check":"release_metadata","reason":"pending","message":"Waiting.",
         "next_step":"Check later.","retry_at":"2026-12-17T14:30:00Z","advisory_id":null});
     let target = Target::parse("npm:tiny").unwrap();
     for (status, reasons, gaps, unknown, expected) in [
@@ -1353,7 +1356,9 @@ async fn overview_disagreement_does_not_change_completeness() {
             );
             let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
             assert!(
-                words.contains("Records: OSV registry GitHub and the project disagree"),
+                words.contains(
+                    "Advisory sources: records found in OSV. GitHub and the project disagree"
+                ),
                 "{text}"
             );
             assert_eq!(

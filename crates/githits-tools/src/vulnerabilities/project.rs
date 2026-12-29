@@ -3,7 +3,7 @@ use crate::format::{date, json_score};
 use crate::publications::{primary, publication_json, publisher};
 use githits_api::{VulnerabilityBundledComponentScoreGroup, VulnerabilityBundledGroup};
 use serde_json::{Value, json};
-use std::cmp::Reverse;
+use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
@@ -14,6 +14,36 @@ fn guidance_status(value: &str, known: &[&str]) -> Value {
     } else {
         json!(value)
     }
+}
+
+/// The JSON spelling of a report's upgrade status, single or batch.
+pub(super) fn upgrade_status(status: &str) -> Value {
+    guidance_status(
+        status,
+        &[
+            "verified_replacement_available",
+            "checks_in_progress",
+            "no_fixed_upstream_release",
+            "no_newer_stable_release",
+            "no_verified_replacement",
+        ],
+    )
+}
+
+/// The JSON spelling of one upgrade candidate's status, single or batch.
+pub(super) fn candidate_status(status: &str) -> Value {
+    guidance_status(
+        status,
+        &[
+            "verified",
+            "partial",
+            "still_affected",
+            "incompatible_platform",
+            "conditional_platform",
+            "checks_in_progress",
+            "unverified",
+        ],
+    )
 }
 
 impl VulnerabilityOutcome {
@@ -220,30 +250,10 @@ impl VulnerabilityOutcome {
         }
         if let Some(guidance) = &self.guidance {
             let mut projected = json!(guidance);
-            projected["status"] = guidance_status(
-                &guidance.status,
-                &[
-                    "verified_replacement_available",
-                    "checks_in_progress",
-                    "no_fixed_upstream_release",
-                    "no_newer_stable_release",
-                    "no_verified_replacement",
-                ],
-            );
+            projected["status"] = upgrade_status(&guidance.status);
             for (index, candidate) in guidance.candidates.iter().enumerate() {
                 let row = &mut projected["candidates"][index];
-                row["status"] = guidance_status(
-                    &candidate.status,
-                    &[
-                        "verified",
-                        "partial",
-                        "still_affected",
-                        "incompatible_platform",
-                        "conditional_platform",
-                        "checks_in_progress",
-                        "unverified",
-                    ],
-                );
+                row["status"] = candidate_status(&candidate.status);
                 row["packageCheck"] = guidance_status(
                     &candidate.package_check,
                     &[
@@ -510,7 +520,9 @@ fn severity_rank(score: Option<f64>) -> usize {
     }
 }
 
-pub(super) fn severity_counts(rows: &[VulnerabilityAdvisory]) -> [usize; 6] {
+pub(super) fn severity_counts<'a>(
+    rows: impl IntoIterator<Item = &'a VulnerabilityAdvisory>,
+) -> [usize; 6] {
     let mut counts = [0; 6];
     for row in rows {
         let bucket = if row.is_malicious == Some(true) {
@@ -537,8 +549,8 @@ pub(super) fn sort_advisories(rows: &mut [VulnerabilityAdvisory]) {
     rows.sort_by_cached_key(advisory_order);
 }
 
-/// Report order: active first, malware first, then severity, recency and ID.
-pub(super) fn advisory_order(row: &VulnerabilityAdvisory) -> impl Ord + use<> {
+/// JSON order: active first, malware first, then severity, recency and ID.
+fn advisory_order(row: &VulnerabilityAdvisory) -> impl Ord + use<> {
     (
         date(row.withdrawn_at.as_deref()).is_some(),
         Reverse(row.is_malicious == Some(true)),
@@ -546,6 +558,26 @@ pub(super) fn advisory_order(row: &VulnerabilityAdvisory) -> impl Ord + use<> {
         Reverse(date(row.published_at.as_deref())),
         row.osv_id.clone(),
     )
+}
+
+/// Text order: like JSON, but by score within a band instead of by date, which
+/// batches do not have.
+pub(super) fn compare_for_text(
+    left: &VulnerabilityAdvisory,
+    right: &VulnerabilityAdvisory,
+) -> Ordering {
+    let rank = |row: &VulnerabilityAdvisory| {
+        (
+            date(row.withdrawn_at.as_deref()).is_some(),
+            Reverse(row.is_malicious == Some(true)),
+            Reverse(severity_rank(row.severity_score)),
+        )
+    };
+    let score = |row: &VulnerabilityAdvisory| row.severity_score.unwrap_or_default().max(0.0);
+    rank(left)
+        .cmp(&rank(right))
+        .then_with(|| score(right).total_cmp(&score(left)))
+        .then_with(|| left.osv_id.cmp(&right.osv_id))
 }
 
 pub(super) fn version_key(version: &str) -> (Vec<u64>, bool, Option<String>) {

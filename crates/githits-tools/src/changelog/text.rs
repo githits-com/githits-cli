@@ -382,8 +382,21 @@ fn annotation(label: &ChangelogClassification) -> (Option<String>, &'static str,
     )
 }
 
-/// Keep nested bullets and code distinct while wrapping prose at the caller's width.
 fn render_quote(lines: &mut Vec<String>, text: &str, prefix: &str, width: usize) {
+    render_statement(lines, text, prefix, width, 6, false);
+}
+
+/// Keep nested bullets and code distinct while wrapping prose at the caller's
+/// width. The first line follows `prefix`, and all others start at column
+/// `base`. `marker` keeps the bullet of the first line, for a prefix without one.
+pub(crate) fn render_statement(
+    lines: &mut Vec<String>,
+    text: &str,
+    prefix: &str,
+    width: usize,
+    base: usize,
+    marker: bool,
+) {
     static BULLET: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^ *(?:[-*+]|[0-9]+[.)]) +").expect("literal markdown bullet pattern")
     });
@@ -394,7 +407,11 @@ fn render_quote(lines: &mut Vec<String>, text: &str, prefix: &str, width: usize)
         let leading = safe.len() - safe.trim_start_matches(' ').len();
         let value = if index == 0 {
             content_indent = BULLET.find(&safe).map_or(0, |found| found.end());
-            &safe[content_indent..]
+            if marker {
+                safe.trim_start()
+            } else {
+                &safe[content_indent..]
+            }
         } else {
             safe.trim_start()
         };
@@ -405,7 +422,7 @@ fn render_quote(lines: &mut Vec<String>, text: &str, prefix: &str, width: usize)
         let indent = if index == 0 {
             prefix.to_owned()
         } else {
-            " ".repeat(6 + leading)
+            " ".repeat(base + leading)
         };
         let fence = value.starts_with("```") || value.starts_with("~~~");
         let nested_bullet = BULLET.is_match(value.trim_start());
@@ -414,7 +431,7 @@ fn render_quote(lines: &mut Vec<String>, text: &str, prefix: &str, width: usize)
             lines.push(format!("{indent}{value}"));
         } else {
             let continuation = if index == 0 {
-                "      ".into()
+                " ".repeat(base)
             } else {
                 format!("{indent}{}", if nested_bullet { "  " } else { "" })
             };

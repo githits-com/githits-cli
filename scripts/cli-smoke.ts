@@ -3684,12 +3684,22 @@ function assertUpgradePathDetails(
   );
 }
 
+/** The verdict under a report's title: what is affected and how severely. */
+export function vulnerabilityOpening(text: string): string {
+  const lines = text.split("\n").slice(1);
+  const end = lines.findIndex((line) => line.endsWith("."));
+  return lines
+    .slice(0, end + 1)
+    .join(" ")
+    .trim();
+}
+
 export function compareVulnerabilityJson(
   actual: unknown,
   expected: unknown,
 ): PackageComparison {
   return compareJsonFields(actual, expected, (path) =>
-    /^(?:summary\.(?:latestAdvisoryModifiedAt|samplePublishers|nonAffectingExamples)|registryRepository|bundledUpgradeGuidance\.(?:candidates\.\d+\.components\.\d+\.installedVersions|(?:candidates\.\d+\.)?coverageGaps\.\d+\.divergedFixBoundary)|advisories\.\d+\.relationship|bundledAdvisoryGroups\.\d+\.advisories\.\d+\.matches)$/.test(
+    /^(?:summary\.(?:latestAdvisoryModifiedAt|samplePublishers|nonAffectingExamples)|registryRepository|bundledUpgradeGuidance\.(?:(?:candidates\.\d+\.)?coverageGaps\.\d+\.divergedFixBoundary)|advisories\.\d+\.relationship|bundledAdvisoryGroups\.\d+\.advisories\.\d+\.matches)$/.test(
       path,
     ),
   );
@@ -4151,6 +4161,24 @@ async function runVulnerabilityCliSubset(
     return;
   }
   assertJsonOutput(probe, "vulnerability probe");
+
+  if (options.compare) {
+    // The headline alone: other text waits for fields the public API lacks.
+    const argv = ["pkg", "vulns", "pypi:opencv-python@5.1.0.95"];
+    const [actual, expected] = await Promise.all(
+      [options.target, options.compare].map(async (target) => {
+        const output = await runCliWithEnv(argv, env, target);
+        assert(output.exitCode === 0, "bundled headline: lookup failed");
+        return vulnerabilityOpening(output.stdout);
+      }),
+    );
+    assert(
+      /^\d+ advisories affect bundled components \(/.test(actual!),
+      `bundled headline omits bundled advisories: ${actual}`,
+    );
+    assertDeepEqual(actual, expected, "bundled vulnerability headline");
+    console.log("Matched bundled vulnerability headline");
+  }
 
   const bundled = "npm:@bufbuild/buf-linux-x64@1.49.0";
   const cases = [
@@ -7814,6 +7842,39 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
   );
 }
 
+/** Version output and repeated flags match without a network or sign-in. */
+async function runVersionAndFlagSmoke(
+  native: CliLaunchTarget,
+  baseline: CliLaunchTarget,
+): Promise<void> {
+  const isolated = createIsolatedSmokeEnvironment("githits-cli-flags-");
+  try {
+    for (const argv of [
+      ["--version"],
+      ["-V"],
+      ["pkg", "vulns", "npm:express", "--version"],
+      ["grep", "needle", "npm:express", "--path", "--version"],
+      ["pkg", "vulns", "npm:express", "--json", "--json"],
+      ["pkg", "info", "npm:express", "--verbose", "--verbose", "--json"],
+    ]) {
+      const [actual, expected] = await Promise.all(
+        [native, baseline].map(async (target) => {
+          const { exitCode, stdout, stderr } = await runCliWithEnv(
+            argv,
+            isolated.env,
+            target,
+          );
+          return { exitCode, stdout, stderr };
+        }),
+      );
+      assertDeepEqual(actual, expected, `githits ${argv.join(" ")}`);
+    }
+    console.log("Matched version output and repeated flags");
+  } finally {
+    isolated.cleanup();
+  }
+}
+
 export async function main(argv = process.argv.slice(2)): Promise<void> {
   const options = parseCliSmokeArgs(argv);
   cliLaunchTarget = options.target;
@@ -7825,6 +7886,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
       options.target.kind === "native" && options.compare,
       "Auth smoke requires a release binary and a built TypeScript comparison",
     );
+    await runVersionAndFlagSmoke(options.target, options.compare);
     await runAuthLifecycleSmoke(options.target, options.compare);
     await runLoginSmoke(options.target, options.compare);
     return;

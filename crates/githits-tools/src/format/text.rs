@@ -223,12 +223,10 @@ pub(super) fn format_package_text(
             fields.push(("Downloads", value));
         }
     }
-    let label = if super::overview::assesses_selected_version(release) {
-        "Selected"
-    } else {
-        "Latest"
-    };
-    fields.push(("Vulnerabilities", vulnerability_status(report, label)));
+    fields.push((
+        "Vulnerabilities",
+        vulnerability_status(report, options.vulnerability_syntax),
+    ));
 
     let label_width = fields
         .iter()
@@ -243,7 +241,14 @@ pub(super) fn format_package_text(
             let value = match label {
                 "Requested" | "Registry latest" | "License context" | "Vulnerabilities" => value
                     .lines()
-                    .map(|line| wrap(line, value_width, true))
+                    .map(|line| {
+                        // A command pastes as one line.
+                        if line.starts_with(FINDINGS_LABEL) {
+                            sanitize(line)
+                        } else {
+                            wrap(line, value_width, true)
+                        }
+                    })
                     .collect::<Vec<_>>()
                     .join("\n")
                     .replace('\n', &format!("\n{indent}")),
@@ -348,7 +353,7 @@ pub(super) fn format_package_text(
                 sections.push(lines.join("\n"));
             }
         }
-        sections.extend(super::overview::history_text(report, |title| {
+        sections.extend(super::overview::history_text(report, width, |title| {
             color(title, "1;36")
         }));
         if let Some(notes) = release
@@ -358,16 +363,16 @@ pub(super) fn format_package_text(
         {
             let heading = color("Selected-release changelog", "1;36");
             let line = if notes.has_changelog {
-                let mut fields = vec![sanitize(&release.resolved_version)];
-                fields.extend(date(notes.entry.published_at.as_deref()));
-                fields.extend(
-                    changelog_summary(notes.entry.body.as_deref()).map(|value| sanitize(&value)),
-                );
-                fields.join("  ")
+                super::overview::change_row(
+                    &sanitize(&release.resolved_version),
+                    date(notes.entry.published_at.as_deref()).as_deref(),
+                    changelog_summary(notes.entry.body.as_deref()).as_deref(),
+                    width,
+                )
             } else {
-                "No notes for this release.".into()
+                "  No notes for this release.".into()
             };
-            sections.push(format!("{heading}\n  {line}"));
+            sections.push(format!("{heading}\n{line}"));
         }
     }
     format!("{}\n", sections.join("\n\n"))
@@ -481,29 +486,50 @@ fn advisory_coverage(
     lines
 }
 
-fn vulnerability_status(report: &PackageInfo, label: &str) -> String {
+const FINDINGS_LABEL: &str = "Advisories and fixes: ";
+
+fn vulnerability_status(
+    report: &PackageInfo,
+    syntax: Option<crate::VulnerabilitySyntax>,
+) -> String {
     let security = report.security.as_ref();
     let mut lines = Vec::new();
     if let Some(security) = security {
         let total = security.affected_vulnerability_count;
         let unknown = security.unknown_vulnerability_count;
         let status = if total > 0 {
-            format!("{total} affected")
+            let verb = if total == 1 { "affects" } else { "affect" };
+            format!("{total} {verb} this version")
         } else {
             match security.assessment_status.as_str() {
-                "unsupported" => "vulnerability data unavailable for this registry".into(),
-                "not_assessed" => "no release assessed".into(),
-                "unknown" => "0 known to affect this release".into(),
+                "unsupported" => "Advisory checks are not supported for this registry".into(),
+                "not_assessed" => "This version was not checked".into(),
+                "unknown" => "None confirmed to affect this version".into(),
                 "affected" | "non_affecting"
                     if unknown > 0 || security.assessment_complete == Some(false) =>
                 {
-                    "0 known to affect this release".into()
+                    "None confirmed to affect this version".into()
                 }
-                "affected" | "non_affecting" => "none affected".into(),
+                "affected" | "non_affecting" => "None known to affect this version".into(),
                 status => status.to_ascii_uppercase(),
             }
         };
-        lines.push(format!("{label}: {status}"));
+        lines.push(status);
+        if total > 0
+            && let Some(syntax) = syntax
+            && crate::vulnerabilities::supports_registry(&report.package.registry)
+        {
+            let target = format!(
+                "{}:{}@{}",
+                report.package.registry,
+                report.package.name,
+                report.selected_version.resolved_version
+            );
+            lines.push(format!(
+                "{FINDINGS_LABEL}{}",
+                crate::vulnerabilities::report_call(&target, syntax)
+            ));
+        }
         if unknown > 0 {
             let noun = if unknown == 1 {
                 "advisory"
@@ -511,23 +537,23 @@ fn vulnerability_status(report: &PackageInfo, label: &str) -> String {
                 "advisories"
             };
             lines.push(format!(
-                "{unknown} {noun} could not be evaluated for this release."
+                "{unknown} {noun} could not be evaluated for this version."
             ));
         }
     } else {
-        lines.push(format!("{label}: unavailable"));
+        lines.push("Not available".into());
     }
     let history = match report
         .advisory_history
         .as_ref()
         .map(|history| history.total)
     {
-        Some(0) => "none known across all versions".into(),
-        Some(1) => "1 known advisory across all versions".into(),
-        Some(total) => format!("{total} known advisories across all versions"),
-        None => "unavailable".into(),
+        Some(0) => "no known advisories for the package itself".into(),
+        Some(1) => "1 known advisory for the package itself".into(),
+        Some(total) => format!("{total} known advisories for the package itself"),
+        None => "not available".into(),
     };
-    lines.push(format!("Native history: {history}"));
+    lines.push(format!("All versions: {history}"));
     lines.join("\n")
 }
 

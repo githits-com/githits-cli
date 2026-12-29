@@ -15,7 +15,9 @@ use githits_api::{
 use unicode_width::UnicodeWidthStr;
 
 pub use crate::ChangelogSyntax as UpgradeReviewSyntax;
-use crate::changelog::{analysis_notices, empty_release_message, render_notice, render_statements};
+use crate::changelog::{
+    analysis_notices, empty_release_message, render_notice, render_statement, render_statements,
+};
 
 #[derive(Clone, Copy)]
 pub struct UpgradeReviewTextOptions {
@@ -106,6 +108,19 @@ impl UpgradeReviewOutcome {
         }
         report.advisory_sources();
         format!("{}\n", report.lines.join("\n").trim_end())
+    }
+}
+
+/// Blank lines around a quote are no part of its list.
+fn unpadded(value: &str) -> &str {
+    let content = value.len() - value.trim_start().len();
+    let start = value[..content].rfind('\n').map_or(0, |at| at + 1);
+    let value = &value[start..];
+    let tail = value.trim_end();
+    if value[tail.len()..].contains('\n') {
+        tail
+    } else {
+        value
     }
 }
 
@@ -237,7 +252,6 @@ impl Text {
                         ),
                         _ => "unclassified".into(),
                     };
-                    let context = item.context.as_ref().map_or("", |c| c.text.as_str());
                     let excerpt = if !matches!(&item.classification,githits_api::ChangelogClassification::Assessed(c) if c.tier==githits_api::ChangelogTier::MustAct)
                     {
                         item.text
@@ -247,37 +261,51 @@ impl Text {
                     } else {
                         None
                     };
-                    self.wrapped(
-                        "",
-                        &format!(
-                            "{}{} [{label}] {} {} {} {}{}",
-                            item.version,
-                            if item.source.as_deref() == Some("generated") {
-                                " (generated from commits)"
-                            } else {
-                                ""
-                            },
-                            item.heading.as_deref().unwrap_or_default(),
-                            item.context
-                                .as_ref()
-                                .and_then(|c| c.heading.as_deref())
-                                .filter(|h| Some(*h) != item.heading.as_deref())
-                                .unwrap_or_default(),
-                            context,
-                            excerpt.unwrap_or(&item.text),
-                            if item.text_truncated || excerpt.is_some() {
-                                "..."
-                            } else {
-                                ""
-                            }
-                        ),
-                        "  ",
-                        "",
+                    let intro = format!(
+                        "{}{} [{label}] {} {}",
+                        item.version,
+                        if item.source.as_deref() == Some("generated") {
+                            " (generated from commits)"
+                        } else {
+                            ""
+                        },
+                        item.heading.as_deref().unwrap_or_default(),
+                        item.context
+                            .as_ref()
+                            .and_then(|c| c.heading.as_deref())
+                            .filter(|h| Some(*h) != item.heading.as_deref())
+                            .unwrap_or_default(),
                     );
+                    let end = if item.text_truncated || excerpt.is_some() {
+                        "..."
+                    } else {
+                        ""
+                    };
+                    let context = item.context.as_ref().map_or("", |c| unpadded(&c.text));
+                    let quote = format!("{}{end}", unpadded(excerpt.unwrap_or(&item.text)));
+                    let parts: Vec<_> = [context, &quote]
+                        .into_iter()
+                        .filter(|part| !part.is_empty())
+                        .collect();
+                    if parts.iter().any(|part| part.contains('\n')) {
+                        // Nested items and code keep their lines, as in verbose output.
+                        let intro = sanitize(&intro);
+                        let intro = intro.split_whitespace().collect::<Vec<_>>().join(" ");
+                        render_statement(
+                            &mut self.lines,
+                            &parts.join("\n"),
+                            &format!("{intro} "),
+                            self.options.width,
+                            2,
+                            true,
+                        );
+                    } else {
+                        self.wrapped("", &format!("{intro} {}", parts.join(" ")), "  ", "");
+                    }
                     if excerpt.is_some() {
                         self.wrapped(
                             "",
-                            "Excerpt; use verbose for the full bounded quote.",
+                            "Excerpt. Use verbose for the full bounded quote.",
                             "  ",
                             "",
                         );
@@ -289,10 +317,10 @@ impl Text {
                             "",
                             match self.options.syntax {
                                 UpgradeReviewSyntax::Cli => {
-                                    "Statement truncated. Use --verbose --json for full text."
+                                    "Truncated. Use --verbose --json for full text."
                                 }
                                 UpgradeReviewSyntax::Mcp => {
-                                    "Statement truncated. Use verbose=true with JSON for full text."
+                                    "Truncated. Use verbose=true with format=\"json\" for full text."
                                 }
                             },
                             "  ",
@@ -1250,12 +1278,7 @@ impl Text {
         }
         self.section("Advisory sources", "1");
         for (index, link) in links.into_iter().enumerate() {
-            self.wrapped(
-                &format!("  [{}] ", index + 1),
-                &format!("{} - {}", link.label(), link.url),
-                "      ",
-                "",
-            );
+            self.wrapped(&format!("  [{}] ", index + 1), &link.row(), "      ", "");
         }
     }
 
