@@ -12,6 +12,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  realpath,
   rm,
   symlink,
   writeFile,
@@ -3942,7 +3943,7 @@ describe("initAction", () => {
   });
 
   it("wraps narrow-terminal prose without changing commands or paths", async () => {
-    const originalColumns = process.stdout.columns;
+    const width = Object.getOwnPropertyDescriptor(process.stdout, "columns");
     Object.defineProperty(process.stdout, "columns", {
       configurable: true,
       value: 40,
@@ -4055,10 +4056,8 @@ describe("initAction", () => {
         false,
       );
     } finally {
-      Object.defineProperty(process.stdout, "columns", {
-        configurable: true,
-        value: originalColumns,
-      });
+      if (width) Object.defineProperty(process.stdout, "columns", width);
+      else Reflect.deleteProperty(process.stdout, "columns");
     }
   });
 
@@ -7506,7 +7505,10 @@ describe("initUninstallAction", () => {
     it.skipIf(process.platform === "win32")(
       `preserves project links to user guidance (reverse: ${reverse})`,
       async () => {
-        const root = await mkdtemp(join(tmpdir(), "githits-guidance-"));
+        // Output names the resolved link target, and macOS links its temp folder.
+        const root = await realpath(
+          await mkdtemp(join(tmpdir(), "githits-guidance-")),
+        );
         try {
           const home = join(root, "home");
           const project = join(root, "project");
