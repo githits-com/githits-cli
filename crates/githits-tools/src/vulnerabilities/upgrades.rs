@@ -197,6 +197,10 @@ struct View<'a> {
     musl: Option<&'a str>,
     reason: Option<&'a Reason>,
     rows: Vec<Row<'a>>,
+    /// The components the backend says the upgrade fixes. Clearing every
+    /// installed advisory is not enough: the upgrade can add others. `None` on
+    /// one platform, where the counts decide.
+    fixes: Option<HashSet<&'a str>>,
 }
 
 impl<'a> View<'a> {
@@ -209,6 +213,14 @@ impl<'a> View<'a> {
             musl: None,
             reason: None,
             rows: candidate.components.iter().map(Row::from).collect(),
+            fixes: Some(
+                candidate
+                    .components
+                    .iter()
+                    .filter(|row| row.fixes_component == Some(true))
+                    .map(|row| row.component.as_str())
+                    .collect(),
+            ),
         }
     }
 
@@ -227,6 +239,7 @@ impl<'a> View<'a> {
             musl: own.and_then(|row| row.required_musl_version.as_deref()),
             reason: own.and_then(|row| row.reason.as_ref()),
             rows: own.map_or_else(Vec::new, |row| join_rows(&row.components)),
+            fixes: None,
         }
     }
 
@@ -717,7 +730,17 @@ pub(super) fn outcome<'a>(
     direct: bool,
     paths: &[String],
 ) -> Option<Outcome<'a>> {
-    let guidance = guidance.filter(|_| !groups.is_empty())?;
+    let Some(guidance) = guidance.filter(|_| !groups.is_empty()) else {
+        // Without guidance a replacement check can still say why.
+        let messages = groups
+            .iter()
+            .filter_map(|group| group.check?.message.as_deref());
+        let sentence = prose(&distinct(messages).join(" "));
+        return (!sentence.is_empty()).then(|| Outcome {
+            sentence,
+            ..Outcome::default()
+        });
+    };
     let wheels = wheels(groups, &guidance.candidates);
     if !wheels.is_empty() {
         return Some(platform_outcome(
@@ -1080,9 +1103,13 @@ pub(super) fn batch_rows(name: &str, groups: &[Installed<'_>], guidance: &Guidan
             let installed = advisories_by_component(own.iter().copied());
             let result = compare(&installed, view, false);
             let mut parts = vec![result.line(name, platforms)];
-            let (fixed, left): (Vec<_>, Vec<_>) = installed
-                .iter()
-                .partition(|(_, ids)| result.blocker.is_none() && result.cleared(ids) == ids.len());
+            let (fixed, left): (Vec<_>, Vec<_>) = installed.iter().partition(|(name, ids)| {
+                result.blocker.is_none()
+                    && view.fixes.as_ref().map_or_else(
+                        || result.cleared(ids) == ids.len(),
+                        |fixes| fixes.contains(name),
+                    )
+            });
             let names = |rows: &[&(&str, HashSet<&str>)]| {
                 rows.iter()
                     .map(|(name, _)| prose(name))
@@ -1668,5 +1695,56 @@ mod tests {
             ),
             "Upgrade to 2 fixes 2 of 3 bundled advisories."
         );
+    }
+
+    #[test]
+    fn a_batch_counts_the_components_the_backend_calls_fixed() {
+        let groups = [group("linux-x64", "ab")];
+        let installed: Vec<_> = groups.iter().map(Installed::from).collect();
+        let line = |fixes: bool, added: &str, open: &str, per_platform: bool| {
+            let mut compared = row(2, "", added, "");
+            compared["fixes_component"] = json!(fixes);
+            compared["unresolved_candidate_advisory_ids"] = json!(letters(open));
+            let candidate = if per_platform {
+                upgrade("2", &[on("linux-x64", &[compared])])
+            } else {
+                whole("2", "partial", &[compared])
+            };
+            let guidance: Guidance = serde_json::from_value(json!({
+                "status": "no_verified_replacement", "coverage_gaps": [], "upstream_releases": [],
+                "candidates": [candidate]
+            }))
+            .unwrap();
+            batch_rows("pkg", &installed, &guidance).join("\n")
+        };
+        assert!(line(true, "", "", false).contains("fixes 1 of 1 component"));
+        // Every installed advisory is cleared, but the upgrade brings its own.
+        for (added, open) in [("x", ""), ("", "y")] {
+            let text = line(false, added, open, false);
+            assert!(!text.contains("component"), "{text}");
+            // One platform's result follows from its counts.
+            let text = line(false, added, open, true);
+            assert!(text.contains("fixes 1 of 1 component"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_replacement_check_gives_its_reason_without_guidance() {
+        let groups = [
+            group("linux-x64", "a"),
+            group("linux-x64", "b"),
+            group("linux-musl-x64", "a"),
+        ];
+        let installed: Vec<_> = groups.iter().map(Installed::from).collect();
+        let result = outcome("pkg", &installed, None, false, &[]).unwrap();
+        assert_eq!(
+            result.sentence,
+            "No replacement was verified for the linux-x64 wheel. \
+             No replacement was verified for the linux-musl-x64 wheel."
+        );
+        assert!(!result.verified && result.review_target.is_none());
+        let mut silent = group("linux-x64", "a");
+        silent.replacement_check = None;
+        assert!(outcome("pkg", &[Installed::from(&silent)], None, false, &[]).is_none());
     }
 }

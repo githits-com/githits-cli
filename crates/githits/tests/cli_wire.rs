@@ -5561,6 +5561,7 @@ mod vulnerability_batch {
     fn comparison(component: &str, version: &str, cleared: usize, remaining: &[&str]) -> Value {
         json!({
             "component":component,"installed_versions":[version],"candidate_versions":[],
+            "fixes_component":remaining.is_empty(),
             "cleared_advisory_count":cleared,"remaining_advisory_ids":remaining,
             "unresolved_advisory_ids":[],"introduced_advisory_ids":[],
             "unresolved_candidate_advisory_ids":[]
@@ -6028,6 +6029,31 @@ mod vulnerability_batch {
             let body: Value =
                 serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
             assert_eq!(body["fields"], expected, "{spec} {flags:?}");
+        }
+        for (spec, format, verbose, expected) in [
+            ("pypi:requests@2.0.0", "text", false, profiles.as_str()),
+            ("pypi:requests@2.0.0", "text", true, &profiles),
+            ("pypi:requests@2.0.0", "json", false, base),
+            ("pypi:requests@2.0.0", "json", true, &profiles),
+            ("npm:demo@2.0.0", "text", true, base),
+        ] {
+            let body = json!({"results":[
+                result(0,"non_affecting",Some("4.0.6")),result(1,"non_affecting",Some("2.0.0"))
+            ]});
+            let (url, server) = api_fixture_server("200 OK", body.to_string());
+            let mut mcp = without_npm_update_check();
+            mcp.env("GITHITS_ENV", "prod")
+                .env("GITHITS_PUBLIC_API_URL", &url)
+                .env("GITHITS_API_TOKEN", "local-cli-wire-fixture");
+            let arguments = json!({
+                "targets":[SPECS[0], spec],"format":format,"verbose":verbose
+            });
+            let reply = call_mcp_tool(&mut mcp, "pkg_vulns", arguments);
+            assert_ne!(reply["isError"], true, "{reply}");
+            let request = server.join().unwrap();
+            let body: Value =
+                serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+            assert_eq!(body["fields"], expected, "MCP {spec} {format} {verbose}");
         }
     }
 
