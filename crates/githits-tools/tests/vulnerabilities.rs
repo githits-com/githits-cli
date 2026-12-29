@@ -3495,6 +3495,60 @@ async fn requests_upgrades_per_platform_only_where_the_layout_shows_them() {
     }
 }
 
+/// The unknown scope answers its own question: nothing is undecided only when
+/// the backend says so.
+#[tokio::test]
+async fn unknown_scope_says_when_nothing_is_undecided() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let settled = "No advisories are undecided for this version.";
+    let filtered = "No undecided advisories match the severity filter.";
+    let clean = "No known advisories affect this version, and none are undecided.";
+    for (affected, outside, severity, expected) in [
+        (1, json!(0), None, Some(settled)),
+        (1, json!(null), None, None),
+        (1, json!(0), Some("high"), Some(filtered)),
+        (1, json!(null), Some("high"), None),
+        (0, json!(0), None, Some(clean)),
+        (0, json!(null), None, None),
+    ] {
+        let mut report = page(&[], 0, None, false);
+        summary(&mut report, affected, &[]);
+        report["filters"]["advisory_scope"] = json!("unknown");
+        report["filters"]["min_severity"] = json!(severity);
+        let evidence = &mut report["vulnerabilities"];
+        evidence["summary"]["assessment_complete"] = json!(true);
+        if affected == 0 {
+            evidence["summary"]["assessment_status"] = json!("non_affecting");
+            evidence["summary"]["current_version_affected"] = json!(false);
+        }
+        evidence["upgrade_paths"] = json!([]);
+        evidence["component_coverage"] = json!([]);
+        evidence["undecided_outside_components_count"] = outside.clone();
+        let mut query = input("npm:fixture@2.0.0", Format::Text);
+        query.advisory_scope = Some("unknown".into());
+        query.min_severity = severity.map(Into::into);
+        let text = query
+            .prepare()
+            .unwrap()
+            .run(&Fixture::new([Ok(report)]))
+            .await
+            .unwrap()
+            .text(VulnerabilityTextOptions {
+                syntax: VulnerabilitySyntax::Cli,
+                verbose: false,
+                color: false,
+                width: 300,
+            });
+        for answer in [settled, filtered, clean] {
+            assert_eq!(
+                text.contains(answer),
+                expected == Some(answer),
+                "{affected} {outside} {severity:?}: {answer}\n{text}"
+            );
+        }
+    }
+}
+
 /// A release where one bundled advisory possibly applies and others are open.
 #[tokio::test]
 async fn compact_text_separates_possibly_affected_from_undecided_components() {
