@@ -125,7 +125,8 @@ struct View<'a> {
     glibc: Option<&'a str>,
     rows: Vec<Row<'a>>,
     /// The components the backend says the upgrade fixes. Clearing every
-    /// installed advisory is not enough: the upgrade can add others.
+    /// installed advisory is not enough: the upgrade can add others. This holds
+    /// while other checks run, so it does not depend on the comparison.
     fixes: HashSet<&'a str>,
 }
 
@@ -140,7 +141,7 @@ impl<'a> View<'a> {
             fixes: candidate
                 .components
                 .iter()
-                .filter(|row| row.fixes_component == Some(true))
+                .filter(|row| row.fixes_component == Some(true) && installable(&candidate.status))
                 .map(|row| row.component.as_str())
                 .collect(),
         }
@@ -162,6 +163,19 @@ fn blocker(status: &str) -> Option<&'static str> {
         "unverified" => Some("unverified"),
         _ => Some("verdict unknown"),
     }
+}
+
+/// Whether the status is a known one of an upgrade that has a compatible build.
+fn installable(status: &str) -> bool {
+    matches!(
+        status,
+        "verified"
+            | "conditional_platform"
+            | "partial"
+            | "still_affected"
+            | "checks_in_progress"
+            | "unverified"
+    )
 }
 
 /// How many of the `total` installed advisories the upgrade may or may not
@@ -557,7 +571,7 @@ pub(super) fn batch_rows(name: &str, groups: &[Installed<'_>], guidance: &Guidan
             let mut parts = vec![result.line(name)];
             let (fixed, left): (Vec<_>, Vec<_>) = installed
                 .iter()
-                .partition(|(name, _)| result.blocker.is_none() && view.fixes.contains(name));
+                .partition(|(name, _)| view.fixes.contains(name));
             let names = |rows: &[&(&str, HashSet<&str>)]| {
                 rows.iter()
                     .map(|(name, _)| prose(name))
@@ -829,6 +843,36 @@ mod tests {
         for (added, open) in [("x", ""), ("", "y")] {
             let text = line(false, added, open);
             assert!(!text.contains("component"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_batch_names_fixed_components_while_other_checks_run() {
+        let groups = [group("OpenSSL", "ab"), group("zlib", "c")];
+        let installed: Vec<_> = groups.iter().map(Installed::from).collect();
+        let line = |status: &str| {
+            let mut fixed = row(2, "", "", "");
+            fixed["fixes_component"] = json!(true);
+            let guidance: Guidance = serde_json::from_value(json!({
+                "status": "checks_in_progress", "coverage_gaps": [], "upstream_releases": [],
+                "candidates": [upgrade("2", status, &[fixed])]
+            }))
+            .unwrap();
+            batch_rows("pkg", &installed, &guidance).join("\n")
+        };
+        let fixes = "| fixes 1 of 2 components: OpenSSL";
+        for (status, verdict) in [
+            ("checks_in_progress", "checks in progress"),
+            ("unverified", "unverified"),
+            // The comparison lacks zlib, which leaves the backend's verdict.
+            ("partial", "comparison incomplete"),
+        ] {
+            let text = line(status);
+            assert!(text.contains(verdict) && text.ends_with(fixes), "{text}");
+        }
+        for status in ["incompatible_platform", "future_status"] {
+            let text = line(status);
+            assert!(!text.contains("components"), "{text}");
         }
     }
 }
