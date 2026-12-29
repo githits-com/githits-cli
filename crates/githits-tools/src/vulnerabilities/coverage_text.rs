@@ -134,13 +134,11 @@ fn same_as_installed<'a>(every: &[&'a Coverage], installed: &Release<'_>) -> Sam
         .iter()
         .map(|(entry, row)| (*entry, row.map(reasons_by_id).unwrap_or_default()))
         .collect();
-    let (same, rest): (Vec<_>, Vec<_>) = distinct(every[0].advisory_ids.iter().map(String::as_str))
-        .into_iter()
-        .partition(|id| {
-            known.iter().all(|(entry, reasons)| {
-                !entry.advisory_ids.iter().any(|own| own == id) || reasons.get(id) == own.get(id)
-            })
-        });
+    let (same, rest): (Vec<_>, Vec<_>) = own.keys().copied().partition(|id| {
+        known.iter().all(|(entry, reasons)| {
+            !entry.advisory_ids.iter().any(|own| own == id) || reasons.get(id) == own.get(id)
+        })
+    });
     if same.is_empty() {
         return Same {
             lines: Vec::new(),
@@ -151,7 +149,7 @@ fn same_as_installed<'a>(every: &[&'a Coverage], installed: &Release<'_>) -> Sam
         places
             .iter()
             .filter_map(|(_, row)| *row)
-            .flat_map(|row| row.advisory_ids.iter().map(String::as_str)),
+            .flat_map(|row| reasons_by_id(row).into_keys()),
     );
     let missing: Vec<_> = all.iter().filter(|id| !same.contains(id)).collect();
     let (name, position) = (sanitize(&installed.name), installed.position);
@@ -198,7 +196,9 @@ struct Note<'a> {
     ids: Vec<&'a str>,
     advisory_id: Option<&'a str>,
     progress: String,
-    /// Its origins, when they are not exactly the row's.
+    /// What it is about, whether or not text names it.
+    scope: HashSet<&'a Origin>,
+    /// Names its origins, when they are not exactly the row's.
     origins: Vec<String>,
     platforms: Vec<&'a str>,
 }
@@ -207,7 +207,7 @@ impl Note<'_> {
     fn says_the_same(&self, other: &Note<'_>) -> bool {
         self.texts == other.texts
             && self.progress == other.progress
-            && self.origins == other.origins
+            && self.scope == other.scope
             && self.ids.iter().collect::<HashSet<_>>() == other.ids.iter().collect()
     }
 }
@@ -801,6 +801,7 @@ fn row_note<'a>(gap: &'a Gap, row: &'a Coverage) -> Option<Note<'a>> {
         ids,
         advisory_id: gap.advisory_id.as_deref().filter(|id| !id.is_empty()),
         progress: progress.join(", "),
+        scope,
         origins: if whole_row {
             Vec::new()
         } else {
@@ -1075,6 +1076,112 @@ mod tests {
         assert!(!is_in_rows(&gap("Commit 12.", "A", Some("any")), &rows));
         // The backend sends no text for a check that the reasons explain.
         assert!(is_in_rows(&gap("", "D", None), &rows));
+    }
+
+    /// A suggested upgrade's row against the installed release's.
+    fn upgrade_lines(own: (Value, &[Gap]), theirs: (Value, &[Gap])) -> Vec<String> {
+        let parse = |row: Value| serde_json::from_value::<Vec<Coverage>>(json!([row])).unwrap();
+        let (rows, installed) = (parse(own.0), parse(theirs.0));
+        Components {
+            rows: &rows,
+            gaps: own.1,
+            checks: &[],
+            statement: None,
+            gap_origins: HashSet::new(),
+            possible_listed: false,
+            patches_stated: &|_| false,
+            upgrade: Some(Upgrade {
+                unlisted: Vec::new(),
+                checked: vec!["linux-x64"],
+                installed: &Release {
+                    name: "demo 1".into(),
+                    position: "above",
+                    rows: &installed,
+                    gaps: theirs.1,
+                },
+            }),
+            origins_stated: &HashSet::new(),
+        }
+        .lines()
+    }
+
+    #[test]
+    fn an_upgrade_tells_checks_of_different_builds_apart() {
+        let build = |release: &str| {
+            json!({
+                "evidence_kind":"verified_build","distribution":"alpine","package_type":"apk",
+                "package_name":"curl","release":release,"stream":"alpine:3.22"
+            })
+        };
+        let at = |origins: &[Value]| {
+            let mut own = row("linux-x64", &["A"], &[reason("No tag.", "stopped", &["A"])]);
+            own["distribution_origins"] = json!(origins);
+            own
+        };
+        let about = |origins: &[Value]| {
+            let mut own = gap("See the notice.", "A", None);
+            own.distribution_origins = serde_json::from_value(json!(origins)).unwrap();
+            [own]
+        };
+        let also = |own: (Value, &[Gap]), theirs: (Value, &[Gap])| {
+            upgrade_lines(own, theirs)
+                .join("\n")
+                .contains("Also: See the notice.")
+        };
+        let (first, second) = ([build("2-r0")], [build("2-r1")]);
+        assert!(!also(
+            (at(&first), &about(&first)),
+            (at(&first), &about(&first))
+        ));
+        // Each row lists its own build, so neither check names it again.
+        assert!(also(
+            (at(&second), &about(&second)),
+            (at(&first), &about(&first))
+        ));
+        // Nor is a check without a build the same as one about a build.
+        assert!(also(
+            (at(&first), &about(&[])),
+            (at(&first), &about(&first))
+        ));
+    }
+
+    #[test]
+    fn an_upgrade_points_to_shared_advisories_in_id_order() {
+        let at = |ids: &[&str], reasons: &[(&str, &[&str])]| {
+            let reasons: Vec<_> = reasons
+                .iter()
+                .map(|(summary, ids)| reason(summary, "stopped", ids))
+                .collect();
+            row("linux-x64", ids, &reasons)
+        };
+        // Fewer are missing than shared, so those are named.
+        let text = upgrade_lines(
+            (at(&["C", "B", "A"], &[("No tag.", &["C", "B", "A"])]), &[]),
+            (
+                at(
+                    &["E", "D", "C", "B", "A"],
+                    &[("No tag.", &["E", "D", "C", "B", "A"])],
+                ),
+                &[],
+            ),
+        )
+        .join("\n");
+        assert!(
+            text.contains("for the same reasons: all but D, E."),
+            "{text}"
+        );
+        // Otherwise the shared ones are.
+        let text = upgrade_lines(
+            (at(&["B", "A"], &[("No tag.", &["B", "A"])]), &[]),
+            (
+                at(&["D", "C", "B", "A"], &[("No tag.", &["D", "C", "B", "A"])]),
+                &[],
+            ),
+        );
+        let list = text
+            .iter()
+            .position(|line| line.contains("2 for the same reasons"));
+        assert_eq!(text[list.unwrap() + 1], "      IDs: A, B", "{text:?}");
     }
 
     #[test]

@@ -17,7 +17,8 @@ use super::upgrades::{Installed, distinct, group_by, platform_name};
 use crate::sanitize;
 use githits_api::{
     VulnerabilityComponentCoverage as Coverage, VulnerabilityCoverageGap as Gap,
-    VulnerabilityMatchedSeverity as Severity, VulnerabilityUpgradeGuidance,
+    VulnerabilityDistributionOrigin, VulnerabilityMatchedSeverity as Severity,
+    VulnerabilityUpgradeGuidance,
 };
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -43,7 +44,7 @@ pub(super) struct Known<'a> {
     /// Whether the text of an affected row names a row's unchecked patches.
     pub patches_stated: &'a dyn Fn(&Coverage) -> bool,
     /// Origins that the text of an affected row details.
-    pub origins_stated: HashSet<&'a githits_api::VulnerabilityDistributionOrigin>,
+    pub origins_stated: HashSet<&'a VulnerabilityDistributionOrigin>,
     /// The release as `registry:name@version`.
     pub target: String,
     pub syntax: VulnerabilitySyntax,

@@ -2,8 +2,8 @@
 //! advisories, the files they match and where those came from. Wheels with the
 //! same result share a row, and what the section has said once is not repeated.
 use super::super::coverage::{component_check_lines, guidance_about};
-use super::super::origins::{FileNotes, files_of_one_package, merged_lines};
-use super::super::platforms::{At, id_line};
+use super::super::origins::{FileNotes, affected_origins, merged_lines};
+use super::super::platforms::id_line;
 use super::super::project::{advisory_summary, bundled_scores, visible_summary};
 use super::super::severity::{ranked, ranked_ids, spread};
 use super::super::upgrades::{Installed, distinct, group_by, platform_name};
@@ -33,28 +33,6 @@ pub(super) struct Findings<'a> {
     pub checks: &'a [&'a Gap],
 }
 
-/// The origins of a group's place, which has those of every file there. A group
-/// alone has only those of its matching files.
-fn origins_at<'a>(group: &'a Group, coverage: &'a [Coverage]) -> &'a [Origin] {
-    coverage
-        .iter()
-        .find(|row| Installed::from(group).same_place(*row))
-        .map(|row| row.distribution_origins.as_slice())
-        .filter(|own| !own.is_empty())
-        .unwrap_or(&group.distribution_origins)
-}
-
-/// The origins that these rows detail.
-pub(super) fn stated_origins<'a>(
-    groups: &'a [Group],
-    coverage: &'a [Coverage],
-) -> HashSet<&'a Origin> {
-    groups
-        .iter()
-        .flat_map(|group| origins_at(group, coverage))
-        .collect()
-}
-
 /// A row of a wheel's file list.
 #[derive(Clone, PartialEq)]
 enum Row<'a> {
@@ -63,7 +41,7 @@ enum Row<'a> {
 }
 
 /// The files of an advisory with what their matches say.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Notes {
     /// Matching symbols, with publishers where their counts differ.
     symbols: String,
@@ -293,7 +271,7 @@ impl<'a> Rows<'a> {
             let mut placed = Vec::new();
             for block in &wheels {
                 let platform = block.group.platform.as_str();
-                let own = origins_at(block.group, coverage);
+                let own = affected_origins(block.group, coverage);
                 let key = (&block.group.component_version, platform, own);
                 if !listed_origins.contains(&key) {
                     listed_origins.push(key);
@@ -301,7 +279,11 @@ impl<'a> Rows<'a> {
                 }
             }
             lines.extend(merged_lines(&placed, &platforms, "    ", &notes));
-            placed_files = files_of_one_package(&placed);
+            let files = placed.iter().flat_map(|(platform, origin)| {
+                let paths = origin.member_paths.iter();
+                paths.map(|path| (*platform, path.as_str()))
+            });
+            placed_files = files.collect();
         }
         let entries: Vec<_> = self.findings.installed.iter().collect();
         let own: Vec<_> = wheels.iter().map(|block| block.installed).collect();

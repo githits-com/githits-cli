@@ -4,7 +4,7 @@ use super::platforms::{At, platform_names};
 use super::upgrades::{Installed, distinct, group_by};
 use crate::format::escape_line_value;
 use crate::sanitize;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use githits_api::{
     VulnerabilityComponentCoverage as Coverage, VulnerabilityDistributionOrigin as Origin,
@@ -135,47 +135,37 @@ fn facts(origin: &Origin) -> impl Iterator<Item = String> {
 /// What the text says about each file it lists, by platform and path.
 pub(super) type FileNotes<'a> = HashMap<(&'a str, &'a str), Vec<String>>;
 
-fn package(origin: &Origin) -> impl PartialEq + '_ {
-    (
-        origin.evidence_kind.as_str(),
-        publisher(origin),
-        origin.package_name.as_str(),
-        origin.source_package.as_deref(),
-    )
-}
-
-/// The files, by platform and path, that only one package has.
-pub(super) fn files_of_one_package<'a>(
-    placed: &[(&'a str, &'a Origin)],
-) -> HashSet<(&'a str, &'a str)> {
-    let files = placed.iter().flat_map(|&(platform, origin)| {
-        let paths = origin.member_paths.iter();
-        paths.map(move |path| ((platform, path.as_str()), origin))
-    });
-    group_by(files, |(file, _)| *file)
-        .into_iter()
-        .filter(|(_, having)| {
-            having
-                .iter()
-                .all(|(_, origin)| package(origin) == package(having[0].1))
-        })
-        .map(|(file, _)| file)
-        .collect()
+/// The origins of an affected group's place. The coverage row has every origin
+/// there, the group only those of its matching files.
+pub(super) fn affected_origins<'a>(
+    group: &'a githits_api::VulnerabilityBundledGroup,
+    coverage: &'a [Coverage],
+) -> &'a [Origin] {
+    coverage
+        .iter()
+        .find(|row| Installed::from(group).same_place(*row))
+        .map(|row| row.distribution_origins.as_slice())
+        .filter(|own| !own.is_empty())
+        .unwrap_or(&group.distribution_origins)
 }
 
 /// The origins of a row's `platforms` in full, each fact once: the releases of a
 /// package, then its files and declaration details. A file or detail names its
-/// platforms or releases only when it is not in all of them. `notes` has what else
-/// the text says about the files it lists: a file that one package has carries
-/// that here, and one that several have is left to the list.
-pub(super) fn merged_lines<'a>(
-    placed: &[(&'a str, &'a Origin)],
+/// platforms or releases only when it is not in all of them, and has its `notes`.
+pub(super) fn merged_lines(
+    placed: &[(&str, &Origin)],
     platforms: &[&str],
     indent: &str,
     notes: &FileNotes<'_>,
 ) -> Vec<String> {
-    let packages = group_by(placed.iter().copied(), |(_, origin)| package(origin));
-    let single = files_of_one_package(placed);
+    let packages = group_by(placed.iter().copied(), |(_, origin)| {
+        (
+            origin.evidence_kind.as_str(),
+            publisher(origin),
+            origin.package_name.as_str(),
+            origin.source_package.as_deref(),
+        )
+    });
     let mut lines = Vec::new();
     for (_, own) in packages {
         lines.extend(
@@ -185,17 +175,14 @@ pub(super) fn merged_lines<'a>(
         );
         let checked = distinct(own.iter().map(|(platform, _)| *platform));
         let files = own.iter().flat_map(|&(platform, origin)| {
-            origin.member_paths.iter().filter_map({
-                let single = &single;
-                move |path| {
-                    let more = notes.get(&(platform, path.as_str()));
-                    if more.is_some() && !single.contains(&(platform, path)) {
-                        return None;
-                    }
-                    let text = format!("File: {}", escape_line_value(path));
-                    let more = more.map_or(&[][..], Vec::as_slice);
-                    Some(((text, more), platform, origin))
-                }
+            origin.member_paths.iter().map(move |path| {
+                let more = notes.get(&(platform, path.as_str()));
+                let text = format!("File: {}", escape_line_value(path));
+                (
+                    (text, more.map_or(&[][..], Vec::as_slice)),
+                    platform,
+                    origin,
+                )
             })
         });
         let details = own.iter().flat_map(|&(platform, origin)| {

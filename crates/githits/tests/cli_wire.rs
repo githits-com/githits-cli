@@ -1685,7 +1685,13 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                         "highest_score":score,
                         "scores":[{"band":band,"score":score,"score_type":score_type,"advisory_ids":["OSV-fixture"]}],
                     },
-                }]},
+                }],"advisories":{"entries":[{
+                    "osv_id":"OSV-fixture","advisory_publications":[],"matches":{"entries":[{
+                        "group_index":0,"advisory_id":"CVE-original","source":"cve_list",
+                        "members":[{"member_index":0,"matched_symbol_count":2}],
+                        "verified_replacement_version":"9.9.9","complete":true
+                    }]},
+                }],"next_cursor":null}},
             },
         });
         if !coverage_gaps.is_empty() {
@@ -1735,9 +1741,14 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                         selects("vulnerabilities.upgrade_guidance.coverage"),
                         as_json || verbose
                     );
+                    // Only verbose layouts say what each advisory matches.
+                    assert_eq!(selects("vulnerabilities.bundled.details"), verbose);
+                    assert_eq!(selects("vulnerabilities.evidence.references"), verbose);
+                    assert_eq!(selects("vulnerabilities.evidence"), !verbose);
                     assert!(request.contains("include_bundled_only_findings=false"));
                     respond(&mut client, "200 OK", &first);
-                    if verbose {
+                    // JSON adds the dates and aliases of the records.
+                    if verbose && as_json {
                         let mut client = accept_fixture_client(&listener);
                         let request = read_request(&mut client);
                         assert!(request.starts_with(&request_prefix));
@@ -1851,7 +1862,15 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                     assert_eq!(group["componentSeveritySummary"][band], 1);
                     assert_eq!(
                         group["advisories"],
-                        json!([{"id":"OSV-fixture","severityScore":score,"severityType":score_type,"severityBand":band.to_ascii_uppercase()}])
+                        json!([{
+                            "id":"OSV-fixture","severityScore":score,"severityType":score_type,
+                            "severityBand":band.to_ascii_uppercase(),
+                            "matches":[{
+                                "sourceId":"CVE-original","sourcePublisher":"CVE_LIST",
+                                "members":[{"path":"package/.libs/component.so","matchedSymbolCount":2}],
+                                "replacement":{"version":"9.9.9"}
+                            }]
+                        }])
                     );
                 } else {
                     assert!(group.get("advisories").is_none());
@@ -1973,7 +1992,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                         assert_eq!(flat.contains("high 8.5"), verbose);
                     } else {
                         assert!(flat.contains(if verbose {
-                            "1 advisory: 1 unscored"
+                            "1 advisory: 1 unrated"
                         } else {
                             "1 advisory, 1 unrated"
                         }));
@@ -5429,9 +5448,10 @@ fn resolved_dependency_scope_and_limit_reach_the_wire_from_both_hosts() {
             let request = read_request(&mut client);
             let path = request.split_whitespace().nth(1).unwrap();
             assert!(path.contains("vulnerabilities.related%2Clifecycle%2C"));
-            assert!(
-                path.contains("vulnerabilities.transitive.advisories%2Cvulnerabilities.evidence")
-            );
+            assert!(path.contains("vulnerabilities.transitive.advisories%2C"));
+            let evidence = path.contains("vulnerabilities.evidence");
+            let references = path.contains("vulnerabilities.evidence.references");
+            assert!(evidence && references == verbose);
             assert!(path.contains("advisory_scope=all") && path.contains("min_severity=high"));
             assert!(path.contains("include_withdrawn=true"));
             // Every surface asks for every transitive row.
@@ -5617,6 +5637,14 @@ fn krb5_report(scope: &str, undecided: &[&str]) -> serde_json::Value {
             "distribution_origins":[krb5_origin()]
         })
     };
+    let matched = |id: &str, group: usize| {
+        serde_json::json!({
+            "osv_id":id,"advisory_publications":[],"matches":{"entries":[{
+                "group_index":group,"advisory_id":id,"source":"osv","members":[{"member_index":0}],
+                "verified_replacement_version":null,"complete":true
+            }]}
+        })
+    };
     serde_json::json!({
         "package":{"registry":"npm","name":"demo","version":"2.0.0"},
         "filters":{"advisory_scope":scope,"include_withdrawn":false,"include_bundled_only_findings":false},
@@ -5633,7 +5661,10 @@ fn krb5_report(scope: &str, undecided: &[&str]) -> serde_json::Value {
                 }]
             },
             "advisories":{"entries":[],"page_info":{"total_count":0,"has_next_page":false}},
-            "bundled":{"groups":[group("CVE-A", &[]), group("CVE-B", &["optional_feature_applicability"])]},
+            "bundled":{
+                "groups":[group("CVE-A", &[]), group("CVE-B", &["optional_feature_applicability"])],
+                "advisories":{"entries":[matched("CVE-A", 0), matched("CVE-B", 1)],"next_cursor":null}
+            },
             "component_coverage":[krb5_coverage(undecided)],
             "undecided_outside_components_count":0
         }
@@ -5655,20 +5686,9 @@ fn assert_origin_once(text: &str) {
 /// whether or not the component has undecided advisories.
 #[test]
 fn verbose_text_lists_each_bundled_file_and_origin_once() {
-    let entries = ["CVE-A", "CVE-B"].map(|id| {
-        serde_json::json!({
-            "osv_id":id,"affects_inspected_version":true,"assessment_status":"affected",
-            "assessment_reasons":[],"matched_affected_version_ranges":[],"duplicate_ids":[]
-        })
-    });
     for undecided in [&[][..], &["CVE-C"]] {
-        let first = krb5_report("affected", undecided);
-        let mut second = first.clone();
-        second["filters"]["include_bundled_only_findings"] = true.into();
-        second["vulnerabilities"] = serde_json::json!({
-            "advisories":{"entries":entries,"page_info":{"total_count":2,"has_next_page":false}}
-        });
-        for text in vulnerability_texts(&[first, second], &["npm:demo@2.0.0"], &["--verbose"]) {
+        let report = krb5_report("affected", undecided);
+        for text in vulnerability_texts(&[report], &["npm:demo@2.0.0"], &["--verbose"]) {
             assert_origin_once(&text);
             let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
             assert_eq!(
@@ -5676,6 +5696,45 @@ fn verbose_text_lists_each_bundled_file_and_origin_once() {
                 1,
                 "{text}"
             );
+        }
+    }
+}
+
+/// A file says which build has it unless all of them do.
+#[test]
+fn verbose_text_names_the_build_of_a_file_that_only_one_has() {
+    let build = |release: &str, files: &[&str]| {
+        let mut origin = krb5_origin();
+        origin["release"] = release.into();
+        origin["member_paths"] = files.into();
+        origin
+    };
+    let origins = serde_json::json!([build("1-50", &["a.so"]), build("1-51", &["a.so", "b.so"])]);
+    let mut first = krb5_report("affected", &[]);
+    let report = &mut first["vulnerabilities"];
+    report["component_coverage"][0]["distribution_origins"] = origins.clone();
+    for group in report["bundled"]["groups"].as_array_mut().unwrap() {
+        group["member_paths"] = serde_json::json!(["a.so", "b.so", "c.so"]);
+        group["distribution_origins"] = origins.clone();
+    }
+    for advisory in report["bundled"]["advisories"]["entries"]
+        .as_array_mut()
+        .unwrap()
+    {
+        let files = [0, 1, 2].map(|at| serde_json::json!({"member_index":at}));
+        advisory["matches"]["entries"][0]["members"] = files.as_slice().into();
+    }
+    for text in vulnerability_texts(&[first], &["npm:demo@2.0.0"], &["--verbose"]) {
+        for fact in [
+            "Verified distribution builds: centos:7 krb5-libs 1-50, 1-51 (x86_64)\n",
+            "      File: a.so (matched from OSV)\n",
+            "      File: b.so (1-51; matched from OSV)\n",
+            "\n    File: c.so (matched from OSV)\n",
+        ] {
+            assert_eq!(text.matches(fact).count(), 1, "{fact}\n{text}");
+        }
+        for file in ["a.so", "b.so", "c.so"] {
+            assert_eq!(text.matches(file).count(), 1, "{file}\n{text}");
         }
     }
 }

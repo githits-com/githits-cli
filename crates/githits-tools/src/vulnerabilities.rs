@@ -208,18 +208,17 @@ impl VulnerabilityQuery {
         if self.include_transitive {
             fields.push(VulnerabilityGroup::TransitiveAdvisories);
         }
-        fields.push(VulnerabilityGroup::Evidence);
         // Text lists the affected bundled components in these scopes only.
         let matches = self.verbose && matches!(self.scope, None | Some(Affected | All));
         if matches {
             fields.push(VulnerabilityGroup::BundledDetails);
         }
         let evidence = if self.verbose {
-            fields.push(VulnerabilityGroup::EvidenceReferences);
             VulnerabilityGroup::EvidenceReferences
         } else {
             VulnerabilityGroup::Evidence
         };
+        fields.push(evidence);
         let mut request = VulnerabilityRequest {
             registry: self.target.registry,
             name: &self.target.name,
@@ -276,7 +275,7 @@ impl VulnerabilityQuery {
                 self.collect_matches(api, &package, &request, &bundled, listed, first)
                     .await?
             }
-            None if matches => return Err(malformed()),
+            None if matches && !bundled.is_empty() => return Err(malformed()),
             _ => Vec::new(),
         };
         let mut advisories = self

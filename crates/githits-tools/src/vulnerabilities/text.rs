@@ -3,6 +3,7 @@ mod bundled;
 mod matches;
 use super::coverage::{Known, Listed, Open, is_command_row, is_release_check};
 use super::coverage_text::Release;
+use super::origins::affected_origins;
 use super::outcome;
 use super::platforms::{At, id_line};
 use super::project::{advisory_dates, advisory_summary, compare_for_text, severity_band};
@@ -16,7 +17,8 @@ use super::{
 use crate::format::{sanitize, shell_quote, wrap_terminal_prose};
 pub(super) use bundled::compact_section;
 use githits_api::{
-    VulnerabilityComponentCoverage, VulnerabilityCoverageGap, VulnerabilityUpgradeReason,
+    VulnerabilityComponentCoverage, VulnerabilityCoverageGap, VulnerabilityDistributionOrigin,
+    VulnerabilityUpgradeReason,
 };
 use std::cell::Cell;
 use std::cmp::Reverse;
@@ -174,11 +176,12 @@ impl VulnerabilityOutcome {
                 && row.unchecked_vendor_patch_member_count == row.member_count
                 && files.len() as u64 >= row.member_count
         };
-        let origins_stated = if show_bundled && options.verbose {
-            matches::stated_origins(&self.bundled, &self.component_coverage)
-        } else {
-            HashSet::new()
-        };
+        let origins_stated = self
+            .bundled
+            .iter()
+            .filter(|_| show_bundled && options.verbose)
+            .flat_map(|group| affected_origins(group, &self.component_coverage))
+            .collect();
         let open = self.open(&installed, &patches_stated, origins_stated, options);
         if count == 0 {
             let filtered =
@@ -460,7 +463,7 @@ impl VulnerabilityOutcome {
         &'a self,
         installed: &'a [Installed<'a>],
         patches_stated: &'a dyn Fn(&VulnerabilityComponentCoverage) -> bool,
-        origins_stated: HashSet<&'a githits_api::VulnerabilityDistributionOrigin>,
+        origins_stated: HashSet<&'a VulnerabilityDistributionOrigin>,
         options: VulnerabilityTextOptions,
     ) -> Open<'a> {
         fn names(row: &VulnerabilityAdvisory) -> Vec<&str> {
@@ -1774,7 +1777,7 @@ fn evidence_lines(
     };
     let shared = shared.filter(|shared| shared.has(e));
     let mut lines = Vec::new();
-    let mut push = |prefix: &str, value: &str| lines.push(wrap_words(value, width, prefix, "  "));
+    let mut push = |prefix: &str, value: &str| lines.push(wrap_words(value, width, prefix, "    "));
     push(
         "    Evidence:",
         &format!(
@@ -1801,9 +1804,15 @@ fn evidence_lines(
     } else if !e.complete && !e.reasons.is_empty() {
         push("      Reason:", INCOMPLETE_ASSESSMENT);
     }
-    for reference in &e.supporting_references {
-        push("      Reference:", reference);
-    }
+    // A reference stays whole, so that it pastes as one line.
+    lines.extend(
+        e.supporting_references
+            .iter()
+            .map(|reference| format!("      Reference: {}", sanitize(reference))),
+    );
+    let mut push = |prefix: &str, value: &str| {
+        lines.push(wrap_words(value, width, prefix, "    "));
+    };
     if shared.is_none() {
         for line in &evidence_context(e) {
             push("      ", line);
