@@ -198,7 +198,8 @@ struct View<'a> {
     reason: Option<&'a Reason>,
     rows: Vec<Row<'a>>,
     /// The components the backend says the upgrade fixes. Clearing every
-    /// installed advisory is not enough: the upgrade can add others. `None` on
+    /// installed advisory is not enough: the upgrade can add others. This holds
+    /// while other checks run, so it does not depend on the comparison. `None` on
     /// one platform, where the counts decide.
     fixes: Option<HashSet<&'a str>>,
 }
@@ -217,7 +218,7 @@ impl<'a> View<'a> {
                 candidate
                     .components
                     .iter()
-                    .filter(|row| row.fixes_component == Some(true))
+                    .filter(|row| row.fixes_component == Some(true) && installable(status))
                     .map(|row| row.component.as_str())
                     .collect(),
             ),
@@ -399,6 +400,19 @@ fn blocker(status: &str) -> Option<&'static str> {
         "unverified" => Some("unverified"),
         _ => Some("verdict unknown"),
     }
+}
+
+/// Whether the status is a known one of an upgrade that has a compatible build.
+fn installable(status: &str) -> bool {
+    matches!(
+        status,
+        "verified"
+            | "conditional_platform"
+            | "partial"
+            | "still_affected"
+            | "checks_in_progress"
+            | "unverified"
+    )
 }
 
 /// How many of the `total` installed advisories the upgrade may or may not
@@ -1104,11 +1118,10 @@ pub(super) fn batch_rows(name: &str, groups: &[Installed<'_>], guidance: &Guidan
             let result = compare(&installed, view, false);
             let mut parts = vec![result.line(name, platforms)];
             let (fixed, left): (Vec<_>, Vec<_>) = installed.iter().partition(|(name, ids)| {
-                result.blocker.is_none()
-                    && view.fixes.as_ref().map_or_else(
-                        || result.cleared(ids) == ids.len(),
-                        |fixes| fixes.contains(name),
-                    )
+                view.fixes.as_ref().map_or_else(
+                    || result.blocker.is_none() && result.cleared(ids) == ids.len(),
+                    |fixes| fixes.contains(name),
+                )
             });
             let names = |rows: &[&(&str, HashSet<&str>)]| {
                 rows.iter()
@@ -1746,5 +1759,49 @@ mod tests {
         let mut silent = group("linux-x64", "a");
         silent.replacement_check = None;
         assert!(outcome("pkg", &[Installed::from(&silent)], None, false, &[]).is_none());
+    }
+
+    #[test]
+    fn a_batch_names_fixed_components_while_other_checks_run() {
+        let mut groups = [group("linux-x64", "ab"), group("linux-x64", "c")];
+        groups[1].component = "zlib".into();
+        let installed: Vec<_> = groups.iter().map(Installed::from).collect();
+        let line = |status: &str, per_platform: bool| {
+            let mut fixed = row(2, "", "", "");
+            fixed["fixes_component"] = json!(true);
+            let candidate = if per_platform {
+                let mut profile = on("linux-x64", &[fixed]);
+                profile["status"] = json!(status);
+                upgrade("2", &[profile])
+            } else {
+                whole("2", status, &[fixed])
+            };
+            let guidance: Guidance = serde_json::from_value(json!({
+                "status": "checks_in_progress", "coverage_gaps": [], "upstream_releases": [],
+                "candidates": [candidate]
+            }))
+            .unwrap();
+            batch_rows("pkg", &installed, &guidance).join("\n")
+        };
+        let fixes = "| fixes 1 of 2 components: OpenSSL";
+        for (status, verdict) in [
+            ("checks_in_progress", "checks in progress"),
+            ("unverified", "unverified"),
+            // The comparison lacks zlib, which leaves the backend's verdict.
+            ("partial", "comparison incomplete"),
+        ] {
+            let text = line(status, false);
+            assert!(text.contains(verdict) && text.ends_with(fixes), "{text}");
+            // A platform's count needs its comparison.
+            let text = line(status, true);
+            assert!(
+                text.contains(verdict) && !text.contains("components"),
+                "{text}"
+            );
+        }
+        for status in ["incompatible_platform", "future_status"] {
+            let text = line(status, false);
+            assert!(!text.contains("components"), "{text}");
+        }
     }
 }
