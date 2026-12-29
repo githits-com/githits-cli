@@ -30,6 +30,8 @@ pub(super) struct Components<'a> {
     pub patches_stated: &'a dyn Fn(&Coverage) -> bool,
     /// What a suggested upgrade adds; `None` for the release itself.
     pub upgrade: Option<Upgrade<'a>>,
+    /// Whether an affected row already lists a file of a platform.
+    pub files_stated: &'a dyn Fn(&str, &str) -> bool,
 }
 
 /// The parts that only the rows of a suggested upgrade have.
@@ -473,7 +475,12 @@ impl Components<'_> {
                 .map(|origin| (row.platform.as_str(), origin))
         });
         let platforms = distinct(merged.iter().map(|row| row.platform.as_str()));
-        let mut lines = merged_lines(&origins.collect::<Vec<_>>(), &platforms, "    ");
+        let mut lines = merged_lines(
+            &origins.collect::<Vec<_>>(),
+            &platforms,
+            "    ",
+            self.files_stated,
+        );
         let shared = merged
             .iter()
             .flat_map(|row| &row.distribution_origins)
@@ -971,6 +978,7 @@ mod tests {
             possible_listed: true,
             patches_stated: &|_| patches_stated,
             upgrade: None,
+            files_stated: &|_, _| false,
         }
         .lines()
     }

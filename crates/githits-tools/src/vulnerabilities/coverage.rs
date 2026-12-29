@@ -42,6 +42,8 @@ pub(super) struct Known<'a> {
     pub verbose: bool,
     /// Whether the text of an affected row names a row's unchecked patches.
     pub patches_stated: &'a dyn Fn(&Coverage) -> bool,
+    /// Whether the text of an affected row lists a file of a platform.
+    pub files_stated: &'a dyn Fn(&str, &str) -> bool,
     /// The release as `registry:name@version`.
     pub target: String,
     pub syntax: VulnerabilitySyntax,
@@ -212,7 +214,13 @@ impl<'a> Open<'a> {
                 .join(" ")
         });
 
-        let mut component_checks = checks_of(&checks, known.installed.iter(), |_| true);
+        // A scope without affected components has no section to hold their checks.
+        let shown = if known.shows_bundled {
+            known.installed
+        } else {
+            &[]
+        };
+        let mut component_checks = checks_of(&checks, shown.iter(), |_| true);
         // A check of a component whose undecided advisories are counted is left
         // to verbose text, which lists those with it.
         let undecided_rows = rows.iter().filter(|row| row.unresolved_advisory_count > 0);
@@ -243,6 +251,7 @@ impl<'a> Open<'a> {
                 possible_listed: known.shows_bundled,
                 patches_stated: known.patches_stated,
                 upgrade: None,
+                files_stated: known.files_stated,
             }
             .lines();
         }
@@ -1149,6 +1158,7 @@ pub(super) mod tests {
             shows_bundled: true,
             verbose: false,
             patches_stated: &|_| false,
+            files_stated: &|_, _| false,
             severity_filtered: false,
             target: "pypi:demo@1.0".into(),
             syntax: VulnerabilitySyntax::Cli,

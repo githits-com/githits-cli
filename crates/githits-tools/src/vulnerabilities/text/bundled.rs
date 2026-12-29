@@ -81,11 +81,14 @@ pub(in crate::vulnerabilities) fn compact_section(
             };
             let all: Vec<_> = own.iter().chain(folded.iter().flatten()).copied().collect();
             rows.push(row.line());
-            rows.extend(
-                origins::row_labels(&all, coverage)
-                    .iter()
-                    .map(|label| format!("    {label}")),
-            );
+            // Verbose text gives origins in full with the undecided components.
+            if !verbose {
+                rows.extend(
+                    origins::row_labels(&all, coverage)
+                        .iter()
+                        .map(|label| format!("    {label}")),
+                );
+            }
             rows.extend(upstream_line(&own, "    "));
             if !ids.is_empty() {
                 rows.push(id_line(&ids, "    "));
