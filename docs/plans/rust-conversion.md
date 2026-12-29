@@ -1,23 +1,38 @@
 # Rust Conversion of the GitHits CLI
 
-## Status on 2026-12-23
+## Status on 2026-12-29
 
-**Keep npm on TypeScript.** At `bb4e1eb7`, Rust implements all 14 tools
-plus `quick_start`, the retained CLI commands and the local stdio host.
-The [Windows parity audit](rust-parity-audit.md) found missing evidence in
-package reports, rejected inputs that TypeScript accepts and a failing
-Windows CLI smoke check. The audit covers 55 CLI and 54 MCP cases in
-both text and JSON, plus local validation and host checks.
+**Keep npm on TypeScript for now.** At `a985c237` (0.50.0) Rust implements all
+14 tools plus `quick_start`, the retained CLI commands and the local stdio
+host. The [macOS parity audit](rust-parity-audit.md) compared both release
+builds against production. Code, discovery, changelog and dependency tools
+match apart from small error, rounding and input differences. The gap that
+blocks cutover is package reports: `pkg vulns`, `pkg info` and verbose
+`pkg upgrade-review`. Most of the missing evidence is on the public API's main
+branch but not in production, and the rest needs one more approved API change.
+Some text and JSON differences are native defects that can be fixed today.
 
 ### Recommended order of work
 
-1. Restore information lost in vulnerability, advisory and upgrade reports.
-   Verify the public response first so each fix lands in the API, native
-   projection or renderer that owns it.
-2. Resolve the input, error and host differences below. Turn the failing
-   cases into shared regression tests before removing smoke exceptions.
-3. Qualify one packaged revision on all five targets. Keep the TypeScript
-   client available for comparison and rollback through cutover.
+1. **Same-PR rule, from now on.** A change that adds or changes tool output
+   lands in TypeScript and native in one PR, with one paired case. If the
+   public API lacks a field, add the field first. TypeScript-only PRs carry
+   bug fixes only. Without this rule each release reopens the gap: 0.50.0
+   changed text that matched in the previous audit.
+2. **Public API catch-up.** Add the fields under
+   [Package reports](#package-reports) and deploy them to production.
+   All are additive to v1.
+3. **Native port.** Fix the [native defects](rust-parity-audit.md#native-defects)
+   first, because they need no API change. Then select and render the new
+   fields. Remove each smoke exception and the `disputed` rejection with the
+   fix that closes it.
+4. **Signing.** Set up macOS signing and notarization and Windows Authenticode,
+   and measure keychain prompts under the signed identity.
+5. **Candidate qualification on five targets.** Run the
+   [candidate checks](#candidate-acceptance) on one packaged revision. Keep
+   the TypeScript client available for comparison and rollback.
+6. **Cutover in one major release.** Switch the npm entry point once, with no
+   mixed or phased period.
 
 ## Problem and expected outcome
 
@@ -40,8 +55,9 @@ have a separate publication procedure.
 
 ## Decisions
 
-- Keep TypeScript as the behavior reference through cutover. Land behavior
-  changes there first. Keep both implementations on main so the same fixtures
+- Keep TypeScript as the behavior reference through cutover. Land new or
+  changed tool output in both implementations in one PR; TypeScript-only PRs
+  carry bug fixes. Keep both implementations on main so the same fixtures
   expose drift. A separate branch or repository would separate those checks.
   Node bindings would add an FFI boundary while still requiring native packages.
 - Keep evals, smoke runners and asset generation in TypeScript. Exercise the
@@ -127,7 +143,7 @@ back every shared descriptor claim with output or revise the shared descriptor.
 | `code diff` | Package inventory and patch matched. Nonempty kernel.org and Googlesource inventories matched. Launchpad resolved on both hosts. Verify a nonempty Launchpad diff with two known commits. |
 | `resolve_target` | Check secondary canonical keys when addresses differ. Preserve ranking and the existing narrow tolerance for score rounding. |
 | `pkg_info` | License evidence is implemented. Decide how to handle native-only `licenseInfo.explanation` and missing archive reader revisions. Check unresolved expressions, pinned reads and a nonempty archive in a verbose ordered batch. Verify publisher recovery for releases without an eligible source ref even when advisory coverage is complete. |
-| `pkg_deps` | Default and issue reports matched for Express. Align [Packagist version handling](open-backlog.md#packagist-v-prefixed-versions) and check deeper graphs and importer coverage. |
+| `pkg_deps` | Default and issue reports matched for Express again. Align [Packagist version handling](open-backlog.md#packagist-v-prefixed-versions) and check deeper graphs and importer coverage. |
 | `pkg_changelog` | Exact and range samples matched. Retain strict comparisons for timeline, verbatim, classification and missing-version recovery. |
 | `get_example` | The fixture passed. The public route still needs explanation support, language suggestions and progress. Keep explicit `--explain` rejection before generation until supported. |
 
@@ -137,55 +153,47 @@ alternatives, hit evidence, progress and replayable follow-up actions.
 
 ### Package reports
 
-Use the [observed field differences](rust-parity-audit.md#package-vulnerability-evidence)
-as regression cases for both adapters. Preserve useful native fields when
-aligning the shared JSON contract.
+Use the [audit findings](rust-parity-audit.md#public-api-gaps) as regression
+cases for both adapters. That table names the source field and the missing
+public field for each gap. Preserve useful native fields when aligning the
+shared JSON contract.
 
-1. **Finding analysis.** Verify that the public API supports finding
-   analysis and filtering by dispute status. Restore the exclusion count
-   and message, enable `disputed` in both hosts and compare single and
-   batch reports with actual disputed findings. Include unavailable
-   analysis on one finding.
-2. **Evidence.** Restore finding relationships, check indices, modification
-   times, digests and transitive dates, affected ranges and counts. Check
-   empty and populated Related source details, including partial failures.
-3. **Bundled components.** Candidate comparisons and compact text were
-   present. Restore per-artifact matches, symbol counts, verified fixes,
-   installed versions and diverged fix boundaries. Cover fixed releases,
-   no fix through the newest checked release and incomplete upstream checks,
-   including a known fix with a coverage gap. Keep commit identifiers in
-   verbose text and JSON.
-4. **Bundled component coverage.** Native `pkg vulns` still prints every
-   component-scoped coverage gap in compact text and keeps the
-   scheduled-retry wording, because the public API exposes neither component
-   rows nor gap progress. Closing it needs `component_coverage` rows
-   (`component`, `component_version`, `platform`,
-   `unresolved_advisory_count`, `continuing_advisory_count` and `reasons`
-   with `reason_code`, `summary`, `next_step`, `progress`, `advisory_count`
-   and `advisory_ids`) on the single report summary, each batch assessment
-   and each bundled upgrade candidate, and `component`, `component_version`, `platform`, `progress`,
-   `advisory_ids` and `undecided_advisory_ids` on `PackageInfoCoverageGap`.
-   Then apply the
-   [TypeScript layout](../implementation/package-vulnerability-assessments.md)
-   and compare both native hosts with it.
-5. **Distribution origins.** Native `pkg vulns` does not show where a
-   bundled member came from or distribution fix receipts, because the public
-   API exposes neither `distributionOrigins` (groups, component rows, gaps,
-   evidence members) nor evidence `supportingReferences`, nor the component
-   rows' `memberCount` and `uncheckedVendorPatchMemberCount`. Once it does,
-   apply the
-   [TypeScript rendering](../implementation/package-vulnerability-assessments.md)
-   and compare both native hosts with it.
-6. **Pagination.** Match [churn handling](../implementation/package-vulnerability-assessments.md)
-   across all advisory streams. Rust returns a retryable error on changed
-   pages. TypeScript restarts once and reports incomplete results from
-   the latest attempt if churn persists.
+**Public API fields.** The audit's [gap table](rust-parity-audit.md#public-api-gaps)
+names each field and its state. All additions are opt-in through `fields`
+selectors.
 
-**Upgrade review.** Restore the aggregate's `changelog.sampledEntries`
-in verbose JSON. The Express 5.0.0 to 5.2.1 audit lost all four samples.
-Never infer the sample from a prefix of the full entry list. Verify
-assessment status and reasons on direct and transitive advisory changes
-and check the
+1. **Merged, not yet in production.** Component coverage for single, batch and
+   `pkg info` reports, component and progress fields on coverage gaps, upgrade
+   path details, distribution origins, batch platform groups, `pkg info`
+   severity and bundled counts, and GitHub availability. Finding `analysis`, the
+   disagreement count, per-platform `profiles` and component coverage on upgrade
+   candidates, vcpkg upstream advisories, and examples for a clean report. After
+   production deployment, apply the
+   [TypeScript layout](../implementation/package-vulnerability-assessments.md).
+   Disputed findings use `disputed_only=true` with
+   `advisory_scope=non_affecting`. The scope enum is closed in v1, so native maps
+   `--scope disputed` to that parameter. Cover unavailable analysis on one
+   finding and a report with actual disputed rows.
+2. **Next API change.** Per-advisory bundled matches with their files, sources
+   and verified fixes, read from a new `bundledMatches` field on the backend's
+   advisory page. Also `supporting_references`, and assessment status and
+   reasons on upgrade review advisories.
+
+`example --explain` needs an option on the example request and is not in these
+changes.
+
+**Cut at the switch.** Cutover drops verbose data that no reader needs. Do not
+add public API fields for the audit's
+[accepted cuts](rust-parity-audit.md#accepted-verbose-data-cuts). List them in
+the cutover release notes.
+
+**Pagination.** Match [churn handling](../implementation/package-vulnerability-assessments.md)
+across all advisory streams. Rust returns a retryable error on changed
+pages. TypeScript restarts once and reports incomplete results from
+the latest attempt if churn persists.
+
+**Upgrade review.** Verify assessment status and reasons on direct and
+transitive advisory changes and check the
 [MCP client size limit](open-backlog.md#mcp-output-size-for-large-upgrade-reviews)
 on large reports.
 
@@ -205,6 +213,8 @@ production rollout.
 Both clients returned the GitHub project record and alias in the
 [`githits vulns` comparison](rust-parity-audit.md#live-cases-and-findings).
 Restore `advisoryResult.status` and matching recovery text for unknown IDs.
+The public API answers an unknown ID with a `404 NOT_FOUND`, which already
+means that no publisher record exists, so this needs no API change.
 Add the mixed-ID case to paired smoke with compact and verbose text and
 JSON, stderr, order and exit status.
 
@@ -217,7 +227,7 @@ JSON, stderr, order and exit status.
   Align repeated boolean flags with Commander. Cover `--json --json` and
   `--verbose --verbose` without changing repeatable value options.
 - Fix Windows usage matching for `resolve --help` and rerun the unmodified
-  full suite. Check width-aware wrapping of missing-version CLI errors.
+  full suite there. It passes on macOS.
 - Use platform path joins in the auth wire fixture and retain `SystemRoot`
   in isolated Windows networking tests. Bound stalled listeners. Recheck
   debug stack usage separately from release behavior.
