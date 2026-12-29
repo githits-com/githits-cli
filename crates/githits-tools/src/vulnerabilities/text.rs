@@ -913,31 +913,30 @@ impl VulnerabilityOutcome {
                         )
                     })
                     .collect();
-                // An origin lists its own files, once for all groups of its place.
-                let own = affected_origins(group, &self.component_coverage);
-                let in_origins =
-                    |path: &String| own.iter().any(|origin| origin.member_paths.contains(path));
-                let place = (component, &group.component_version, &group.platform, own);
-                let above = listed_origins.contains(&place);
-                let repeated = !keys.is_empty()
-                    && keys
-                        .iter()
-                        .all(|key| listed.contains(key) || (above && in_origins(key.3)));
+                let repeated = !keys.is_empty() && keys.iter().all(|key| listed.contains(key));
                 listed.extend(keys);
-                let origin_lines = if above || repeated {
-                    Vec::new()
-                } else {
-                    listed_origins.insert(place);
-                    let origins: Vec<_> = own
-                        .iter()
-                        .map(|origin| (group.platform.as_str(), origin))
-                        .collect();
+                // An origin lists its own files. Wheels of a platform share theirs.
+                let own = affected_origins(group, &self.component_coverage);
+                let place = (component, &group.component_version, &group.platform, own);
+                let origins: Vec<_> = own
+                    .iter()
+                    .filter(|_| !repeated)
+                    .map(|origin| (group.platform.as_str(), origin))
+                    .collect();
+                let shown = !origins.is_empty() && listed_origins.insert(place);
+                let origin_lines = if shown {
                     merged_lines(&origins, &[&group.platform], "    ")
+                } else {
+                    Vec::new()
                 };
                 let files = group
                     .member_paths
                     .iter()
-                    .filter(|path| !repeated && !in_origins(path))
+                    .filter(|path| {
+                        !repeated
+                            && !(shown
+                                && own.iter().any(|origin| origin.member_paths.contains(path)))
+                    })
                     .map(|path| format!("    File: {}", escape_line_value(path)));
                 let count = group.advisory_count;
                 let noun = plural(count, "advisory", "advisories");
