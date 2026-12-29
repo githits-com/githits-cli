@@ -140,7 +140,10 @@ describe("describeStaleLock", () => {
   it("gives the artifact commands in CI", () => {
     const text = describeStaleLock(stale, "123");
     expect(text).toContain(
-      "gh run download 123 --name claude-plugin-lock --dir plugins/claude",
+      [
+        "    rm plugins/claude/package-lock.json",
+        "    gh run download 123 --name claude-plugin-lock --dir plugins/claude",
+      ].join("\n"),
     );
     expect(text).toContain("bun run plugins:generate");
   });

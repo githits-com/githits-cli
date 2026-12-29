@@ -97,6 +97,8 @@ export function describeStaleLock(
     ? [
         "Apply the lock this run built:",
         "",
+        // gh does not overwrite an existing file.
+        "    rm plugins/claude/package-lock.json",
         `    gh run download ${runId} --name claude-plugin-lock --dir plugins/claude`,
         "    bun run plugins:generate",
         "    git add plugins/claude/package-lock.json plugins/claude/README.md",
