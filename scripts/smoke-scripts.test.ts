@@ -2213,63 +2213,27 @@ it("reports only estimate-driven wait drift for the same search action", () => {
   ]);
 });
 
-it("isolates missing REST sample fields while preserving the negative decision", () => {
+it("requires the evidence of a clean report", () => {
   const base = "No known advisories affect this version.";
   const caveat = "Source coverage and feed freshness unavailable.";
-  const native = [base, caveat].join("\n");
-  const reference = [
-    base,
-    "Non-affecting examples:",
-    "  GHSA-example [1] | Source-reported fixes: 1.0.0",
-    "Publishers in sample: OSV",
+  for (const evidence of [
+    "Non-affecting example: GHSA-example (GitHub)",
     "Latest advisory edit: 2026-03-01",
-    caveat,
-    "",
-    "Advisory sources",
-    "  [1] a source",
-  ].join("\n");
-  expect(compareVulnerabilityText(native, reference)).toEqual({
-    known: [
-      "excluded advisory sample",
-      "advisory publications",
-      "latest advisory edit",
-    ],
-    unexpected: [],
-  });
-  const incomplete = "No advisories are confirmed to affect this version.";
-  expect(
-    compareVulnerabilityText(
-      native.replace(base, incomplete),
-      reference.replace(base, incomplete),
-    ).unexpected,
-  ).toEqual([]);
-  expect(
-    compareVulnerabilityText(native, `${reference}\n  [2] unrelated source`)
-      .unexpected,
-  ).toEqual(["terminal text"]);
-  expect(compareVulnerabilityText(base, reference).unexpected).toEqual([
-    "terminal text",
-  ]);
-});
-
-it("compares wrapped exclusion samples with or without publisher metadata", () => {
-  const base = "No known advisories affect this version.";
-  const caveat = "Source coverage and feed freshness unavailable.";
-  const native = [base, caveat].join("\n");
-  for (const sample of [
-    "Non-affecting example: GHSA-example\nhttps://github.com/advisories/GHSA-example",
-    "Non-affecting example: GHSA-example\n(GitHub)\nSource-reported fix: 2.0.0\nhttps://example.org/a\nPublishers of non-affecting examples: CVE List,\nGitHub",
-    "Non-affecting examples:\n  GHSA-example\nPublishers of non-affecting examples: CVE List,\nGitHub",
-  ]) {
-    const reference = [base, sample, caveat].join("\n");
-    expect(compareVulnerabilityText(native, reference)).toEqual({
-      known: ["excluded advisory sample"],
-      unexpected: [],
-    });
-    expect(compareVulnerabilityText(base, reference).unexpected).toEqual([
-      "terminal text",
-    ]);
-  }
+  ])
+    expect(
+      compareVulnerabilityText(
+        [base, caveat].join("\n"),
+        [base, evidence, caveat].join("\n"),
+      ),
+    ).toEqual({ known: [], unexpected: ["terminal text"] });
+  const summary = {
+    latestAdvisoryModifiedAt: "2026-03-01T00:00:00Z",
+    samplePublishers: ["OSV"],
+    nonAffectingExamples: [{ id: "GHSA-example" }],
+  };
+  expect(compareVulnerabilityJson({ summary: {} }, { summary }).known).toEqual(
+    [],
+  );
 });
 
 it("rejects a generic record locator in place of a project publication", () => {
