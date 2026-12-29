@@ -129,7 +129,7 @@
     "@types/bun": "1.4.2",
     "@types/semver": "^7.8.0",
     "@types/ws": "^8.18.2",
-    "braintrust": "3.37.0",
+    "braintrust": "4.4.0",
     "bunup": "^0.16.32",
     "husky": "^9.1.7",
     "lint-staged": "17.5.1",
