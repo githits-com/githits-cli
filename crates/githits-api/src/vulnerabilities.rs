@@ -36,6 +36,7 @@ pub enum VulnerabilityGroup {
     UpgradePaths,
     UpgradePathDetails,
     UpgradeGuidance,
+    UpgradeProfiles,
     Bundled,
     Transitive,
     TransitiveAdvisories,
@@ -54,6 +55,7 @@ impl VulnerabilityGroup {
             Self::UpgradeGuidance => "vulnerabilities.upgrade_guidance",
             Self::UpgradePaths => "vulnerabilities.upgrade_paths",
             Self::UpgradePathDetails => "vulnerabilities.upgrade_paths.details",
+            Self::UpgradeProfiles => "vulnerabilities.upgrade_guidance.profiles",
             Self::Transitive => "vulnerabilities.transitive",
             Self::TransitiveAdvisories => "vulnerabilities.transitive.advisories",
             Self::Evidence => "vulnerabilities.evidence",
@@ -349,6 +351,18 @@ pub struct VulnerabilityBundledGroup {
     pub advisory_count: u64,
     pub advisory_ids: Vec<String>,
     pub component_severity: VulnerabilityBundledComponentSeverity,
+    pub replacement_check: Option<VulnerabilityReplacementCheck>,
+}
+
+/// Replacement proof for the installed wheel of a bundled group. Both profile
+/// lists together name every platform profile the wheel covers.
+#[derive(Debug, Deserialize)]
+pub struct VulnerabilityReplacementCheck {
+    pub verified_versions: Vec<String>,
+    pub verified_profiles: Vec<String>,
+    pub unverified_profiles: Vec<String>,
+    /// Why proof is missing for `unverified_profiles`.
+    pub message: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -389,6 +403,35 @@ pub struct VulnerabilityUpgradeCandidate {
     pub required_glibc_version: Option<String>,
     pub components: Vec<VulnerabilityUpgradeComparison>,
     pub coverage_gaps: Vec<VulnerabilityUpgradeGap>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profiles: Option<Vec<VulnerabilityUpgradeProfile>>,
+}
+
+/// How one candidate compares on one platform profile, such as `linux-arm64`.
+/// Its verdict and counts are about that platform's wheels alone.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct VulnerabilityUpgradeProfile {
+    pub profile: String,
+    pub status: String,
+    pub platform: Option<String>,
+    pub artifact_path: Option<String>,
+    pub artifact_digest: Option<String>,
+    pub required_glibc_version: Option<String>,
+    pub required_musl_version: Option<String>,
+    /// Why this platform is undecided or was not compared.
+    pub reason: Option<VulnerabilityUpgradeReason>,
+    pub components: Vec<VulnerabilityUpgradeComparison>,
+}
+
+#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct VulnerabilityUpgradeReason {
+    pub code: String,
+    pub summary: String,
+    pub next_step: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub retry_at: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]

@@ -3342,3 +3342,39 @@ async fn headline_counts_each_bundled_advisory_once() {
         "{text}"
     );
 }
+
+/// Only PyPI releases ship several wheels, and compact JSON has no comparison per platform.
+#[tokio::test]
+async fn requests_upgrades_per_platform_only_where_the_layout_shows_them() {
+    for (registry, format, verbose, details, expected) in [
+        ("pypi", Format::Text, false, false, true),
+        ("pypi", Format::Text, true, false, true),
+        ("pypi", Format::Json, false, false, false),
+        ("pypi", Format::Json, true, false, true),
+        ("pypi", Format::Json, false, true, true),
+        ("npm", Format::Text, true, false, false),
+        ("npm", Format::Json, true, false, false),
+    ] {
+        let mut report = page(&[], 0, None, false);
+        summary(&mut report, 0, &[]);
+        report["package"]["registry"] = json!(registry);
+        let api = Fixture::new([Ok(report)]);
+        let mut args = input(&format!("{registry}:fixture@2.0.0"), format);
+        args.verbose = Some(verbose);
+        args.details = Some(details);
+        args.prepare().unwrap().run(&api).await.unwrap();
+        let calls = api.calls.lock().unwrap();
+        assert!(
+            calls[0]
+                .fields
+                .contains(&VulnerabilityGroup::UpgradePathDetails)
+        );
+        assert_eq!(
+            calls[0]
+                .fields
+                .contains(&VulnerabilityGroup::UpgradeProfiles),
+            expected,
+            "{registry} {format:?} verbose={verbose} details={details}"
+        );
+    }
+}

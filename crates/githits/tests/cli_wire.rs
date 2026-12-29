@@ -1717,6 +1717,10 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                     assert!(request.contains("vulnerabilities.bundled"));
                     assert!(request.contains("vulnerabilities.upgrade_guidance"));
                     assert!(request.contains("vulnerabilities.upgrade_paths.details"));
+                    assert_eq!(
+                        request.contains("vulnerabilities.upgrade_guidance.profiles"),
+                        !as_json || verbose
+                    );
                     assert!(request.contains("include_bundled_only_findings=false"));
                     respond(&mut client, "200 OK", &first);
                     if verbose {
@@ -5998,6 +6002,35 @@ mod vulnerability_batch {
         }
     }
 
+    /// The comparison per platform is requested only for PyPI and where the layout shows it.
+    #[test]
+    fn batch_requests_only_the_evidence_its_layout_shows() {
+        let base = "vulnerabilities.upgrade_paths.details,vulnerabilities.upgrade_guidance,vulnerabilities.bundled";
+        let profiles = format!("{base},vulnerabilities.upgrade_guidance.profiles");
+        for (spec, flags, expected) in [
+            ("pypi:requests@2.0.0", &[][..], profiles.as_str()),
+            ("pypi:requests@2.0.0", &["--verbose"], &profiles),
+            ("pypi:requests@2.0.0", &["--json"], base),
+            ("pypi:requests@2.0.0", &["--json", "--verbose"], &profiles),
+            ("npm:demo@2.0.0", &[], base),
+        ] {
+            let body = json!({"results":[
+                result(0,"non_affecting",Some("4.0.6")),result(1,"non_affecting",Some("2.0.0"))
+            ]});
+            let (url, server) = api_fixture_server("200 OK", body.to_string());
+            let output = command(&url)
+                .args([SPECS[0], spec])
+                .args(flags)
+                .output()
+                .unwrap();
+            let request = server.join().unwrap();
+            assert!(output.status.success());
+            let body: Value =
+                serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+            assert_eq!(body["fields"], expected, "{spec} {flags:?}");
+        }
+    }
+
     #[test]
     fn disagreement_requires_reason_and_matching_affected_version() {
         let mut missing = result(0, "affected", Some("4.0.6"));
@@ -6074,7 +6107,10 @@ mod vulnerability_batch {
                 serde_json::from_str::<Value>(request.split_once("\r\n\r\n").unwrap().1).unwrap(),
                 json!({
                     "targets":targets,
-                    "fields":"vulnerabilities.upgrade_paths.details,vulnerabilities.upgrade_guidance,vulnerabilities.bundled"
+                    "fields":format!(
+                        "vulnerabilities.upgrade_paths.details,vulnerabilities.upgrade_guidance,vulnerabilities.bundled{}",
+                        if json { "" } else { ",vulnerabilities.upgrade_guidance.profiles" }
+                    )
                 })
             );
             if json {
