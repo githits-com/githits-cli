@@ -2885,9 +2885,12 @@ function optionalFeatureCaveats<
     const [first] = same;
     if (!first?.optional.length) return [];
     const { optional, always } = first;
-    // Name whichever IDs are fewer.
+    // Name whichever IDs are fewer. The row says how many advisories it has,
+    // which can be more than one of its platforms has.
     const subject = !always.length
-      ? "requires"
+      ? results.length > 1
+        ? `${optional.length} ${optional.length === 1 ? "advisory requires" : "advisories require"}`
+        : "requires"
       : optional.length > always.length
         ? `all but ${always.join(", ")} require`
         : `${optional.join(", ")} ${optional.length === 1 ? "requires" : "require"}`;

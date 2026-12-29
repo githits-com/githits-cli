@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
   formatComponentCoverage,
   formatUpgradeCoverage,
+  formatVerboseCoverage,
 } from "./advisory-coverage.js";
 
 type Result = Parameters<
@@ -382,6 +383,168 @@ describe("coverage of an upgrade on several platforms", () => {
     expect(lines("Ask the publisher.", summary)).toContain(
       `Also: ${summary} Ask the publisher.`,
     );
+  });
+
+  // The backend sends no message for a check that the reasons explain.
+  it.each([
+    ["a listed advisory", "CVE-1"],
+    // The rows can list the advisory under another of its IDs.
+    ["an alias of one", "GHSA-1"],
+  ])("prints nothing for an explained check of %s", (_, advisoryId) => {
+    const explained = {
+      ...check("", {
+        advisoryId,
+        component: "liba",
+        componentVersion: "2",
+        platform: "x64",
+      }),
+      nextStep: "Check the releases.",
+    };
+    const upgrade = (coverageGaps: Result["coverageGaps"]) =>
+      result("x64", {
+        coverageGaps,
+        componentCoverage: [row("x64", ["CVE-1"])],
+        components: [component(["CVE-1"])],
+      });
+    const without = both([upgrade([])], [upgrade([])]);
+    expect(both([upgrade([explained])], [upgrade([explained])])).toEqual(
+      without,
+    );
+    const rows = [row("x64", ["CVE-1"])];
+    const release = (gaps: (typeof explained)[]) => [
+      formatComponentCoverage(rows, { gaps }),
+      formatVerboseCoverage(gaps, rows, "cli"),
+    ];
+    expect(release([explained])).toEqual(release([]));
+    // The reasons have no retry time, so a check with one still says so.
+    const retry = { ...explained, retryAt: "2026-12-28T10:00:00Z" };
+    expect(release([retry]).flat().join("\n")).toMatch(
+      /Check the releases\..*2026-12-28T10:00:00Z|2026-12-28T10:00:00Z.*Check the releases\./s,
+    );
+  });
+
+  it("puts what several checks add under the one reason that lists them all", () => {
+    const base = row("x64", ["CVE-3", "CVE-1", "CVE-2"]);
+    const [all] = base.reasons;
+    const lines = formatComponentCoverage(
+      [
+        {
+          ...base,
+          reasons: [
+            all!,
+            ...["CVE-1", "CVE-2", "CVE-3"].map((id) => ({
+              ...all!,
+              summary: `Tags of ${id} are missing.`,
+              advisoryCount: 1,
+              advisoryIds: [id],
+            })),
+          ],
+        },
+      ],
+      {
+        gaps: ["CVE-1", "CVE-2", "CVE-3"].map((advisoryId) => ({
+          ...check("Verified build a.", {
+            advisoryId,
+            component: "liba",
+            componentVersion: "2",
+          }),
+          nextStep: "Check the releases.",
+        })),
+      },
+    );
+    const at = lines.indexOf("        Also: Verified build a.");
+    // The reason's own list has the IDs.
+    expect(lines.slice(at - 1, at + 2)).toEqual([
+      "        IDs: CVE-3, CVE-1, CVE-2",
+      "        Also: Verified build a.",
+      "      1: Tags of CVE-1 are missing.",
+    ]);
+  });
+
+  it("puts such a note after the reasons when a pointer covers part of the list", () => {
+    // The installed release has CVE-1 undecided for the same reason.
+    const ids = ["CVE-1", "CVE-2", "CVE-3"];
+    const installed = row("x64", ["CVE-1"]);
+    const lines = formatUpgradeCoverage(
+      [
+        {
+          version: "2",
+          results: [
+            result("x64", {
+              coverageGaps: ids.map((advisoryId) => ({
+                ...check("Verified build a.", {
+                  advisoryId,
+                  component: "liba",
+                  componentVersion: "2",
+                }),
+                nextStep: "Check the releases.",
+              })),
+              componentCoverage: [row("x64", ids)],
+              components: [component(ids)],
+            }),
+          ],
+        },
+      ],
+      "cli",
+      { name: "demo 1", where: "above", rows: [installed], gaps: [] },
+    ).own[0];
+    expect(lines?.slice(-5)).toEqual([
+      "    Check the releases.",
+      "      2: The fix is on another branch.",
+      "        IDs: CVE-2, CVE-3",
+      "    Also: Verified build a.",
+      "      IDs: CVE-1, CVE-2, CVE-3",
+    ]);
+  });
+
+  it("refers to an equal ID list by the ID it starts with", () => {
+    const base = row("x64", ["CVE-3", "CVE-1", "CVE-2"]);
+    const [first] = base.reasons;
+    expect(
+      formatComponentCoverage([
+        {
+          ...base,
+          reasons: [
+            first!,
+            {
+              ...first!,
+              summary: "The range is open.",
+              advisoryIds: ["CVE-1", "CVE-2", "CVE-3"],
+            },
+          ],
+        },
+      ]).at(-1),
+    ).toBe("        The same 3 as above, from CVE-3 on.");
+  });
+
+  it("refers only to ID lists it printed", () => {
+    const ids = ["CVE-1", "CVE-2", "CVE-3"];
+    const base = {
+      ...row("x64", ids),
+      versionMatchedAdvisoryIds: ids,
+    };
+    const reason = (summary: string, advisoryIds: string[]) => ({
+      ...base.reasons[0]!,
+      summary,
+      advisoryIds,
+    });
+    const lines = formatComponentCoverage(
+      [
+        {
+          ...base,
+          reasons: [
+            reason("Tags are missing.", ["CVE-3", "CVE-1", "CVE-2"]),
+            reason("The range is open.", ids),
+          ],
+        },
+      ],
+      { possibleListed: true },
+    );
+    // Both refer to the list above the row, which starts at CVE-1.
+    expect(lines.filter((line) => /IDs:|same 3|All 3/.test(line))).toEqual([
+      "        All 3 listed above as possibly affecting it.",
+      "        All 3 listed above as possibly affecting it.",
+    ]);
   });
 
   it("adds the same to a row as a check of the release itself", () => {

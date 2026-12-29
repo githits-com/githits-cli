@@ -224,22 +224,3 @@ Repeat those checks with the published CLI and hosted MCP. Verify both
 spellings for package metadata and for list, read and grep, which forward
 the original target. Confirm matching package identity, source evidence
 and recovery actions before marking support complete.
-
-## Compare advisory checks with reasons by whole fields
-
-Verbose vulnerability text leaves out the sentences of a check that its
-component's reason already has (`rowNote` in
-`packages/mcp/src/shared/advisory-coverage.ts`). It finds sentences by
-punctuation, so an abbreviation such as "Prof." can cut a message. No recorded
-backend text has one before more text. A test documents the current output.
-
-Outcome: compare the message and next step whole with the reason's summary and
-next step, print any that differ unchanged, and remove `sentences()`.
-
-This waits for the backend to send advisory check text without advisory IDs and
-with only the facts that the reason lacks. Today many check messages name their
-advisory and repeat the reason, so whole-field comparison doubles the verbose
-output for opencv-python 4.10.0.84 (1092 to 2061 lines).
-
-Acceptance: the abbreviation test asserts the uncut message, and verbose output
-for the recorded packages is no longer than before the switch.
