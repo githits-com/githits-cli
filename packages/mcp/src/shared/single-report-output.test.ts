@@ -140,7 +140,7 @@ Related vulnerabilities (package applicability unproved)
     Upstream fix verified in vcpkg source: 1.2#3
 
 Use --verbose for files and evidence.
-Use --details for full advisory texts, except for bundled components.
+Use --details for full advisory texts.
 `,
     verbose: `demo @ 1.0.0 | npm
 2 advisories affect bundled components (1 critical, 1 medium); none are known to
@@ -184,7 +184,7 @@ Related vulnerabilities (package applicability unproved)
     fix SHA      def
     severity     7.1 (CVSS)
 
-Use --details for full advisory texts, except for bundled components.
+Use --details for full advisory texts.
 `,
   },
   some: {
@@ -219,7 +219,7 @@ Related vulnerabilities (package applicability unproved)
     Upstream fix verified in vcpkg source: 1.2#3
 
 Use --verbose for files and evidence.
-Use --details for full advisory texts, except for bundled components.
+Use --details for full advisory texts.
 `,
     verbose: `demo @ 1.0.0 | npm
 2 advisories affect bundled components (1 critical, 1 medium); none are known to
@@ -263,7 +263,7 @@ Related vulnerabilities (package applicability unproved)
     fix SHA      def
     severity     7.1 (CVSS)
 
-Use --details for full advisory texts, except for bundled components.
+Use --details for full advisory texts.
 `,
   },
 } as const;

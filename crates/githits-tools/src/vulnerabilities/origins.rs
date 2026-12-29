@@ -152,6 +152,7 @@ pub(super) fn affected_origins<'a>(
 /// The origins of a row's `platforms` in full, each fact once: the releases of a
 /// package, then its files and declaration details. A file or detail names its
 /// platforms or releases only when it is not in all of them, and has its `notes`.
+/// A file of several packages follows them in one row that names each.
 pub(super) fn merged_lines(
     placed: &[(&str, &Origin)],
     platforms: &[&str],
@@ -166,8 +167,20 @@ pub(super) fn merged_lines(
             origin.source_package.as_deref(),
         )
     });
+    let mut owners = HashMap::<_, Vec<usize>>::new();
+    for (index, (_, own)) in packages.iter().enumerate() {
+        for (platform, origin) in own {
+            for path in &origin.member_paths {
+                let having = owners.entry((*platform, path.as_str())).or_default();
+                if !having.contains(&index) {
+                    having.push(index);
+                }
+            }
+        }
+    }
+    let is_shared = |platform, path| owners[&(platform, path)].len() > 1;
     let mut lines = Vec::new();
-    for (_, own) in packages {
+    for (_, own) in &packages {
         lines.extend(
             release_labels(own.iter().copied(), platforms)
                 .into_iter()
@@ -175,7 +188,9 @@ pub(super) fn merged_lines(
         );
         let checked = distinct(own.iter().map(|(platform, _)| *platform));
         let files = own.iter().flat_map(|&(platform, origin)| {
-            origin.member_paths.iter().map(move |path| {
+            let paths = origin.member_paths.iter();
+            let paths = paths.filter(move |path| !is_shared(platform, path));
+            paths.map(move |path| {
                 let more = notes.get(&(platform, path.as_str()));
                 let text = format!("File: {}", escape_line_value(path));
                 (
@@ -207,6 +222,42 @@ pub(super) fn merged_lines(
             };
             lines.push(format!("{indent}  {text}{only}"));
         }
+    }
+    let mut shared = Vec::new();
+    for (platform, origin) in placed {
+        let paths = origin.member_paths.iter().map(String::as_str);
+        shared.extend(
+            paths
+                .filter(|path| is_shared(platform, path))
+                .map(|path| (*platform, path)),
+        );
+    }
+    let shared = group_by(distinct(shared), |place| {
+        let more = notes.get(place).map_or(&[][..], Vec::as_slice);
+        (place.1, &owners[place], more)
+    });
+    for ((path, having, more), places) in shared {
+        let on: Vec<_> = places.iter().map(|(platform, _)| *platform).collect();
+        let names = having.iter().map(|index| {
+            let own = packages[*index].1.iter();
+            let own: Vec<_> = own.filter(|(platform, _)| on.contains(platform)).collect();
+            let has = |origin: &Origin| origin.member_paths.iter().any(|own| own == path);
+            let with = own.iter().filter(|(_, origin)| has(origin));
+            let releases = distinct(with.map(|(_, origin)| origin.release.as_str()));
+            let origin = own[0].1;
+            let name = format!("{} {}", publisher(origin), origin.package_name);
+            if own.iter().all(|(_, origin)| has(origin)) {
+                sanitize(&name)
+            } else {
+                sanitize(&format!("{name} {}", releases.join(", ")))
+            }
+        });
+        let mut only = vec![platform_names(on.iter().copied(), platforms)];
+        only.push(format!("in {}", distinct(names).join(" and ")));
+        only.extend(more.iter().cloned());
+        only.retain(|text| !text.is_empty());
+        let path = escape_line_value(path);
+        lines.push(format!("{indent}File: {path} ({})", only.join("; ")));
     }
     lines
 }

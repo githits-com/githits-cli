@@ -485,7 +485,15 @@ impl VulnerabilityQuery {
                 .fetch(
                     api,
                     &VulnerabilityRequest {
-                        fields: &[VulnerabilityGroup::BundledDetails],
+                        // Only JSON gives the references of a match.
+                        fields: if self.json_output {
+                            &[
+                                VulnerabilityGroup::BundledDetails,
+                                VulnerabilityGroup::EvidenceReferences,
+                            ]
+                        } else {
+                            &[VulnerabilityGroup::BundledDetails]
+                        },
                         // These filters belong to the package list only.
                         scope: None,
                         include_bundled_only_findings: None,

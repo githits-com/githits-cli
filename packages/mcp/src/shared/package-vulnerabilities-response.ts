@@ -1539,7 +1539,7 @@ export function formatPackageVulnerabilitiesTerminal(
     payload.sourceDetails === undefined &&
     report.related?.sourceDetails === undefined &&
     (payload.advisories?.length || hasRelatedRows)
-      ? `Use ${surface === "mcp" ? "details=true" : "--details"} for full advisory texts${bundledBlock ? ", except for bundled components" : ""}.`
+      ? `Use ${surface === "mcp" ? "details=true" : "--details"} for full advisory texts.`
       : undefined;
   const dependencySourceHint =
     (payload.transitive?.summary.occurrenceCount ?? 0) > 0 &&

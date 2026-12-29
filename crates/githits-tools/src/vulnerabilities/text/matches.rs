@@ -926,6 +926,42 @@ mod tests {
     }
 
     #[test]
+    fn a_file_of_several_packages_is_listed_once_with_each() {
+        let origin = |package: &str, release: &str, files: &[&str]| {
+            json!({
+                "evidence_kind":"verified_build","distribution":"centos","package_type":"rpm",
+                "package_name":package,"release":release,"stream":"centos:7",
+                "architecture":"x86_64","source_package":package,"member_paths":files
+            })
+        };
+        let mut own = group("1", X64, &["a.so", "b.so"], &["A"]);
+        own["distribution_origins"] = json!([
+            origin("ssl-libs", "1.0", &["a.so", "b.so"]),
+            origin("ssl-fips", "1.0", &["a.so"]),
+            origin("ssl-fips", "1.1", &["c.so"]),
+        ]);
+        let text = lines_with(
+            &[own],
+            &[matched("A", &[found(0, "osv", &[0, 1])])],
+            &[],
+            &[],
+        );
+        assert_eq!(
+            text[1..8],
+            [
+                "    Verified distribution build: centos:7 ssl-libs 1.0 (x86_64)",
+                "      File: b.so (matched from OSV)",
+                "      Source package: ssl-libs",
+                "    Verified distribution builds: centos:7 ssl-fips 1.0, 1.1 (x86_64)",
+                "      File: c.so (1.1)",
+                "      Source package: ssl-fips",
+                "    File: a.so (in centos:7 ssl-libs and centos:7 ssl-fips 1.0; matched from OSV)",
+            ]
+        );
+        assert_eq!(text.join("\n").matches("a.so").count(), 1);
+    }
+
+    #[test]
     fn an_incomplete_match_gives_the_checks_about_its_advisory() {
         let gap = |component: Option<&str>, message: &str| {
             json!({

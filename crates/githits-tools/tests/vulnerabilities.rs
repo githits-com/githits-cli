@@ -666,6 +666,39 @@ async fn bundled_matches_continue_with_only_their_own_selector() {
     shared.remove("advisory_publications");
     second["vulnerabilities"] = json!({"bundled":bundled});
 
+    // Full JSON also asks for the references of later matches.
+    {
+        let mut more = second.clone();
+        let entries = &mut more["vulnerabilities"]["bundled"]["advisories"]["entries"];
+        entries[0]["matches"]["entries"][0]["supporting_references"] =
+            json!(["https://e.test/fix"]);
+        let mut records = page(&[row("bundled"), row("shared")], 2, None, false);
+        records["filters"]["include_bundled_only_findings"] = json!(true);
+        records["filters"]["min_severity"] = json!("low");
+        let api = Fixture::new([Ok(first.clone()), Ok(more), Ok(records)]);
+        let mut args = input("npm:fixture@2", Format::Json);
+        args.verbose = Some(true);
+        args.min_severity = Some("low".into());
+        let report = args.prepare().unwrap().run(&api).await.unwrap().json();
+        let own = report["bundledAdvisoryGroups"][0]["advisories"]
+            .as_array()
+            .unwrap();
+        let shared = own.iter().find(|row| row["id"] == "shared").unwrap();
+        assert_eq!(
+            shared["matches"][0]["supportingReferences"],
+            json!(["https://e.test/fix"])
+        );
+        let calls = api.calls.lock().unwrap();
+        let next = calls.iter().find(|call| call.after.is_some()).unwrap();
+        assert_eq!(
+            next.fields,
+            [
+                VulnerabilityGroup::BundledDetails,
+                VulnerabilityGroup::EvidenceReferences
+            ]
+        );
+    }
+
     let run = async |second: Value| {
         let api = Fixture::new([Ok(first.clone()), Ok(second)]);
         let mut args = input("npm:fixture@2", Format::Text);
