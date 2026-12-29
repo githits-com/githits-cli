@@ -214,7 +214,7 @@ impl VulnerabilityOutcome {
             );
         }
         if !self.bundled.is_empty() {
-            result["bundledAdvisoryGroups"] = Value::Array(self.bundled.iter().map(|group| {
+            result["bundledAdvisoryGroups"] = Value::Array(self.bundled.iter().enumerate().map(|(index, group)| {
                 let mut projected = omit_nulls(json!({
                     "component":group.component,"componentVersion":group.component_version,
                     "platform":group.platform,"artifactPath":group.artifact_path,
@@ -246,6 +246,7 @@ impl VulnerabilityOutcome {
                                 "publishedAt":published,"modifiedAt":modified,"withdrawnAt":withdrawn,
                             }))
                         } else { json!({"id":id}) };
+                        self.add_matches(&mut advisory, id, index);
                         if let Some(severity) = scores.get(id.as_str()) {
                             advisory["severityScore"] = json!(severity.score.map(json_score));
                             advisory["severityType"] = json!(severity.score_type);
@@ -284,6 +285,37 @@ impl VulnerabilityOutcome {
         }
         self.sources.project(&mut result);
         result
+    }
+
+    /// The files of the group at `index` that match an advisory, by publisher.
+    fn add_matches(&self, advisory: &mut Value, id: &str, index: usize) {
+        let Some(row) = self.bundled_matches.get(id) else {
+            return;
+        };
+        let own = row.matches.entries.iter();
+        let own: Vec<_> = own.filter(|found| found.group_index == index).collect();
+        if own.iter().any(|found| !found.complete) {
+            advisory["assessmentComplete"] = json!(false);
+        }
+        if own.is_empty() {
+            return;
+        }
+        let paths = &self.bundled[index].member_paths;
+        advisory["matches"] = own
+            .iter()
+            .map(|found| {
+                omit_nulls(json!({
+                    "sourceId":(found.advisory_id != id).then_some(&found.advisory_id),
+                    "sourcePublisher":publisher(&found.source),
+                    "members":found.members.iter().map(|file| omit_nulls(json!({
+                        "path":paths[file.member_index],
+                        "matchedSymbolCount":file.matched_symbol_count,
+                    }))).collect::<Vec<_>>(),
+                    "replacement":found.verified_replacement_version.as_ref().map(|version| json!({"version":version})),
+                    "supportingReferences":some_items(&found.supporting_references),
+                }))
+            })
+            .collect();
     }
 
     fn transitive_json(&self) -> Value {
@@ -430,7 +462,8 @@ fn advisory(row: &VulnerabilityAdvisory, compact: bool) -> Value {
             result["assessmentComplete"] = json!(complete);
         }
         if let Some(checks) = &row.evidence {
-            result["evidence"]=checks.entries.iter().map(|e|json!({
+            result["evidence"]=checks.entries.iter().map(|e|{
+let mut check = json!({
                 "kind":e.kind.to_ascii_uppercase(), "relationship":e.relationship.to_ascii_uppercase(),
                 "sourceId":e.advisory_id,"assessmentStatus":e.assessment_status.to_ascii_uppercase(),
                 "complete":e.complete,"reasons":e.reasons,"repositoryUrl":e.repository_url,
@@ -438,7 +471,12 @@ fn advisory(row: &VulnerabilityAdvisory, compact: bool) -> Value {
                 "evaluatedAt":e.evaluated_at,"checkedAt":e.checked_at,"withdrawnAt":e.withdrawn_at,
                 "sourceStale":e.source_stale,"sourceContentChanged":e.source_content_changed,
                 "sourcePublisher":publisher(&e.source),"advisoryUrl":e.advisory_url
-            })).collect();
+            });
+if let Some(references) = some_items(&e.supporting_references) {
+check["supportingReferences"] = json!(references);
+}
+check
+}).collect();
             if checks.truncated {
                 result["evidenceTruncated"] = json!(true);
             }

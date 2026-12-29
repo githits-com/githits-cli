@@ -1,30 +1,28 @@
 use crate::publications::{Links, primary, publisher_name};
 mod bundled;
-use super::coverage::{
-    Known, Listed, Open, component_check_lines, is_command_row, is_release_check,
-};
+mod matches;
+use super::coverage::{Known, Listed, Open, is_command_row, is_release_check};
 use super::coverage_text::Release;
-use super::origins::{affected_origins, merged_lines};
+use super::origins::affected_origins;
 use super::outcome;
 use super::platforms::{At, id_line};
-use super::project::{
-    advisory_dates, advisory_summary, bundled_scores, bundled_severity_counts, compare_for_text,
-    severity_band,
-};
+use super::project::{advisory_dates, advisory_summary, compare_for_text, severity_band};
 use super::source_checks::clock;
 use super::upgrade_coverage;
 use super::upgrade_paths::Paths;
-use super::upgrades::{self, Installed, platform_name};
+use super::upgrades::{self, Installed};
 use super::{
     VulnerabilityAdvisory, VulnerabilityOutcome, VulnerabilityScope, VulnerabilitySeverity,
 };
-use crate::format::{escape_line_value, sanitize, shell_quote, wrap_terminal_prose};
+use crate::format::{sanitize, shell_quote, wrap_terminal_prose};
 pub(super) use bundled::compact_section;
 use githits_api::{
     VulnerabilityComponentCoverage, VulnerabilityCoverageGap, VulnerabilityDistributionOrigin,
     VulnerabilityUpgradeReason,
 };
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::cell::Cell;
+use std::cmp::Reverse;
+use std::collections::{BTreeSet, HashSet};
 use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -302,6 +300,11 @@ impl VulnerabilityOutcome {
                 options.syntax,
             ));
         }
+        let related = self.related.iter().flat_map(|related| &related.entries);
+        let shared_evidence = options
+            .verbose
+            .then(|| SharedEvidence::new(self.advisories.iter().chain(related)))
+            .flatten();
         if !self.advisories.is_empty() {
             blocks.push(advisory_list(
                 &mut links,
@@ -314,6 +317,7 @@ impl VulnerabilityOutcome {
                 },
                 &open.findings,
                 &open.headings,
+                shared_evidence.as_ref(),
             ));
         }
         let mut affected = Vec::new();
@@ -379,6 +383,7 @@ impl VulnerabilityOutcome {
                     AdvisoryStyle::Related,
                     &open.related.reasons,
                     &[],
+                    shared_evidence.as_ref(),
                 ));
             }
             self.sources.append_related(&mut section, options.width);
@@ -890,150 +895,19 @@ impl VulnerabilityOutcome {
         options: VulnerabilityTextOptions,
         links: &mut Links,
     ) -> String {
-        let entries: Vec<_> = installed.iter().collect();
         let mut lines = vec![bundled::BUNDLED_COMPONENTS_HEADING.into()];
-        // Another row of the same library can have the same files, such as one
-        // for an optional feature. They are listed once.
-        let mut listed = HashSet::new();
-        let mut listed_origins = HashSet::new();
-        for component in bundled::unique(self.bundled.iter().map(|g| g.component.as_str())) {
-            let groups = self.bundled.iter().zip(installed);
-            for (group, entry) in groups.filter(|(group, _)| group.component == component) {
-                let platform = platform_name(&group.platform);
-                let members = group.member_paths.len() as u64;
-                let keys: Vec<_> = group
-                    .member_paths
-                    .iter()
-                    .map(|path| {
-                        (
-                            component,
-                            &group.component_version,
-                            &group.artifact_path,
-                            path,
-                        )
-                    })
-                    .collect();
-                let repeated = !keys.is_empty() && keys.iter().all(|key| listed.contains(key));
-                listed.extend(keys);
-                // An origin lists its own files. Wheels of a platform share theirs.
-                let own = affected_origins(group, &self.component_coverage);
-                let place = (component, &group.component_version, &group.platform, own);
-                let origins: Vec<_> = own
-                    .iter()
-                    .filter(|_| !repeated)
-                    .map(|origin| (group.platform.as_str(), origin))
-                    .collect();
-                let shown = !origins.is_empty() && listed_origins.insert(place);
-                let origin_lines = if shown {
-                    merged_lines(&origins, &[&group.platform], "    ")
-                } else {
-                    Vec::new()
-                };
-                let files = group
-                    .member_paths
-                    .iter()
-                    .filter(|path| {
-                        !repeated
-                            && !(shown
-                                && own.iter().any(|origin| origin.member_paths.contains(path)))
-                    })
-                    .map(|path| format!("    File: {}", escape_line_value(path)));
-                let count = group.advisory_count;
-                let noun = plural(count, "advisory", "advisories");
-                let distribution = bundled_severity_counts(group)
-                    .into_iter()
-                    .filter(|(_, count)| *count > 0)
-                    .map(|(band, count)| format!("{count} {}", prose(band)))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let highest = group
-                    .component_severity
-                    .highest_score
-                    .map_or_else(String::new, |score| format!(" (highest {score})"));
-                let group_count = format!("{count} {noun}: {distribution}{highest}");
-                let mut proof = Vec::new();
-                if let Some(basis) = &group.match_basis {
-                    proof.push(match basis.as_str() {
-                        "linked_code" => "linked into the binary".into(),
-                        "verified_nested_package" => "nested package verified".into(),
-                        "declared_source_release" => "package declares this source release".into(),
-                        "verified_native_identity" => "identified from the binary".into(),
-                        _ => prose(basis).to_ascii_lowercase().replace('_', " "),
-                    });
-                }
-                if let Some(commit) = &group.upstream_commit {
-                    let short: String = sanitize(commit).chars().take(12).collect();
-                    proof.push(format!("upstream commit {short}"));
-                }
-                let identity = format!(
-                    "{} {} ({platform})",
-                    prose(&group.component),
-                    sanitize(&group.component_version),
-                );
-                let uncertainty = group
-                    .uncertainty_flags
-                    .iter()
-                    .flatten()
-                    .map(|flag| match flag.as_str() {
-                        "downstream_patch_state" => "vendor patches not checked".into(),
-                        "optional_feature_applicability" => {
-                            "requires an optional feature that may be disabled".into()
-                        }
-                        _ => {
-                            let label = prose(flag).to_ascii_lowercase().replace('_', " ");
-                            format!("{label} unverified")
-                        }
-                    })
-                    .collect::<Vec<_>>();
-                proof.extend(uncertainty);
-                let mut line = format!(
-                    "  {identity} | {group_count}, {members} matching {}{}",
-                    plural(members, "file", "files"),
-                    if repeated { " (listed above)" } else { "" }
-                );
-                if !proof.is_empty() {
-                    line.push_str(" | ");
-                    line.push_str(&proof.join(", "));
-                }
-                lines.push(format!(
-                    "{line} | artifact {}",
-                    sanitize(&group.artifact_path)
-                ));
-                lines.extend(origin_lines);
-                lines.extend(component_check_lines(checks, &entries, &[entry], true));
-                lines.extend(files);
-                let scores: HashMap<_, _> = bundled_scores(&group.component_severity).collect();
-                for id in super::severity::ranked_ids(group) {
-                    let summary = self
-                        .bundled_advisories
-                        .get(id)
-                        .and_then(advisory_summary)
-                        .map(prose)
-                        .filter(|value| !value.is_empty());
-                    let score = scores.get(id).map_or_else(String::new, |row| {
-                        let band = prose(&row.band).to_ascii_lowercase().replace('_', " ");
-                        let value = row
-                            .score
-                            .map_or_else(String::new, |score| format!(" {score}"));
-                        let label = if row.score_type.as_deref() == Some("SEVERITY_LABEL") {
-                            " (publisher label)"
-                        } else {
-                            ""
-                        };
-                        format!(" | {band}{value}{label}")
-                    });
-                    let refs = self
-                        .bundled_advisories
-                        .get(id)
-                        .map(|row| links.references(row.advisory_publications.iter(), usize::MAX))
-                        .unwrap_or_default();
-                    lines.push(format!("    {}{refs}{score}", sanitize(id)));
-                    // Titles take their own row, like direct advisory blocks.
-                    if let Some(summary) = summary {
-                        lines.push(format!("      {summary}"));
-                    }
-                }
-            }
+        let mut rows = matches::Rows::new(matches::Findings {
+            groups: &self.bundled,
+            installed,
+            matches: &self.bundled_matches,
+            listed: &self.advisories,
+            coverage: &self.component_coverage,
+            gaps: &self.summary.coverage_gaps,
+            checks,
+        });
+        lines.extend(rows.artifacts());
+        for (component, _) in bundled::by_component(installed) {
+            lines.extend(rows.component(component, links));
             if let Some(guidance) = &self.guidance {
                 lines.extend(bundled::release_details(
                     guidance,
@@ -1311,11 +1185,11 @@ const FULL_FINDING_LIMIT: usize = 3;
 
 /// How one finding renders inside its list.
 #[derive(Default)]
-struct Layout {
+struct Layout<'a> {
     /// One row: headline with its fix, then the title; ranges and links stay in verbose output.
     row: bool,
-    /// Repository check printed once above a verbose list.
-    shared_evidence: Option<Vec<String>>,
+    /// Repository check that a verbose report prints once.
+    shared_evidence: Option<&'a SharedEvidence>,
 }
 
 /// The surface's spelling of verbose output.
@@ -1333,15 +1207,13 @@ fn advisory_list(
     style: AdvisoryStyle,
     checks: &[Option<String>],
     headings: &[Option<String>],
+    shared_evidence: Option<&SharedEvidence>,
 ) -> String {
     let labels: Vec<_> = rows.iter().map(severity_label).collect();
     let label_width = labels.iter().map(String::len).max().unwrap_or_default();
     let layout = Layout {
         row: !options.verbose && rows.len() > FULL_FINDING_LIMIT,
-        shared_evidence: options
-            .verbose
-            .then(|| shared_evidence_context(rows))
-            .flatten(),
+        shared_evidence,
     };
     // Rows without a heading come first, so that none reads as part of a group.
     let heading = |index: usize| headings.get(index).and_then(Option::as_deref);
@@ -1378,14 +1250,8 @@ fn advisory_list(
         }
         blocks.extend(own);
     }
-    if let Some(shared) = &layout.shared_evidence {
-        let mut head = vec!["Repository check referenced below:".to_owned()];
-        head.extend(
-            shared
-                .iter()
-                .map(|line| wrap_words(line, options.width, "  ", "    ")),
-        );
-        blocks.insert(0, head.join("\n"));
+    if let Some(shared) = shared_evidence.and_then(|shared| shared.heading(rows, options.width)) {
+        blocks.insert(0, shared);
     }
     blocks.join("\n\n")
 }
@@ -1770,11 +1636,7 @@ fn advisory_text(
             let mut printed = BTreeSet::new();
             for e in &checks.entries {
                 if printed.insert(evidence_lines(e, options.width, None)) {
-                    lines.extend(evidence_lines(
-                        e,
-                        options.width,
-                        layout.shared_evidence.as_deref(),
-                    ));
+                    lines.extend(evidence_lines(e, options.width, layout.shared_evidence));
                 }
             }
             if checks.truncated {
@@ -1832,43 +1694,79 @@ fn evidence_context(e: &githits_api::VulnerabilityOriginalCheck) -> Vec<String> 
     lines
 }
 
-/// The repository context most evidence rows in a verbose list share, printed
-/// once above the list. Rows that share it point back to it; other contexts
-/// stay on their rows, and rows without one carry no pointer.
-fn shared_evidence_context(rows: &[VulnerabilityAdvisory]) -> Option<Vec<String>> {
-    let mut counts: BTreeMap<Vec<String>, usize> = BTreeMap::new();
-    let mut order = Vec::new();
-    for e in rows
-        .iter()
-        .filter_map(|row| row.evidence.as_ref())
-        .flat_map(|checks| &checks.entries)
-    {
-        let context = evidence_context(e);
-        if context
-            .first()
-            .is_some_and(|line| line.starts_with("Repository: "))
-        {
-            let count = counts.entry(context.clone()).or_default();
-            if *count == 0 {
-                order.push(context);
-            }
-            *count += 1;
+/// The repository context most evidence rows of a verbose report share, printed
+/// once above its first list that has it, with their usual evaluation time. Rows
+/// that share it point back to it and name only another time; other contexts stay
+/// on their rows, and rows without one carry no pointer.
+struct SharedEvidence {
+    context: Vec<String>,
+    evaluated: Option<String>,
+    printed: Cell<bool>,
+}
+
+impl SharedEvidence {
+    fn new<'a>(rows: impl IntoIterator<Item = &'a VulnerabilityAdvisory>) -> Option<Self> {
+        let checks = rows
+            .into_iter()
+            .filter_map(|row| row.evidence.as_ref())
+            .flat_map(|checks| &checks.entries)
+            .map(|check| (evidence_context(check), check))
+            // Only a repository location is worth hoisting.
+            .filter(|(context, _)| {
+                context
+                    .first()
+                    .is_some_and(|line| line.starts_with("Repository: "))
+            });
+        let mut contexts = upgrades::group_by(checks, |(context, _)| context.clone());
+        contexts.sort_by_key(|(_, same)| Reverse(same.len()));
+        let (context, same) = contexts.into_iter().next()?;
+        if same.len() < 2 {
+            return None;
         }
+        let times = same
+            .iter()
+            .map(|(_, check)| check.evaluated_at.as_deref().map(clock));
+        let mut times = upgrades::group_by(times, Clone::clone);
+        times.sort_by_key(|(_, same)| Reverse(same.len()));
+        Some(Self {
+            context,
+            evaluated: times.swap_remove(0).0,
+            printed: Cell::new(false),
+        })
     }
-    let mut shared: Option<(Vec<String>, usize)> = None;
-    for context in order {
-        let count = counts[&context];
-        if count > shared.as_ref().map_or(1, |(_, best)| *best) {
-            shared = Some((context, count));
+
+    fn has(&self, check: &githits_api::VulnerabilityOriginalCheck) -> bool {
+        evidence_context(check) == self.context
+    }
+
+    /// The check itself, for the first list that refers to it.
+    fn heading(&self, rows: &[VulnerabilityAdvisory], width: usize) -> Option<String> {
+        let mut checks = rows
+            .iter()
+            .filter_map(|row| row.evidence.as_ref())
+            .flat_map(|checks| &checks.entries);
+        if self.printed.get() || !checks.any(|check| self.has(check)) {
+            return None;
         }
+        self.printed.set(true);
+        let evaluated = self
+            .evaluated
+            .iter()
+            .map(|time| format!("Evaluated: {time}"));
+        let lines = self.context.iter().cloned().chain(evaluated);
+        Some(
+            std::iter::once("Repository check referenced below:".to_owned())
+                .chain(lines.map(|line| wrap_words(&line, width, "  ", "    ")))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
     }
-    shared.map(|(context, _)| context)
 }
 
 fn evidence_lines(
     e: &githits_api::VulnerabilityOriginalCheck,
     width: usize,
-    shared: Option<&[String]>,
+    shared: Option<&SharedEvidence>,
 ) -> Vec<String> {
     let human = |s: &str| {
         if s == "non_affecting" {
@@ -1877,17 +1775,23 @@ fn evidence_lines(
             s.replace('_', " ")
         }
     };
+    let shared = shared.filter(|shared| shared.has(e));
     let mut lines = Vec::new();
-    let mut push = |prefix: &str, value: &str| lines.push(wrap_words(value, width, prefix, "  "));
+    let mut push = |prefix: &str, value: &str| lines.push(wrap_words(value, width, prefix, "    "));
     push(
         "    Evidence:",
         &format!(
-            "{} | {} | {} | {}{}",
+            "{} | {} | {} | {}{}{}",
             human(&e.kind),
             human(&e.relationship),
             e.advisory_id,
             human(&e.assessment_status),
-            if e.complete { "" } else { "; incomplete" }
+            if e.complete { "" } else { "; incomplete" },
+            if shared.is_some() {
+                " | repository check above"
+            } else {
+                ""
+            }
         ),
     );
     let reasons = e
@@ -1900,22 +1804,25 @@ fn evidence_lines(
     } else if !e.complete && !e.reasons.is_empty() {
         push("      Reason:", INCOMPLETE_ASSESSMENT);
     }
-    let context = evidence_context(e);
-    let shared = shared == Some(context.as_slice());
-    if !shared {
-        for line in &context {
+    // A reference stays whole, so that it pastes as one line.
+    lines.extend(
+        e.supporting_references
+            .iter()
+            .map(|reference| format!("      Reference: {}", sanitize(reference))),
+    );
+    let mut push = |prefix: &str, value: &str| {
+        lines.push(wrap_words(value, width, prefix, "    "));
+    };
+    if shared.is_none() {
+        for line in &evidence_context(e) {
             push("      ", line);
         }
     }
-    if let Some(time) = &e.evaluated_at {
-        let marker = if shared {
-            " (repository check above)"
-        } else {
-            ""
-        };
-        push("      Evaluated:", &format!("{}{marker}", clock(time)));
-    } else if shared {
-        push("      ", "Repository check above.");
+    let evaluated = e.evaluated_at.as_deref().map(clock);
+    if let Some(time) = evaluated
+        && shared.is_none_or(|shared| shared.evaluated.as_ref() != Some(&time))
+    {
+        push("      Evaluated:", &time);
     }
     if let Some(time) = &e.withdrawn_at {
         push("      Source withdrawn:", &clock(time));

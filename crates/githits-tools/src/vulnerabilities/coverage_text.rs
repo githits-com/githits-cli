@@ -1,7 +1,7 @@
 //! Verbose text of what GitHits could not decide about bundled components: each
 //! component with the backend's reasons, and every advisory a reason covers.
 use super::coverage::{component_check_lines, message, retry_note};
-use super::origins::{gap_labels, merged_lines};
+use super::origins::{FileNotes, gap_labels, merged_lines};
 use super::platforms::{fold_rows, folded_line, id_line, merge_platforms};
 use super::text::{mentions_advisory_id, plural, prose};
 use super::upgrades::{distinct, group_by, platform_name};
@@ -477,7 +477,12 @@ impl Components<'_> {
                 .map(|origin| (row.platform.as_str(), origin))
         });
         let platforms = distinct(merged.iter().map(|row| row.platform.as_str()));
-        let mut lines = merged_lines(&origins.collect::<Vec<_>>(), &platforms, "    ");
+        let mut lines = merged_lines(
+            &origins.collect::<Vec<_>>(),
+            &platforms,
+            "    ",
+            &FileNotes::new(),
+        );
         let shared = merged
             .iter()
             .flat_map(|row| &row.distribution_origins)
