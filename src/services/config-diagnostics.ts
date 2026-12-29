@@ -62,9 +62,12 @@ export async function restoreHomePrefix(
   path: string,
   fs: FileSystemService,
 ): Promise<string> {
-  if (formatConfigPath(path, fs) !== path) return path;
   const home = fs.getHomeDir();
+  const cwd = fs.getCwd();
   const resolved = await fs.realpath(home).catch(() => home);
+  // As in `formatConfigPath`, the longest matching prefix wins.
+  if (cwd.length >= resolved.length && collapsePrefix(path, cwd, ".") !== null)
+    return path;
   return collapsePrefix(path, resolved, home) ?? path;
 }
 

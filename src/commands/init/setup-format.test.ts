@@ -59,6 +59,12 @@ describe("restoreHomePrefix", () => {
     );
   });
 
+  it("prefers the home folder to a current folder that contains it", async () => {
+    const fs = linked("/home/user", "/data/user", "/data");
+    const path = await restoreHomePrefix("/data/user/shared.json", fs);
+    expect(formatConfigPath(path, fs)).toBe("~/shared.json");
+  });
+
   it("keeps the path when the home folder cannot be resolved", async () => {
     const fs = createMockFileSystemService({
       getHomeDir: mock(() => "/home/user"),
