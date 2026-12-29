@@ -4,16 +4,16 @@ use super::super::platforms::{
     At, ComponentRow, checked_platforms, every_platform_line, fold_rows, folded_line, heading,
     id_line, merge_platforms, platform_names,
 };
-use super::super::project::{bundled_scores, version_key};
+use super::super::project::version_key;
 use super::super::severity::{compare_libraries, highest, ranked, spread};
 use super::super::upgrades::{self, Installed, distinct, group_by, platform_name};
 use super::{
     compact_coverage_gaps, format_advisory_ids, plural, prose, sanitize, verbose_coverage_gaps,
 };
 use githits_api::{
-    VulnerabilityBundledComponentScoreGroup as Score, VulnerabilityBundledGroup as Group,
-    VulnerabilityComponentCoverage as Coverage, VulnerabilityCoverageGap, VulnerabilityUpgradeGap,
-    VulnerabilityUpgradeGuidance as Guidance, VulnerabilityUpstreamRelease as Release,
+    VulnerabilityBundledGroup as Group, VulnerabilityComponentCoverage as Coverage,
+    VulnerabilityCoverageGap, VulnerabilityUpgradeGap, VulnerabilityUpgradeGuidance as Guidance,
+    VulnerabilityUpstreamRelease as Release,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -398,30 +398,6 @@ pub(super) fn unique<'a>(values: impl Iterator<Item = &'a str>) -> Vec<&'a str> 
 
 fn flag(group: &Installed<'_>, flag: &str) -> bool {
     group.flags.iter().any(|known| known == flag)
-}
-
-const BANDS: [&str; 5] = ["critical", "high", "medium", "low", "unscored"];
-fn band_order(band: &str) -> usize {
-    BANDS.iter().position(|v| *v == band).unwrap_or(BANDS.len())
-}
-fn compare_score(a: &Score, b: &Score) -> std::cmp::Ordering {
-    band_order(&a.band)
-        .cmp(&band_order(&b.band))
-        .then_with(|| b.score.unwrap_or(-1.).total_cmp(&a.score.unwrap_or(-1.)))
-}
-
-/// A group's advisories, most severe first, then those without a score.
-pub(super) fn ranked_ids(group: &Group) -> Vec<&String> {
-    let scores: HashMap<_, _> = bundled_scores(&group.component_severity).collect();
-    let mut ids: Vec<_> = group.advisory_ids.iter().collect();
-    ids.sort_by(|a, b| {
-        match (scores.get(a.as_str()), scores.get(b.as_str())) {
-            (Some(left), Some(right)) => compare_score(left, right),
-            (left, right) => right.is_some().cmp(&left.is_some()),
-        }
-        .then_with(|| a.cmp(b))
-    });
-    ids
 }
 
 fn upstream(ids: &[&str], releases: &[&Release], gaps: &HashSet<&String>) -> Option<String> {

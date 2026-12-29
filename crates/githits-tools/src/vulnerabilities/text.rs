@@ -783,7 +783,7 @@ impl VulnerabilityOutcome {
                 ));
                 lines.extend(files);
                 let scores: HashMap<_, _> = bundled_scores(&group.component_severity).collect();
-                for id in bundled::ranked_ids(group) {
+                for id in super::severity::ranked_ids(group) {
                     let summary = self
                         .bundled_advisories
                         .get(id)

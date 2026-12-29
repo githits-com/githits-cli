@@ -3345,6 +3345,83 @@ async fn headline_counts_each_bundled_advisory_once() {
 }
 
 /// Only PyPI releases ship several wheels, and compact JSON has no comparison per platform.
+/// One component affects five of six platforms, so its row names them. One of
+/// the five has fewer advisories.
+#[tokio::test]
+async fn rows_of_many_platforms_wrap_within_the_width() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let ids: Vec<_> = (1..=9).map(|n| format!("CVE-2026-1000{n}")).collect();
+    let mut regular = page(&[], 0, None, false);
+    let all: Vec<_> = ids.iter().map(String::as_str).collect();
+    summary(&mut regular, 0, &all);
+    regular["vulnerabilities"]["upgrade_paths"] = json!([]);
+    let base = regular["vulnerabilities"]["bundled"]["groups"][0].clone();
+    let group = |component: &str, platform: &str, ids: &[&str]| {
+        let mut group = base.clone();
+        group["component"] = json!(component);
+        group["platform"] = json!(platform);
+        group["advisory_count"] = json!(ids.len());
+        group["advisory_ids"] = json!(ids);
+        group["component_severity"] = json!({"highest_score":7.5,"scores":[
+            {"band":"high","score":7.5,"score_type":"CVSS_V3","advisory_ids":ids}
+        ]});
+        group
+    };
+    let mut groups: Vec<_> = [
+        "manylinux_2_28_x86_64",
+        "manylinux_2_28_aarch64",
+        "musllinux_1_2_x86_64",
+        "macosx_11_0_arm64",
+    ]
+    .iter()
+    .map(|platform| group("OpenSSL", platform, &all))
+    .collect();
+    groups.push(group("OpenSSL", "win_arm64", &all[..7]));
+    groups.push(group("zlib", "win_amd64", &all[..1]));
+    regular["vulnerabilities"]["bundled"]["groups"] = json!(groups);
+    regular["vulnerabilities"]["summary"]["bundled_group_count"] = json!(groups.len());
+    let report = input("pypi:fixture@2.0.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&Fixture::new([Ok(regular)]))
+        .await
+        .unwrap();
+    let text = |width| {
+        report.text(VulnerabilityTextOptions {
+            syntax: VulnerabilitySyntax::Cli,
+            verbose: false,
+            color: false,
+            width,
+        })
+    };
+    let narrow = text(60);
+    assert!(
+        narrow.lines().all(|line| line.chars().count() <= 60),
+        "{narrow}"
+    );
+    assert!(
+        narrow.contains(concat!(
+            "  OpenSSL 1.22.10 (manylinux_2_28_x86_64,\n",
+            "  manylinux_2_28_aarch64, musllinux_1_2_x86_64,\n",
+            "  macosx_11_0_arm64): 9 advisories, 9 high (highest 7.5)\n",
+            "    IDs: CVE-2026-10001, CVE-2026-10002, CVE-2026-10003,\n",
+            "    CVE-2026-10004, CVE-2026-10005, CVE-2026-10006,\n",
+            "    CVE-2026-10007, CVE-2026-10008, CVE-2026-10009\n",
+            "    win_arm64: 7 of these advisories (highest 7.5), all but\n",
+            "    CVE-2026-10008, CVE-2026-10009\n",
+            "  zlib 1.22.10 (win_amd64): 1 advisory, 1 high (highest 7.5)\n",
+        )),
+        "{narrow}"
+    );
+    // Wrapping only moves words to other lines.
+    let words = |text: &str| {
+        text.split_whitespace()
+            .map(String::from)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(words(&narrow), words(&text(1000)));
+}
+
 #[tokio::test]
 async fn requests_upgrades_per_platform_only_where_the_layout_shows_them() {
     for (registry, format, verbose, details, expected) in [
