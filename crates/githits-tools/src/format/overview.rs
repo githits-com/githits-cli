@@ -2,6 +2,7 @@ use super::{changelog_summary, date, nonempty_object, sanitize};
 use crate::vulnerabilities::severity_band;
 use githits_api::{PackageInfo, SelectedVersion};
 use serde_json::{Value, json};
+use unicode_width::UnicodeWidthStr;
 
 pub(super) fn assesses_selected_version(release: &SelectedVersion) -> bool {
     release.requested_version.is_some()
@@ -100,6 +101,26 @@ pub(super) fn changes(release: &SelectedVersion) -> Option<Vec<Value>> {
     (!entries.is_empty()).then_some(entries)
 }
 
+/// A release's version and date, with its summary wrapped beside them.
+pub(super) fn change_row(
+    version: &str,
+    date: Option<&str>,
+    summary: Option<&str>,
+    width: usize,
+) -> String {
+    let mut line = format!("  {version}");
+    if let Some(date) = date {
+        line.push_str(&format!("  {date}"));
+    }
+    if let Some(summary) = summary {
+        line.push_str("  ");
+        let column = line.width();
+        let summary = super::text::wrap(summary, width.saturating_sub(column).max(1), true);
+        line.push_str(&summary.replace('\n', &format!("\n{}", " ".repeat(column))));
+    }
+    line
+}
+
 pub(super) fn history_text(
     report: &PackageInfo,
     width: usize,
@@ -145,11 +166,13 @@ pub(super) fn history_text(
     if let Some(rows) = changes(&report.selected_version) {
         let mut lines = vec![heading("Recent changes")];
         for row in rows {
-            let fields = ["version", "date", "summary"]
-                .into_iter()
-                .filter_map(|k| row[k].as_str().map(sanitize))
-                .collect::<Vec<_>>();
-            lines.push(format!("  {}", fields.join("  ")));
+            let field = |key: &str| row[key].as_str().map(sanitize);
+            lines.push(change_row(
+                &field("version").unwrap_or_default(),
+                field("date").as_deref(),
+                row["summary"].as_str(),
+                width,
+            ));
         }
         sections.push(lines.join("\n"));
     }

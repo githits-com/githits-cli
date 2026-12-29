@@ -363,16 +363,16 @@ pub(super) fn format_package_text(
         {
             let heading = color("Selected-release changelog", "1;36");
             let line = if notes.has_changelog {
-                let mut fields = vec![sanitize(&release.resolved_version)];
-                fields.extend(date(notes.entry.published_at.as_deref()));
-                fields.extend(
-                    changelog_summary(notes.entry.body.as_deref()).map(|value| sanitize(&value)),
-                );
-                fields.join("  ")
+                super::overview::change_row(
+                    &sanitize(&release.resolved_version),
+                    date(notes.entry.published_at.as_deref()).as_deref(),
+                    changelog_summary(notes.entry.body.as_deref()).as_deref(),
+                    width,
+                )
             } else {
-                "No notes for this release.".into()
+                "  No notes for this release.".into()
             };
-            sections.push(format!("{heading}\n  {line}"));
+            sections.push(format!("{heading}\n{line}"));
         }
     }
     format!("{}\n", sections.join("\n\n"))

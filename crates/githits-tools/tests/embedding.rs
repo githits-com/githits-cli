@@ -661,7 +661,7 @@ async fn detailed_overview_projects_license_and_history_without_claiming_release
     ]});
     let release = &mut fixture["selected_version"];
     release["license_info"] = json!({"identified_expression":null,"display_value":"MIT","release_value":null,"kind":"context","scope":"repository","status":"classified","explanation":"Repository only","limitations":[{"code":"relationship_unresolved","source":"repository","message":"No release match was established for the package with the supplied repository data and license expression."}],"policy_evidence":{"basis":"provider_detection","terms":["MIT"],"references":[{"label":"source"}]}});
-    release["recent_changelogs"] = json!([{"version":"1.0.0","body":"\n## Changes\nmore","published_at":"2026-01-03T00:00:00Z"},{"version":null,"normalized_version":"0.9.0"},{"version":null}]);
+    release["recent_changelogs"] = json!([{"version":"1.0.0","body":"\n## Changes to the route parser\nmore","published_at":"2026-01-03T00:00:00Z"},{"version":null,"normalized_version":"0.9.0"},{"version":null}]);
     let target = Target::parse("npm:tiny").unwrap();
     let result = target
         .run(
@@ -707,7 +707,7 @@ async fn detailed_overview_projects_license_and_history_without_claiming_release
     );
     assert_eq!(
         data["recentChanges"],
-        json!([{"version":"1.0.0","summary":"Changes","date":"2026-01-03"},{"version":"0.9.0"}])
+        json!([{"version":"1.0.0","summary":"Changes to the route parser","date":"2026-01-03"},{"version":"0.9.0"}])
     );
     let text = format_text(
         &result,
@@ -728,7 +728,9 @@ async fn detailed_overview_projects_license_and_history_without_claiming_release
             .all(|line| line.len() <= 40)
     );
     assert!(text.contains("  critical  GHSA-one  2026-01-03\n    "));
-    assert!(text.contains("Recent changes\n  1.0.0  2026-01-03  Changes"));
+    assert!(text.contains(
+        "Recent changes\n  1.0.0  2026-01-03  Changes to the\n                     route parser"
+    ));
     assert!(!text.contains('\u{1b}'));
     fixture["selected_version"]["requested_version"] = json!("1.0.0");
     fixture["selected_version"]["license"] = json!("MIT");
