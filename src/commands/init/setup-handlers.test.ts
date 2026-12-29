@@ -4039,6 +4039,46 @@ describe("configuration file recovery", () => {
       }
     });
   }
+  it.skipIf(process.platform === "win32")(
+    "shortens a dangling target under a linked home folder",
+    async () => {
+      const { mkdir, mkdtemp, realpath, rm, symlink } = await import(
+        "node:fs/promises"
+      );
+      const { join } = await import("node:path");
+      const { tmpdir } = await import("node:os");
+      const { FileSystemServiceImpl } = await import(
+        "../../services/filesystem-service.js"
+      );
+      const root = await realpath(
+        await mkdtemp(join(tmpdir(), "githits-dangling-home-")),
+      );
+      try {
+        const home = join(root, "home");
+        await mkdir(join(root, "volume", ".cursor"), { recursive: true });
+        await symlink(join(root, "volume"), home);
+        const configPath = join(home, ".cursor", "mcp.json");
+        await symlink(join("..", "gone.json"), configPath);
+        const fs = new FileSystemServiceImpl();
+        fs.getHomeDir = () => home;
+        const result = await executeConfigFileSetup(
+          {
+            method: "config-file",
+            configPath,
+            serversKey: "mcpServers",
+            serverName: "GitHits",
+            serverConfig: { url: "fixture" },
+          },
+          fs,
+        );
+        expect(result.message).toContain(
+          "The link `~/.cursor/mcp.json` points to `~/gone.json`, which is missing.",
+        );
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
   for (const kind of ["file", "parent", "ancestor"] as const) {
     it(`protects a dangling ${kind} link`, async () => {
       const { mkdtemp, symlink, readlink, rm, readdir } = await import(

@@ -7501,9 +7501,14 @@ describe("initUninstallAction", () => {
     expect(fs.deleteFile).not.toHaveBeenCalled();
   });
 
-  for (const reverse of [false, true]) {
+  for (const [reverse, linkedHome] of [
+    [false, false],
+    [true, false],
+    [false, true],
+    [true, true],
+  ]) {
     it.skipIf(process.platform === "win32")(
-      `preserves project links to user guidance (reverse: ${reverse})`,
+      `preserves project links to user guidance (reverse: ${reverse}, linked home: ${linkedHome})`,
       async () => {
         // Output names the resolved link target, and macOS links its temp folder.
         const root = await realpath(
@@ -7512,6 +7517,10 @@ describe("initUninstallAction", () => {
         try {
           const home = join(root, "home");
           const project = join(root, "project");
+          if (linkedHome) {
+            await mkdir(join(root, "volume"));
+            await symlink(join(root, "volume"), home);
+          }
           const fs = new FileSystemServiceImpl();
           fs.getHomeDir = () => home;
           fs.getCwd = () => project;
@@ -8961,6 +8970,32 @@ describe("initUninstallAction", () => {
       }),
     ]);
     expect(JSON.parse(files[path])).toEqual({ servers: { Keep: {} } });
+  });
+
+  it("shortens a shared MCP entry under a linked home folder", async () => {
+    const cursor = "/home/test/.cursor/mcp.json";
+    const windsurf = "/home/test/.codeium/windsurf/mcp_config.json";
+    const fs = createFsWithDetection(
+      ["/home/test/.cursor", "/home/test/.codeium/windsurf"],
+      { [cursor]: CLAUDE_USER_CONFIG, [windsurf]: CLAUDE_USER_CONFIG },
+    );
+    fs.realpath = mock(async (path: string) =>
+      [cursor, windsurf].includes(path)
+        ? "/data/test/shared.json"
+        : path.replace(/^\/home\/test/, "/data/test"),
+    );
+    await initUninstallAction(
+      {},
+      {
+        fileSystemService: fs,
+        promptService: createAgentSelectionPromptService("windsurf"),
+        execService: createMockExecService(),
+      },
+    );
+    expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+    expect(normalizeHumanOutput()).toContain(
+      "share the GitHits entry in `~/shared.json`.",
+    );
   });
 
   it("rejects a partial selection sharing an MCP entry before removing anything", async () => {

@@ -53,6 +53,24 @@ export function formatConfigPath(path: string, fs: FileSystemService): string {
   return best ? best.collapsed : path;
 }
 
+/**
+ * A path from `realpath` or a link target, under the home folder as the user
+ * knows it. When the home folder is itself a link, a resolved path does not
+ * start with it, so `formatConfigPath` could not shorten it.
+ */
+export async function restoreHomePrefix(
+  path: string,
+  fs: FileSystemService,
+): Promise<string> {
+  const home = fs.getHomeDir();
+  const cwd = fs.getCwd();
+  const resolved = await fs.realpath(home).catch(() => home);
+  // As in `formatConfigPath`, the longest matching prefix wins.
+  if (cwd.length >= resolved.length && collapsePrefix(path, cwd, ".") !== null)
+    return path;
+  return collapsePrefix(path, resolved, home) ?? path;
+}
+
 /** Whether a path looks like a Windows path (drive letter or backslashes). */
 function isWindowsLikePath(path: string): boolean {
   return /^[a-zA-Z]:/.test(path) || path.includes("\\");
