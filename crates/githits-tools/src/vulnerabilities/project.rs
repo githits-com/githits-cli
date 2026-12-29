@@ -1,3 +1,4 @@
+use super::coverage_json::{self, Codes, Place};
 use super::{VulnerabilityAdvisory, VulnerabilityOutcome, VulnerabilityScope};
 use crate::format::{date, json_score};
 use crate::publications::{primary, publication_json, publisher};
@@ -7,7 +8,7 @@ use githits_api::{
 };
 use serde_json::{Value, json};
 use std::cmp::{Ordering, Reverse};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
 
 // Keep unknown wire values intact while matching established JSON spellings.
@@ -20,7 +21,8 @@ fn guidance_status(value: &str, known: &[&str]) -> Value {
 }
 
 /// Upgrade guidance as JSON names it, for single reports and batches.
-pub(super) fn guidance_json(guidance: &VulnerabilityUpgradeGuidance) -> Value {
+/// `codes` are those of the component rows; every other code is in capitals.
+pub(super) fn guidance_json(guidance: &VulnerabilityUpgradeGuidance, codes: Codes) -> Value {
     let candidate_status = |status: &str| {
         guidance_status(
             status,
@@ -36,6 +38,8 @@ pub(super) fn guidance_json(guidance: &VulnerabilityUpgradeGuidance) -> Value {
         )
     };
     let mut projected = json!(guidance);
+    projected["coverageGaps"] =
+        coverage_json::upgrade_gaps(&guidance.coverage_gaps, Place::Guidance);
     projected["status"] = guidance_status(
         &guidance.status,
         &[
@@ -59,8 +63,15 @@ pub(super) fn guidance_json(guidance: &VulnerabilityUpgradeGuidance) -> Value {
                 "not_assessed",
             ],
         );
+        row["coverageGaps"] =
+            coverage_json::upgrade_gaps(&candidate.coverage_gaps, Place::Candidate);
+        row["componentCoverage"] = coverage_json::rows(&candidate.component_coverage, codes);
         for (index, profile) in candidate.profiles.iter().flatten().enumerate() {
-            row["profiles"][index]["status"] = candidate_status(&profile.status);
+            let row = &mut row["profiles"][index];
+            row["status"] = candidate_status(&profile.status);
+            row["coverageGaps"] =
+                coverage_json::upgrade_gaps(&profile.coverage_gaps, Place::Profile);
+            row["componentCoverage"] = coverage_json::rows(&profile.component_coverage, codes);
         }
     }
     projected
@@ -122,46 +133,21 @@ impl VulnerabilityOutcome {
         }
         if !counts.coverage_gaps.is_empty() {
             if !compact {
-                summary["coverageGaps"] = json!(counts.coverage_gaps);
+                summary["coverageGaps"] =
+                    coverage_json::gaps(&counts.coverage_gaps, Codes::Capital);
             } else {
-                let mut steps = Vec::new();
-                let mut gap_counts = BTreeMap::new();
-                for gap in &counts.coverage_gaps {
-                    let step = (&gap.next_step, &gap.retry_at);
-                    if !steps.contains(&step) {
-                        steps.push(step);
-                    }
-                    let (count, ids) = gap_counts
-                        .entry((&gap.check, &gap.reason))
-                        .or_insert((0_u64, BTreeSet::new()));
-                    *count += 1;
-                    ids.extend(gap.advisory_id.iter());
-                }
-                summary["coverageNextSteps"] = Value::Array(
-                    steps
-                        .into_iter()
-                        .map(|(next, retry)| {
-                            let mut step = json!({"nextStep":next});
-                            if let Some(at) = retry {
-                                step["retryAt"] = json!(at);
-                            }
-                            step
-                        })
-                        .collect(),
-                );
-                summary["coverageGapCounts"] = Value::Array(
-                    gap_counts
-                        .into_iter()
-                        .map(|((check, reason), (count, ids))| {
-                            let mut gap = json!({"check":check, "reason":reason, "count":count});
-                            if !ids.is_empty() {
-                                gap["advisoryIds"] = json!(ids);
-                            }
-                            gap
-                        })
-                        .collect(),
+                coverage_json::compact_gaps(
+                    &counts.coverage_gaps,
+                    summary.as_object_mut().unwrap(),
                 );
             }
+        }
+        if !self.component_coverage.is_empty() {
+            summary["componentCoverage"] =
+                coverage_json::rows(&self.component_coverage, Codes::Capital);
+        }
+        if let Some(count) = self.undecided_outside_components {
+            summary["undecidedOutsideComponentsCount"] = json!(count);
         }
         if !self.bundled.is_empty() {
             summary["regularAffectedVulnerabilityCount"] =
@@ -238,6 +224,9 @@ impl VulnerabilityOutcome {
                     "memberPaths":group.member_paths,
                     "advisoryCount":group.advisory_count,
                 }));
+                if !group.distribution_origins.is_empty() {
+                    projected["distributionOrigins"] = coverage_json::origins(&group.distribution_origins, Codes::Capital);
+                }
                 if self.query.verbose || group.upstream_commit.is_some() {
                     projected["upstreamCommit"] = json!(group.upstream_commit);
                 }
@@ -279,7 +268,7 @@ impl VulnerabilityOutcome {
             }).collect());
         }
         if let Some(guidance) = &self.guidance {
-            let mut projected = guidance_json(guidance);
+            let mut projected = guidance_json(guidance, Codes::Capital);
             // Single reports give this verdict only for each platform.
             for candidate in projected["candidates"].as_array_mut().unwrap() {
                 for component in candidate["components"].as_array_mut().unwrap() {

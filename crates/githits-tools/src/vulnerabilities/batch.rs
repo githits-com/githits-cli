@@ -1,4 +1,5 @@
 use super::coverage::{Known, Open};
+use super::coverage_json::{self, Codes};
 use super::{
     VulnerabilitySyntax, VulnerabilityTextOptions, malformed,
     outcome::{
@@ -94,7 +95,14 @@ impl<'a> VulnerabilityBatchQuery<'a> {
         {
             fields.push(VulnerabilityGroup::UpgradeProfiles);
         }
-        if format == Format::Text && !verbose {
+        // Verbose text still shows each check on its own.
+        if format == Format::Json {
+            fields.extend([
+                VulnerabilityGroup::UpgradeCoverage,
+                VulnerabilityGroup::Components,
+                VulnerabilityGroup::ComponentDetails,
+            ]);
+        } else if !verbose {
             fields.push(VulnerabilityGroup::Components);
         }
         let mut results = api
@@ -254,8 +262,12 @@ impl VulnerabilityBatchOutcome<'_> {
                             path_details_json(&assessment.upgrade_path_details);
                         row["assessment"]["bundledAdvisoryGroups"] =
                             assessment.platform_groups.iter().map(group_json).collect();
+                        row["assessment"]["coverageGaps"] =
+                            coverage_json::gaps(&assessment.coverage_gaps, Codes::Plain);
+                        row["assessment"]["componentCoverage"] =
+                            coverage_json::rows(&assessment.component_coverage, Codes::Plain);
                         if let Some(guidance) = &assessment.upgrade_guidance {
-                            let mut projected = guidance_json(guidance);
+                            let mut projected = guidance_json(guidance, Codes::Plain);
                             // The batch response has no artifacts, and its JSON leaves
                             // upstream releases to the single report.
                             projected
@@ -579,7 +591,7 @@ fn group_json(group: &VulnerabilityPlatformGroup) -> Value {
         .iter()
         .map(|flag| flag.to_ascii_uppercase())
         .collect();
-    json!({
+    let mut projected = json!({
         "component": group.component,
         "componentVersion": group.component_version,
         "platform": group.platform,
@@ -589,7 +601,12 @@ fn group_json(group: &VulnerabilityPlatformGroup) -> Value {
         "componentSeveritySummary": {
             "highestScore": group.component_severity.highest_score.map(crate::format::json_score),
         },
-    })
+    });
+    if !group.distribution_origins.is_empty() {
+        projected["distributionOrigins"] =
+            coverage_json::origins(&group.distribution_origins, Codes::Plain);
+    }
+    projected
 }
 
 /// Target bodies indent under their heading; findings keep the report's own indent.

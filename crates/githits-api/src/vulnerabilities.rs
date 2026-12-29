@@ -37,8 +37,10 @@ pub enum VulnerabilityGroup {
     UpgradePathDetails,
     UpgradeGuidance,
     UpgradeProfiles,
+    UpgradeCoverage,
     Bundled,
     Components,
+    ComponentDetails,
     Transitive,
     TransitiveAdvisories,
     Evidence,
@@ -57,11 +59,13 @@ impl VulnerabilityGroup {
             Self::UpgradePaths => "vulnerabilities.upgrade_paths",
             Self::UpgradePathDetails => "vulnerabilities.upgrade_paths.details",
             Self::UpgradeProfiles => "vulnerabilities.upgrade_guidance.profiles",
+            Self::UpgradeCoverage => "vulnerabilities.upgrade_guidance.coverage",
             Self::Transitive => "vulnerabilities.transitive",
             Self::TransitiveAdvisories => "vulnerabilities.transitive.advisories",
             Self::Evidence => "vulnerabilities.evidence",
             Self::Bundled => "vulnerabilities.bundled",
             Self::Components => "vulnerabilities.components",
+            Self::ComponentDetails => "vulnerabilities.components.details",
         }
     }
 }
@@ -140,9 +144,25 @@ pub struct VulnerabilityComponentCoverage {
     pub version_matched_severity: VulnerabilityMatchedSeverity,
     #[serde(default)]
     pub distribution_origins: Vec<VulnerabilityDistributionOrigin>,
+    /// Why the advisories are unresolved, with `VulnerabilityGroup::ComponentDetails`.
+    #[serde(default)]
+    pub reasons: Vec<VulnerabilityCoverageReason>,
 }
 
-#[derive(Debug, Deserialize, Eq, Hash, PartialEq)]
+/// One reason why advisories of a component are unresolved.
+#[derive(Debug, Deserialize)]
+pub struct VulnerabilityCoverageReason {
+    pub reason_code: String,
+    pub summary: String,
+    pub next_step: String,
+    pub progress: String,
+    pub advisory_count: u64,
+    pub advisory_ids: Vec<String>,
+}
+
+/// The Linux distribution package a shipped file came from. The fields after
+/// `architecture` arrive only with `VulnerabilityGroup::ComponentDetails`.
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq)]
 pub struct VulnerabilityDistributionOrigin {
     /// `verified_build` or `declared_sbom`.
     pub evidence_kind: String,
@@ -151,6 +171,13 @@ pub struct VulnerabilityDistributionOrigin {
     pub release: String,
     pub stream: Option<String>,
     pub architecture: Option<String>,
+    pub package_type: Option<String>,
+    #[serde(default)]
+    pub member_paths: Vec<String>,
+    pub source_package: Option<String>,
+    pub purl: Option<String>,
+    pub declaration_path: Option<String>,
+    pub original_path: Option<String>,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
@@ -313,6 +340,21 @@ pub struct VulnerabilityCoverageGap {
     /// of the whole report.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub undecided_advisory_ids: Option<Vec<String>>,
+    #[serde(default, skip_serializing)]
+    pub distribution_origins: Vec<VulnerabilityDistributionOrigin>,
+    /// Every advisory of the check. This and the boundary arrive only with
+    /// `VulnerabilityGroup::ComponentDetails`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub advisory_ids: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diverged_fix_boundary: Option<VulnerabilityFixBoundary>,
+}
+
+/// A shipped commit and fixes that are on another branch.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct VulnerabilityFixBoundary {
+    pub subject: String,
+    pub fixes: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -414,6 +456,9 @@ pub struct VulnerabilityBundledGroup {
     pub advisory_ids: Vec<String>,
     pub component_severity: VulnerabilityBundledComponentSeverity,
     pub replacement_check: Option<VulnerabilityReplacementCheck>,
+    /// With `VulnerabilityGroup::Components`.
+    #[serde(default)]
+    pub distribution_origins: Vec<VulnerabilityDistributionOrigin>,
 }
 
 /// Replacement proof for the installed wheel of a bundled group. Both profile
@@ -449,7 +494,7 @@ pub struct VulnerabilityBundledComponentScoreGroup {
 #[serde(rename_all(serialize = "camelCase"))]
 pub struct VulnerabilityUpgradeGuidance {
     pub status: String,
-    pub coverage_gaps: Vec<VulnerabilityUpgradeGap>,
+    pub coverage_gaps: Vec<VulnerabilityCoverageGap>,
     pub candidates: Vec<VulnerabilityUpgradeCandidate>,
     pub upstream_releases: Vec<VulnerabilityUpstreamRelease>,
 }
@@ -464,9 +509,12 @@ pub struct VulnerabilityUpgradeCandidate {
     pub artifact_digest: Option<String>,
     pub required_glibc_version: Option<String>,
     pub components: Vec<VulnerabilityUpgradeComparison>,
-    pub coverage_gaps: Vec<VulnerabilityUpgradeGap>,
+    pub coverage_gaps: Vec<VulnerabilityCoverageGap>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profiles: Option<Vec<VulnerabilityUpgradeProfile>>,
+    /// With `VulnerabilityGroup::UpgradeCoverage`.
+    #[serde(default, skip_serializing)]
+    pub component_coverage: Vec<VulnerabilityComponentCoverage>,
 }
 
 /// How one candidate compares on one platform profile, such as `linux-arm64`.
@@ -484,6 +532,11 @@ pub struct VulnerabilityUpgradeProfile {
     /// Why this platform is undecided or was not compared.
     pub reason: Option<VulnerabilityUpgradeReason>,
     pub components: Vec<VulnerabilityUpgradeComparison>,
+    /// These two arrive only with `VulnerabilityGroup::UpgradeCoverage`.
+    #[serde(default, skip_serializing)]
+    pub component_coverage: Vec<VulnerabilityComponentCoverage>,
+    #[serde(default, skip_serializing)]
+    pub coverage_gaps: Vec<VulnerabilityCoverageGap>,
 }
 
 #[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -520,23 +573,6 @@ pub struct VulnerabilityUpstreamRelease {
     #[serde(deserialize_with = "Deserialize::deserialize")]
     pub fixed_release: Option<String>,
     pub checked_at: String,
-}
-
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(rename_all(serialize = "camelCase"))]
-pub struct VulnerabilityUpgradeGap {
-    pub check: String,
-    pub reason: String,
-    pub message: String,
-    pub next_step: String,
-    #[serde(deserialize_with = "Deserialize::deserialize")]
-    pub retry_at: Option<String>,
-    #[serde(deserialize_with = "Deserialize::deserialize")]
-    pub advisory_id: Option<String>,
-    #[serde(deserialize_with = "Deserialize::deserialize")]
-    pub advisory_count: Option<u64>,
-    #[serde(deserialize_with = "Deserialize::deserialize")]
-    pub sample_advisory_ids: Option<Vec<String>>,
 }
 
 /// The `fields` value of a request; none selects the endpoint's default.

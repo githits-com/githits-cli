@@ -1721,10 +1721,16 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                         request.contains("vulnerabilities.upgrade_guidance.profiles"),
                         !as_json || verbose
                     );
-                    // Only compact text groups the affected components.
+                    // Compact text reads the component rows, and JSON also
+                    // their reasons and those of each upgrade.
+                    let fields = request.split_once("fields=").unwrap().1;
+                    let fields = fields.split(['&', ' ']).next().unwrap().replace("%2C", ",");
+                    let selects = |name| fields.split(',').any(|field| field == name);
+                    assert_eq!(selects("vulnerabilities.components"), as_json || !verbose);
+                    assert_eq!(selects("vulnerabilities.components.details"), as_json);
                     assert_eq!(
-                        request.contains("vulnerabilities.components"),
-                        !as_json && !verbose
+                        selects("vulnerabilities.upgrade_guidance.coverage"),
+                        as_json
                     );
                     assert!(request.contains("include_bundled_only_findings=false"));
                     respond(&mut client, "200 OK", &first);
@@ -1787,6 +1793,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                         let mut expected = json!({
                             "check":wire["check"],"reason":wire["reason"],
                             "message":wire["message"],"nextStep":wire["next_step"],
+                            "undecidedAdvisoryIds":null,
                         });
                         for (source, field) in
                             [("retry_at", "retryAt"), ("advisory_id", "advisoryId")]
@@ -1803,11 +1810,11 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                         assert_eq!(
                             cli["summary"]["coverageGapCounts"],
                             json!([
-                                {"check":"cve_list_package_claims","reason":"projection_incomplete","count":1},
-                                {"check":"package_version_ranges","reason":"invalid_range","count":2,"advisoryIds":["CVE-2026-144970"]},
-                                {"check":"shipped_components","reason":"diverged_git_fix_boundary","count":3,"advisoryIds":["CVE-2025-9230","CVE-2026-2673","CVE-fixture"]},
-                                {"check":"shipped_components","reason":"related_component_unproved","count":1,"advisoryIds":["CVE-2026-144970"]},
-                                {"check":"shipped_components","reason":"unknown_registry_observation","count":2,"advisoryIds":["CVE-fixture-future","CVE-fixture-other"]}
+                                {"check":"cve_list_package_claims","reason":"projection_incomplete","count":1,"undecidedAdvisoryIds":null},
+                                {"check":"package_version_ranges","reason":"invalid_range","count":2,"undecidedAdvisoryIds":null,"advisoryIds":["CVE-2026-144970"]},
+                                {"check":"shipped_components","reason":"diverged_git_fix_boundary","count":3,"undecidedAdvisoryIds":null,"advisoryIds":["CVE-2025-9230","CVE-2026-2673","CVE-fixture"]},
+                                {"check":"shipped_components","reason":"related_component_unproved","count":1,"undecidedAdvisoryIds":null,"advisoryIds":["CVE-2026-144970"]},
+                                {"check":"shipped_components","reason":"unknown_registry_observation","count":2,"undecidedAdvisoryIds":null,"advisoryIds":["CVE-fixture-future","CVE-fixture-other"]}
                             ])
                         );
                     }
@@ -6015,18 +6022,21 @@ mod vulnerability_batch {
     }
 
     /// The comparison per platform is requested only for PyPI and where the layout
-    /// shows it, and the component rows only for compact text.
+    /// shows it, the component rows for compact text, and all coverage for JSON.
     #[test]
     fn batch_requests_only_the_evidence_its_layout_shows() {
         let base = "vulnerabilities.upgrade_paths.details,vulnerabilities.upgrade_guidance,vulnerabilities.bundled";
         let profiles = format!("{base},vulnerabilities.upgrade_guidance.profiles");
         let compact = format!("{profiles},vulnerabilities.components");
         let compact_npm = format!("{base},vulnerabilities.components");
+        let coverage = "vulnerabilities.upgrade_guidance.coverage,vulnerabilities.components,vulnerabilities.components.details";
+        let json = format!("{base},{coverage}");
+        let full_json = format!("{profiles},{coverage}");
         for (spec, flags, expected) in [
             ("pypi:requests@2.0.0", &[][..], compact.as_str()),
             ("pypi:requests@2.0.0", &["--verbose"], &profiles),
-            ("pypi:requests@2.0.0", &["--json"], base),
-            ("pypi:requests@2.0.0", &["--json", "--verbose"], &profiles),
+            ("pypi:requests@2.0.0", &["--json"], &json),
+            ("pypi:requests@2.0.0", &["--json", "--verbose"], &full_json),
             ("npm:demo@2.0.0", &[], &compact_npm),
         ] {
             let body = json!({"results":[
@@ -6047,8 +6057,8 @@ mod vulnerability_batch {
         for (spec, format, verbose, expected) in [
             ("pypi:requests@2.0.0", "text", false, compact.as_str()),
             ("pypi:requests@2.0.0", "text", true, &profiles),
-            ("pypi:requests@2.0.0", "json", false, base),
-            ("pypi:requests@2.0.0", "json", true, &profiles),
+            ("pypi:requests@2.0.0", "json", false, &json),
+            ("pypi:requests@2.0.0", "json", true, &full_json),
             ("npm:demo@2.0.0", "text", false, &compact_npm),
             ("npm:demo@2.0.0", "text", true, base),
         ] {
@@ -6150,7 +6160,11 @@ mod vulnerability_batch {
                     "targets":targets,
                     "fields":format!(
                         "vulnerabilities.upgrade_paths.details,vulnerabilities.upgrade_guidance,vulnerabilities.bundled{}",
-                        if json { "" } else { ",vulnerabilities.upgrade_guidance.profiles,vulnerabilities.components" }
+                        if json {
+                            ",vulnerabilities.upgrade_guidance.coverage,vulnerabilities.components,vulnerabilities.components.details"
+                        } else {
+                            ",vulnerabilities.upgrade_guidance.profiles,vulnerabilities.components"
+                        }
                     )
                 })
             );

@@ -1,5 +1,6 @@
 mod batch;
 mod coverage;
+mod coverage_json;
 mod details;
 pub use batch::{VulnerabilityBatchOutcome, VulnerabilityBatchQuery};
 mod origins;
@@ -188,8 +189,14 @@ impl VulnerabilityQuery {
                 fields.push(VulnerabilityGroup::UpgradeProfiles);
             }
         }
-        // Verbose text and JSON still show each check on its own.
-        if !self.json_output && !self.verbose {
+        // Verbose text still shows each check on its own.
+        if self.json_output {
+            fields.extend([
+                VulnerabilityGroup::UpgradeCoverage,
+                VulnerabilityGroup::Components,
+                VulnerabilityGroup::ComponentDetails,
+            ]);
+        } else if !self.verbose {
             fields.push(VulnerabilityGroup::Components);
         }
         if self.include_transitive {

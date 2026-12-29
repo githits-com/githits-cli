@@ -4427,10 +4427,7 @@ async function runVulnerabilityCliSubset(
       );
       const [, section = ""] = text.split("Possibly affected bundled");
       assert(
-        // The native client's API does not serve these yet.
-        options.target.kind === "native" ||
-          !possible.length ||
-          section.length > 0,
+        !possible.length || section.length > 0,
         `${context}: missing possibly affected components`,
       );
       // Text drops confirmed checks and lets a component row replace its own.
@@ -4448,15 +4445,13 @@ async function runVulnerabilityCliSubset(
       );
       const words = text.replace(/\s+/g, " ");
       assert(
-        options.target.kind === "native"
-          ? !checks.length || /undecided advisor(?:y|ies)\b/i.test(text)
-          : // A related advisory has its check beside it, any other a section.
-            checks.every(
-              ({ advisoryId = "", message = "" }: SmokeGap) =>
-                words.includes(advisoryId) &&
-                // The entry names the advisory, so its reason does not.
-                words.includes(message.replace(`${advisoryId} — `, "")),
-            ),
+        // A related advisory has its check beside it, any other a section.
+        checks.every(
+          ({ advisoryId = "", message = "" }: SmokeGap) =>
+            words.includes(advisoryId) &&
+            // The entry names the advisory, so its reason does not.
+            words.includes(message.replace(`${advisoryId} — `, "")),
+        ),
         `${context}: missing undecided check`,
       );
       for (const finding of assessment.findings) {
