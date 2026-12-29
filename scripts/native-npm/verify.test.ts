@@ -2,7 +2,7 @@ import { expect, it, mock } from "bun:test";
 import { checkConcurrentNpx } from "./verify.ts";
 
 const windows = { os: "win32", cpu: "x64" };
-const ok = { code: 0, stdout: "githits 1.2.3\r\n", stderr: "" };
+const ok = { code: 0, stdout: "1.2.3\r\n", stderr: "" };
 const failed = {
   code: 1,
   stdout: "",
@@ -41,7 +41,7 @@ for (const [os, cpu, node] of [
   ["win32", "x64", "24.22.3"],
 ] as const) {
   it(`requires both exits and versions on ${os} ${cpu} Node ${node}`, async () => {
-    for (const bad of [failed, { ...ok, stdout: "githits 1.2.2" }]) {
+    for (const bad of [failed, { ...ok, stdout: "1.2.2" }]) {
       const run = mock(async () => bad).mockResolvedValueOnce(ok);
       const record = mock();
       await expect(

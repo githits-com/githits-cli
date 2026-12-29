@@ -343,9 +343,8 @@ def compare_init(commands):
 
         before_version = snapshot()
         for cli in commands:
-            # Native root --version includes the binary name. Both clients
-            # print just the version when invoked through setup or removal.
-            version = subprocess.check_output([*cli, "--version"], env=env, cwd=project).strip().removeprefix(b"githits ")
+            # Setup and removal print the same version as the root command.
+            version = subprocess.check_output([*cli, "--version"], env=env, cwd=project).strip()
             for command in ("init", "init uninstall", "uninstall"):
                 for flags in ("--version", "-V", "-Vy", "-Vh", "--bad -V", "--yes --version", "--port --version"):
                     args = [*cli, *command.split(), *flags.split()]
@@ -1923,7 +1922,7 @@ def main():
     native = [str(Path(sys.argv[1]).resolve(strict=True))]
     if sys.argv[2:] == ["--preview"]:
         version = os.environ["GITHITS_NATIVE_PREVIEW_VERSION"]
-        assert subprocess.check_output([*native, "--version"], text=True).strip() == f"githits {version}"
+        assert subprocess.check_output([*native, "--version"], text=True).strip() == version
         if os.name == "nt":
             # Windows arm64 can run x64 binaries under emulation. Check the PE machine field.
             with open(native[0], "rb") as binary:

@@ -62,7 +62,7 @@ try {
   );
   const version = await run("--version");
   ok(
-    version.exitCode === 0 && version.stdout.startsWith("githits "),
+    version.exitCode === 0 && /^\d+\.\d+\.\d+/.test(version.stdout),
     "CLI version failed without libdbus",
   );
   const request = await run("pkg", "info", "npm:express", "--json");
