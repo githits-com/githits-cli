@@ -2945,6 +2945,183 @@ describe("PackageIntelligenceServiceImpl.packageVulnerabilities", () => {
     }
   });
 
+  describe("a token refused during a multi-page report", () => {
+    const refusals = {
+      "HTTP 401": () => jsonResponse({ detail: "unauthorized" }, 401),
+      "GraphQL UNAUTHORIZED": () =>
+        jsonResponse({
+          errors: [
+            { message: "unauthorized", extensions: { code: "UNAUTHORIZED" } },
+          ],
+        }),
+      // The reader tolerates the first error and must not hide the second.
+      "GraphQL UNAUTHORIZED after a failed analysis read": () => {
+        const body = structuredClone(VULNS_HAPPY_BODY);
+        const { advisories } = body.data.packageVulnerabilities.security;
+        Object.assign(advisories.entries[0]!, { analysis: null });
+        return jsonResponse({
+          ...body,
+          errors: [
+            {
+              message: "analysis unavailable",
+              path: [
+                "packageVulnerabilities",
+                "security",
+                "advisories",
+                "entries",
+                0,
+                "analysis",
+              ],
+              extensions: { code: "UPSTREAM_ERROR", retryable: true },
+            },
+            {
+              message: "unauthorized",
+              path: null,
+              extensions: { code: "UNAUTHORIZED" },
+            },
+          ],
+        });
+      },
+    };
+    /**
+     * Four advisory pages, then the dependency audit. `refuse` holds the
+     * zero-based positions of refused requests, retries included.
+     */
+    function pagedReport(
+      refuse: number[],
+      refusal: () => Response,
+      refresh?: () => Promise<string | undefined>,
+    ) {
+      const [row] =
+        VULNS_HAPPY_BODY.data.packageVulnerabilities.security.advisories
+          .entries;
+      const sent: string[] = [];
+      let issued = 0;
+      let current = "token-0";
+      const fetchFn = mock((_url: string, init?: RequestInit) => {
+        const { query, variables } = JSON.parse(String(init?.body));
+        const audit = query.includes("packageDependencies");
+        const page = audit
+          ? "audit"
+          : `page-${Number(variables.after?.slice(5) ?? 0)}`;
+        const token = new Headers(init?.headers).get("Authorization");
+        sent.push(`${page} ${token?.replace("Bearer ", "")}`);
+        if (refuse.includes(sent.length - 1)) return Promise.resolve(refusal());
+        if (audit) return Promise.resolve(jsonResponse(TRANSITIVE_AUDIT_BODY));
+        const index = Number(page.slice(5));
+        const body = structuredClone(VULNS_HAPPY_BODY);
+        Object.assign(body.data.packageVulnerabilities.security.advisories, {
+          entries: [{ ...row, osvId: `GHSA-${index}` }],
+          pageInfo: {
+            hasNextPage: index < 3,
+            endCursor: index < 3 ? `page-${index + 1}` : null,
+            totalCount: 4,
+          },
+        });
+        return Promise.resolve(jsonResponse(body));
+      });
+      const forceRefresh = mock(
+        refresh ??
+          (async () => {
+            current = `token-${++issued}`;
+            return current;
+          }),
+      );
+      const service = new PackageIntelligenceServiceImpl(
+        ENDPOINT,
+        createMockTokenProvider({
+          getToken: mock(async () => current),
+          forceRefresh,
+        }),
+        asFetchFn(fetchFn),
+      );
+      const run = (signal?: AbortSignal) =>
+        service.packageVulnerabilities(
+          {
+            registry: "NPM",
+            packageName: "express",
+            version: "4.18.0",
+            includeTransitive: true,
+          },
+          { signal },
+        );
+      return { run, sent, forceRefresh };
+    }
+
+    it.each(Object.entries(refusals))(
+      "repeats only the page refused with %s and keeps the renewed token",
+      async (_, refusal) => {
+        const { run, sent, forceRefresh } = pagedReport([2], refusal);
+        const report = await run();
+        expect(sent).toEqual([
+          "page-0 token-0",
+          "page-1 token-0",
+          "page-2 token-0",
+          "page-2 token-1",
+          "page-3 token-1",
+          "audit token-1",
+        ]);
+        expect(forceRefresh).toHaveBeenCalledTimes(1);
+        expect(report.security?.vulnerabilities?.map((v) => v.osvId)).toEqual([
+          "GHSA-0",
+          "GHSA-1",
+          "GHSA-2",
+          "GHSA-3",
+        ]);
+        expect(report.transitive).toBeDefined();
+      },
+    );
+
+    it.each(Object.entries(refusals))(
+      "recovers from a second refusal with %s later in the report",
+      async (_, refusal) => {
+        const { run, sent, forceRefresh } = pagedReport([1, 5], refusal);
+        await run();
+        expect(sent).toEqual([
+          "page-0 token-0",
+          "page-1 token-0",
+          "page-1 token-1",
+          "page-2 token-1",
+          "page-3 token-1",
+          "audit token-1",
+          "audit token-2",
+        ]);
+        expect(forceRefresh).toHaveBeenCalledTimes(2);
+      },
+    );
+
+    it.each(Object.entries(refusals))(
+      "stops when the renewed token is also refused with %s",
+      async (_, refusal) => {
+        const { run, sent, forceRefresh } = pagedReport([2, 3], refusal);
+        await expect(run()).rejects.toBeInstanceOf(AuthenticationError);
+        expect(sent.slice(2)).toEqual(["page-2 token-0", "page-2 token-1"]);
+        expect(forceRefresh).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it("does not repeat a refused page when the token cannot be renewed", async () => {
+      const { run, sent } = pagedReport(
+        [2],
+        refusals["HTTP 401"],
+        async () => undefined,
+      );
+      await expect(run()).rejects.toBeInstanceOf(AuthenticationError);
+      expect(sent).toHaveLength(3);
+    });
+
+    it("does not repeat a refused page after the caller cancels", async () => {
+      const controller = new AbortController();
+      const reason = new Error("cancelled");
+      const { run, sent } = pagedReport([2], refusals["HTTP 401"], async () => {
+        controller.abort(reason);
+        return "token-1";
+      });
+      await expect(run(controller.signal)).rejects.toBe(reason);
+      expect(sent).toHaveLength(3);
+    });
+  });
+
   it("classifies GraphQL UNAUTHORIZED (after 2xx) and triggers token refresh", async () => {
     let callCount = 0;
     const fetchFn = mock(() => {
