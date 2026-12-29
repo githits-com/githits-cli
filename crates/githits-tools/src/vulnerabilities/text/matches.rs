@@ -423,7 +423,6 @@ impl<'a> Rows<'a> {
         if let Some(row) = row {
             let explained = Explained {
                 analysis: row.analysis.as_ref(),
-                unavailable: false,
                 publications: row.advisory_publications.as_deref().unwrap_or_default(),
             };
             let prefix = |label: &str| format!("      {label:<8} ");
