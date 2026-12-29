@@ -5700,8 +5700,9 @@ fn verbose_text_lists_each_bundled_file_and_origin_once() {
     }
 }
 
-/// A file says which build has it unless all of them do. Groups of one place can
-/// match different files, and share its origins.
+/// A file says which build has it unless all of them do. A group whose files an
+/// earlier one printed says so. One with a file of its own prints that, also when
+/// the origins above mention it.
 #[test]
 fn verbose_text_names_the_build_of_a_file_that_only_one_has() {
     let build = |release: &str, files: &[&str]| {
@@ -5711,25 +5712,45 @@ fn verbose_text_names_the_build_of_a_file_that_only_one_has() {
         origin
     };
     let origins = serde_json::json!([build("1-50", &["a.so"]), build("1-51", &["a.so", "b.so"])]);
-    let mut first = krb5_report("affected", &[]);
-    let report = &mut first["vulnerabilities"];
-    report["component_coverage"][0]["distribution_origins"] = origins.clone();
-    let groups = report["bundled"]["groups"].as_array_mut().unwrap();
-    for (group, files) in groups.iter_mut().zip([&["a.so", "c.so"][..], &["b.so"]]) {
-        group["member_paths"] = files.into();
-        group["distribution_origins"] = origins.clone();
-    }
-    report["bundled"]["advisories"]["entries"][0]["matches"]["entries"][0]["members"] =
-        serde_json::json!([{"member_index":0},{"member_index":1}]);
-    for text in vulnerability_texts(&[first], &["npm:demo@2.0.0"], &["--verbose"]) {
-        for fact in [
-            "Verified distribution builds: centos:7 krb5-libs 1-50, 1-51 (x86_64)\n",
-            "      File: a.so (matched from OSV)\n",
-            "      File: b.so (1-51)\n",
-            "\n    File: c.so (matched from OSV)\n",
-            "\n    File: b.so (listed above; matched from OSV)\n",
-        ] {
-            assert_eq!(text.matches(fact).count(), 1, "{fact}\n{text}");
+    let all = &["a.so", "b.so", "c.so"][..];
+    for (first, second) in [(all, all), (&["a.so", "c.so"], &["b.so"])] {
+        let same = first == second;
+        let mut body = krb5_report("affected", &[]);
+        let report = &mut body["vulnerabilities"];
+        report["component_coverage"][0]["distribution_origins"] = origins.clone();
+        let groups = report["bundled"]["groups"].as_array_mut().unwrap();
+        for (group, files) in groups.iter_mut().zip([first, second]) {
+            group["member_paths"] = files.into();
+            group["distribution_origins"] = origins.clone();
+        }
+        let rows = report["bundled"]["advisories"]["entries"].as_array_mut();
+        for (row, files) in rows.unwrap().iter_mut().zip([first, second]) {
+            row["matches"]["entries"][0]["members"] = (0..files.len())
+                .map(|at| serde_json::json!({"member_index":at}))
+                .collect();
+        }
+        let bodies = [body];
+        for text in vulnerability_texts(&bodies, &["npm:demo@2.0.0"], &["--verbose"]) {
+            for (fact, count) in [
+                (
+                    "Verified distribution builds: centos:7 krb5-libs 1-50, 1-51 (x86_64)\n",
+                    1,
+                ),
+                ("      File: a.so (matched from OSV)\n", 1),
+                (
+                    "      File: b.so (1-51; matched from OSV)\n",
+                    usize::from(same),
+                ),
+                ("      File: b.so (1-51)\n", usize::from(!same)),
+                ("\n    File: b.so (matched from OSV)\n", usize::from(!same)),
+                ("\n    File: c.so (matched from OSV)\n", 1),
+                ("(listed above)", usize::from(same)),
+                ("a.so", 1),
+                ("b.so", if same { 1 } else { 2 }),
+                ("c.so", 1),
+            ] {
+                assert_eq!(text.matches(fact).count(), count, "{fact}\n{text}");
+            }
         }
     }
 }

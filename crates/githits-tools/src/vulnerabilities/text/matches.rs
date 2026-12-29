@@ -293,23 +293,11 @@ impl<'a> Rows<'a> {
                 .iter()
                 .map(|block| {
                     let platform = block.group.platform.as_str();
-                    let rows = block.files.iter().filter_map(|row| match row {
-                        Row::File { path, .. } if placed_files.contains(&(platform, *path)) => None,
-                        // An earlier row has the file with its build.
-                        Row::File { path, notes }
-                            if affected_origins(block.group, coverage)
-                                .iter()
-                                .any(|origin| {
-                                    origin.member_paths.iter().any(|own| own == path)
-                                }) =>
-                        {
-                            let mut all = vec!["listed above".to_owned()];
-                            all.extend(notes.iter().cloned());
-                            Some(Row::File { path, notes: all })
-                        }
-                        _ => Some(row.clone()),
+                    let rows = block.files.iter().filter(|row| match row {
+                        Row::File { path, .. } => !placed_files.contains(&(platform, *path)),
+                        Row::Fix(_) => true,
                     });
-                    rows.collect()
+                    rows.cloned().collect()
                 })
                 .collect();
             lines.extend(wheel_files(&files, &names, "    "));
