@@ -983,7 +983,7 @@ describe("platform rows (real dev records)", () => {
       summary:
         "Also: a crafted stylesheet makes the parser read past its buffer",
     });
-    // A check that shares sentences with its row prints what the row lacks.
+    // A check that shares only part of its message with its row prints it whole.
     const [row] = value.security?.componentCoverage ?? [];
     const [reason] = row?.reasons ?? [];
     if (!row || !reason) throw new Error("Not a fixture");

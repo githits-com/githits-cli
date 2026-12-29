@@ -1118,19 +1118,12 @@ function rowsForGap(
   return new Set(own.map((row) => row.componentVersion)).size > 1 ? [] : own;
 }
 
-function sentences(text: string): string[] {
-  return coverageProse(text)
-    .split(/(?<=[.!?])\s+/)
-    .filter(Boolean);
-}
-
 /** What a gap adds to the row it belongs to. */
 interface RowNote {
-  /** The reason it follows, or undefined when no reason has all its IDs. */
-  reason: VulnerabilityComponentReason | undefined;
-  sentences: string[];
+  /** The gap's message and next step, where the row lacks them. */
+  texts: string[];
   ids: readonly string[];
-  /** The advisory of a gap about one, which its sentences can name. */
+  /** The advisory of a gap about one, which its texts can name. */
   advisoryId?: string;
   /** In words, with the time of a retry. */
   progress: string;
@@ -1141,8 +1134,8 @@ interface RowNote {
 }
 
 /** What makes a check of two releases the same fact. */
-function noteKey({ sentences, ids, progress, scope }: RowNote): string {
-  return JSON.stringify([sentences, [...ids].sort(), progress, scope]);
+function noteKey({ texts, ids, progress, scope }: RowNote): string {
+  return JSON.stringify([texts, [...ids].sort(), progress, scope]);
 }
 
 /** A note with the index of its reason and the platforms it is about. */
@@ -1164,23 +1157,30 @@ function noteProgress(gap: GapGuidance): string {
     .join(", ");
 }
 
-/** The most specific reason that lists every one of the advisories. */
+/** A reason as the text shows it, without the advisories a pointer covers. */
+interface ShownReason {
+  /** Its index in the row. */
+  at: number;
+  advisoryIds: readonly string[];
+}
+
+/** The most specific reason shown with every one of the advisories. */
 function smallestReason(
-  reasons: readonly VulnerabilityComponentReason[],
+  reasons: readonly ShownReason[],
   ids: readonly string[],
-): VulnerabilityComponentReason | undefined {
+): ShownReason | undefined {
   return reasons
     .filter(({ advisoryIds }) => ids.every((id) => advisoryIds.includes(id)))
     .sort((a, b) => a.advisoryIds.length - b.advisoryIds.length)[0];
 }
 
 /**
- * The sentences of a gap that its row does not have verbatim for every
- * advisory of the gap. A reworded sentence can hold another action or cause,
- * so it counts as missing. Only reasons with the gap's progress count, since
+ * The message and next step of a gap, each whole, unless its row has the same
+ * text for every advisory of the gap. The backend leaves out of a message what
+ * the reasons say, and other wording can hold another action or cause. Only reasons with the gap's progress count, since
  * the same words can be about a check that stopped and one that runs. A gap
  * whose progress or retry time the row lacks, or that is about other origins
- * than the row's, keeps all of its text, because these qualify every sentence.
+ * than the row's, keeps all of its text, because these qualify it.
  */
 function rowNote(
   gap: GapGuidance,
@@ -1193,7 +1193,6 @@ function rowNote(
   );
   const covering = (id: string): VulnerabilityComponentReason[] =>
     matching.filter((reason) => reason.advisoryIds.includes(id));
-  const reason = smallestReason(row.reasons, ids);
   const scope = [
     ...new Set((gap.distributionOrigins ?? []).map(originKey)),
   ].sort();
@@ -1207,21 +1206,20 @@ function rowNote(
     (id) =>
       new Set(
         covering(id).flatMap((reason) => [
-          ...sentences(reason.summary),
-          ...sentences(reason.nextStep),
+          coverageProse(reason.summary),
+          coverageProse(reason.nextStep),
         ]),
       ),
   );
   const missing = [
-    ...sentences(compactGapMessage(gap)),
-    ...sentences(gap.nextStep),
+    coverageProse(compactGapMessage(gap)),
+    coverageProse(gap.nextStep),
   ].filter(
-    (sentence) => !partial || !stated.every((text) => text.has(sentence)),
+    (text) => text && !(partial && stated.every((texts) => texts.has(text))),
   );
   if (!missing.length) return undefined;
   return {
-    reason,
-    sentences: missing,
+    texts: missing,
     ids,
     ...(gap.advisoryId && { advisoryId: gap.advisoryId }),
     progress: noteProgress(gap),
@@ -1246,11 +1244,12 @@ function rowNoteLines(
   /** The platforms of the row; the first holds the reasons it prints. */
   merged: readonly VulnerabilityComponentCoverage[],
   rows: readonly VulnerabilityComponentCoverage[],
+  shown: readonly ShownReason[],
   /** Whether the text has a row's note elsewhere. */
   listed: (note: RowNote, row: VulnerabilityComponentCoverage) => boolean,
 ): (
-  /** Indexes of the reasons, or undefined for notes that follow none. */
-  reasons: readonly (number | undefined)[],
+  /** The index of the reason, or undefined for notes that follow none. */
+  reason: number | undefined,
   indent: string,
   /** The rows that give a note its IDs, unless its text does. */
   idLines: (ids: readonly string[], indent: string) => string[],
@@ -1263,13 +1262,10 @@ function rowNoteLines(
     for (const row of merged.filter((entry) => own.includes(entry))) {
       const note = rowNote(gap, row);
       if (!note || listed(note, row)) continue;
-      const { reason } = note;
-      const at =
-        reason &&
-        merged[0]?.reasons.findIndex((printed) => sameReason(printed, reason));
+      const at = smallestReason(shown, note.ids)?.at;
       const key = JSON.stringify([
         at,
-        note.sentences,
+        note.texts,
         note.ids,
         note.progress,
         note.origins,
@@ -1283,31 +1279,28 @@ function rowNoteLines(
   // The same text about advisories of several reasons follows the smallest
   // that lists all of them, else every reason.
   for (const same of groupBy([...notes.values()], (note) => [
-    note.sentences,
+    note.texts,
     note.origins,
   ]).values())
     if (new Set(same.map(({ at }) => at)).size > 1) {
-      const reasons = merged[0]?.reasons ?? [];
-      const reason = smallestReason(
-        reasons,
-        same.flatMap(({ ids }) => ids),
-      );
-      for (const note of same) note.at = reason && reasons.indexOf(reason);
+      const ids = same.flatMap(({ ids }) => ids);
+      const at = smallestReason(shown, ids)?.at;
+      for (const note of same) note.at = at;
     }
-  return (reasons, indent, idLines, running = false) => {
-    const own = [...notes.values()].filter(({ at }) => reasons.includes(at));
+  return (reason, indent, idLines, running = false) => {
+    const own = [...notes.values()].filter(({ at }) => at === reason);
     const groups = groupBy(own, (note) => [
-      note.sentences.map((sentence) =>
-        note.advisoryId ? sentence.replaceAll(note.advisoryId, "\0") : sentence,
+      note.texts.map((text) =>
+        note.advisoryId ? text.replaceAll(note.advisoryId, "\0") : text,
       ),
       note.origins,
     ]);
     return [...groups.values()].flatMap((group) => {
       const [first] = group;
       if (!first) return [];
-      const text = first.sentences
+      const text = first.texts
         .flatMap((_, index) => [
-          ...new Set(group.map((note) => note.sentences[index] ?? "")),
+          ...new Set(group.map((note) => note.texts[index] ?? "")),
         ])
         .join(" ");
       const scopes = noteScopes(group, merged.length, running);
@@ -1421,17 +1414,6 @@ export function formatVerboseCoverage(
 
 function coverageProse(text: string): string {
   return sanitizeTerminalText(text.replace(/\s+/g, " ")).trim();
-}
-
-function sameReason(
-  a: VulnerabilityComponentReason,
-  b: VulnerabilityComponentReason,
-): boolean {
-  return (
-    a.summary === b.summary &&
-    a.nextStep === b.nextStep &&
-    coverageProgress(a.progress) === coverageProgress(b.progress)
-  );
 }
 
 /** Why a row leaves each of its advisories undecided, to compare rows. */
@@ -1623,10 +1605,11 @@ function reasonIdLines(
     return [
       `${indent}The same ${ids.length} as above, from ${sanitizeTerminalText(first)} on.`,
     ];
-  if (!first && ids[0]) printed.set(key, ids[0]);
   const rest = ids.filter((id) => !listed.has(id));
-  if (listed.size < 3 || ids.length - rest.length < listed.size)
+  if (listed.size < 3 || ids.length - rest.length < listed.size) {
+    if (ids[0]) printed.set(key, ids[0]);
     return advisoryIdLines(ids, indent);
+  }
   return [
     `${indent}All ${listed.size} listed above as possibly affecting it${rest.length ? `, and ${rest.map(sanitizeTerminalText).join(", ")}` : "."}`,
   ];
@@ -1873,6 +1856,7 @@ export function formatComponentCoverage(
       gaps,
       every,
       rows,
+      reasons,
       (note, entry) =>
         !!installed &&
         !!same &&
@@ -1883,15 +1867,6 @@ export function formatComponentCoverage(
     const printed = new Map<string, string>();
     const idLines = (ids: readonly string[], indent: string): string[] =>
       reasonIdLines(ids, possible, indent, printed);
-    lines.push(
-      ...notes(
-        [...row.reasons.keys()].filter(
-          (at) => !reasons.some((reason) => reason.at === at),
-        ),
-        "    ",
-        idLines,
-      ),
-    );
     for (const own of groupBy(reasons, ({ nextStep }) =>
       coverageProse(nextStep),
     ).values()) {
@@ -1904,7 +1879,7 @@ export function formatComponentCoverage(
           `      ${reason.count}${still}: ${coverageProse(reason.summary)}`,
           ...idLines(reason.advisoryIds, "        "),
           ...notes(
-            [reason.at],
+            reason.at,
             "        ",
             (ids, indent) =>
               noteIdLines(
@@ -1918,7 +1893,7 @@ export function formatComponentCoverage(
         );
       }
     }
-    lines.push(...notes([undefined], "    ", idLines));
+    lines.push(...notes(undefined, "    ", idLines));
     if (
       entries
         .slice(index + 1)

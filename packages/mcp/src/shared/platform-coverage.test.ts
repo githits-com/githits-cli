@@ -461,6 +461,42 @@ describe("coverage of an upgrade on several platforms", () => {
     ]);
   });
 
+  it("puts such a note after the reasons when a pointer covers part of the list", () => {
+    // The installed release has CVE-1 undecided for the same reason.
+    const ids = ["CVE-1", "CVE-2", "CVE-3"];
+    const installed = row("x64", ["CVE-1"]);
+    const lines = formatUpgradeCoverage(
+      [
+        {
+          version: "2",
+          results: [
+            result("x64", {
+              coverageGaps: ids.map((advisoryId) => ({
+                ...check("Verified build a.", {
+                  advisoryId,
+                  component: "liba",
+                  componentVersion: "2",
+                }),
+                nextStep: "Check the releases.",
+              })),
+              componentCoverage: [row("x64", ids)],
+              components: [component(ids)],
+            }),
+          ],
+        },
+      ],
+      "cli",
+      { name: "demo 1", where: "above", rows: [installed], gaps: [] },
+    ).own[0];
+    expect(lines?.slice(-5)).toEqual([
+      "    Check the releases.",
+      "      2: The fix is on another branch.",
+      "        IDs: CVE-2, CVE-3",
+      "    Also: Verified build a.",
+      "      IDs: CVE-1, CVE-2, CVE-3",
+    ]);
+  });
+
   it("refers to an equal ID list by the ID it starts with", () => {
     const base = row("x64", ["CVE-3", "CVE-1", "CVE-2"]);
     const [first] = base.reasons;
@@ -479,6 +515,36 @@ describe("coverage of an upgrade on several platforms", () => {
         },
       ]).at(-1),
     ).toBe("        The same 3 as above, from CVE-3 on.");
+  });
+
+  it("refers only to ID lists it printed", () => {
+    const ids = ["CVE-1", "CVE-2", "CVE-3"];
+    const base = {
+      ...row("x64", ids),
+      versionMatchedAdvisoryIds: ids,
+    };
+    const reason = (summary: string, advisoryIds: string[]) => ({
+      ...base.reasons[0]!,
+      summary,
+      advisoryIds,
+    });
+    const lines = formatComponentCoverage(
+      [
+        {
+          ...base,
+          reasons: [
+            reason("Tags are missing.", ["CVE-3", "CVE-1", "CVE-2"]),
+            reason("The range is open.", ids),
+          ],
+        },
+      ],
+      { possibleListed: true },
+    );
+    // Both refer to the list above the row, which starts at CVE-1.
+    expect(lines.filter((line) => /IDs:|same 3|All 3/.test(line))).toEqual([
+      "        All 3 listed above as possibly affecting it.",
+      "        All 3 listed above as possibly affecting it.",
+    ]);
   });
 
   it("adds the same to a row as a check of the release itself", () => {

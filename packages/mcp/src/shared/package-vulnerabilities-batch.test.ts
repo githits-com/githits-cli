@@ -1799,7 +1799,8 @@ it("lists every batch finding as a row, as a single report does", async () => {
  * Two upgrade candidates of opencv-python 4.10.0.84 as production reported
  * them, cut to a few advisories per reason, in the shape with component rows.
  */
-function opencvCandidates() {
+/** `whole` keeps the messages of the checks that the rows explain. */
+function opencvCandidates(whole = false) {
   const diverged =
     "The advisory's fix commits are on another branch, and the release interval uses a version with fewer than three numeric parts, which this check cannot compare. GitHits cannot tell whether this release has an equivalent fix.";
   const repository =
@@ -1858,12 +1859,17 @@ function opencvCandidates() {
         status: "STILL_AFFECTED",
         requiredGlibcVersion: null,
         coverageGaps: [
-          ...boundaryIds.map(boundary),
+          // The rows explain these, so the backend sends them no message.
+          ...boundaryIds.map((id) =>
+            whole ? boundary(id) : { ...boundary(id), message: "" },
+          ),
           boundary(confirmedId),
           ...repositoryIds.map((id) =>
             named(
               "bundled_git_scope_unresolved",
-              `${id} \u2014 GitHits could not tell whether the bundled code is affected. ${repository}`,
+              whole
+                ? `${id} \u2014 GitHits could not tell whether the bundled code is affected. ${repository}`
+                : "",
               "Check the publisher's affected releases for this component version.",
               id,
             ),
@@ -2079,9 +2085,6 @@ it("leaves what an upgrade adds or leaves undecided to verbose text", async () =
       "        Check which releases the publisher lists as affected.",
       "          3: GitHits cannot check the repository named in the advisory.",
       "            IDs: CVE-2019-12730, CVE-2022-2566, CVE-2022-3109",
-      "            Also: GitHits could not tell whether the bundled code is affected.",
-      "              Check the publisher's affected releases for this component",
-      "              version.",
       "        Check whether this release contains the fix, for example in its source",
       "        or release notes.",
       "          2: The advisory's fix commits are on another branch, and the release",
@@ -2089,12 +2092,9 @@ it("leaves what an upgrade adds or leaves undecided to verbose text", async () =
       "            this check cannot compare. GitHits cannot tell whether this release",
       "            has an equivalent fix.",
       "            IDs: CVE-2020-14212, CVE-2023-49502",
-      "            Also: A Git scope for CVE-2020-14212 remains unresolved. A Git scope",
-      "              for CVE-2023-49502 remains unresolved. Check the publisher's",
-      "              affected releases or confirm whether an equivalent fix reached",
-      "              this Git path.",
     ].join("\n"),
   );
+  expect(verbose).not.toContain("Also:");
 });
 
 it("names a candidate row's own origins and unchecked vendor patches in verbose text", async () => {
@@ -2282,7 +2282,7 @@ describe("a compared upgrade", () => {
 });
 
 it("keeps every candidate gap and unresolved ID when the response has no component rows field", async () => {
-  const { candidates, ids, confirmedId } = opencvCandidates();
+  const { candidates, ids, confirmedId } = opencvCandidates(true);
   const [first] = candidates;
   if (!first) throw new Error("missing candidate");
   const { componentCoverage: _rows, ...older } = first;
@@ -2578,7 +2578,9 @@ it("lists a candidate's rows in verbose batch text, with only the gaps they do n
             (advisoryIds as string[]).includes(gap.advisoryId ?? ""),
           ),
         );
-      expect(text.includes(`${gap.message} ${gap.nextStep}`)).toBe(!stated);
+      if (gap.message)
+        expect(text.includes(`${gap.message} ${gap.nextStep}`)).toBe(!stated);
+      else expect(stated).toBe(true);
       if (gap.advisoryId) expect(text).toContain(gap.advisoryId);
     }
 });
