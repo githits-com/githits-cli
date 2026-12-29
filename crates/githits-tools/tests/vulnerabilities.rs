@@ -3344,7 +3344,44 @@ async fn headline_counts_each_bundled_advisory_once() {
     );
 }
 
-/// Only PyPI releases ship several wheels, and compact JSON has no comparison per platform.
+/// Advisories without a rating rank as one band, however the backend names it
+/// and also when it sends no severity for one.
+#[tokio::test]
+async fn verbose_text_ranks_unrated_advisories_as_one_band() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let ids = ["Z", "M", "A", "HIGH"];
+    let mut regular = page(&[], 0, None, false);
+    summary(&mut regular, 0, &ids);
+    regular["vulnerabilities"]["upgrade_paths"] = json!([]);
+    regular["vulnerabilities"]["bundled"]["groups"][0]["component_severity"] = json!({"highest_score":7.5,"scores":[
+        {"band":"unscored","score":null,"score_type":null,"advisory_ids":["Z"]},
+        {"band":"unrated","score":null,"score_type":null,"advisory_ids":["A"]},
+        {"band":"high","score":7.5,"score_type":"CVSS_V3","advisory_ids":["HIGH"]}
+    ]});
+    let combined = page(&ids.map(row), 4, None, true);
+    let mut args = input("npm:fixture@2.0.0", Format::Text);
+    args.verbose = Some(true);
+    let report = args
+        .prepare()
+        .unwrap()
+        .run(&Fixture::new([Ok(regular), Ok(combined)]))
+        .await
+        .unwrap();
+    let text = report.text(VulnerabilityTextOptions {
+        syntax: VulnerabilitySyntax::Cli,
+        verbose: true,
+        color: false,
+        width: 80,
+    });
+    let order: Vec<_> = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("    "))
+        .filter_map(|line| line.split([' ', '[']).next())
+        .filter(|id| ids.contains(id))
+        .collect();
+    assert_eq!(order, ["HIGH", "A", "M", "Z"], "{text}");
+}
+
 /// One component affects five of six platforms, so its row names them. One of
 /// the five has fewer advisories.
 #[tokio::test]
@@ -3422,6 +3459,7 @@ async fn rows_of_many_platforms_wrap_within_the_width() {
     assert_eq!(words(&narrow), words(&text(1000)));
 }
 
+/// Only PyPI releases ship several wheels, and compact JSON has no comparison per platform.
 #[tokio::test]
 async fn requests_upgrades_per_platform_only_where_the_layout_shows_them() {
     for (registry, format, verbose, details, expected) in [

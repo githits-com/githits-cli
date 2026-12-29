@@ -906,7 +906,7 @@ impl VulnerabilityOutcome {
                         .and_then(advisory_summary)
                         .map(prose)
                         .filter(|value| !value.is_empty());
-                    let score = scores.get(id.as_str()).map_or_else(String::new, |row| {
+                    let score = scores.get(id).map_or_else(String::new, |row| {
                         let band = prose(&row.band).to_ascii_lowercase().replace('_', " ");
                         let value = row
                             .score
