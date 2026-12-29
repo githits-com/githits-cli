@@ -1,160 +1,213 @@
-# Rust parity audit, 2026-12-23
+# Rust parity audit, 2026-12-29
 
 The [conversion plan](rust-conversion.md) tracks fixes and release gates.
 This audit compares the built TypeScript CLI and its local MCP server with
-the Rust release executable at `bb4e1eb7` on Windows x64. Both builds use
-version 0.48.0. The comparison baseline includes changes since the npm tag.
+the Rust release executable at `a985c237` (0.50.0) on macOS arm64, against
+the production services. It replaces the 2026-12-23 Windows audit.
+
+**Result.** Code, discovery, changelog and dependency tools match apart from
+the small differences listed below. Package reports do not. The most serious
+case is `pkg vulns pypi:opencv-python`: TypeScript opens with 161 advisories
+affecting bundled components, and native opens with
+`0 regular package advisories affect this version`. It lists the bundled
+advisories only from line 139.
 
 ## What was measured
 
-The live sample used the public services, redirected streams, no color
-and disabled update and skill checks. Each
-comparison used identical user inputs on the two implementations of one
-surface. CLI calls started a new process. MCP calls reused stdio sessions.
-The [smoke runner](../../scripts/cli-smoke.ts) supplied reference cases.
-Additional paired probes below ran separately so one mismatch could not
-hide later differences.
+Both hosts ran with an existing file-stored login, redirected streams, no
+color, and update and skill checks disabled. Each comparison used identical
+inputs on one surface. CLI calls started a new process. MCP calls reused stdio
+sessions.
 
-| Surface | Paired cases | Both succeeded | Same JSON | Same text |
-| --- | ---: | ---: | ---: | ---: |
-| CLI | 55 | 44 | 35 | 48 |
-| Local MCP | 54 | 45 | 35 | 51 |
+| Set | Surface | Paired cases | Both succeeded | Same JSON | Same text |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Previous audit cases | CLI | 56 | 46 | 36 | 37 |
+| Previous audit cases | Local MCP | 55 | 47 | 37 | 40 |
+| 0.50.0 report cases | CLI | 16 | 14 | 2 | 1 |
+| 0.50.0 report cases | Local MCP | 15 | 13 | 2 | 1 |
 
-Each case contributes one comparison per format. The last two columns
-include matching errors. The comparison checked CLI exit status and both
-output channels, or MCP `isError` and returned text. It ignored outer
-whitespace and JSON object key order, preserved array order and compared
-numbers exactly. Extra fields, wrapped lines and rounding counted as differences.
-These counts measure the cases below. They give no estimate of the
-percentage of the rewrite complete. Live results can change with the data.
+Each case contributes one comparison per format. The last two columns include
+matching errors. The comparison covers exit status and both output channels,
+or MCP `isError` and returned text. It ignores outer whitespace and JSON key
+order. Extra fields, wrapped lines and rounding count as differences. The MCP
+report set omits verbose `opencv-python`, which did not finish on TypeScript
+within the 400-second limit of the test runner.
+
+In the previous audit 48 CLI and 51 MCP texts matched. Most of the drop is new
+TypeScript wording that native did not receive.
+
+The production public API was last deployed on 2026-12-27. Newer changes on its
+main branch await production approval and add none of the fields below. The gap
+table was checked against both schemas.
 
 ### Reproducing the comparisons
 
-Build both hosts at the same revision. For example, these Windows commands
-compare the MCP contract and exercise the local example fixture, then
-reproduce the live upgrade report difference with an existing login.
-
-```powershell
+```sh
 bun run build
 cargo build --locked --workspace --release
-bun run smoke:cli --case get_example --mode unauthenticated --cli-bin target/release/githits.exe --compare-cli-entry dist/cli.js
-node dist/cli.js pkg upgrade-review npm:express@5.0.0 --to 5.2.1 --no-transitive-security --verbose --json
-target/release/githits.exe pkg upgrade-review npm:express@5.0.0 --to 5.2.1 --no-transitive-security --verbose --json
+node dist/cli.js pkg vulns pypi:opencv-python@5.1.0.95
+target/release/githits pkg vulns pypi:opencv-python@5.1.0.95
+bun run smoke:cli --case pkg_vulns --mode unauthenticated --cli-bin target/release/githits --compare-cli-entry dist/cli.js
 ```
 
-For the local MCP equivalent, start each executable with `mcp start` and
-call `pkg_upgrade_review` with these arguments.
-
-```json
-{
-  "target": "npm:express@5.0.0..5.2.1",
-  "skip_transitive_security": true,
-  "verbose": true,
-  "format": "json"
-}
-```
+`--compare-cli-entry` requires `--case`. For local MCP, start each executable
+with `mcp start` and call the matching tool. `GITHITS_DEBUG=http-request`
+prints the duration and decoded response bytes of each request.
 
 ## Live cases and findings
 
-Unless specified, each row covers both CLI and MCP in text and JSON.
-`express` below means `npm:express@5.2.1`, `missing` means
-`npm:express@9999.0.0`, and `lodash` means `npm:lodash@4.17.20`.
+Unless specified, each row covers CLI and MCP in text and JSON. `express`
+means `npm:express@5.2.1`, `missing` means `npm:express@9999.0.0`, and
+`lodash` means `npm:lodash@4.17.20`.
 
 | Tool | Cases | Observed result |
 | --- | --- | --- |
-| `pkg_info` | express compact and verbose, verbose batch [express, `cargo:serde@1.0.228`, express], `packagist:monolog/monolog@v3.8.1` | Matching text, order, duplicate and publisher evidence. The verbose batch had null repository evidence and empty artifact lists. Rust adds `licenseInfo.explanation` in JSON. Both accept the Packagist tag. |
-| `pkg_deps` | express default and issues with details, same Packagist tag | Express matched. TypeScript rejects the tag as `INVALID_ARGUMENT`. Rust resolves 3.8.1. |
-| `pkg_changelog` | `npm:express@4.20.0`, verbose `npm:express@4.19.2..4.20.0`, express with limit 1 in compact and verbose modes | Exact and range output matched. Both reject a limit on a single release. |
-| `pkg_upgrade_review` | Express 5.0.0 to 5.2.1 compact and verbose, batch with Lodash 4.17.20 to 4.17.21, MCP-only single-item batch. All skip transitive security. | Text and compact JSON matched. Verbose TypeScript returned four `changelog.sampledEntries` absent in Rust. |
-| `pkg_vulns` | Nine cases detailed below | This is the largest observed information loss. |
-| `vulns` (CLI only) | `GHSA-3ppc-4f35-3m26 CVE-2026-26996 CVE-2099-9999999` compact and verbose | The GitHub project record and alias matched. Both preserve order and exit 1. Rust omits `advisoryResult.status = NOT_FOUND` on the unknown ID and changes the hint and text. |
-| `resolve_target` | `express` compact and verbose | Same text, order and targets. One score was 0.9199999999999999 in TypeScript and 0.92 in Rust, within the runner's rounding tolerance. |
-| `read` | express `package.json` lines 1–5, symbol `createApplication`, `lib/application.js` default span and lines 151–300, `site:expressjs.com` path `en/resources` lines 1–5, missing `package.json` | Matching JSON, including the 150-line continuation hint. Only the CLI missing-version error wrapped differently. |
-| `list` | express `package.json` limit 1, root limit 2 and next cursor, `site:expressjs.com` path `en/resources/` limit 2, missing | Pages and replay matched. Both return `NOT_FOUND` for missing. Rust supplies `details.apiCode = LIST_TARGET_NOT_FOUND` in place of `details.graphqlCode = NOT_FOUND`. CLI wrapping differs. |
-| `grep` | `express` in express `package.json` limit 1, cursor replay, same pattern in missing without path restriction | All matched, including missing-version evidence. |
-| `search` | `router` in express code, limit 2 at offsets 0 and 2, then missing with automatic source selection | Both matched. Empty available refs in this sample cannot verify recovery of previously populated refs. |
-| `search_status` | `smoke-invalid-search-ref` with wait 0 | Matching `NOT_FOUND` and recovery. No active search was available to poll. |
-| `code_diff` | `npm:express` 4.18.1..4.18.2 inventory and patch, plus eight repository cases below. Max files 1. | Package results matched. One transient repository timeout is included in the MCP JSON differences. |
+| `pkg_info` | express compact and verbose, verbose batch [express, `cargo:serde@1.0.228`, express], `packagist:monolog/monolog@v3.8.1`, `pypi:opencv-python` compact and verbose | Same facts for the simple packages, with different wording. For opencv, native omits severity and undecided counts and prints 133 lines of individual checks where TypeScript prints a summary. |
+| `pkg_deps` | express default and issues, same Packagist tag | Express matched. TypeScript rejects the `v` tag and Rust resolves 3.8.1. |
+| `pkg_changelog` | `npm:express@4.20.0`, verbose `4.19.2..4.20.0`, express with limit 1 compact and verbose, limit on a single release | All matched. |
+| `pkg_upgrade_review` | Express 5.0.0 to 5.2.1 compact and verbose, batch with Lodash, MCP single-item batch, Express 4.21.2 to 5 compact and verbose, and a batch with `npm:nonexistent-pkg-zzz-123@1.0.0..2.0.0` | Compact JSON matched, including the missing package. Text differs in source links and fenced code. Verbose JSON lacks `changelog.sampledEntries`. |
+| `pkg_vulns` | lodash compact, verbose and details; batch [lodash, express]; `npm:express@4.17.1` with scope all and medium severity, and with transitive checks; `npm:@bufbuild/buf-linux-x64@1.49.0` compact and verbose; `pypi:memray@1.15.0`, `pypi:opencv-python` (5.1.0.95) and `pypi:cryptography@42.0.0` compact and verbose; batch [memray, cryptography, `npm:express@4.17.1`, lodash] compact and verbose | No case matched in either format. See the classification below. |
+| `pkg_vulns` disputed scope | lodash compact and verbose, and opencv in CLI text | TypeScript lists none for lodash and two disputed findings for opencv. Native rejects the scope and names clients that support it. |
+| `vulns` (CLI only) | `GHSA-3ppc-4f35-3m26 CVE-2026-26996 CVE-2099-9999999` compact and verbose | Known IDs matched. Native omits `advisoryResult.status = NOT_FOUND` and words the unknown ID differently. |
+| `resolve_target` | `express` compact and verbose | Same text. One JSON score differs by rounding. |
+| `read` | express `package.json` lines 1-5, `createApplication`, `lib/application.js` default span and lines 151-300, `site:expressjs.com` `en/resources`, missing | All matched except the CLI line wrapping of the missing-version error. |
+| `list` | express file, root and cursor replay, `site:expressjs.com`, missing | Pages and replay matched. The missing version has `details.apiCode` in Rust and `details.graphqlCode` in TypeScript. CLI wrapping differs. |
+| `grep`, `search`, `search_status` | Match, cursor replay and missing version; offsets 0 and 2 and missing version; unknown reference | All matched. |
+| `code_diff` | Express 4.18.1 to 4.18.2 inventory and patch, and eight kernel.org, Googlesource and Launchpad cases from the previous audit | All matched, including both Launchpad errors. |
 
-### Repository diffs
+## Native defects
 
-Name-only `HEAD..HEAD` resolved all three hosts. Additional cases used
-the following refs.
+The public API already serves what these need, or they need no data.
+`githits-tools` owns rendering and projection, `githits-api` the typed
+responses and `githits` the command line.
 
-- `https://git.kernel.org/pub/scm/git/git.git` reported 19 changed files
-  for `v2.40.0..v2.40.1` on both clients.
-- `https://android.googlesource.com/platform/system/core` reported 484
-  changed files for `android-13.0.0_r1..android-14.0.0_r1`. Both resolved
-  `android-14.0.0_r1..android-14.0.0_r2` to the same commit at both ends.
-- `launchpad:launchpad` rejected `HEAD~1..HEAD` on both clients. For
-  `production..HEAD`, the first TypeScript MCP JSON call timed out while
-  Rust returned `REF_NOT_FOUND`. Repeating the pair returned matching
-  errors and available refs. The table counts the first attempt.
-
-### Package vulnerability evidence
-
-| Cases | Differences |
+| Difference | Where to fix |
 | --- | --- |
-| lodash compact, verbose and details, batch [lodash, express], `npm:express@4.17.1` with scope all and severity medium | Rust omits finding `analysis` and `nonAffectingDisagreementCount`, including batch assessments. Verbose and details omit `relationship`, `affectedEntryIndices`, `sourceModifiedNs`, `assessedContentDigest` and `contentDigest`. Rust adds `advisoryUrl`, `sourcePublisher` and `sourceContentChanged` to evidence. Details omitted an empty `related.sourceDetails` array. |
-| lodash with disputed scope | TypeScript accepts the filter. Rust rejects it with `INVALID_ARGUMENT` despite the shared MCP schema. |
-| `npm:@bufbuild/buf-linux-x64@1.49.0` compact and verbose | Both show candidate comparisons. Rust lacks component `installedVersions`, coverage gap `divergedFixBoundary` and verbose per-advisory `matches`. Verbose text groups files and loses symbol counts and verified fixes for individual advisories. Compact text matched. |
-| `npm:express@4.17.1` with transitive checks | Rust omits `calculatedAt`, package `nonAffectingCount`, occurrence `publishedAt`, `modifiedAt` and `affectedRanges`. It adds occurrence publications, a truncation flag, affected package count and extra severity buckets. Text matched. |
+| The `pkg vulns` headline counts only regular package advisories when bundled components are affected. `bundled_advisory_count` and per-component severity are served. | `githits-tools`, `vulnerabilities/text.rs` |
+| Batch reports open with assessment counts instead of affected targets, and omit bundled advisories from each target's opening. | `githits-tools`, `vulnerabilities/batch.rs` |
+| Older wording: `Records:` for `Advisory sources:`, `Potentially affected` for `Affected`, and `Native history` in `pkg info`. Source rows repeat the advisory ID and show publisher codes such as `CVE_LIST`. | `githits-tools`, `vulnerabilities/source_checks.rs`, `vulnerabilities/text/bundled.rs`, `format/text.rs` and `publications.rs` |
+| Findings in one severity band are ordered by date. TypeScript text orders them by score and ID. | `githits-tools`, `vulnerabilities/text.rs` |
+| Upgrade comparisons drop the served `installed_versions`. | `githits-api`, `VulnerabilityUpgradeComparison` |
+| Report coverage gaps drop the served `advisory_count` and `sample_advisory_ids`. | `githits-api`, `VulnerabilityCoverageGap` |
+| Batch JSON lowercases bundled upgrade statuses. TypeScript and the native single report use uppercase. | `githits-tools`, `vulnerabilities/batch.rs` |
+| Details JSON omits an empty `related.sourceDetails` array. | `githits-tools`, `vulnerabilities` |
+| Upgrade statements collapse fenced code into prose. | `githits-tools`, `upgrade_review` |
+| An unknown advisory ID loses its status and recovery text. The API returns `404 NOT_FOUND`. | `githits`, `vulns.rs`, `Lookup::fail` |
+| `--version` prints `githits 0.50.0`. TypeScript prints `0.50.0`. | `githits`, `main.rs` |
+| Repeated `--json` or `--verbose` is rejected. TypeScript accepts it. | `githits`, `main.rs` |
+
+## Public API gaps
+
+None of these public fields exists in the deployed schema or on the public
+API's main branch. GraphQL names are the fields the TypeScript client selects.
+
+| User-visible loss | GraphQL field | Missing public API field |
+| --- | --- | --- |
+| Which upgrade fixes what on each platform. For `cryptography` 42.0.0 TypeScript says 51.0.1 fixes every bundled advisory, and native says `comparison incomplete`. | `bundledUpgradeGuidance.candidates.profiles` | `profiles` on `VulnerabilityUpgradeCandidate` and the batch candidate |
+| Whether a fix version is an upgrade, a prerelease and published | `upgradePathDetails` | `upgrade_path_details` beside `upgrade_paths` |
+| Grouped undecided checks. Native compact opencv has 186 lines against 72. | `componentCoverage` | `component_coverage` on `VulnerabilitySummary`, `BatchVulnerabilityAssessment` and both upgrade candidates |
+| Component and progress of each check, and the scheduled retry wording | `coverageGaps` fields `component`, `componentVersion`, `platform`, `progress`, `advisoryIds`, `undecidedAdvisoryIds` and `divergedFixBoundary` | The same fields in snake case on `PackageInfoCoverageGap` |
+| Undecided advisories that no component row covers | `undecidedOutsideComponentsCount` | `undecided_outside_components_count` on `VulnerabilitySummary` |
+| Severity and bundled uncertainty in `pkg info` | `affectedSeveritySummary`, `affectedMalwareCount`, `undecidedBundledAdvisoryCount`, `versionMatchedBundledAdvisoryCount` and `versionMatchedBundledSeveritySummary` | The same fields in snake case on `PackageInfoSecurity` |
+| Why sources disagree, and the `disputed` scope | `analysis`, `nonAffectingDisagreementCount` and the `disputedOnly` argument | `analysis` on `VulnerabilityAdvisory` and `BatchVulnerabilityFinding`, a disagreement count on both reports, and a `disputed` value in `VulnerabilityAdvisoryScope`. Audit reports already return finding analysis. |
+| Matching file, source and verified fix for each bundled advisory | `evidence.bundledArtifact` | Per-advisory matches on `VulnerabilityBundled` |
+| Where a bundled library came from and which distribution fixes were checked | `distributionOrigins`, `supportingReferences`, `memberCount` and `uncheckedVendorPatchMemberCount` | The same fields in snake case on bundled groups, component rows and evidence |
+| Component version, platform and advisory IDs in batch reports | Batch `bundledAdvisoryGroups` and candidate `components` | `component_version`, `platform`, `uncertainty_flags` and `advisory_ids` on `BatchVulnerabilityBundledGroup`; `package_check` on the batch candidate; candidate versions and advisory outcome IDs on the batch component comparison |
+| Dates and ranges of transitive findings | `calculatedAt`, `nonAffectingCount`, `publishedAt`, `modifiedAt` and `affectedRanges` | The same fields on `VulnerabilityTransitive` and `VulnerabilityTransitiveAdvisory` |
+| Whether GitHub data is current | `github.availability`, `availabilityCheckedAt` and `observedAt` | The same fields on `PackageInfoGithubRepository` |
+| `example --explain` | `includeExplanation` on the REST request | An explanation option on `ExampleRequest`. Native returns `UNSUPPORTED_OPTION` before generation. |
+
+This confirms the three expected gaps: component coverage rows, distribution
+origins and upgrade path details.
+
+Return bundled matches inside the advisory page. TypeScript fetches evidence
+beyond the first five entries with one request per advisory. Verbose
+`opencv-python` needed 8 report pages and then 124 such requests.
+
+## Accepted changes
+
+- Planned retirements: `docs`, `code files`, `code read` and `code grep`.
+  Native routing, certificate stores and proxy handling are documented
+  [migration differences](../implementation/config.md#native-proxy-settings).
+- Useful native additions: `licenseInfo.explanation`, evidence `advisoryUrl`
+  and `sourceContentChanged`, sample advisory IDs in batch gaps, and
+  transitive severity buckets, affected package count, publications and
+  truncation flag.
+- Score rounding within the smoke tolerance, native wrapping of CLI errors to
+  the terminal width, and the signed 32-bit `search.offset` maximum.
+- `details.apiCode` in place of `details.graphqlCode`, because native calls a
+  different API. Record it in the migration guidance.
+- `pkg deps` accepts a Packagist `v` tag in Rust. The rule for TypeScript is
+  [still open](open-backlog.md#packagist-v-prefixed-versions).
+
+### Accepted-change candidates
+
+The switch to Rust is the cut-off for verbose data that no reader needs.
+Native omits the following from full JSON or verbose output. They are not
+native defects. Confirm each one, then list it in the cutover release notes.
+
+| Omitted data | Reason |
+| --- | --- |
+| Linked symbol names and counts in bundled matches | Internal matching detail. The file, source and verdict carry the evidence. |
+| `contentDigest` and `assessedContentDigest` | Copied source fingerprints. Native keeps `sourceContentChanged`, which states the consequence. |
+| `affectedEntryIndices` and `sourceModifiedNs` | Internal positions and nanosecond timestamps. |
+| Finding `relationship` | Always `PACKAGE` for these rows. Related advisories have their own list. |
+| `changelog.sampledEntries` | Repeated all four entries of `changelog.entries` in the Express 5.0.0 to 5.2.1 report. |
+
+SHA-512 values of replacement artifacts and archive reader revisions belong to
+the same group but did not occur in these cases. The per-platform `profiles` are the largest TypeScript-only field in
+verbose memray JSON (64 KB of 296 KB). Their verdicts are needed, but choose
+the public selection by what a reader uses instead of copying every field.
+
+## Timings
+
+The report cases ran one at a time from one machine, with no other request
+from this audit running. Compact values are medians of three runs, verbose values are
+single runs. Response size is decoded bytes over all requests. Values are
+TypeScript / native in seconds.
+
+| Case | CLI text | CLI JSON | MCP text | MCP JSON | Response KB, text | Response KB, JSON |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| memray | 3.3 / 2.8 | 3.0 / 2.9 | 2.9 / 2.6 | 2.5 / 3.2 | 64 / 55 | 81 / 55 |
+| memray verbose | 52.9 / 20.3 | 53.1 / 28.8 | 76.8 / 25.1 | 59.1 / 24.0 | 732 / 183 | 791 / 183 |
+| opencv-python | 5.6 / 3.5 | 4.2 / 3.3 | 3.8 / 3.2 | 4.4 / 3.8 | 58 / 33 | 73 / 33 |
+| opencv-python verbose | 422.3 / 31.5 | 433.8 / 29.3 | over 400 / 32.1 | over 400 / 32.3 | 1440 / 152 | 1446 / 152 |
+| cryptography | 2.6 / 2.0 | 2.4 / 2.0 | 2.1 / 1.9 | 1.9 / 2.1 | 46 / 59 | 75 / 59 |
+| cryptography verbose | 17.6 / 3.9 | 18.1 / 4.2 | 17.8 / 4.3 | 16.7 / 3.7 | 372 / 85 | 516 / 85 |
+| vulns batch | 4.6 / 4.3 | 4.3 / 3.9 | 3.7 / 3.8 | 3.7 / 3.6 | 119 / 74 | 133 / 74 |
+| vulns batch verbose | 6.6 / 3.1 | 4.3 / 3.2 | 6.8 / 3.6 | 3.5 / 4.8 | 327 / 74 | 436 / 74 |
+| pkg info opencv | 3.4 / 2.4 | 3.0 / 2.4 | 3.3 / 2.6 | 3.0 / 2.6 | 17 / 16 | 15 / 17 |
+| pkg info opencv verbose | 3.5 / 2.6 | 4.0 / 2.5 | 2.8 / 2.5 | 2.8 / 2.5 | 20 / 17 | 16 / 17 |
+| Express 4 to 5 | 1.5 / 0.9 | 1.1 / 0.9 | 0.9 / 0.9 | 0.6 / 0.8 | 26 / 45 | 26 / 45 |
+| Express 4 to 5 verbose | 1.3 / 0.9 | 1.2 / 1.0 | 0.9 / 1.0 | 0.6 / 0.9 | 44 / 57 | 84 / 80 |
+| Upgrade batch, one missing | 1.2 / 0.8 | 1.2 / 0.9 | 0.9 / 0.8 | 0.6 / 0.8 | 6 / 12 | 6 / 12 |
+| Upgrade batch verbose | 1.2 / 0.8 | 1.1 / 1.0 | 1.0 / 0.9 | 0.7 / 1.1 | 45 / 58 | 86 / 81 |
+
+Native is faster in verbose vulnerability reports mainly because it returns
+less: it made 8 requests for memray where TypeScript made 35. Measure again
+after the missing fields are added. Compact upgrade reviews transfer about
+twice the TypeScript bytes on native. The disputed-scope case has no native
+request to time.
 
 ## Local checks
 
-- Excluded the planned retirements of `docs`, `code files`, `code read`
-  and `code grep`. Native public API routing, certificate stores,
-  `ALL_PROXY` fallback and CIDR handling in `NO_PROXY` are documented
-  [migration differences](../implementation/config.md#native-proxy-settings).
-- Both [built TypeScript smoke suites](../../package.json) passed. Native
-  MCP registration and session attribution passed. All twelve non-auth
-  `--case` subsets passed with `--mode unauthenticated` and the built
-  TypeScript comparison. These subsets vary in scope. Some check only
-  native validation and authentication after comparing the MCP contract.
-- The unmodified `--case auth` suite passed when run alone after timeouts
-  under load. It compared status, token retrieval, refresh locking, MCP
-  cancellation and 34 Windows login scenarios using isolated OAuth fixtures.
-  Windows skips the two browser launcher cases.
-- All 15 tool names, the guide and server instructions matched. The
-  descriptor comparison permits a smaller Rust `search.offset` maximum
-  of 2,147,483,647. With isolated file storage, each of the 14 tools
-  other than `quick_start` returned matching results for empty arguments,
-  a valid JSON request without login and that request with an unknown key.
-- Compared option names on 35 retained help screens including nested
-  Settings commands. The CLI smoke stopped on `resolve --help` because
-  Windows prints `Usage: githits.exe resolve`. A diagnostic pass that
-  logged failed assertions found only that assertion across 40 invocations.
-  The unmodified suite remains a release gate. Rust prints `githits 0.48.0`
-  for `--version` where TypeScript prints `0.48.0`. Repeating `--json` or
-  `--verbose` on `pkg info` fails before auth only in Rust.
-- The example fixture covered Markdown, JSON, quota and uncertain submission.
-  Native `example --explain` returns `UNSUPPORTED_OPTION` before generation.
-  Research fixtures produced matching request bodies and CLI/MCP text
-  and JSON, including a CLI thread follow-up with URL sources. Neither
-  operation ran against a paid service.
-- A local test server confirmed matching request bodies and output for
-  Settings display, show, get, set, clear, terms and acceptance. Doctor
-  JSON differences in an isolated home were time, runtime identity,
-  executable paths and native certificate settings.
-- The optimized Windows wire run passed 136 of 137 CLI tests, all eight
-  Doctor tests and the update test. The CLI exception expected a mixed
-  `githits/auth` path. Settings wire tests cleared `SystemRoot` and stalled.
-  A loopback probe reproduced `NETWORK` without it. All eight Settings tests
-  passed in a temporary fixture copy that retained `SystemRoot`. The debug
-  run also hit stack overflows. Stalled wire processes were stopped.
-  Neither run counts as a passing workspace suite.
-- With concurrency limited to five workers, the Windows setup comparison
-  passed 115 init cases, 46 staged install scenarios and 45 uninstall
-  cases, plus path handling and redirected stdio discovery. An earlier
-  concurrent run failed to detect the Gemini stub in TypeScript. All five
-  `compare_init_hosts` tests passed with `--ignored --test-threads=1`
-  after Claude Code detection and Pi command comparisons failed under load.
+- Every paired `--case` run passed in unauthenticated mode: auth, package,
+  code and example cases. The only reported known difference was the
+  `search.offset` maximum. Tool names, descriptors, the guide and server
+  instructions matched otherwise.
+- The full unauthenticated CLI suite and MCP registration passed for the
+  native executable and for the built TypeScript CLI. The Windows
+  `resolve --help` failure does not occur on macOS.
+- `example --explain` and the example output were checked against the loopback
+  fixture. No paid operation ran.
 
 ## Limits
 
-This audit did not exercise signed upgrades, other operating systems,
-the hosted MCP deployment, live paid requests, every registry, all
-pagination races or every optional field. The concurrent local runs
-are unsuitable for latency comparisons. Repeat the
-[candidate checks](rust-conversion.md#candidate-acceptance) on the
-release revision.
+This audit covers one platform. It did not run the setup comparison scripts,
+the Rust workspace tests, Settings and Doctor comparisons, or a real keychain
+sign-in. It also did not exercise signed upgrades, the hosted MCP deployment,
+live paid requests, every registry, vcpkg advisories, all pagination races or
+every optional field. Other work ran on the machine during the timings, so
+treat small differences as noise. Live results change with the data. Repeat
+the [candidate checks](rust-conversion.md#candidate-acceptance) on the release
+revision.
