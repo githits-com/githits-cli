@@ -1337,6 +1337,7 @@ mod tests {
             "version": "1.0.0", "assessment_status": "affected", "assessment_complete": true,
             "assessment_reasons": ["reviewed_fix_disagreement"], "coverage_gaps": [],
             "affected_vulnerability_count": 13, "non_affecting_vulnerability_count": 0,
+            "non_affecting_disagreement_count": 1,
             "upgrade_guidance": null, "unknown_vulnerability_count": 0,
             "upgrade_paths": ["2.0.0"], "upgrade_path_details": [], "findings": findings, "bundled": {"platform_groups": []}
         }]}));
@@ -1398,6 +1399,17 @@ mod tests {
             );
             assert!(!text.contains("not shown"));
             assert!(!text.contains("See which"));
+            // The excluded advisory is one call away, on a line of its own.
+            let call = match syntax {
+                VulnerabilitySyntax::Cli => "npm:lib@1.0.0' --scope disputed",
+                VulnerabilitySyntax::Mcp => "advisory_scope=\"disputed\"",
+            };
+            let at = lines.iter().position(|line| line.contains(call));
+            let lead = lines[..at.expect(&text)].join(" ");
+            assert!(
+                lead.contains("1 non-affecting advisory is disputed"),
+                "{text}"
+            );
         }
         let json = outcome.json(false, |_| String::new());
         let ids: Vec<_> = json["results"][0]["assessment"]["findings"]

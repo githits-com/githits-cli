@@ -269,9 +269,14 @@ impl VulnerabilityQuery {
                 Some(first) if matches && !bundled.is_empty() => {
                     let listed = vulnerabilities.advisories.as_ref();
                     let listed = listed.map_or(&[][..], |page| &page.entries);
-                    let fields = [VulnerabilityGroup::BundledDetails, analysis];
+                    let fields = [
+                        VulnerabilityGroup::BundledDetails,
+                        analysis,
+                        VulnerabilityGroup::EvidenceReferences,
+                    ];
                     let request = VulnerabilityRequest {
-                        fields: &fields,
+                        // Only JSON gives the references of a match.
+                        fields: &fields[..if self.json_output { 3 } else { 2 }],
                         // These filters belong to the package list only.
                         scope: None,
                         include_bundled_only_findings: None,
@@ -432,10 +437,14 @@ impl VulnerabilityQuery {
                 .iter_mut()
                 .flat_map(|page| &mut page.entries);
             let package = package.map(|row| (&row.analysis, &mut row.analysis_error));
-            let bundled = parts.bundled.iter_mut().flat_map(|own| &mut own.advisories);
-            let bundled = bundled.flat_map(|page| &mut page.entries);
-            let bundled = bundled.map(|row| (&row.analysis, &mut row.analysis_error));
-            analysis::settle(package.chain(bundled), &report.facet_errors)?;
+            analysis::settle(package, &report.facet_errors)?;
+            let bundled = parts.bundled.iter().flat_map(|own| &own.advisories);
+            for analysis in bundled
+                .flat_map(|page| &page.entries)
+                .flat_map(|row| &row.analysis)
+            {
+                analysis::check(analysis)?;
+            }
         }
         if let Some(page) = report
             .vulnerabilities

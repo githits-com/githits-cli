@@ -14,6 +14,7 @@ struct Call {
     scope: Option<VulnerabilityScope>,
     min_severity: Option<VulnerabilitySeverity>,
     bundled_only: Option<bool>,
+    disputed_only: Option<bool>,
     fields: Vec<VulnerabilityGroup>,
     transitive_limit: Option<u16>,
     after: Option<String>,
@@ -61,6 +62,7 @@ impl VulnerabilityApi for Fixture {
             scope: request.scope,
             min_severity: request.min_severity,
             bundled_only: request.include_bundled_only_findings,
+            disputed_only: request.disputed_only,
             fields: request.fields.to_vec(),
             transitive_limit: request.transitive_advisory_limit,
             after: request.after.map(str::to_owned),
@@ -288,7 +290,8 @@ async fn separates_regular_and_bundled_rows_and_joins_only_group_ids() {
                 VulnerabilityGroup::Components,
                 VulnerabilityGroup::ComponentDetails,
                 VulnerabilityGroup::BundledDetails,
-                VulnerabilityGroup::EvidenceReferences
+                VulnerabilityGroup::EvidenceReferences,
+                VulnerabilityGroup::AnalysisClaims
             ]
         );
         assert_eq!(calls[0].bundled_only, Some(false));
@@ -409,6 +412,11 @@ async fn json_keeps_coverage_and_paginates_related_independently() {
             VulnerabilityGroup::Evidence
         };
         fields.push(evidence);
+        fields.push(if verbose {
+            VulnerabilityGroup::AnalysisClaims
+        } else {
+            VulnerabilityGroup::Analysis
+        });
         assert_eq!(calls[0].fields, fields);
         assert_eq!(calls[1].fields, [Related, evidence]);
         assert_eq!(calls[1].version.as_deref(), Some("2.0.0"));
@@ -446,8 +454,14 @@ async fn continues_regular_pages_with_resolved_identity_and_filters() {
             version: Some("2.0.0".into()),
             scope: Some(VulnerabilityScope::All),
             min_severity: Some(VulnerabilitySeverity::High),
+            disputed_only: None,
             bundled_only: Some(false),
-            fields: vec![Advisories, VulnerabilityGroup::Evidence, Coverage],
+            fields: vec![
+                Advisories,
+                VulnerabilityGroup::Evidence,
+                Coverage,
+                VulnerabilityGroup::Analysis,
+            ],
             transitive_limit: None,
             after: Some("opaque/cursor".into()),
         }
@@ -625,7 +639,8 @@ async fn empty_bundle_projection_keeps_the_regular_report_across_registries() {
                 VulnerabilityGroup::UpgradeCoverage,
                 VulnerabilityGroup::Components,
                 VulnerabilityGroup::ComponentDetails,
-                VulnerabilityGroup::Evidence
+                VulnerabilityGroup::Evidence,
+                VulnerabilityGroup::Analysis
             ]
         );
         assert_eq!(calls[0].bundled_only, Some(false));
@@ -666,6 +681,40 @@ async fn bundled_matches_continue_with_only_their_own_selector() {
     shared.remove("advisory_publications");
     second["vulnerabilities"] = json!({"bundled":bundled});
 
+    // Full JSON also asks for the references of later matches.
+    {
+        let mut more = second.clone();
+        let entries = &mut more["vulnerabilities"]["bundled"]["advisories"]["entries"];
+        entries[0]["matches"]["entries"][0]["supporting_references"] =
+            json!(["https://e.test/fix"]);
+        let mut records = page(&[row("bundled"), row("shared")], 2, None, false);
+        records["filters"]["include_bundled_only_findings"] = json!(true);
+        records["filters"]["min_severity"] = json!("low");
+        let api = Fixture::new([Ok(first.clone()), Ok(more), Ok(records)]);
+        let mut args = input("npm:fixture@2", Format::Json);
+        args.verbose = Some(true);
+        args.min_severity = Some("low".into());
+        let report = args.prepare().unwrap().run(&api).await.unwrap().json();
+        let own = report["bundledAdvisoryGroups"][0]["advisories"]
+            .as_array()
+            .unwrap();
+        let shared = own.iter().find(|row| row["id"] == "shared").unwrap();
+        assert_eq!(
+            shared["matches"][0]["supportingReferences"],
+            json!(["https://e.test/fix"])
+        );
+        let calls = api.calls.lock().unwrap();
+        let next = calls.iter().find(|call| call.after.is_some()).unwrap();
+        assert_eq!(
+            next.fields,
+            [
+                VulnerabilityGroup::BundledDetails,
+                VulnerabilityGroup::AnalysisClaims,
+                VulnerabilityGroup::EvidenceReferences
+            ]
+        );
+    }
+
     let run = async |second: Value| {
         let api = Fixture::new([Ok(first.clone()), Ok(second)]);
         let mut args = input("npm:fixture@2", Format::Text);
@@ -678,7 +727,13 @@ async fn bundled_matches_continue_with_only_their_own_selector() {
     {
         let calls = api.calls.lock().unwrap();
         assert_eq!(calls.len(), 2);
-        assert_eq!(calls[1].fields, [VulnerabilityGroup::BundledDetails]);
+        assert_eq!(
+            calls[1].fields,
+            [
+                VulnerabilityGroup::BundledDetails,
+                VulnerabilityGroup::Analysis
+            ]
+        );
         assert_eq!(calls[1].after.as_deref(), Some("matches-next"));
         assert_eq!(calls[1].version.as_deref(), Some("2.0.0"));
         assert_eq!(calls[1].min_severity, calls[0].min_severity);
@@ -906,48 +961,13 @@ fn rejects_unknown_filters_and_unsupported_transitive_analysis() {
             .message
             .contains("Unsupported advisory scope")
     );
-    // The disputed scope names the clients that support it, quoting the
-    // target for the shell and, for MCP, as a JSON string.
-    for (target, shell, json) in [
-        (
-            "npm:uuid@11.1.1",
-            "'npm:uuid@11.1.1'",
-            "\"npm:uuid@11.1.1\"",
-        ),
-        (
-            "npm:it's@1.0.0",
-            "'npm:it'\"'\"'s@1.0.0'",
-            "\"npm:it's@1.0.0\"",
-        ),
-    ] {
-        let cli = format!("npx githits pkg vulns {shell} --scope disputed");
-        for (syntax, expected) in [
-            (
-                githits_tools::VulnerabilitySyntax::Cli,
-                format!(
-                    "This client does not support --scope disputed yet. To list non-affecting advisories a package source disputes, run the npm CLI: {cli}, or use the hosted GitHits MCP server (https://mcp.githits.com)."
-                ),
-            ),
-            (
-                githits_tools::VulnerabilitySyntax::Mcp,
-                format!(
-                    "This client does not support advisory_scope=\"disputed\" yet. To list non-affecting advisories a package source disputes, call pkg_vulns target={json} advisory_scope=\"disputed\" on the hosted GitHits MCP server (https://mcp.githits.com), or run the npm CLI: {cli}"
-                ),
-            ),
-        ] {
-            let error = VulnerabilityInput {
-                target: target.into(),
-                advisory_scope: Some("Disputed".into()),
-                ..input("npm:fixture", Format::Text)
-            }
-            .prepare()
-            .err()
-            .unwrap();
-            assert_eq!(error.code, "INVALID_ARGUMENT");
-            assert!(!error.retryable);
-            assert_eq!(error.message, expected);
-        }
-    }
+    let mut base = input("npm:fixture", Format::Text);
+    base.advisory_scope = Some("disputed".into());
+    base.include_transitive = Some(true);
+    assert_eq!(
+        base.prepare().err().unwrap().message,
+        "The disputed scope lists direct package advisories. Request it without transitive analysis."
+    );
     let mut base = input("vcpkg:openssl", Format::Text);
     base.include_transitive = Some(true);
     assert!(
@@ -1724,6 +1744,11 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
             VulnerabilityGroup::Evidence
         };
         fields.push(evidence);
+        fields.push(if verbose && format == Format::Json {
+            VulnerabilityGroup::AnalysisClaims
+        } else {
+            VulnerabilityGroup::Analysis
+        });
         assert_eq!(calls[0].fields, fields);
         // Every surface asks for every transitive row and loads every Related page.
         assert_eq!(calls[0].transitive_limit, None);
@@ -2195,7 +2220,6 @@ async fn dependency_uncertainty_is_actionable_and_future_evidence_is_lossless() 
 
 #[tokio::test]
 async fn compact_related_validates_the_entire_first_page_before_truncating() {
-    use githits_tools::VulnerabilitySyntax::Mcp;
     let mut duplicates = (0..5)
         .map(|id| row(&format!("related-{id}")))
         .collect::<Vec<_>>();
@@ -3882,4 +3906,190 @@ async fn compact_text_separates_possibly_affected_from_undecided_components() {
         );
         assert!(!text.contains("No known advisories"), "{text}");
     }
+}
+
+/// One finding whose sources disagree, as the disputed scope returns it.
+fn disputed_page() -> Value {
+    let mut finding = row("GHSA-1");
+    finding["affects_inspected_version"] = json!(false);
+    finding["assessment_status"] = json!("non_affecting");
+    finding["matched_affected_version_ranges"] = json!([]);
+    let claim = |id: &str, publisher: &str, implies: &str| {
+        json!({
+            "id":id,"source_publisher":publisher,"source_id":"GHSA-1",
+            "source_url":"https://e.test/GHSA-1","origin":"published","kind":"affected_versions",
+            "statement":format!("Statement of {id}."),"implies":implies
+        })
+    };
+    finding["analysis"] = json!({
+        "conclusion":"not_affected","reason_code":"explicit_version_claim",
+        "reason":"The project excludes 2.0.0.","open_checks":[],
+        "claims":[claim("a","osv","affected"),claim("b","github_project","non_affecting")],
+        "conflicts":[{
+            "kind":"version_ranges_disagree","claim_ids":["a","b"],
+            "decided_by_claim_id":"b","reason":"GitHits follows the project."
+        }]
+    });
+    let mut page = page(&[finding], 1, None, false);
+    summary(&mut page, 0, &[]);
+    page["filters"]["advisory_scope"] = json!("non_affecting");
+    page["filters"]["disputed_only"] = json!(true);
+    let summary = &mut page["vulnerabilities"]["summary"];
+    summary["non_affecting_vulnerability_count"] = json!(3);
+    summary["non_affecting_disagreement_count"] = json!(1);
+    summary["assessment_status"] = json!("non_affecting");
+    summary["current_version_affected"] = json!(false);
+    page
+}
+
+fn text_options(
+    syntax: githits_tools::VulnerabilitySyntax,
+) -> githits_tools::VulnerabilityTextOptions {
+    githits_tools::VulnerabilityTextOptions {
+        syntax,
+        verbose: false,
+        color: false,
+        width: 80,
+    }
+}
+
+#[tokio::test]
+async fn the_disputed_scope_lists_exclusions_with_the_reason() {
+    use githits_tools::VulnerabilitySyntax::Cli;
+    for (format, verbose, selector) in [
+        (Format::Text, false, VulnerabilityGroup::Analysis),
+        (Format::Text, true, VulnerabilityGroup::Analysis),
+        (Format::Json, false, VulnerabilityGroup::Analysis),
+        (Format::Json, true, VulnerabilityGroup::AnalysisClaims),
+    ] {
+        let api = Fixture::new([Ok(disputed_page())]);
+        let mut args = input("npm:fixture@2", format);
+        args.advisory_scope = Some("Disputed".into());
+        args.verbose = Some(verbose);
+        let report = args.prepare().unwrap().run(&api).await.unwrap();
+        {
+            let calls = api.calls.lock().unwrap();
+            assert_eq!(calls.len(), 1);
+            assert_eq!(calls[0].scope, Some(VulnerabilityScope::NonAffecting));
+            assert_eq!(calls[0].disputed_only, Some(true));
+            let analysis = [
+                VulnerabilityGroup::Analysis,
+                VulnerabilityGroup::AnalysisClaims,
+            ];
+            let own: Vec<_> = calls[0]
+                .fields
+                .iter()
+                .filter(|field| analysis.contains(field))
+                .collect();
+            assert_eq!(own, [&selector]);
+        }
+        if format == Format::Json {
+            let json = report.json();
+            assert_eq!(json["filter"]["advisoryScope"], "disputed");
+            let analysis = &json["advisories"][0]["analysis"];
+            assert_eq!(
+                analysis["conflicts"][0]["claims"][1]["sourcePublisher"],
+                "GITHUB_PROJECT"
+            );
+            assert_eq!(analysis["claims"].is_array(), verbose);
+        } else {
+            let text = report.text(text_options(Cli));
+            assert_eq!(
+                text.matches("GitHits follows the project.").count(),
+                1,
+                "{text}"
+            );
+            assert!(
+                text.contains("Scope   non-affecting advisories a package source disputes\n"),
+                "{text}"
+            );
+            assert!(!text.contains("--scope disputed"), "{text}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_affected_report_points_to_its_disputed_exclusions() {
+    use githits_tools::VulnerabilitySyntax::{Cli, Mcp};
+    let mut first = page(&[], 0, None, false);
+    summary(&mut first, 0, &[]);
+    first["vulnerabilities"]["summary"]["non_affecting_disagreement_count"] = json!(2);
+    let api = Fixture::new([Ok(first)]);
+    let query = input("npm:fixture@2", Format::Text).prepare().unwrap();
+    let report = query.run(&api).await.unwrap();
+    assert_eq!(api.calls.lock().unwrap()[0].disputed_only, None);
+    for (syntax, option) in [
+        (Cli, "--scope disputed"),
+        (Mcp, "advisory_scope=\"disputed\""),
+    ] {
+        let text = report.text(text_options(syntax));
+        let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(words.contains("2 non-affecting advisories are disputed: a package source says they affect package version 2.0.0."), "{text}");
+        assert_eq!(words.matches(option).count(), 1, "{text}");
+    }
+    assert_eq!(report.json()["summary"]["nonAffectingDisagreementCount"], 2);
+}
+
+/// The verdict stands when only its explanation could not be read.
+#[tokio::test]
+async fn a_failed_analysis_read_is_reported_for_its_finding() {
+    let mut first = disputed_page();
+    first["vulnerabilities"]["advisories"]["entries"][0]["analysis"] = json!(null);
+    first["facet_errors"] = json!([{
+        "facet":"vulnerabilities.analysis","code":"backend_unavailable",
+        "detail":"Could not read it.","retryable":true
+    }]);
+    let run = async |first: Value, format, verbose| {
+        let mut args = input("npm:fixture@2", format);
+        args.advisory_scope = Some("disputed".into());
+        args.verbose = Some(verbose);
+        args.prepare()
+            .unwrap()
+            .run(&Fixture::new([Ok(first)]))
+            .await
+    };
+    let json = run(first.clone(), Format::Json, false)
+        .await
+        .unwrap()
+        .json();
+    assert_eq!(
+        json["advisories"][0]["analysisError"],
+        json!({"message":"Could not read it.","code":"BACKEND_UNAVAILABLE","retryable":true})
+    );
+    for verbose in [false, true] {
+        let report = run(first.clone(), Format::Text, verbose).await.unwrap();
+        let text = report.text(githits_tools::VulnerabilityTextOptions {
+            verbose,
+            ..text_options(githits_tools::VulnerabilitySyntax::Cli)
+        });
+        assert_eq!(
+            text.contains("Unavailable for this finding"),
+            verbose,
+            "{text}"
+        );
+    }
+
+    // Bundled advisories have none, so a failed read says nothing about them.
+    let mut mixed = page(&[row("own")], 1, None, false);
+    summary(&mut mixed, 1, &["bundled"]);
+    mixed["facet_errors"] = first["facet_errors"].clone();
+    let mut args = input("npm:fixture@2", Format::Text);
+    args.verbose = Some(true);
+    let api = Fixture::new([Ok(mixed)]);
+    let report = args.prepare().unwrap().run(&api).await.unwrap();
+    let text = report.text(githits_tools::VulnerabilityTextOptions {
+        verbose: true,
+        ..text_options(githits_tools::VulnerabilitySyntax::Cli)
+    });
+    assert_eq!(
+        text.matches("Unavailable for this finding").count(),
+        1,
+        "{text}"
+    );
+
+    let mut unknown = disputed_page();
+    unknown["vulnerabilities"]["advisories"]["entries"][0]["analysis"]["conflicts"][0]["claim_ids"] =
+        json!(["a", "missing"]);
+    let error = run(unknown, Format::Text, false).await.err().unwrap();
+    assert_eq!(error.code, "PROTOCOL_ERROR");
 }

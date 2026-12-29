@@ -512,16 +512,6 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
       matches + checks.replace("CVE-2", "CVE-3"),
     ).unexpected,
   ).toEqual(["terminal text"]);
-  const hint = `${matches}\n\nUse --details for full advisory texts`;
-  expect(
-    compareVulnerabilityText(
-      `${hint}.`,
-      `${hint}, except for bundled components.`,
-    ),
-  ).toEqual({
-    known: ["bundled exception in the details hint"],
-    unexpected: [],
-  });
   expect(
     compareVulnerabilityText(nativeFiles.replace("a.so", "b.so"), matches)
       .unexpected,

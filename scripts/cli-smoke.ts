@@ -3769,19 +3769,6 @@ export function compareVulnerabilityText(
     known.push("checks of an upgrade as a whole");
     actual = actual.replace(upgrade, "");
   }
-  // `--details` prints the texts of bundled advisories in both clients.
-  const exception = ", except for bundled components";
-  const footer = /^Use (?:--details|details=true) for full\s+advisory\s+texts/m;
-  if (
-    footer.test(expected) &&
-    expected.replace(/\s+/g, " ").includes(exception)
-  ) {
-    known.push("bundled exception in the details hint");
-    expected = expected.replace(
-      /,\s+except\s+for\s+bundled\s+components(?=\.)/,
-      "",
-    );
-  }
   return {
     known,
     unexpected:

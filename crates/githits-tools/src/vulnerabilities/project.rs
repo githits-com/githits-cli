@@ -309,12 +309,7 @@ impl VulnerabilityOutcome {
         if own.iter().any(|found| !found.complete) {
             advisory["assessmentComplete"] = json!(false);
         }
-        add_analysis(
-            advisory,
-            row.analysis.as_ref(),
-            row.analysis_error.as_ref(),
-            false,
-        );
+        add_analysis(advisory, row.analysis.as_ref(), None, false);
         if own.is_empty() {
             return;
         }

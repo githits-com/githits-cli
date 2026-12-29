@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-/// Mark the findings whose analysis the backend could not read, and reject a
-/// conflict that names a claim the response does not have.
+/// Mark the package findings whose analysis the backend could not read. The
+/// error does not name them, so this is each one without an analysis.
 pub(super) fn settle<'a>(
     findings: impl IntoIterator<Item = (&'a Option<Analysis>, &'a mut Option<PackageFacetError>)>,
     errors: &[PackageFacetError],
@@ -28,18 +28,25 @@ pub(super) fn settle<'a>(
             *error = failed.cloned();
             continue;
         };
-        let ids: HashSet<_> = analysis.claims.iter().map(|claim| &claim.id).collect();
-        let mut named = analysis.conflicts.iter().flat_map(|conflict| {
-            conflict
-                .claim_ids
-                .iter()
-                .chain(&conflict.decided_by_claim_id)
-        });
-        if !named.all(|id| ids.contains(id)) {
-            return Err(malformed());
-        }
+        check(analysis)?;
     }
     Ok(())
+}
+
+/// Reject a conflict that names a claim the response does not have.
+pub(super) fn check(analysis: &Analysis) -> Result<(), ToolError> {
+    let ids: HashSet<_> = analysis.claims.iter().map(|claim| &claim.id).collect();
+    let mut named = analysis.conflicts.iter().flat_map(|conflict| {
+        conflict
+            .claim_ids
+            .iter()
+            .chain(&conflict.decided_by_claim_id)
+    });
+    if named.all(|id| ids.contains(id)) {
+        Ok(())
+    } else {
+        Err(malformed())
+    }
 }
 
 pub(super) fn json(analysis: &Analysis, compact: bool) -> Value {
@@ -621,4 +628,152 @@ fn compact_checks(analysis: &Analysis) -> String {
         parts.push("Verbose output lists the checks.".into());
     }
     parts.join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SHA: &str = "5330eb04bc43014f216e5c271b40d5c00d45224d";
+
+    fn claim(id: &str, publisher: &str, implies: &str, more: Value) -> Value {
+        let mut claim = json!({
+            "id":id,"source_publisher":publisher,"source_id":"GHSA-1",
+            "source_url":"https://e.test/GHSA-1","origin":"published","kind":"affected_versions",
+            "statement":format!("Statement of {id}."),"implies":implies
+        });
+        for (key, value) in more.as_object().unwrap() {
+            claim[key] = value.clone();
+        }
+        claim
+    }
+
+    fn analysis(reason_code: &str, decided: Option<&str>, checks: Value) -> Analysis {
+        let picked = json!({
+            "origin":"derived","kind":"fix_commit","fix_check":"consistent",
+            "commit_sha":SHA,"commit_url":format!("https://e.test/commit/{SHA}"),
+            "contained_in_source":true,"contained_commit_sha":"64728e88cb5805faa78264204d520eb741ce4b6f"
+        });
+        serde_json::from_value(json!({
+            "package_version":"1.2","conclusion":"not_affected","reason_code":reason_code,
+            "reason":"The source contains the fix.",
+            "claims":[
+                claim("a","osv","affected",json!({})),
+                claim("b","github_project","non_affecting",picked),
+                claim("c","cve_list","unknown",json!({})),
+            ],
+            "conflicts":[{
+                "kind":"version_ranges_disagree","claim_ids":["a","b"],
+                "decided_by_claim_id":decided,"reason":"Sources disagree on 1.2."
+            }],
+            "open_checks":checks
+        }))
+        .unwrap()
+    }
+
+    fn lines(analysis: &Analysis, verbose: bool) -> Vec<String> {
+        let explained = Explained {
+            analysis: Some(analysis),
+            unavailable: false,
+            publications: &[],
+        };
+        explained.lines(verbose, |label| format!("  {label:<9}"), 600)
+    }
+
+    #[test]
+    fn compact_rows_name_each_source_and_leave_an_open_conflict_open() {
+        assert_eq!(
+            lines(
+                &analysis("fix_commit_contained", Some("b"), json!([])),
+                false
+            ),
+            [
+                "  analysis The source contains the fix.",
+                "  conflict GHSA-1 (OSV) says affected; GHSA-1 (GitHub, derived) says not affected [decided]. Sources disagree on 1.2.",
+            ]
+        );
+        assert_eq!(
+            lines(&analysis("sources_disagree", None, json!([])), false)[1],
+            "  conflict GHSA-1 (OSV) says affected: Statement of a. GHSA-1 (GitHub, derived) says not affected: Statement of b. Consistent with the fix boundary, in the package version's source as cherry-pick 64728e88. Not settled. Sources disagree on 1.2."
+        );
+    }
+
+    #[test]
+    fn verbose_rows_give_every_claim_of_a_conflict_and_each_link_once() {
+        assert_eq!(
+            lines(
+                &analysis("fix_commit_contained", Some("b"), json!([])),
+                true
+            ),
+            [
+                "  analysis The source contains the fix.",
+                "  conflict Sources disagree on 1.2.",
+                "           - GHSA-1 (OSV, published) says affected: Statement of a.",
+                "             https://e.test/GHSA-1",
+                "           - GHSA-1 (GitHub, derived) says not affected: Statement of b. Consistent with the fix boundary, in the package version's source as cherry-pick 64728e88. [decided]",
+                "             https://e.test/commit/5330eb04bc43014f216e5c271b40d5c00d45224d",
+            ]
+        );
+    }
+
+    #[test]
+    fn open_checks_are_counted_in_compact_text_and_listed_in_verbose_text() {
+        let check = |code: &str, retry: Value| {
+            json!({
+                "code":code,"retry_at":retry,"source_id":"GHSA-1","source_publisher":"osv",
+                "linked_commit_sha":SHA,
+                "sources":[
+                    {"source_id":"GHSA-1","source_publisher":"osv"},
+                    {"source_id":"GHSA-1","source_publisher":"github_project"},
+                ]
+            })
+        };
+        let checks = json!([
+            check("ancestry_pending", json!("2026-12-30T10:00:00Z")),
+            check("backport_unchecked", json!(null)),
+            check("check_not_requested", json!(null)),
+            check("pull_not_merged", json!(null)),
+        ]);
+        let own = analysis("evidence_incomplete", Some("b"), checks);
+        assert_eq!(
+            lines(&own, false).last().unwrap(),
+            "  check    Still checking whether package version 1.2 contains a linked change. Read again after 2026-12-30T10:00:00Z. 1 more linked change needs a manual check. 1 more linked change was not checked; request this package version on its own to start the check. A linked pull request was closed without merging and no replacement change has been found; the fix may have landed another way. Verbose output lists the checks."
+        );
+        let verbose = lines(&own, true);
+        let checks: Vec<_> = verbose
+            .iter()
+            .filter(|line| line.starts_with("  check"))
+            .collect();
+        assert_eq!(checks.len(), 4);
+        for (line, words) in checks.iter().zip([
+            "Read again after 2026-12-30T10:00:00Z.",
+            "Check the maintenance history for a backport.",
+            "Request this package version on its own",
+            "was closed without merging.",
+        ]) {
+            assert!(line.contains(words), "{line}");
+            assert_eq!(
+                line.matches("cited by GHSA-1 (OSV) and GHSA-1 (GitHub)")
+                    .count(),
+                1,
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn compact_json_leaves_out_empty_fields_and_unnamed_claims() {
+        let own = analysis("sources_disagree", None, json!([]));
+        let compact = json(&own, true);
+        assert!(compact.get("claims").is_none() && compact.get("openChecks").is_none());
+        assert!(compact["conflicts"][0].get("decidedByClaimId").is_none());
+        assert_eq!(
+            compact["conflicts"][0]["claims"].as_array().unwrap().len(),
+            2
+        );
+        let full = json(&own, false);
+        assert_eq!(full["claims"].as_array().unwrap().len(), 3);
+        assert_eq!(full["openChecks"], json!([]));
+        assert_eq!(full["conflicts"][0]["decidedByClaimId"], json!(null));
+    }
 }

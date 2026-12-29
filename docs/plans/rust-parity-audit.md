@@ -67,7 +67,7 @@ means `npm:express@5.2.1`, `missing` means `npm:express@9999.0.0`, and
 | `pkg_changelog` | `npm:express@4.20.0`, verbose `4.19.2..4.20.0`, express with limit 1 compact and verbose, limit on a single release | All matched. |
 | `pkg_upgrade_review` | Express 5.0.0 to 5.2.1 compact and verbose, batch with Lodash, MCP single-item batch, Express 4.21.2 to 5 compact and verbose, and a batch with `npm:nonexistent-pkg-zzz-123@1.0.0..2.0.0` | Compact JSON matched, including the missing package. Text differs in source links and fenced code. Verbose JSON lacks `changelog.sampledEntries`. |
 | `pkg_vulns` | lodash compact, verbose and details; batch [lodash, express]; `npm:express@4.17.1` with scope all and medium severity, and with transitive checks; `npm:@bufbuild/buf-linux-x64@1.49.0` compact and verbose; `pypi:memray@1.15.0`, `pypi:opencv-python` (5.1.0.95) and `pypi:cryptography@42.0.0` compact and verbose; batch [memray, cryptography, `npm:express@4.17.1`, lodash] compact and verbose | No case matched in either format. See the classification below. |
-| `pkg_vulns` disputed scope | lodash compact and verbose, and opencv in CLI text | TypeScript lists none for lodash and two disputed findings for opencv. Native rejects the scope and names clients that support it. |
+| `pkg_vulns` disputed scope | lodash compact and verbose, and opencv in CLI text | TypeScript lists none for lodash and two disputed findings for opencv. Native rejected the scope. It now lists the same findings, with the same reasons. |
 | `vulns` (CLI only) | `GHSA-3ppc-4f35-3m26 CVE-2026-26996 CVE-2099-9999999` compact and verbose | Known IDs matched. Native omits `advisoryResult.status = NOT_FOUND` and words the unknown ID differently. |
 | `resolve_target` | `express` compact and verbose | Same text. One JSON score differs by rounding. |
 | `read` | express `package.json` lines 1-5, `createApplication`, `lib/application.js` default span and lines 151-300, `site:expressjs.com` `en/resources`, missing | All matched except the CLI line wrapping of the missing-version error. |
@@ -100,12 +100,13 @@ advisory details, evidence references and upgrade review assessments. GraphQL na
 | Where a bundled library came from and which distribution fixes were checked | `distributionOrigins`, `memberCount` and `uncheckedVendorPatchMemberCount` | `distribution_origins` on bundled groups, component rows and coverage gaps; `member_count` and `unchecked_vendor_patch_member_count` on component rows | Adopted. |
 | References that support a source's record | `supportingReferences` | `supporting_references` on original checks and bundled matches | Adopted |
 | Which upgrade fixes what on each platform. | `bundledUpgradeGuidance.candidates.profiles` and `bundledAdvisoryGroups.replacementCheck` | `profiles` on `VulnerabilityUpgradeCandidate` and the batch candidate, and `replacement_check` on bundled groups | Adopted |
-| Why sources disagree, and the `disputed` scope | `analysis`, `nonAffectingDisagreementCount` and the `disputedOnly` argument | `analysis` on advisories and batch findings, `non_affecting_disagreement_count`, and a `disputed_only=true` query parameter used with `advisory_scope=non_affecting`. The scope enum is closed in v1 and gains no value. | On main |
+| Why sources disagree, and the `disputed` scope | `analysis`, `nonAffectingDisagreementCount` and the `disputedOnly` argument | `analysis` on advisories and batch findings, `non_affecting_disagreement_count`, and a `disputed_only=true` query parameter used with `advisory_scope=non_affecting`. The scope enum is closed in v1 and gains no value. | Adopted |
 | Upstream advisories for a vcpkg port | `upstreamAdvisories` | `upstream_advisories` on `VulnerabilityEvidence` and `BatchVulnerabilityAssessment` | On main |
 | Examples of non-affecting advisories in a clean verbose report | `nonAffectingExamples` and `latestAdvisoryModifiedAt` | `non_affecting_examples` on `VulnerabilityEvidence`, with `latest_advisory_modified_at` | On main |
 | Matching file, source and verified fix for each bundled advisory | `evidence.bundledArtifact` | Per-advisory matches on `VulnerabilityBundled`, embedded through the bundled details selector | Adopted |
+| Bundled files that led to excluding an advisory. TypeScript verbose text lists them as evidence of a disputed opencv finding. Native gives the verdict and the reason. | `evidence.bundledArtifact` on non-affecting findings | None. Bundled matches cover affecting findings only. | Not planned yet |
 | Title of each bundled advisory in verbose batches. Native lists the IDs. | Batch `bundledAdvisoryGroups` advisory titles | None. The batch response has IDs and scores for bundled advisories, not titles. | Not planned yet |
-| Whether each upgrade review advisory was fully assessed | `assessmentStatus` and `assessmentReasons` | The same fields in snake case on upgrade review advisories | Next change |
+| Whether each upgrade review advisory was fully assessed | `assessmentStatus` and `assessmentReasons` | The same fields in snake case on upgrade review advisories | On main |
 | `example --explain` | `includeExplanation` on the REST request | An explanation option on `ExampleRequest`. Native returns `UNSUPPORTED_OPTION` before generation. | Not planned yet |
 
 This confirms the three expected gaps: component coverage rows, distribution
@@ -185,8 +186,8 @@ TypeScript / native in seconds.
 Native is faster in verbose vulnerability reports mainly because it returns
 less: it made 8 requests for memray where TypeScript made 35. Measure again
 after the missing fields are added. Compact upgrade reviews transfer about
-twice the TypeScript bytes on native. The disputed-scope case has no native
-request to time.
+twice the TypeScript bytes on native. The disputed scope had no native request
+to time.
 
 ## Local checks
 

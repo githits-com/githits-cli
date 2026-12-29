@@ -1681,19 +1681,19 @@ fn advisory_text(
         publications: &row.advisory_publications,
     };
     lines.extend(explained.lines(options.verbose, prefix, options.width));
-    if options.verbose {
-        if let Some(checks) = &row.evidence {
-            // Sources can report the same check twice; print each distinct row once.
-            // The key is the full rendering, so hoisting never merges distinct rows.
-            let mut printed = BTreeSet::new();
-            for e in &checks.entries {
-                if printed.insert(evidence_lines(e, options.width, None)) {
-                    lines.extend(evidence_lines(e, options.width, layout.shared_evidence));
-                }
+    if options.verbose
+        && let Some(checks) = &row.evidence
+    {
+        // Sources can report the same check twice; print each distinct row once.
+        // The key is the full rendering, so hoisting never merges distinct rows.
+        let mut printed = BTreeSet::new();
+        for e in &checks.entries {
+            if printed.insert(evidence_lines(e, options.width, None)) {
+                lines.extend(evidence_lines(e, options.width, layout.shared_evidence));
             }
-            if checks.truncated {
-                lines.push("    Further evidence checks omitted by the source.".into());
-            }
+        }
+        if checks.truncated {
+            lines.push("    Further evidence checks omitted by the source.".into());
         }
     }
     if let Some(p) = citation {

@@ -23,7 +23,7 @@ The native defects that needed no new API data are fixed.
    [Package reports](#package-reports) and deploy them to production.
    All are additive to v1.
 3. **Native port.** Select and render the new fields, and remove each smoke
-   exception and the `disputed` rejection with the fix that closes it.
+   exception with the fix that closes it.
 4. **Signing.** Set up macOS signing and notarization and Windows Authenticode,
    and measure keychain prompts under the signed identity.
 5. **Candidate qualification on five targets.** Run the
@@ -160,25 +160,13 @@ shared JSON contract.
 names each field and its state. All additions are opt-in through `fields`
 selectors.
 
-1. **Merged, not yet in production.** Vulnerability reports read upgrade path
-   details, batch platform groups and per-platform `profiles`. Still to adopt:
-   component coverage for single, batch and `pkg info` reports, component and
-   progress fields on coverage gaps, distribution origins, `pkg info` severity
-   and bundled counts, and GitHub availability. Finding `analysis`, the
-   disagreement count, component coverage on upgrade candidates, vcpkg upstream
-   advisories, and examples for a clean report. After production deployment,
-   apply the [TypeScript
-   layout](../implementation/package-vulnerability-assessments.md). Disputed
-   findings use `disputed_only=true` with `advisory_scope=non_affecting`. The
-   scope enum is closed in v1, so native maps `--scope disputed` to that
-   parameter. Cover unavailable analysis on one finding and a report with actual
-   disputed rows.
-2. **Next API change.** Per-advisory bundled matches with their files, sources
-   and verified fixes. The bundled details selector embeds them from the
-   advisory page's inline evidence, raised to eight entries on a larger bundled
-   page. A page of 40 findings cost 466 of the 500 allowed on the development
-   service. No new backend field is needed. Also `supporting_references`, and
-   assessment status and reasons on upgrade review advisories.
+All of them are merged but not yet in production. `pkg vulns` reads every one
+except the vcpkg upstream advisories and the examples for a clean report. Adopt
+those next, with the [TypeScript
+layout](../implementation/package-vulnerability-assessments.md). `pkg info`
+still lacks component coverage, the component and progress of each check,
+severity and bundled counts, and GitHub availability. `pkg upgrade-review` still
+lacks the assessment status and reasons of each advisory.
 
 `example --explain` needs an option on the example request and is not in these
 changes.

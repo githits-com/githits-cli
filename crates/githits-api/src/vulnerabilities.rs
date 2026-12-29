@@ -554,8 +554,6 @@ pub struct VulnerabilityBundledAdvisory {
     pub matches: VulnerabilityBundledMatches,
     /// With `VulnerabilityGroup::Analysis`.
     pub analysis: Option<VulnerabilityFindingAnalysis>,
-    #[serde(skip)]
-    pub analysis_error: Option<PackageFacetError>,
 }
 
 #[derive(Debug, Deserialize)]
