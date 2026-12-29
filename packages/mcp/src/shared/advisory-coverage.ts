@@ -1372,6 +1372,19 @@ function noteScopes(
 }
 
 /**
+ * Whether the component reasons explain a gap completely, so that it has no
+ * text of its own. The backend sends no message for it then. A retry time and
+ * origins of its own are not among the reasons, so a gap with either stays.
+ */
+function explainedByReasons(gap: GapGuidance): boolean {
+  return (
+    !coverageProse(gap.message) &&
+    !gap.retryAt &&
+    !gap.distributionOrigins?.length
+  );
+}
+
+/**
  * Verbose text of the gaps that belong to no component row; the others are
  * with their row in `formatComponentCoverage`. It lists their IDs even when
  * the component has a row.
@@ -1382,7 +1395,9 @@ export function formatVerboseCoverage(
   surface: "cli" | "mcp",
 ): string[] {
   return formatCoverageGaps(
-    gaps.filter((gap) => !rowsForGap(gap, rows).length),
+    gaps.filter(
+      (gap) => !explainedByReasons(gap) && !rowsForGap(gap, rows).length,
+    ),
     surface === "cli",
     [],
     true,
@@ -2074,7 +2089,9 @@ function openGaps(candidate: CandidateCoverage): GapGuidance[] {
   for (const { ids } of unlistedAdvisoryIds(candidate.components, () => []))
     for (const id of ids) settled.delete(id);
   return candidate.coverageGaps.filter(
-    ({ advisoryId }) => !advisoryId || !settled.has(advisoryId),
+    (gap) =>
+      !explainedByReasons(gap) &&
+      (!gap.advisoryId || !settled.has(gap.advisoryId)),
   );
 }
 

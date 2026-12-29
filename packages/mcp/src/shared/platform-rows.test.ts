@@ -402,8 +402,18 @@ describe("platform rows (real dev records)", () => {
       expect(text).toContain("libxslt 1.1.43: 3 advisories");
       expect(text.split("CVE-2030-2")).toHaveLength(2);
       expect(text).toContain(
-        `On ${X86}: requires an optional feature that may be disabled.`,
+        `On ${X86}: 3 advisories require an optional feature that may be disabled.`,
       );
+      expect(await rows({ [ARM]: [a], [X86]: [a] }, [], X86)).toContain(
+        `On ${X86}: 1 advisory requires an optional feature that may be disabled.`,
+      );
+      // Without a platform to name, the row above has the count.
+      expect(
+        await rows({ [ARM]: [a, b], [X86]: [a, b] }, [], ARM, (s) => {
+          for (const group of s.bundledAdvisoryGroups ?? [])
+            group.uncertaintyFlags = ["OPTIONAL_FEATURE_APPLICABILITY"];
+        }),
+      ).toContain(" Requires an optional feature that may be disabled.");
     });
 
     it("names the fewer advisories where only some need an optional feature", async () => {

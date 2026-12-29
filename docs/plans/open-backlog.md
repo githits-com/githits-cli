@@ -236,10 +236,11 @@ backend text has one before more text. A test documents the current output.
 Outcome: compare the message and next step whole with the reason's summary and
 next step, print any that differ unchanged, and remove `sentences()`.
 
-This waits for the backend to send advisory check text without advisory IDs and
-with only the facts that the reason lacks. Today many check messages name their
-advisory and repeat the reason, so whole-field comparison doubles the verbose
-output for opencv-python 4.10.0.84 (1092 to 2061 lines).
+The backend now sends a check's message with only the facts that the reasons
+lack, and verbose text selects it. Before that, whole-field comparison doubled
+the verbose output for opencv-python 4.10.0.84 (1092 to 2061 lines). Measure it
+again: messages that still name their advisory, or next steps worded unlike
+their reason's, would each print in full.
 
 Acceptance: the abbreviation test asserts the uncut message, and verbose output
 for the recorded packages is no longer than before the switch.

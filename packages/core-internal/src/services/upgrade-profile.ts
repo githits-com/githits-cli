@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  GAP_MESSAGE_BESIDE_REASONS,
   VULNERABILITY_COMPONENT_COVERAGE_JSON,
   VULNERABILITY_COMPONENT_COVERAGE_VERBOSE,
   type VulnerabilityComponentCoverage,
@@ -142,8 +143,8 @@ export function upgradeProfilesSchema(
     .transform((value) => value ?? undefined);
 }
 
-const GAP =
-  "reason message nextStep retryAt progress advisoryId advisoryCount component componentVersion platform";
+const gapFields = (message: string): string =>
+  `reason ${message} nextStep retryAt progress advisoryId advisoryCount component componentVersion platform`;
 /** What each view selects beside the verdict, its reason, the libc floors and the counts. */
 const VIEWS: Record<
   "compact" | "verbose" | "json",
@@ -151,11 +152,11 @@ const VIEWS: Record<
 > = {
   compact: { fields: "", component: "" },
   verbose: {
-    fields: `coverageGaps { ${GAP} } ${VULNERABILITY_COMPONENT_COVERAGE_VERBOSE}`,
+    fields: `coverageGaps { ${gapFields(GAP_MESSAGE_BESIDE_REASONS)} } ${VULNERABILITY_COMPONENT_COVERAGE_VERBOSE}`,
     component: "",
   },
   json: {
-    fields: `platform artifactPath artifactDigest coverageGaps { check ${GAP} sampleAdvisoryIds divergedFixBoundary { subject fixes } } ${VULNERABILITY_COMPONENT_COVERAGE_JSON}`,
+    fields: `platform artifactPath artifactDigest coverageGaps { check ${gapFields("message")} sampleAdvisoryIds divergedFixBoundary { subject fixes } } ${VULNERABILITY_COMPONENT_COVERAGE_JSON}`,
     component: " fixesComponent",
   },
 };

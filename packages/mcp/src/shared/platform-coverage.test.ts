@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
   formatComponentCoverage,
   formatUpgradeCoverage,
+  formatVerboseCoverage,
 } from "./advisory-coverage.js";
 
 type Result = Parameters<
@@ -381,6 +382,44 @@ describe("coverage of an upgrade on several platforms", () => {
     // Another action is not what the reason says.
     expect(lines("Ask the publisher.", summary)).toContain(
       `Also: ${summary} Ask the publisher.`,
+    );
+  });
+
+  // The backend sends no message for a check that the reasons explain.
+  it.each([
+    ["a listed advisory", "CVE-1"],
+    // The rows can list the advisory under another of its IDs.
+    ["an alias of one", "GHSA-1"],
+  ])("prints nothing for an explained check of %s", (_, advisoryId) => {
+    const explained = {
+      ...check("", {
+        advisoryId,
+        component: "liba",
+        componentVersion: "2",
+        platform: "x64",
+      }),
+      nextStep: "Check the releases.",
+    };
+    const upgrade = (coverageGaps: Result["coverageGaps"]) =>
+      result("x64", {
+        coverageGaps,
+        componentCoverage: [row("x64", ["CVE-1"])],
+        components: [component(["CVE-1"])],
+      });
+    const without = both([upgrade([])], [upgrade([])]);
+    expect(both([upgrade([explained])], [upgrade([explained])])).toEqual(
+      without,
+    );
+    const rows = [row("x64", ["CVE-1"])];
+    const release = (gaps: (typeof explained)[]) => [
+      formatComponentCoverage(rows, { gaps }),
+      formatVerboseCoverage(gaps, rows, "cli"),
+    ];
+    expect(release([explained])).toEqual(release([]));
+    // The reasons have no retry time, so a check with one still says so.
+    const retry = { ...explained, retryAt: "2026-12-28T10:00:00Z" };
+    expect(release([retry]).flat().join("\n")).toMatch(
+      /Check the releases\..*2026-12-28T10:00:00Z|2026-12-28T10:00:00Z.*Check the releases\./s,
     );
   });
 
