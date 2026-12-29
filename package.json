@@ -124,7 +124,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.5.15",
+    "@biomejs/biome": "2.6.12",
     "@modelcontextprotocol/sdk": "^1.32.1",
     "@types/bun": "1.4.2",
     "@types/semver": "^7.8.0",
