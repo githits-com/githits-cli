@@ -653,19 +653,40 @@ impl VulnerabilityOutcome {
                 };
             }
         };
-        // An empty list proves nothing while a check is incomplete.
-        let undecided = self.undecided_outside_components.unwrap_or(0) > 0
-            || self
-                .component_coverage
-                .iter()
-                .any(|row| row.unresolved_advisory_count > 0);
-        if self.summary.assessment_complete == Some(true)
-            && self.summary.coverage_gaps.is_empty()
-            && !undecided
-        {
+        if self.nothing_undecided() {
             empty.into()
         } else {
             outcome::NONE_CONFIRMED.into()
+        }
+    }
+
+    /// Whether the backend settled every advisory. An empty list proves
+    /// nothing while a check is incomplete, and neither does a missing count.
+    fn nothing_undecided(&self) -> bool {
+        self.summary.assessment_complete == Some(true)
+            && self.summary.unknown_vulnerability_count == 0
+            && self.summary.coverage_gaps.is_empty()
+            && self.undecided_outside_components == Some(0)
+            && self
+                .component_coverage
+                .iter()
+                .all(|row| row.unresolved_advisory_count == 0)
+    }
+
+    /// The answer to `--scope unknown` when the outcome line speaks only of
+    /// affected advisories.
+    fn none_undecided(&self, scope: VulnerabilityScope) -> Option<&'static str> {
+        if scope != VulnerabilityScope::Unknown
+            || self.summary.affected_vulnerability_count == 0
+            || self.undecided_outside_components != Some(0)
+        {
+            None
+        } else if self.query.min_severity.is_some() {
+            // The filter also applies to the counts, so they can hide some.
+            Some("No undecided advisories match the severity filter.")
+        } else {
+            self.nothing_undecided()
+                .then_some("No advisories are undecided for this version.")
         }
     }
 
@@ -767,6 +788,9 @@ impl VulnerabilityOutcome {
             status => Some(status),
         };
         if unknown == 0 && uncertainty.is_none() && summary.assessment_status != "unknown" {
+            if let Some(text) = self.none_undecided(scope) {
+                lines.push(wrap_indented(text, options.width));
+            }
             return;
         }
         let mut counts = Vec::new();
@@ -906,7 +930,7 @@ impl VulnerabilityOutcome {
                         .and_then(advisory_summary)
                         .map(prose)
                         .filter(|value| !value.is_empty());
-                    let score = scores.get(id.as_str()).map_or_else(String::new, |row| {
+                    let score = scores.get(id).map_or_else(String::new, |row| {
                         let band = prose(&row.band).to_ascii_lowercase().replace('_', " ");
                         let value = row
                             .score

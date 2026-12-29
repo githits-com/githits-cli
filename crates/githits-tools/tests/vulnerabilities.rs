@@ -3360,7 +3360,44 @@ async fn headline_counts_each_bundled_advisory_once() {
     );
 }
 
-/// Only PyPI releases ship several wheels, and compact JSON has no comparison per platform.
+/// Advisories without a rating rank as one band, however the backend names it
+/// and also when it sends no severity for one.
+#[tokio::test]
+async fn verbose_text_ranks_unrated_advisories_as_one_band() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let ids = ["Z", "M", "A", "HIGH"];
+    let mut regular = page(&[], 0, None, false);
+    summary(&mut regular, 0, &ids);
+    regular["vulnerabilities"]["upgrade_paths"] = json!([]);
+    regular["vulnerabilities"]["bundled"]["groups"][0]["component_severity"] = json!({"highest_score":7.5,"scores":[
+        {"band":"unscored","score":null,"score_type":null,"advisory_ids":["Z"]},
+        {"band":"unrated","score":null,"score_type":null,"advisory_ids":["A"]},
+        {"band":"high","score":7.5,"score_type":"CVSS_V3","advisory_ids":["HIGH"]}
+    ]});
+    let combined = page(&ids.map(row), 4, None, true);
+    let mut args = input("npm:fixture@2.0.0", Format::Text);
+    args.verbose = Some(true);
+    let report = args
+        .prepare()
+        .unwrap()
+        .run(&Fixture::new([Ok(regular), Ok(combined)]))
+        .await
+        .unwrap();
+    let text = report.text(VulnerabilityTextOptions {
+        syntax: VulnerabilitySyntax::Cli,
+        verbose: true,
+        color: false,
+        width: 80,
+    });
+    let order: Vec<_> = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("    "))
+        .filter_map(|line| line.split([' ', '[']).next())
+        .filter(|id| ids.contains(id))
+        .collect();
+    assert_eq!(order, ["HIGH", "A", "M", "Z"], "{text}");
+}
+
 /// One component affects five of six platforms, so its row names them. One of
 /// the five has fewer advisories.
 #[tokio::test]
@@ -3438,6 +3475,7 @@ async fn rows_of_many_platforms_wrap_within_the_width() {
     assert_eq!(words(&narrow), words(&text(1000)));
 }
 
+/// Only PyPI releases ship several wheels, and compact JSON has no comparison per platform.
 #[tokio::test]
 async fn requests_upgrades_per_platform_only_where_the_layout_shows_them() {
     for (registry, format, verbose, details, expected) in [
@@ -3470,6 +3508,60 @@ async fn requests_upgrades_per_platform_only_where_the_layout_shows_them() {
             expected,
             "{registry} {format:?} verbose={verbose} details={details}"
         );
+    }
+}
+
+/// The unknown scope answers its own question: nothing is undecided only when
+/// the backend says so.
+#[tokio::test]
+async fn unknown_scope_says_when_nothing_is_undecided() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let settled = "No advisories are undecided for this version.";
+    let filtered = "No undecided advisories match the severity filter.";
+    let clean = "No known advisories affect this version, and none are undecided.";
+    for (affected, outside, severity, expected) in [
+        (1, json!(0), None, Some(settled)),
+        (1, json!(null), None, None),
+        (1, json!(0), Some("high"), Some(filtered)),
+        (1, json!(null), Some("high"), None),
+        (0, json!(0), None, Some(clean)),
+        (0, json!(null), None, None),
+    ] {
+        let mut report = page(&[], 0, None, false);
+        summary(&mut report, affected, &[]);
+        report["filters"]["advisory_scope"] = json!("unknown");
+        report["filters"]["min_severity"] = json!(severity);
+        let evidence = &mut report["vulnerabilities"];
+        evidence["summary"]["assessment_complete"] = json!(true);
+        if affected == 0 {
+            evidence["summary"]["assessment_status"] = json!("non_affecting");
+            evidence["summary"]["current_version_affected"] = json!(false);
+        }
+        evidence["upgrade_paths"] = json!([]);
+        evidence["component_coverage"] = json!([]);
+        evidence["undecided_outside_components_count"] = outside.clone();
+        let mut query = input("npm:fixture@2.0.0", Format::Text);
+        query.advisory_scope = Some("unknown".into());
+        query.min_severity = severity.map(Into::into);
+        let text = query
+            .prepare()
+            .unwrap()
+            .run(&Fixture::new([Ok(report)]))
+            .await
+            .unwrap()
+            .text(VulnerabilityTextOptions {
+                syntax: VulnerabilitySyntax::Cli,
+                verbose: false,
+                color: false,
+                width: 300,
+            });
+        for answer in [settled, filtered, clean] {
+            assert_eq!(
+                text.contains(answer),
+                expected == Some(answer),
+                "{affected} {outside} {severity:?}: {answer}\n{text}"
+            );
+        }
     }
 }
 

@@ -29,37 +29,24 @@ impl<'a> Rated<'a> {
 
 /// The most severe band first, then the highest score. A band without a name
 /// here comes last.
-fn compare_severity(a: (&str, Option<f64>), b: (&str, Option<f64>)) -> Ordering {
-    let rank = |band: &str| {
-        // The backend's name for advisories without a rating.
-        let band = if band == "unscored" { "unrated" } else { band };
+fn compare(a: &Rated<'_>, b: &Rated<'_>) -> Ordering {
+    let rank = |row: &Rated<'_>| {
         BANDS
             .iter()
-            .position(|known| *known == band)
+            .position(|known| *known == row.band)
             .unwrap_or(BANDS.len())
     };
-    rank(a.0)
-        .cmp(&rank(b.0))
-        .then_with(|| b.1.unwrap_or(-1.).total_cmp(&a.1.unwrap_or(-1.)))
+    rank(a)
+        .cmp(&rank(b))
+        .then_with(|| b.score.unwrap_or(-1.).total_cmp(&a.score.unwrap_or(-1.)))
 }
 
-fn compare(a: &Rated<'_>, b: &Rated<'_>) -> Ordering {
-    compare_severity((a.band, a.score), (b.band, b.score))
-}
-
-/// A group's advisories, most severe first, then those the backend sent no
-/// severity for.
-pub(super) fn ranked_ids(group: &VulnerabilityBundledGroup) -> Vec<&String> {
-    let scores: HashMap<_, _> = bundled_scores(&group.component_severity).collect();
-    let mut ids: Vec<_> = group.advisory_ids.iter().collect();
-    ids.sort_by(|a, b| {
-        match (scores.get(a.as_str()), scores.get(b.as_str())) {
-            (Some(a), Some(b)) => compare_severity((&a.band, a.score), (&b.band, b.score)),
-            (a, b) => b.is_some().cmp(&a.is_some()),
-        }
-        .then_with(|| a.cmp(b))
-    });
-    ids
+/// A group's advisories, most severe first.
+pub(super) fn ranked_ids(group: &VulnerabilityBundledGroup) -> Vec<&str> {
+    ranked([&Installed::from(group)])
+        .iter()
+        .map(|row| row.id)
+        .collect()
 }
 
 fn rated<'a>(group: &Installed<'a>) -> Vec<Rated<'a>> {
@@ -72,6 +59,7 @@ fn rated<'a>(group: &Installed<'a>) -> Vec<Rated<'a>> {
             let score = row.and_then(|row| row.score);
             let band = match row.map(|row| row.band.as_str()) {
                 Some("") => severity_band(score).unwrap_or("unrated"),
+                // The backend's name for advisories without a rating.
                 None | Some("unscored") => "unrated",
                 Some(band) => band,
             };
