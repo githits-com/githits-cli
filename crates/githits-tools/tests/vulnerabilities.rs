@@ -275,6 +275,9 @@ async fn separates_regular_and_bundled_rows_and_joins_only_group_ids() {
                 Related,
                 Lifecycle,
                 VulnerabilityGroup::UpgradeGuidance,
+                VulnerabilityGroup::UpgradeCoverage,
+                VulnerabilityGroup::Components,
+                VulnerabilityGroup::ComponentDetails,
                 VulnerabilityGroup::Evidence
             ]
         );
@@ -386,6 +389,9 @@ async fn json_keeps_coverage_and_paginates_related_independently() {
                 Related,
                 Lifecycle,
                 VulnerabilityGroup::UpgradeGuidance,
+                VulnerabilityGroup::UpgradeCoverage,
+                VulnerabilityGroup::Components,
+                VulnerabilityGroup::ComponentDetails,
                 VulnerabilityGroup::Evidence
             ]
         );
@@ -601,6 +607,9 @@ async fn empty_bundle_projection_keeps_the_regular_report_across_registries() {
                 Related,
                 Lifecycle,
                 VulnerabilityGroup::UpgradeGuidance,
+                VulnerabilityGroup::UpgradeCoverage,
+                VulnerabilityGroup::Components,
+                VulnerabilityGroup::ComponentDetails,
                 VulnerabilityGroup::Evidence
             ]
         );
@@ -1527,8 +1536,15 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
             Lifecycle,
             VulnerabilityGroup::UpgradeGuidance,
         ];
-        // Only compact text groups the open checks by component.
-        if format == Format::Text && !verbose {
+        // Compact text groups the open checks by component, and JSON has all of
+        // their coverage.
+        if format == Format::Json {
+            fields.extend([
+                VulnerabilityGroup::UpgradeCoverage,
+                VulnerabilityGroup::Components,
+                VulnerabilityGroup::ComponentDetails,
+            ]);
+        } else if !verbose {
             fields.push(VulnerabilityGroup::Components);
         }
         fields.extend([TransitiveAdvisories, Evidence]);

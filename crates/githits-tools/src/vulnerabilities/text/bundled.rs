@@ -11,7 +11,7 @@ use super::super::upgrades::{self, Installed, distinct, group_by, platform_name}
 use super::{format_advisory_ids, plural, prose, sanitize, verbose_coverage_gaps};
 use githits_api::{
     VulnerabilityBundledGroup as Group, VulnerabilityComponentCoverage as Coverage,
-    VulnerabilityCoverageGap, VulnerabilityUpgradeGap, VulnerabilityUpgradeGuidance as Guidance,
+    VulnerabilityCoverageGap, VulnerabilityUpgradeGuidance as Guidance,
     VulnerabilityUpstreamRelease as Release,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -344,28 +344,6 @@ fn caveats(row: &[&Installed<'_>]) -> Option<String> {
     Some(format!("{text}."))
 }
 
-fn batch_gap_lines(gaps: &[VulnerabilityUpgradeGap], lookup: bool) -> Vec<String> {
-    let gaps: Vec<_> = gaps
-        .iter()
-        .map(|gap| VulnerabilityCoverageGap {
-            check: gap.check.clone(),
-            reason: gap.reason.clone(),
-            message: gap.message.clone(),
-            next_step: gap.next_step.clone(),
-            retry_at: gap.retry_at.clone(),
-            advisory_id: gap.advisory_id.clone(),
-            advisory_count: gap.advisory_count,
-            sample_advisory_ids: gap.sample_advisory_ids.clone(),
-            component: None,
-            component_version: None,
-            platform: None,
-            progress: None,
-            undecided_advisory_ids: None,
-        })
-        .collect();
-    verbose_coverage_gaps(&gaps, lookup)
-}
-
 /// The open checks of a batch target's bundled components, then of each suggested
 /// upgrade. Compact text leaves them to verbose text.
 pub(in crate::vulnerabilities) fn batch_checks(
@@ -373,9 +351,9 @@ pub(in crate::vulnerabilities) fn batch_checks(
     guidance: &Guidance,
     lookup: bool,
 ) -> Vec<Vec<String>> {
-    let mut blocks = vec![batch_gap_lines(&guidance.coverage_gaps, lookup)];
+    let mut blocks = vec![verbose_coverage_gaps(&guidance.coverage_gaps, lookup)];
     for candidate in &guidance.candidates {
-        let gaps = batch_gap_lines(&candidate.coverage_gaps, lookup);
+        let gaps = verbose_coverage_gaps(&candidate.coverage_gaps, lookup);
         if !gaps.is_empty() {
             let heading = format!(
                 "Upgrade to {} {}",
@@ -463,10 +441,7 @@ fn upstream(ids: &[&str], releases: &[&Release], gaps: &HashSet<&String>) -> Opt
 
 // A gap can describe a sample across components. Only move it under a
 // component when its complete set of IDs identifies exactly one owner.
-fn gap_owner<'a>(
-    gap: &githits_api::VulnerabilityUpgradeGap,
-    groups: &'a [Group],
-) -> Option<&'a str> {
+fn gap_owner<'a>(gap: &VulnerabilityCoverageGap, groups: &'a [Group]) -> Option<&'a str> {
     let ids = gap
         .advisory_id
         .iter()
@@ -491,7 +466,7 @@ fn gap_owner<'a>(
     owners.next().is_none().then_some(first)
 }
 
-fn gap_detail(gap: &githits_api::VulnerabilityUpgradeGap, partial: bool) -> String {
+fn gap_detail(gap: &VulnerabilityCoverageGap, partial: bool) -> String {
     let label = if partial {
         "Incomplete check"
     } else {
