@@ -15,7 +15,7 @@ use super::{
 };
 use crate::format::sanitize;
 use crate::publications::{Links, primary};
-use crate::{Target, ToolError, has_retry_guidance, wrap_terminal_prose};
+use crate::{Format, Target, ToolError, has_retry_guidance, wrap_terminal_prose};
 use githits_api::{
     VulnerabilityAdvisory, VulnerabilityAssessment, VulnerabilityBatchApi, VulnerabilityFinding,
     VulnerabilityGroup, VulnerabilityPlatformGroup, VulnerabilityProblem, VulnerabilityPublication,
@@ -75,12 +75,13 @@ impl<'a> VulnerabilityBatchQuery<'a> {
         Ok(Self { specs, targets })
     }
 
-    /// `profiles` adds the comparison of each upgrade per platform, which
-    /// compact JSON leaves out.
+    /// Compact JSON leaves out the comparison of each upgrade per platform. Only
+    /// the compact component section uses the component rows.
     pub async fn run(
         self,
         api: &impl VulnerabilityBatchApi,
-        profiles: bool,
+        format: Format,
+        verbose: bool,
     ) -> Result<VulnerabilityBatchOutcome<'a>, ToolError> {
         let mut fields = vec![
             VulnerabilityGroup::UpgradePathDetails,
@@ -88,8 +89,13 @@ impl<'a> VulnerabilityBatchQuery<'a> {
             VulnerabilityGroup::Bundled,
         ];
         // Only PyPI releases ship several wheels.
-        if profiles && self.targets.iter().any(|target| target.registry == "pypi") {
+        if (format == Format::Text || verbose)
+            && self.targets.iter().any(|target| target.registry == "pypi")
+        {
             fields.push(VulnerabilityGroup::UpgradeProfiles);
+        }
+        if format == Format::Text && !verbose {
+            fields.push(VulnerabilityGroup::Components);
         }
         let mut results = api
             .package_vulnerabilities_batch(&self.targets, &fields)
@@ -529,7 +535,12 @@ fn target_body(
     }
     if !installed.is_empty() {
         let verified = upgrade.as_ref().is_some_and(|upgrade| upgrade.verified);
-        let mut section = compact_section(&installed, guidance, verified);
+        let mut section = compact_section(
+            &installed,
+            &assessment.component_coverage,
+            guidance,
+            verified,
+        );
         if let Some(guidance) = guidance.filter(|_| options.verbose) {
             section.extend(upgrades::batch_rows(package_name, &installed, guidance));
         }
@@ -807,7 +818,7 @@ mod tests {
             let specs = ["npm:demo@1.0.0".to_owned()];
             let outcome = VulnerabilityBatchQuery::prepare(&specs)
                 .unwrap()
-                .run(&api, true)
+                .run(&api, Format::Text, true)
                 .await
                 .unwrap();
             let render = |syntax, verbose| {
@@ -877,7 +888,7 @@ mod tests {
         let specs = ["npm:demo@1.0.0".to_owned()];
         let outcome = VulnerabilityBatchQuery::prepare(&specs)
             .unwrap()
-            .run(&api, true)
+            .run(&api, Format::Text, true)
             .await
             .unwrap();
         let options = VulnerabilityTextOptions {
@@ -951,7 +962,7 @@ mod tests {
             let specs = ["npm:form-data@4.0.7".to_owned()];
             let outcome = VulnerabilityBatchQuery::prepare(&specs)
                 .unwrap()
-                .run(&api, true)
+                .run(&api, Format::Text, true)
                 .await
                 .unwrap();
             let text = outcome.text(
@@ -982,7 +993,7 @@ mod tests {
         let specs = ["npm:lib@1.0.0".to_owned()];
         let outcome = VulnerabilityBatchQuery::prepare(&specs)
             .unwrap()
-            .run(&api, true)
+            .run(&api, Format::Text, true)
             .await
             .unwrap();
         let text = outcome.text(
@@ -1020,7 +1031,7 @@ mod tests {
         let specs = ["npm:lib@1.0.0".to_owned()];
         let outcome = VulnerabilityBatchQuery::prepare(&specs)
             .unwrap()
-            .run(&api, true)
+            .run(&api, Format::Text, true)
             .await
             .unwrap();
         for syntax in [VulnerabilitySyntax::Cli, VulnerabilitySyntax::Mcp] {
@@ -1082,7 +1093,7 @@ mod tests {
         let specs = ["npm:lib@1.0.0".to_owned()];
         let outcome = VulnerabilityBatchQuery::prepare(&specs)
             .unwrap()
-            .run(&api, true)
+            .run(&api, Format::Text, true)
             .await
             .unwrap();
         for syntax in [VulnerabilitySyntax::Cli, VulnerabilitySyntax::Mcp] {
@@ -1163,7 +1174,7 @@ mod tests {
         let specs = ["npm:lib@1.0.0".to_owned()];
         let outcome = VulnerabilityBatchQuery::prepare(&specs)
             .unwrap()
-            .run(&api, true)
+            .run(&api, Format::Text, true)
             .await
             .unwrap();
         for syntax in [VulnerabilitySyntax::Cli, VulnerabilitySyntax::Mcp] {
@@ -1278,7 +1289,7 @@ mod tests {
         let specs = ["npm:tool@3.0.0".to_owned(), "npm:lib@1.0.0".to_owned()];
         let outcome = VulnerabilityBatchQuery::prepare(&specs)
             .unwrap()
-            .run(&api, true)
+            .run(&api, Format::Text, true)
             .await
             .unwrap();
         let sized = |syntax, verbose, width| VulnerabilityTextOptions {

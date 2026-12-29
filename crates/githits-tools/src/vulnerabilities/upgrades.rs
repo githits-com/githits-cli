@@ -65,7 +65,7 @@ pub(super) fn platform_name(platform: &str) -> String {
 }
 
 /// Items with an equal key together, in order of first appearance.
-fn group_by<T, K: PartialEq>(
+pub(super) fn group_by<T, K: PartialEq>(
     items: impl IntoIterator<Item = T>,
     key: impl Fn(&T) -> K,
 ) -> Vec<(K, Vec<T>)> {

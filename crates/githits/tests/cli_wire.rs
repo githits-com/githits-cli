@@ -1721,6 +1721,11 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                         request.contains("vulnerabilities.upgrade_guidance.profiles"),
                         !as_json || verbose
                     );
+                    // Only compact text groups the affected components.
+                    assert_eq!(
+                        request.contains("vulnerabilities.components"),
+                        !as_json && !verbose
+                    );
                     assert!(request.contains("include_bundled_only_findings=false"));
                     respond(&mut client, "200 OK", &first);
                     if verbose {
@@ -1729,6 +1734,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                         assert!(request.starts_with(&request_prefix));
                         assert!(request.contains("include_bundled_only_findings=true"));
                         assert!(!request.contains("vulnerabilities.upgrade_guidance"));
+                        assert!(!request.contains("vulnerabilities.components"));
                         respond(&mut client, "200 OK", &combined);
                     }
                 });
@@ -1954,7 +1960,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                         assert!(flat.contains(if verbose {
                             "1 advisory: 1 unscored"
                         } else {
-                            "1 advisory, 1 unscored"
+                            "1 advisory, 1 unrated"
                         }));
                     }
                     for (i, phrase) in proof.split(", ").enumerate() {
@@ -5939,7 +5945,7 @@ mod vulnerability_batch {
             let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
             assert!(words.contains(&expected), "{text}");
             assert!(
-                text.contains("tar 6.2.1: 2 advisories, 2 unscored"),
+                text.contains("tar 6.2.1: 2 advisories, 2 unrated"),
                 "{text}"
             );
             if status == Some("verified") {
@@ -6003,17 +6009,20 @@ mod vulnerability_batch {
         }
     }
 
-    /// The comparison per platform is requested only for PyPI and where the layout shows it.
+    /// The comparison per platform is requested only for PyPI and where the layout
+    /// shows it, and the component rows only for compact text.
     #[test]
     fn batch_requests_only_the_evidence_its_layout_shows() {
         let base = "vulnerabilities.upgrade_paths.details,vulnerabilities.upgrade_guidance,vulnerabilities.bundled";
         let profiles = format!("{base},vulnerabilities.upgrade_guidance.profiles");
+        let compact = format!("{profiles},vulnerabilities.components");
+        let compact_npm = format!("{base},vulnerabilities.components");
         for (spec, flags, expected) in [
-            ("pypi:requests@2.0.0", &[][..], profiles.as_str()),
+            ("pypi:requests@2.0.0", &[][..], compact.as_str()),
             ("pypi:requests@2.0.0", &["--verbose"], &profiles),
             ("pypi:requests@2.0.0", &["--json"], base),
             ("pypi:requests@2.0.0", &["--json", "--verbose"], &profiles),
-            ("npm:demo@2.0.0", &[], base),
+            ("npm:demo@2.0.0", &[], &compact_npm),
         ] {
             let body = json!({"results":[
                 result(0,"non_affecting",Some("4.0.6")),result(1,"non_affecting",Some("2.0.0"))
@@ -6031,10 +6040,11 @@ mod vulnerability_batch {
             assert_eq!(body["fields"], expected, "{spec} {flags:?}");
         }
         for (spec, format, verbose, expected) in [
-            ("pypi:requests@2.0.0", "text", false, profiles.as_str()),
+            ("pypi:requests@2.0.0", "text", false, compact.as_str()),
             ("pypi:requests@2.0.0", "text", true, &profiles),
             ("pypi:requests@2.0.0", "json", false, base),
             ("pypi:requests@2.0.0", "json", true, &profiles),
+            ("npm:demo@2.0.0", "text", false, &compact_npm),
             ("npm:demo@2.0.0", "text", true, base),
         ] {
             let body = json!({"results":[
@@ -6135,7 +6145,7 @@ mod vulnerability_batch {
                     "targets":targets,
                     "fields":format!(
                         "vulnerabilities.upgrade_paths.details,vulnerabilities.upgrade_guidance,vulnerabilities.bundled{}",
-                        if json { "" } else { ",vulnerabilities.upgrade_guidance.profiles" }
+                        if json { "" } else { ",vulnerabilities.upgrade_guidance.profiles,vulnerabilities.components" }
                     )
                 })
             );

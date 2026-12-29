@@ -1,0 +1,101 @@
+//! The severity of bundled advisories. Several groups and platforms can repeat
+//! an advisory, so reports rank each one once, at its highest severity.
+use super::project::{bundled_scores, severity_band};
+use super::upgrades::Installed;
+use crate::sanitize;
+use githits_api::VulnerabilityBundledGroup;
+use std::cmp::Ordering;
+use std::collections::HashMap;
+
+pub(super) const BANDS: [&str; 5] = ["critical", "high", "medium", "low", "unrated"];
+
+#[derive(Clone, Copy)]
+pub(super) struct Rated<'a> {
+    pub id: &'a str,
+    band: &'a str,
+    pub score: Option<f64>,
+}
+
+/// The most severe band first, then the highest score. A band without a name
+/// here comes last.
+fn compare(a: &Rated<'_>, b: &Rated<'_>) -> Ordering {
+    let rank = |row: &Rated<'_>| {
+        BANDS
+            .iter()
+            .position(|known| *known == row.band)
+            .unwrap_or(BANDS.len())
+    };
+    rank(a)
+        .cmp(&rank(b))
+        .then_with(|| b.score.unwrap_or(-1.).total_cmp(&a.score.unwrap_or(-1.)))
+}
+
+/// A group's advisories, most severe first.
+pub(super) fn ranked_ids(group: &VulnerabilityBundledGroup) -> Vec<&str> {
+    ranked([&Installed::from(group)])
+        .iter()
+        .map(|row| row.id)
+        .collect()
+}
+
+fn rated<'a>(group: &Installed<'a>) -> Vec<Rated<'a>> {
+    let scores: HashMap<_, _> = bundled_scores(group.severity).collect();
+    group
+        .ids
+        .iter()
+        .map(|id| {
+            let row = scores.get(id.as_str());
+            let score = row.and_then(|row| row.score);
+            let band = match row.map(|row| row.band.as_str()) {
+                Some("") => severity_band(score).unwrap_or("unrated"),
+                // The backend's name for advisories without a rating.
+                None | Some("unscored") => "unrated",
+                Some(band) => band,
+            };
+            Rated { id, band, score }
+        })
+        .collect()
+}
+
+/// The distinct advisories of these groups, most severe first.
+pub(super) fn ranked<'a, 'g>(groups: impl IntoIterator<Item = &'g Installed<'a>>) -> Vec<Rated<'a>>
+where
+    'a: 'g,
+{
+    let mut best: HashMap<&str, Rated<'a>> = HashMap::new();
+    for row in groups.into_iter().flat_map(rated) {
+        best.entry(row.id)
+            .and_modify(|known| {
+                if compare(&row, known).is_lt() {
+                    *known = row;
+                }
+            })
+            .or_insert(row);
+    }
+    let mut rows: Vec<_> = best.into_values().collect();
+    rows.sort_by(|a, b| compare(a, b).then_with(|| a.id.cmp(b.id)));
+    rows
+}
+
+/// The library with the most severe advisory first, then the one with the most.
+pub(super) fn compare_libraries(a: &[Rated<'_>], b: &[Rated<'_>]) -> Ordering {
+    a.first()
+        .zip(b.first())
+        .map_or(Ordering::Equal, |(a, b)| compare(a, b))
+        .then_with(|| b.len().cmp(&a.len()))
+}
+
+/// Such as `3 critical, 30 high`, for ranked advisories.
+pub(super) fn spread(rows: &[Rated<'_>]) -> String {
+    rows.chunk_by(|a, b| a.band == b.band)
+        .map(|own| (own[0].band, own.len() as u64))
+        .map(|(band, count)| format!("{count} {}", sanitize(band)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+pub(super) fn highest(rows: &[Rated<'_>]) -> Option<f64> {
+    rows.iter()
+        .filter_map(|row| row.score)
+        .max_by(f64::total_cmp)
+}

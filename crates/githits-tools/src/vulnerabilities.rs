@@ -1,10 +1,13 @@
 mod batch;
 mod details;
 pub use batch::{VulnerabilityBatchOutcome, VulnerabilityBatchQuery};
+mod origins;
 mod outcome;
+mod platforms;
 mod project;
 pub(crate) use project::severity_band;
 pub use project::{encode_uri_component, visible_summary};
+mod severity;
 pub(crate) mod source_checks;
 mod text;
 mod upgrade_paths;
@@ -72,6 +75,7 @@ pub struct VulnerabilityOutcome {
     related: Option<RelatedAdvisories>,
     bundled: Vec<VulnerabilityBundledGroup>,
     bundled_advisories: HashMap<String, VulnerabilityAdvisory>,
+    component_coverage: Vec<githits_api::VulnerabilityComponentCoverage>,
     upgrade_paths: Vec<String>,
     upgrade_path_details: Vec<githits_api::VulnerabilityUpgradePathDetail>,
     guidance: Option<githits_api::VulnerabilityUpgradeGuidance>,
@@ -180,6 +184,10 @@ impl VulnerabilityQuery {
             {
                 fields.push(VulnerabilityGroup::UpgradeProfiles);
             }
+        }
+        // Only the compact component section uses the rows.
+        if !self.json_output && !self.verbose {
+            fields.push(VulnerabilityGroup::Components);
         }
         if self.include_transitive {
             fields.push(VulnerabilityGroup::TransitiveAdvisories);
@@ -311,6 +319,7 @@ impl VulnerabilityQuery {
                 .into_iter()
                 .map(|row| (row.osv_id.clone(), row))
                 .collect(),
+            component_coverage: vulnerabilities.component_coverage.unwrap_or_default(),
             guidance: vulnerabilities.upgrade_guidance,
             upgrade_paths: vulnerabilities.upgrade_paths.unwrap_or_default(),
             upgrade_path_details: vulnerabilities.upgrade_path_details.unwrap_or_default(),

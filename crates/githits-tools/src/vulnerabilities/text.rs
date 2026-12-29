@@ -302,11 +302,16 @@ impl VulnerabilityOutcome {
                 blocks.push(self.bundled_text(&installed, options, &mut links));
             } else {
                 let verified = upgrade.as_ref().is_some_and(|upgrade| upgrade.verified);
-                let section = compact_section(&installed, self.guidance.as_ref(), verified)
-                    .iter()
-                    .map(|line| wrap_indented(line, options.width))
-                    .collect::<Vec<_>>()
-                    .join("\n");
+                let section = compact_section(
+                    &installed,
+                    &self.component_coverage,
+                    self.guidance.as_ref(),
+                    verified,
+                )
+                .iter()
+                .map(|line| wrap_indented(line, options.width))
+                .collect::<Vec<_>>()
+                .join("\n");
                 blocks.push(section);
                 blocks.push(format!(
                     "Use {} for files and evidence.",
@@ -778,14 +783,14 @@ impl VulnerabilityOutcome {
                 ));
                 lines.extend(files);
                 let scores: HashMap<_, _> = bundled_scores(&group.component_severity).collect();
-                for id in bundled::ranked_ids(group) {
+                for id in super::severity::ranked_ids(group) {
                     let summary = self
                         .bundled_advisories
                         .get(id)
                         .and_then(advisory_summary)
                         .map(prose)
                         .filter(|value| !value.is_empty());
-                    let score = scores.get(id.as_str()).map_or_else(String::new, |row| {
+                    let score = scores.get(id).map_or_else(String::new, |row| {
                         let band = prose(&row.band).to_ascii_lowercase().replace('_', " ");
                         let value = row
                             .score

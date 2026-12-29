@@ -1,10 +1,10 @@
 //! The opening verdict of a report or batch target. Both name the package
 //! itself and its bundled components in the same words.
-use super::project::{bundled_scores, severity_band, severity_counts};
+use super::project::severity_counts;
+use super::severity;
 use super::upgrades::Installed;
 use crate::sanitize;
 use githits_api::VulnerabilityAdvisory;
-use std::collections::HashMap;
 
 pub(super) const AFFECTED_VERSION: &str = "This version is affected.";
 pub(super) const NONE_KNOWN: &str = "No known advisories affect this version.";
@@ -88,46 +88,10 @@ pub(super) fn package_spread<'a>(
     )
 }
 
-/// Count each bundled advisory once at its highest severity. Artifact groups
-/// and platforms can repeat an advisory.
+/// Count each bundled advisory once at its highest severity.
 pub(super) fn bundled_total(groups: &[Installed<'_>]) -> Option<(u64, String)> {
-    if groups.is_empty() {
-        return None;
-    }
-    let mut bands = vec!["critical", "high", "medium", "low", "unrated"];
-    let mut ranks: HashMap<&str, usize> = HashMap::new();
-    for group in groups {
-        let scores: HashMap<_, _> = bundled_scores(group.severity).collect();
-        for id in group.ids {
-            let band =
-                scores
-                    .get(id.as_str())
-                    .map_or("unrated", |score| match score.band.as_str() {
-                        "" => severity_band(score.score).unwrap_or("unrated"),
-                        "unscored" => "unrated",
-                        band => band,
-                    });
-            let rank = bands
-                .iter()
-                .position(|known| *known == band)
-                .unwrap_or_else(|| {
-                    bands.push(band);
-                    bands.len() - 1
-                });
-            ranks
-                .entry(id)
-                .and_modify(|best| *best = rank.min(*best))
-                .or_insert(rank);
-        }
-    }
-    let mut counts = vec![0; bands.len()];
-    for rank in ranks.values() {
-        counts[*rank] += 1;
-    }
-    Some((
-        ranks.len() as u64,
-        spread_text(bands.into_iter().zip(counts)),
-    ))
+    let rows = severity::ranked(groups);
+    (!groups.is_empty()).then(|| (rows.len() as u64, severity::spread(&rows)))
 }
 
 fn spread_text<'a>(counts: impl Iterator<Item = (&'a str, usize)>) -> String {

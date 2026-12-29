@@ -806,7 +806,7 @@ async fn compact_text_separates_bundled_advisories_from_regular_findings() {
             "1 advisory affects bundled components (1 unrated); none are known to affect the\n",
             "package itself.\n\n",
             "Affected bundled components (Linux x64)\n",
-            "  Go standard library 1.22.10: 1 advisory, 1 unscored\n",
+            "  Go standard library 1.22.10: 1 advisory, 1 unrated\n",
             "    IDs: bundled\n\n",
             "Use --verbose for files and evidence.\n",
         )
@@ -993,7 +993,7 @@ async fn compact_text_ranks_bundled_advisories_by_score_then_identity() {
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
-            .contains("6 advisories, 1 critical, 3 high, 1 low, 1 unscored (highest 9.8)")
+            .contains("6 advisories, 1 critical, 3 high, 1 low, 1 unrated (highest 9.8)")
     );
     let json = report.json();
     let group = &json["bundledAdvisoryGroups"][0];
@@ -1515,22 +1515,23 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
         args.verbose = Some(verbose);
         let outcome = args.prepare_for(syntax).unwrap().run(&api).await.unwrap();
         let calls = api.calls.lock().unwrap();
-        assert_eq!(
-            calls[0].fields,
-            [
-                Coverage,
-                VulnerabilityGroup::SourceChecks,
-                Advisories,
-                UpgradePaths,
-                VulnerabilityGroup::UpgradePathDetails,
-                Bundled,
-                Related,
-                Lifecycle,
-                VulnerabilityGroup::UpgradeGuidance,
-                TransitiveAdvisories,
-                Evidence
-            ]
-        );
+        let mut fields = vec![
+            Coverage,
+            VulnerabilityGroup::SourceChecks,
+            Advisories,
+            UpgradePaths,
+            VulnerabilityGroup::UpgradePathDetails,
+            Bundled,
+            Related,
+            Lifecycle,
+            VulnerabilityGroup::UpgradeGuidance,
+        ];
+        // Only the compact component section uses the component rows.
+        if format == Format::Text && !verbose {
+            fields.push(VulnerabilityGroup::Components);
+        }
+        fields.extend([TransitiveAdvisories, Evidence]);
+        assert_eq!(calls[0].fields, fields);
         // Every surface asks for every transitive row and loads every Related page.
         assert_eq!(calls[0].transitive_limit, None);
         assert_eq!(calls.len(), 2);
@@ -3341,6 +3342,121 @@ async fn headline_counts_each_bundled_advisory_once() {
         )),
         "{text}"
     );
+}
+
+/// Advisories without a rating rank as one band, however the backend names it
+/// and also when it sends no severity for one.
+#[tokio::test]
+async fn verbose_text_ranks_unrated_advisories_as_one_band() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let ids = ["Z", "M", "A", "HIGH"];
+    let mut regular = page(&[], 0, None, false);
+    summary(&mut regular, 0, &ids);
+    regular["vulnerabilities"]["upgrade_paths"] = json!([]);
+    regular["vulnerabilities"]["bundled"]["groups"][0]["component_severity"] = json!({"highest_score":7.5,"scores":[
+        {"band":"unscored","score":null,"score_type":null,"advisory_ids":["Z"]},
+        {"band":"unrated","score":null,"score_type":null,"advisory_ids":["A"]},
+        {"band":"high","score":7.5,"score_type":"CVSS_V3","advisory_ids":["HIGH"]}
+    ]});
+    let combined = page(&ids.map(row), 4, None, true);
+    let mut args = input("npm:fixture@2.0.0", Format::Text);
+    args.verbose = Some(true);
+    let report = args
+        .prepare()
+        .unwrap()
+        .run(&Fixture::new([Ok(regular), Ok(combined)]))
+        .await
+        .unwrap();
+    let text = report.text(VulnerabilityTextOptions {
+        syntax: VulnerabilitySyntax::Cli,
+        verbose: true,
+        color: false,
+        width: 80,
+    });
+    let order: Vec<_> = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("    "))
+        .filter_map(|line| line.split([' ', '[']).next())
+        .filter(|id| ids.contains(id))
+        .collect();
+    assert_eq!(order, ["HIGH", "A", "M", "Z"], "{text}");
+}
+
+/// One component affects five of six platforms, so its row names them. One of
+/// the five has fewer advisories.
+#[tokio::test]
+async fn rows_of_many_platforms_wrap_within_the_width() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let ids: Vec<_> = (1..=9).map(|n| format!("CVE-2026-1000{n}")).collect();
+    let mut regular = page(&[], 0, None, false);
+    let all: Vec<_> = ids.iter().map(String::as_str).collect();
+    summary(&mut regular, 0, &all);
+    regular["vulnerabilities"]["upgrade_paths"] = json!([]);
+    let base = regular["vulnerabilities"]["bundled"]["groups"][0].clone();
+    let group = |component: &str, platform: &str, ids: &[&str]| {
+        let mut group = base.clone();
+        group["component"] = json!(component);
+        group["platform"] = json!(platform);
+        group["advisory_count"] = json!(ids.len());
+        group["advisory_ids"] = json!(ids);
+        group["component_severity"] = json!({"highest_score":7.5,"scores":[
+            {"band":"high","score":7.5,"score_type":"CVSS_V3","advisory_ids":ids}
+        ]});
+        group
+    };
+    let mut groups: Vec<_> = [
+        "manylinux_2_28_x86_64",
+        "manylinux_2_28_aarch64",
+        "musllinux_1_2_x86_64",
+        "macosx_11_0_arm64",
+    ]
+    .iter()
+    .map(|platform| group("OpenSSL", platform, &all))
+    .collect();
+    groups.push(group("OpenSSL", "win_arm64", &all[..7]));
+    groups.push(group("zlib", "win_amd64", &all[..1]));
+    regular["vulnerabilities"]["bundled"]["groups"] = json!(groups);
+    regular["vulnerabilities"]["summary"]["bundled_group_count"] = json!(groups.len());
+    let report = input("pypi:fixture@2.0.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&Fixture::new([Ok(regular)]))
+        .await
+        .unwrap();
+    let text = |width| {
+        report.text(VulnerabilityTextOptions {
+            syntax: VulnerabilitySyntax::Cli,
+            verbose: false,
+            color: false,
+            width,
+        })
+    };
+    let narrow = text(60);
+    assert!(
+        narrow.lines().all(|line| line.chars().count() <= 60),
+        "{narrow}"
+    );
+    assert!(
+        narrow.contains(concat!(
+            "  OpenSSL 1.22.10 (manylinux_2_28_x86_64,\n",
+            "  manylinux_2_28_aarch64, musllinux_1_2_x86_64,\n",
+            "  macosx_11_0_arm64): 9 advisories, 9 high (highest 7.5)\n",
+            "    IDs: CVE-2026-10001, CVE-2026-10002, CVE-2026-10003,\n",
+            "    CVE-2026-10004, CVE-2026-10005, CVE-2026-10006,\n",
+            "    CVE-2026-10007, CVE-2026-10008, CVE-2026-10009\n",
+            "    win_arm64: 7 of these advisories (highest 7.5), all but\n",
+            "    CVE-2026-10008, CVE-2026-10009\n",
+            "  zlib 1.22.10 (win_amd64): 1 advisory, 1 high (highest 7.5)\n",
+        )),
+        "{narrow}"
+    );
+    // Wrapping only moves words to other lines.
+    let words = |text: &str| {
+        text.split_whitespace()
+            .map(String::from)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(words(&narrow), words(&text(1000)));
 }
 
 /// Only PyPI releases ship several wheels, and compact JSON has no comparison per platform.
