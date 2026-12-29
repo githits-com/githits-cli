@@ -1721,6 +1721,11 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                         request.contains("vulnerabilities.upgrade_guidance.profiles"),
                         !as_json || verbose
                     );
+                    // Only compact text groups the affected components.
+                    assert_eq!(
+                        request.contains("vulnerabilities.components"),
+                        !as_json && !verbose
+                    );
                     assert!(request.contains("include_bundled_only_findings=false"));
                     respond(&mut client, "200 OK", &first);
                     if verbose {
@@ -1729,6 +1734,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                         assert!(request.starts_with(&request_prefix));
                         assert!(request.contains("include_bundled_only_findings=true"));
                         assert!(!request.contains("vulnerabilities.upgrade_guidance"));
+                        assert!(!request.contains("vulnerabilities.components"));
                         respond(&mut client, "200 OK", &combined);
                     }
                 });
