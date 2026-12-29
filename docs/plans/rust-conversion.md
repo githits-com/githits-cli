@@ -10,7 +10,7 @@ match apart from small error, rounding and input differences. The gap that
 blocks cutover is package reports: `pkg vulns`, `pkg info` and verbose
 `pkg upgrade-review`. Most of the missing evidence is on the public API's main
 branch but not in production, and the rest needs one more approved API change.
-Some text and JSON differences are native defects that can be fixed today.
+The native defects that needed no new API data are fixed.
 
 ### Recommended order of work
 
@@ -22,9 +22,8 @@ Some text and JSON differences are native defects that can be fixed today.
 2. **Public API catch-up.** Add the fields under
    [Package reports](#package-reports) and deploy them to production.
    All are additive to v1.
-3. **Native port.** Fix the [native defects](rust-parity-audit.md#native-defects)
-   first, because they need no API change. Then select and render the new
-   fields. Remove each smoke exception and the `disputed` rejection with the
+3. **Native port.** Select and render the new fields, and close the remaining
+   [native defect](rust-parity-audit.md#native-defects). Remove each smoke exception and the `disputed` rejection with the
    fix that closes it.
 4. **Signing.** Set up macOS signing and notarization and Windows Authenticode,
    and measure keychain prompts under the signed identity.
@@ -175,9 +174,11 @@ selectors.
    `--scope disputed` to that parameter. Cover unavailable analysis on one
    finding and a report with actual disputed rows.
 2. **Next API change.** Per-advisory bundled matches with their files, sources
-   and verified fixes, read from a new `bundledMatches` field on the backend's
-   advisory page. Also `supporting_references`, and assessment status and
-   reasons on upgrade review advisories.
+   and verified fixes. The bundled details selector embeds them from the
+   advisory page's inline evidence, raised to eight entries on a larger bundled
+   page. A page of 40 findings cost 466 of the 500 allowed on the development
+   service. No new backend field is needed. Also `supporting_references`, and
+   assessment status and reasons on upgrade review advisories.
 
 `example --explain` needs an option on the example request and is not in these
 changes.
