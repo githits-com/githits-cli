@@ -2221,17 +2221,21 @@ export function formatUpgradeCoverage(
 
 /**
  * Why results are open, each reason once with the platforms it is for. One
- * that the component rows of its platform give in the same words is left to
- * them, and so is a next step they have. They do not have its retry time.
+ * that the component rows of its platform give, in the same words or as the
+ * cause of each advisory, is left to them, and so is a next step they have.
+ * They do not have its retry time.
  */
 function openResultLines(results: UpgradeCoverage["results"]): string[] {
-  const open = results.flatMap(({ platform, reason, componentCoverage }) => {
+  const open = results.flatMap((result) => {
+    const { platform, reason } = result;
     if (!reason) return [];
-    const same = undecidedComponentRows(componentCoverage ?? [])
+    const same = undecidedComponentRows(result.componentCoverage ?? [])
       .flatMap((row) => row.reasons)
       .filter(({ nextStep }) => nextStep === reason.nextStep);
     const listed = {
-      summary: same.some(({ summary }) => summary === reason.summary),
+      summary:
+        same.some(({ summary }) => summary === reason.summary) ||
+        (same.length > 0 && detailedByRows(result, reason)),
       step: same.length > 0,
     };
     return listed.summary && !reason.retryAt
@@ -2248,6 +2252,24 @@ function openResultLines(results: UpgradeCoverage["results"]): string[] {
     const names = platformNames(own, checkedPlatforms(results));
     return `Undecided${names ? ` (${names})` : ""}: ${openResultText(first.reason, true, first.listed)}`;
   });
+}
+
+/**
+ * Whether the rows give the cause of each advisory behind the platform's
+ * reason. That reason is the general form of the checks with its code. The
+ * backend leaves out the message of a check that the row reasons explain
+ * completely; one that adds to them prints what it adds.
+ */
+function detailedByRows(
+  { coverageGaps }: CandidateCoverage,
+  { code, nextStep }: OpenResultReason,
+): boolean {
+  return coverageGaps.some(
+    (gap) =>
+      explainedByReasons(gap) &&
+      gap.reason?.toLowerCase() === code.toLowerCase() &&
+      gap.nextStep === nextStep,
+  );
 }
 
 /**

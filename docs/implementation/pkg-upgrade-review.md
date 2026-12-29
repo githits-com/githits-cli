@@ -294,7 +294,8 @@ Detailed text uses these tags.
 - Null classification: `[unclassified]`.
 - UNCLASSIFIED: `[too long to classify - read it]`.
 
-Headings, predecessor context and nested evidence remain intact. Confident and
+Headings, predecessor context and nested evidence remain intact. A compact
+statement or context of several lines keeps them as an indented list. Confident and
 uncertain action statements use full backend-bounded text. Compact non-action
 quotes use at most 240 Unicode characters and an explicit verbose expansion
 hint. `--verbose` / `verbose: true` expands all bounded quotes, batch reports and
