@@ -1,3 +1,4 @@
+use super::coverage::{Known, Open};
 use super::{
     VulnerabilitySyntax, VulnerabilityTextOptions, malformed,
     outcome::{
@@ -6,9 +7,8 @@ use super::{
     },
     project::{guidance_json, path_details_json},
     text::{
-        advisory_sources, batch_advisory_blocks, batch_checks, compact_coverage_gaps,
-        compact_section, keep_lookup_whole, prose, upgrade_review_action, verbose_coverage_gaps,
-        verbose_flag,
+        advisory_sources, batch_advisory_blocks, batch_checks, compact_section, keep_lookup_whole,
+        prose, upgrade_review_action, verbose_coverage_gaps, verbose_flag, wrap_lines,
     },
     upgrade_paths::Paths,
     upgrades::{self, Installed},
@@ -76,7 +76,7 @@ impl<'a> VulnerabilityBatchQuery<'a> {
     }
 
     /// Compact JSON leaves out the comparison of each upgrade per platform. Only
-    /// the compact component section uses the component rows.
+    /// compact text groups the open checks by component.
     pub async fn run(
         self,
         api: &impl VulnerabilityBatchApi,
@@ -184,7 +184,13 @@ impl VulnerabilityBatchOutcome<'_> {
                 || !assessment.platform_groups.is_empty()
             {
                 &mut affected
-            } else if complete {
+            // A complete assessment does not cover what is open for a component.
+            } else if complete
+                && assessment
+                    .component_coverage
+                    .iter()
+                    .all(|row| row.unresolved_advisory_count == 0)
+            {
                 &mut clear
             } else if matches!(status, "unsupported" | "not_assessed") {
                 &mut unchecked
@@ -412,10 +418,17 @@ fn target_body(
             .filter(|_| assessment.version.is_some()),
         paths.unpublished(),
     ];
+    let coverage = &assessment.component_coverage;
+    let open = if options.verbose {
+        Open::default()
+    } else {
+        open_checks(assessment, &installed, target, options)
+    };
     lines.extend(opening(
         assessment,
         &rows,
         &installed,
+        &open,
         upgrades
             .iter()
             .flatten()
@@ -436,7 +449,7 @@ fn target_body(
             .assessment_reasons
             .iter()
             .filter_map(|reason| {
-                super::text::report_assessment_reason(reason, &assessment.coverage_gaps)
+                super::text::report_assessment_reason(reason, &assessment.coverage_gaps, coverage)
             })
             .collect::<Vec<_>>();
         // Some line has to say what the missing part of an incomplete result is.
@@ -454,17 +467,16 @@ fn target_body(
             && notice.is_none()
             && reasons.is_empty()
             && assessment.coverage_gaps.is_empty()
+            && !open.explained()
         {
             lines.push(format!("{}.", super::INCOMPLETE_ASSESSMENT));
         }
         lines.extend(reasons.into_iter().map(|reason| format!("{reason}.")));
     }
     let lookup = options.syntax == VulnerabilitySyntax::Cli;
-    lines.extend(if options.verbose {
-        verbose_coverage_gaps(&assessment.coverage_gaps, lookup)
-    } else {
-        compact_coverage_gaps(&assessment.coverage_gaps, lookup)
-    });
+    if options.verbose {
+        lines.extend(verbose_coverage_gaps(&assessment.coverage_gaps, lookup));
+    }
     let mut head = lines.iter().map(|line| wrap(line)).collect::<Vec<_>>();
     if notice.is_some() && !assessment.findings.iter().any(disputed) {
         let inspected = match (target.rsplit_once('@'), assessment.version.as_ref()) {
@@ -483,7 +495,7 @@ fn target_body(
             wrap(&format!("\n{}{separator}", notices.join("\n\n"))),
         );
     }
-    let listed = batch_advisory_blocks(links, &rows, options);
+    let listed = batch_advisory_blocks(links, &rows, options, &open.findings);
     // Rows are located by ID; full blocks also name a source without a publication.
     let findings: Vec<String> = if listed.rows {
         vec![
@@ -533,26 +545,29 @@ fn target_body(
         body.push(String::new());
         body.push(block.clone());
     }
+    let mut sections = Vec::new();
     if !installed.is_empty() {
         let verified = upgrade.as_ref().is_some_and(|upgrade| upgrade.verified);
         let mut section = compact_section(
             &installed,
-            &assessment.component_coverage,
+            coverage,
+            &open.component_checks,
             guidance,
             verified,
         );
         if let Some(guidance) = guidance.filter(|_| options.verbose) {
             section.extend(upgrades::batch_rows(package_name, &installed, guidance));
         }
-        body.push(String::new());
-        body.extend(section.iter().flat_map(|line| indent(&wrap(line))));
+        sections.push(section);
     }
-    for block in guidance
-        .iter()
-        .flat_map(|guidance| batch_checks(package_name, guidance, options.verbose, lookup))
-    {
+    sections.push(open.possible_section(sections.first().map_or(&[], Vec::as_slice)));
+    sections.extend(open.sections());
+    if let Some(guidance) = guidance.filter(|_| options.verbose) {
+        sections.extend(batch_checks(package_name, guidance, lookup));
+    }
+    for section in sections.iter().filter(|section| !section.is_empty()) {
         body.push(String::new());
-        body.extend(block.iter().flat_map(|line| indent(&wrap(line))));
+        body.extend(indent(&wrap_lines(section, body_width)));
     }
     body
 }
@@ -702,31 +717,104 @@ fn is_complete(assessment: &VulnerabilityAssessment) -> bool {
             .all(|finding| finding.assessment_complete)
 }
 
+/// What compact text says of the target's open checks.
+fn open_checks<'a>(
+    assessment: &'a VulnerabilityAssessment,
+    installed: &'a [Installed<'a>],
+    target: &str,
+    options: VulnerabilityTextOptions,
+) -> Open<'a> {
+    fn names(finding: &VulnerabilityFinding) -> Vec<&str> {
+        std::iter::once(&finding.osv_id)
+            .chain(&finding.aliases)
+            .map(String::as_str)
+            .collect()
+    }
+    let with_status = |status: &'static str| {
+        move |finding: &'a VulnerabilityFinding| {
+            if finding.assessment_status == status {
+                names(finding)
+            } else {
+                Vec::new()
+            }
+        }
+    };
+    let name = target.rsplit_once('@').map_or(target, |(name, _)| name);
+    Open::new(&Known {
+        rows: &assessment.component_coverage,
+        gaps: &assessment.coverage_gaps,
+        installed,
+        findings: assessment
+            .findings
+            .iter()
+            .map(with_status("unknown"))
+            .collect(),
+        related: Vec::new(),
+        affected: assessment
+            .findings
+            .iter()
+            .flat_map(with_status("affected"))
+            .collect(),
+        all_affected_known: true,
+        confirmed: assessment.affected_vulnerability_count > 0 || !installed.is_empty(),
+        shows_bundled: true,
+        severity_filtered: false,
+        target: assessment
+            .version
+            .as_ref()
+            .map_or_else(|| target.into(), |version| format!("{name}@{version}")),
+        syntax: options.syntax,
+    })
+}
+
 /// The target's verdict, as a single report opens, what upgrades do for it,
 /// and its undecided advisories.
 fn opening(
     assessment: &VulnerabilityAssessment,
     rows: &[VulnerabilityAdvisory],
     installed: &[Installed<'_>],
+    open: &Open<'_>,
     upgrades: impl Iterator<Item = String>,
 ) -> Vec<String> {
     let status = assessment.assessment_status.as_str();
     let unassessed = matches!(status, "unsupported" | "not_assessed");
     let direct = assessment.affected_vulnerability_count;
+    let undecided = open.statement.is_some() || open.possible > 0;
     let outcome = affected_outcome(
         (direct > 0 || (assessment.version.is_some() && !unassessed)).then_some(direct),
         &package_spread(rows.iter().filter(|row| row.affects_inspected_version)),
         bundled_total(installed),
+        undecided,
     );
     let affected = outcome.is_some();
     let mut lines: Vec<_> = outcome.into_iter().chain(upgrades).collect();
+    if !affected && undecided {
+        // Nothing claims a package that was not assessed has no advisories.
+        let checked = assessment.version.is_some() && !unassessed;
+        lines.push(open.with_verdict(if checked { NONE_CONFIRMED } else { "" }));
+        lines.extend(open.command.clone());
+    }
+    if affected
+        && direct == 0
+        && status == "affected"
+        && installed.iter().all(|group| {
+            group
+                .flags
+                .iter()
+                .any(|flag| flag == "optional_feature_applicability")
+        })
+    {
+        lines.push(
+            "Affected through bundled code if an affected optional feature is enabled.".into(),
+        );
+    }
     if unassessed {
         lines.push(unchecked_package(
             status == "unsupported",
-            !installed.is_empty(),
+            !installed.is_empty() || undecided,
         ));
-    } else if affected || !is_complete(assessment) {
-        if !affected {
+    } else if affected || undecided || !is_complete(assessment) {
+        if !affected && !undecided {
             lines.push(NONE_CONFIRMED.into());
         }
         match assessment.unknown_vulnerability_count {
@@ -792,7 +880,7 @@ mod tests {
 
     /// Mirrors the TypeScript test: compact CLI names every grouped ID once, in one lookup.
     #[tokio::test]
-    async fn names_every_grouped_advisory_once_in_one_cli_lookup() {
+    async fn names_every_grouped_advisory_once() {
         let guidance = "GitHits needs release evidence. Check the publisher's affected releases.";
         for count in [1, 3, 4, 10] {
             let ids = (1..=count)
@@ -831,21 +919,24 @@ mod tests {
                 outcome.text(options, |_| String::new())
             };
             let cli = render(VulnerabilitySyntax::Cli, false);
+            // One advisory is a lookup; several are a list.
+            let named = match ids.as_slice() {
+                [id] => format!("Details: githits vulns {id}"),
+                ids => format!("IDs: {}", ids.join(", ")),
+            };
             assert!(
-                cli.ends_with(&format!(
-                    "\n    {guidance}\n    Details: githits vulns {}",
-                    ids.join(" ")
-                )),
+                cli.ends_with(&format!("\n    {guidance}\n    {named}")),
                 "{cli}"
             );
             assert_eq!(cli.matches("CVE-").count(), count);
             assert!(!cli.contains("not shown"), "{cli}");
             let mcp = render(VulnerabilitySyntax::Mcp, false);
             let flat = mcp.split_whitespace().collect::<Vec<_>>().join(" ");
-            assert!(
-                flat.contains(&format!(" {}: {guidance}", ids.join(", "))),
-                "{mcp}"
-            );
+            let named = match ids.as_slice() {
+                [id] => format!("{id}: {guidance}"),
+                ids => format!("{guidance} IDs: {}", ids.join(", ")),
+            };
+            assert!(flat.contains(&named), "{mcp}");
             assert_eq!(mcp.matches("CVE-").count(), count);
             assert!(!mcp.contains("Details:"));
             assert!(!mcp.contains("not shown"));
@@ -862,56 +953,59 @@ mod tests {
         }
     }
 
-    /// Mirrors the TypeScript test: a long lookup stays on one line.
+    /// A complete assessment of the package does not cover open component rows.
     #[tokio::test]
-    async fn long_lookup_stays_on_one_line_and_keeps_the_separator() {
-        let ids = std::iter::once("-GHSA-dash".to_owned())
-            .chain((1..=9).map(|index| format!("CVE-2026-10000{index}")))
-            .collect::<Vec<_>>();
-        let gaps = ids
-            .iter()
-            .map(|id| {
-                json!({"advisory_count": null,"sample_advisory_ids": null,"check": "shipped_components", "reason": "invalid_range",
-                    "message": format!("{id} — The range is invalid."),
-                    "next_step": "Check the publisher's ranges.",
-                    "retry_at": null, "advisory_id": id})
+    async fn open_component_rows_keep_a_target_from_being_called_clear() {
+        let row = |matched: &[&str], unresolved: &[&str]| {
+            json!({
+                "version": "1.0.0", "assessment_status": "non_affecting", "assessment_reasons": [],
+                "assessment_complete": true, "coverage_gaps": [],
+                "affected_vulnerability_count": 0, "unknown_vulnerability_count": 0,
+                "non_affecting_vulnerability_count": 0, "upgrade_paths": [],
+                "upgrade_path_details": [], "findings": [],
+                "upgrade_guidance": null, "bundled": {"platform_groups": []},
+                "component_coverage": [{
+                    "component": "zlib", "component_version": "1.3", "platform": "linux-x64",
+                    "unresolved_advisory_count": unresolved.len(), "continuing_advisory_count": 0,
+                    "member_count": 1, "unchecked_vendor_patch_member_count": 0,
+                    "advisory_ids": unresolved, "version_matched_advisory_ids": matched,
+                    "version_matched_severity": {
+                        "highest_score": 7.5, "critical": 0, "high": matched.len(), "medium": 0,
+                        "low": 0, "unscored": 0
+                    },
+                    "distribution_origins": []
+                }]
             })
-            .collect::<Vec<_>>();
-        let row = json!({
-            "version": "1.0.0", "assessment_status": "unknown", "assessment_reasons": [],
-            "assessment_complete": false, "coverage_gaps": gaps,
-            "affected_vulnerability_count": 0, "unknown_vulnerability_count": 0,
-            "non_affecting_vulnerability_count": 0, "upgrade_paths": [], "upgrade_path_details": [], "findings": [],
-            "upgrade_guidance": null, "bundled": {"platform_groups": []}
-        });
-        let api = Fixture(json!({"results": [row]}));
-        let specs = ["npm:demo@1.0.0".to_owned()];
+        };
+        let api = Fixture(json!({"results": [row(&[], &[]), row(&["A"], &["A", "B"])]}));
+        let specs = ["npm:clear@1.0.0".to_owned(), "npm:open@1.0.0".to_owned()];
         let outcome = VulnerabilityBatchQuery::prepare(&specs)
             .unwrap()
-            .run(&api, Format::Text, true)
+            .run(&api, Format::Text, false)
             .await
             .unwrap();
         let options = VulnerabilityTextOptions {
-            syntax: VulnerabilitySyntax::Cli,
+            syntax: VulnerabilitySyntax::Mcp,
             verbose: false,
             color: false,
-            width: 80,
+            width: 200,
         };
         let text = outcome.text(options, |_| String::new());
-        let lines: Vec<_> = text.lines().collect();
-        let row = lines
-            .iter()
-            .position(|line| *line == "  10 unresolved advisory checks")
-            .unwrap_or_else(|| panic!("{text}"));
-        // The command pastes as one line; a leading-dash ID keeps the `--` separator.
-        let command = format!("    Details: githits vulns -- {}", ids.join(" "));
-        assert!(command.len() > 80);
-        assert_eq!(
-            lines[row + 1..],
-            [
-                "    The range is invalid. Check the publisher's ranges.",
-                command.as_str(),
-            ],
+        let (clear, open) = text.split_once("[2] npm:open@1.0.0").unwrap();
+        assert!(clear.contains("0 of 2 targets affected"), "{text}");
+        assert!(clear.contains("1 with no known advisories"), "{text}");
+        assert!(clear.contains(NONE_KNOWN), "{text}");
+        assert!(!open.contains(NONE_KNOWN), "{text}");
+        assert!(
+            open.contains("1 possibly affects bundled components."),
+            "{text}"
+        );
+        assert!(
+            open.contains("whether 1 other bundled advisory applies."),
+            "{text}"
+        );
+        assert!(
+            open.contains("zlib 1.3: 1 advisory, 1 high (highest 7.5)"),
             "{text}"
         );
     }
@@ -1309,14 +1403,15 @@ mod tests {
                 "[1] npm:tool@3.0.0",
                 "  1 advisory affects bundled components (1 high); none are",
                 "  known to affect the package itself.",
-                "  1 unresolved advisory check",
-                "    The advisory gives no usable commits. Ask the publisher",
-                "    for ranges.",
-                "    Details: githits vulns CVE-gap",
                 "",
                 "  Affected bundled components (Linux x64)",
                 "    tar 6.2.1: 1 advisory, 1 high (highest 9.2)",
                 "      IDs: CVE-tar",
+                "",
+                "  1 undecided advisory",
+                "    The advisory gives no usable commits. Ask the publisher",
+                "    for ranges.",
+                "    Details: githits vulns CVE-gap",
                 "",
                 "[2] npm:lib@1.0.0",
                 "  2 advisories affect this version (1 high, 1 medium).",

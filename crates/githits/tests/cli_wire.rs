@@ -1886,13 +1886,13 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                             "{next_step} Scheduled retry: {advisory_retry_at}."
                         )));
                     }
-                    // MCP labels groups with their IDs; the CLI names them once, in the lookup.
+                    // A group lists its IDs under its guidance. A single one labels it, or
+                    // is a lookup in the CLI.
                     let group = |ids: &str, guidance: &str| {
-                        if cli {
-                            format!(
-                                "{guidance} Details: githits vulns {}",
-                                ids.replace(", ", " ")
-                            )
+                        if ids.contains(", ") {
+                            format!("{guidance} IDs: {ids}")
+                        } else if cli {
+                            format!("{guidance} Details: githits vulns {ids}")
                         } else {
                             format!("{ids}: {guidance}")
                         }
@@ -1906,11 +1906,13 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                         )));
                     }
                     if name == "cryptography" && !verbose {
-                        assert!(flat.contains("7 unresolved advisory checks"));
+                        assert!(flat.contains("undecided advisories"), "{flat}");
+                        // A check of no advisory comes under the release, after the advisories.
                         assert!(
-                            output
-                                .lines()
-                                .any(|line| line.starts_with("GitHits is still importing "))
+                            flat.contains(&format!(
+                                "Incomplete checks for this release {importing_message}"
+                            )),
+                            "{output}"
                         );
                         assert!(flat.contains(&group(
                             "CVE-fixture",
@@ -5783,10 +5785,14 @@ mod vulnerability_batch {
                     } else {
                         "fix      none reported"
                     };
+                    // Compact text gives the finding's open check in place of the general reason.
+                    let reason = if verbose {
+                        "Some advisory results could not be determined."
+                    } else {
+                        "Uncertain range Check upstream"
+                    };
                     assert!(
-                        text.contains(&format!(
-                            "    Some advisory results could not be determined.\n    {none}\n"
-                        )),
+                        text.contains(&format!("    {reason}\n    {none}\n")),
                         "{text}"
                     );
                     let primary = if verbose {
@@ -5828,17 +5834,16 @@ mod vulnerability_batch {
                         verbose,
                         "{words}"
                     );
-                    assert!(words.contains(match (verbose, mcp) {
-                        (true, _) => "candidate_gap: GHSA-bundle. Another check is incomplete.",
-                        (false, true) => "GHSA-bundle: Another check is incomplete.",
-                        (false, false) => {
-                            "Another check is incomplete. Check the candidate publication. Details: githits vulns GHSA-bundle"
-                        }
-                    }));
+                    // Compact text says that a check is open; verbose text explains it.
+                    assert_eq!(
+                        words.contains("candidate_gap: GHSA-bundle. Another check is incomplete."),
+                        verbose,
+                        "{words}"
+                    );
                     // Candidate gaps name the CLI advisory lookup; MCP has no such tool.
                     assert_eq!(
                         words.contains("Details: githits vulns GHSA-bundle"),
-                        !mcp,
+                        verbose && !mcp,
                         "{text}"
                     );
                     assert!(!words.contains("Details: githits vulns") || !mcp);
@@ -6198,12 +6203,10 @@ mod vulnerability_batch {
                 ] {
                     assert!(text.contains(expected), "{text}");
                 }
-                let check = text.find("1 unresolved advisory check").unwrap();
+                // The finding states its open check, so no other block repeats it.
                 let finding = text.find("GHSA-example [1]  [unknown]").unwrap();
-                assert!(
-                    text.find(SPECS[1]).unwrap() < check && check < finding,
-                    "{text}"
-                );
+                assert!(finding < text.find("Uncertain range").unwrap(), "{text}");
+                assert_eq!(text.matches("Check upstream").count(), 1, "{text}");
                 assert_eq!(text.matches("No known").count(), 2, "{text}");
                 assert_eq!(text.matches("Fixture 1 security support ended").count(), 2);
             }

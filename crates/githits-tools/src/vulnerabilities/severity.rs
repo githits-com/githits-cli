@@ -16,6 +16,17 @@ pub(super) struct Rated<'a> {
     pub score: Option<f64>,
 }
 
+impl<'a> Rated<'a> {
+    /// A row of which only the most severe advisory is known, for ordering.
+    pub fn of(band: &'a str, score: Option<f64>) -> Self {
+        Self {
+            id: "",
+            band,
+            score,
+        }
+    }
+}
+
 /// The most severe band first, then the highest score. A band without a name
 /// here comes last.
 fn compare(a: &Rated<'_>, b: &Rated<'_>) -> Ordering {

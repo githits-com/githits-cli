@@ -1,4 +1,5 @@
 mod batch;
+mod coverage;
 mod details;
 pub use batch::{VulnerabilityBatchOutcome, VulnerabilityBatchQuery};
 mod origins;
@@ -13,11 +14,11 @@ mod text;
 mod upgrade_paths;
 mod upgrades;
 
+pub(crate) use coverage::compact_coverage_gaps;
 pub(crate) use text::{
     INCOMPLETE_ASSESSMENT, NO_DEPENDENCY_MATCH, advisory_gap_message, advisory_lookup_command,
-    assessment_reason, compact_coverage_gaps, keep_lookup_whole, mentions_advisory_id,
-    no_severity_match, report_call, reviewed_fix_notice, reviewed_fix_pointer,
-    severity_filter_hint, severity_name,
+    assessment_reason, keep_lookup_whole, mentions_advisory_id, no_severity_match, report_call,
+    reviewed_fix_notice, reviewed_fix_pointer, severity_filter_hint, severity_name,
 };
 pub use text::{VulnerabilitySyntax, VulnerabilityTextOptions};
 
@@ -76,6 +77,8 @@ pub struct VulnerabilityOutcome {
     bundled: Vec<VulnerabilityBundledGroup>,
     bundled_advisories: HashMap<String, VulnerabilityAdvisory>,
     component_coverage: Vec<githits_api::VulnerabilityComponentCoverage>,
+    /// Undecided advisories that no component row holds, when the report says.
+    undecided_outside_components: Option<u64>,
     upgrade_paths: Vec<String>,
     upgrade_path_details: Vec<githits_api::VulnerabilityUpgradePathDetail>,
     guidance: Option<githits_api::VulnerabilityUpgradeGuidance>,
@@ -185,7 +188,7 @@ impl VulnerabilityQuery {
                 fields.push(VulnerabilityGroup::UpgradeProfiles);
             }
         }
-        // Only the compact component section uses the rows.
+        // Verbose text and JSON still show each check on its own.
         if !self.json_output && !self.verbose {
             fields.push(VulnerabilityGroup::Components);
         }
@@ -320,6 +323,7 @@ impl VulnerabilityQuery {
                 .map(|row| (row.osv_id.clone(), row))
                 .collect(),
             component_coverage: vulnerabilities.component_coverage.unwrap_or_default(),
+            undecided_outside_components: vulnerabilities.undecided_outside_components_count,
             guidance: vulnerabilities.upgrade_guidance,
             upgrade_paths: vulnerabilities.upgrade_paths.unwrap_or_default(),
             upgrade_path_details: vulnerabilities.upgrade_path_details.unwrap_or_default(),
