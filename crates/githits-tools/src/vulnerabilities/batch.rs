@@ -8,10 +8,10 @@ use super::{
         package_spread, unchecked_package,
     },
     platforms::At,
-    project::{guidance_json, path_details_json},
+    project::{add_analysis, guidance_json, path_details_json},
     text::{
-        advisory_sources, batch_advisory_blocks, compact_section, keep_lookup_whole, prose,
-        upgrade_review_action, verbose_flag, wrap_lines,
+        advisory_sources, batch_advisory_blocks, compact_section, disputed_lead, keep_lookup_whole,
+        prose, upgrade_review_action, verbose_flag, wrap_lines,
     },
     upgrade_coverage,
     upgrade_paths::Paths,
@@ -108,6 +108,11 @@ impl<'a> VulnerabilityBatchQuery<'a> {
         if format == Format::Json || verbose {
             fields.push(VulnerabilityGroup::ComponentDetails);
         }
+        fields.push(if format == Format::Json && verbose {
+            VulnerabilityGroup::AnalysisClaims
+        } else {
+            VulnerabilityGroup::Analysis
+        });
         let mut results = api
             .package_vulnerabilities_batch(&self.targets, &fields)
             .await
@@ -116,6 +121,11 @@ impl<'a> VulnerabilityBatchQuery<'a> {
             return Err(malformed());
         }
         for assessment in results.iter_mut().flatten() {
+            let findings = assessment.findings.iter_mut();
+            super::analysis::settle(
+                findings.map(|row| (&row.analysis, &mut row.analysis_error)),
+                &assessment.facet_errors,
+            )?;
             if format == Format::Text {
                 super::coverage::beside_reasons(&mut assessment.coverage_gaps);
                 if let Some(guidance) = &mut assessment.upgrade_guidance {
@@ -266,6 +276,12 @@ impl VulnerabilityBatchOutcome<'_> {
                                 row["assessment"]["findings"][index]["severityScore"] =
                                     crate::format::json_score(score);
                             }
+                            add_analysis(
+                                &mut row["assessment"]["findings"][index],
+                                finding.analysis.as_ref(),
+                                finding.analysis_error.as_ref(),
+                                !verbose,
+                            );
                         }
                         row["assessment"]["upgradePathDetails"] =
                             path_details_json(&assessment.upgrade_path_details);
@@ -505,6 +521,24 @@ fn target_body(
             super::reviewed_fix_pointer(&inspected, options.syntax, body_width),
         );
     }
+    if let Some(count) = assessment
+        .non_affecting_disagreement_count
+        .filter(|count| *count > 0)
+    {
+        let name = target.rsplit_once('@').map_or(target, |(name, _)| name);
+        let version = assessment.version.as_deref().or(requested);
+        let pin = version.map_or_else(|| target.into(), |version| format!("{name}@{version}"));
+        let option = match options.syntax {
+            VulnerabilitySyntax::Cli => "--scope disputed",
+            VulnerabilitySyntax::Mcp => "advisory_scope=\"disputed\"",
+        };
+        let call = super::report_call(&pin, options.syntax);
+        let lead = format!("{}:", disputed_lead(count, version));
+        head.insert(
+            summary_end,
+            format!("{}\n{} {option}", wrap(&lead), sanitize(&call)),
+        );
+    }
     if !notices.is_empty() {
         let separator = if head.len() > summary_end { "\n" } else { "" };
         head.insert(
@@ -686,6 +720,8 @@ fn batch_advisory(finding: &VulnerabilityFinding, disputed: bool) -> Vulnerabili
         modified_at: None,
         withdrawn_at: None,
         verified_source_fix: None,
+        analysis: finding.analysis.clone(),
+        analysis_error: finding.analysis_error.clone(),
     }
 }
 

@@ -1,6 +1,7 @@
 use crate::publications::{Links, primary, publisher_name};
 mod bundled;
 mod matches;
+use super::analysis::Explained;
 use super::coverage::{Known, Listed, Open, is_command_row, is_release_check};
 use super::coverage_text::Release;
 use super::origins::affected_origins;
@@ -97,6 +98,20 @@ pub(crate) fn reviewed_fix_pointer(
     format!("{explanation}\n{}", sanitize(&call))
 }
 
+/// Exclusions that a source opposes, up to the request that lists them.
+pub(super) fn disputed_lead(count: u64, version: Option<&str>) -> String {
+    let subject = version.map_or_else(
+        || "this package version".into(),
+        |version| format!("package version {}", sanitize(version)),
+    );
+    format!(
+        "{count} non-affecting {} disputed: a package source says {} {subject}. List {} with",
+        plural(count, "advisory is", "advisories are"),
+        plural(count, "it affects", "they affect"),
+        plural(count, "it", "them")
+    )
+}
+
 impl VulnerabilityOutcome {
     /// Render regular findings alongside separately rated bundled evidence.
     pub fn text(&self, mut options: VulnerabilityTextOptions) -> String {
@@ -125,6 +140,9 @@ impl VulnerabilityOutcome {
         let scope = self.query.scope.unwrap_or(VulnerabilityScope::Affected);
         match scope {
             VulnerabilityScope::Affected => {}
+            VulnerabilityScope::NonAffecting if self.query.disputed => {
+                lines.push("Scope   non-affecting advisories a package source disputes".into());
+            }
             VulnerabilityScope::NonAffecting => {
                 lines.push("Scope   non-affecting advisories only".into())
             }
@@ -239,12 +257,26 @@ impl VulnerabilityOutcome {
                     "  showing {selected} {noun} across affected, non-affecting and unknown scopes"
                 )),
                 VulnerabilityScope::NonAffecting => {
-                    lines.push(format!("  showing {selected} non-affecting {noun}"))
+                    let disputed = if self.query.disputed { "disputed " } else { "" };
+                    lines.push(format!(
+                        "  showing {selected} {disputed}non-affecting {noun}"
+                    ));
                 }
                 _ => {}
             }
         }
         self.assessment_hint(&mut lines, scope, &open, options);
+        if let Some(count) = self.disputed_exclusions().filter(|count| *count > 0) {
+            let option = match options.syntax {
+                VulnerabilitySyntax::Cli => "--scope disputed",
+                VulnerabilitySyntax::Mcp => "advisory_scope=\"disputed\"",
+            };
+            let lead = disputed_lead(count, package.version.as_deref());
+            lines.push(wrap_terminal_prose(
+                &format!("{lead} {option}."),
+                options.width,
+            ));
+        }
         let mut links = Links::default();
         let release_check = !self.query.details
             && !options.verbose
@@ -588,6 +620,13 @@ impl VulnerabilityOutcome {
         blocks.join("\n")
     }
 
+    /// Exclusions that a source opposes. The list of them has no need for it.
+    pub(super) fn disputed_exclusions(&self) -> Option<u64> {
+        self.summary
+            .non_affecting_disagreement_count
+            .filter(|_| !self.query.disputed)
+    }
+
     fn filtered_zero(&self) -> bool {
         self.query.min_severity.is_some()
             && self.summary.affected_vulnerability_count == 0
@@ -663,6 +702,9 @@ impl VulnerabilityOutcome {
             }
         }
         let empty = match scope {
+            VulnerabilityScope::NonAffecting if self.query.disputed => {
+                "No known advisories affect this version; no non-affecting advisory is disputed."
+            }
             VulnerabilityScope::NonAffecting => {
                 "No known advisories affect this version; the package has no non-affecting advisories."
             }
@@ -904,6 +946,7 @@ impl VulnerabilityOutcome {
             coverage: &self.component_coverage,
             gaps: &self.summary.coverage_gaps,
             checks,
+            width: options.width,
         });
         lines.extend(rows.artifacts());
         for (component, _) in bundled::by_component(installed) {
@@ -925,7 +968,8 @@ impl VulnerabilityOutcome {
             .into_iter()
             // Keep each escaped path intact, including embedded spaces.
             .map(|line| {
-                if line.trim_start().starts_with("File: ") {
+                if line.trim_start().starts_with("File: ") || visible_width(&line) <= options.width
+                {
                     line
                 } else {
                     keep_lookup_whole(&line, |line| wrap_indented(line, options.width))
@@ -1630,6 +1674,14 @@ fn advisory_text(
         if row.is_malicious == Some(true) {
             detail(&mut lines, "malicious", "yes".into());
         }
+    }
+    let explained = Explained {
+        analysis: row.analysis.as_ref(),
+        unavailable: row.analysis_error.is_some(),
+        publications: &row.advisory_publications,
+    };
+    lines.extend(explained.lines(options.verbose, prefix, options.width));
+    if options.verbose {
         if let Some(checks) = &row.evidence {
             // Sources can report the same check twice; print each distinct row once.
             // The key is the full rendering, so hoisting never merges distinct rows.

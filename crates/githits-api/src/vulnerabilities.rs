@@ -1,4 +1,4 @@
-use crate::{ApiClient, ApiError};
+use crate::{ApiClient, ApiError, PackageFacetError};
 use serde::{Deserialize, Serialize};
 use std::future::Future;
 
@@ -20,6 +20,8 @@ pub struct VulnerabilityRequest<'a> {
     pub min_severity: Option<VulnerabilitySeverity>,
     pub include_withdrawn: Option<bool>,
     pub include_bundled_only_findings: Option<bool>,
+    /// Keep only the non-affecting advisories that a source says do apply.
+    pub disputed_only: Option<bool>,
     pub limit: Option<u8>,
     pub transitive_advisory_limit: Option<u16>,
     pub after: Option<&'a str>,
@@ -46,6 +48,9 @@ pub enum VulnerabilityGroup {
     TransitiveAdvisories,
     Evidence,
     EvidenceReferences,
+    Analysis,
+    /// Includes the analysis.
+    AnalysisClaims,
 }
 
 impl VulnerabilityGroup {
@@ -66,6 +71,8 @@ impl VulnerabilityGroup {
             Self::TransitiveAdvisories => "vulnerabilities.transitive.advisories",
             Self::Evidence => "vulnerabilities.evidence",
             Self::EvidenceReferences => "vulnerabilities.evidence.references",
+            Self::Analysis => "vulnerabilities.analysis",
+            Self::AnalysisClaims => "vulnerabilities.analysis.claims",
             Self::Bundled => "vulnerabilities.bundled",
             Self::BundledDetails => "vulnerabilities.bundled.details",
             Self::Components => "vulnerabilities.components",
@@ -98,6 +105,8 @@ pub struct VulnerabilityReport {
     pub package: VulnerabilityPackage,
     pub filters: VulnerabilityFilters,
     pub vulnerabilities: VulnerabilityEvidence,
+    #[serde(default)]
+    pub facet_errors: Vec<PackageFacetError>,
 }
 
 #[derive(Debug, Deserialize, Eq, PartialEq)]
@@ -113,6 +122,7 @@ pub struct VulnerabilityFilters {
     pub min_severity: Option<VulnerabilitySeverity>,
     pub include_withdrawn: bool,
     pub include_bundled_only_findings: Option<bool>,
+    pub disputed_only: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -280,6 +290,8 @@ pub struct VulnerabilitySummary {
     pub bundled_group_count: u64,
     pub bundled_advisory_count: u64,
     pub non_affecting_vulnerability_count: u64,
+    /// Those that a source says do apply, with `VulnerabilityGroup::Analysis`.
+    pub non_affecting_disagreement_count: Option<u64>,
     pub all_vulnerability_count: u64,
     pub unknown_vulnerability_count: u64,
     pub current_version_affected: Option<bool>,
@@ -431,6 +443,75 @@ pub struct VulnerabilityAdvisory {
     pub modified_at: Option<String>,
     pub withdrawn_at: Option<String>,
     pub verified_source_fix: Option<VulnerabilityVerifiedSourceFix>,
+    /// With `VulnerabilityGroup::Analysis`, on package advisories.
+    pub analysis: Option<VulnerabilityFindingAnalysis>,
+    /// Why the analysis is missing. `VulnerabilityReport::facet_errors` has it
+    /// for the whole response.
+    #[serde(skip)]
+    pub analysis_error: Option<PackageFacetError>,
+}
+
+/// The conclusion of one finding, with the source claims behind it. Codes are
+/// open: the service can add values.
+#[derive(Clone, Debug, Deserialize)]
+pub struct VulnerabilityFindingAnalysis {
+    pub package_version: Option<String>,
+    pub source_commit_sha: Option<String>,
+    pub source_commit_url: Option<String>,
+    pub conclusion: String,
+    pub reason_code: String,
+    pub reason: String,
+    /// The claims that conflicts name; all of them with
+    /// `VulnerabilityGroup::AnalysisClaims`.
+    pub claims: Vec<VulnerabilityClaim>,
+    pub conflicts: Vec<VulnerabilityClaimConflict>,
+    pub open_checks: Vec<VulnerabilityChangeCheck>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct VulnerabilityClaim {
+    pub id: String,
+    pub source_publisher: String,
+    pub source_id: String,
+    pub source_url: String,
+    pub origin: String,
+    pub kind: String,
+    pub statement: String,
+    pub version_range: Option<String>,
+    pub commit_sha: Option<String>,
+    pub commit_url: Option<String>,
+    pub implies: String,
+    pub fix_check: Option<String>,
+    pub contained_in_source: Option<bool>,
+    pub contained_commit_sha: Option<String>,
+    pub contained_commit_url: Option<String>,
+    pub backport_url: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct VulnerabilityClaimConflict {
+    pub kind: String,
+    pub claim_ids: Vec<String>,
+    pub decided_by_claim_id: Option<String>,
+    pub reason: String,
+}
+
+/// A linked change whose presence in the release is still open.
+#[derive(Clone, Debug, Deserialize)]
+pub struct VulnerabilityChangeCheck {
+    pub code: String,
+    pub retry_at: Option<String>,
+    pub source_id: String,
+    pub source_publisher: String,
+    pub reference_url: Option<String>,
+    pub linked_commit_sha: Option<String>,
+    pub sources: Option<Vec<VulnerabilityChangeCheckSource>>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct VulnerabilityChangeCheckSource {
+    pub source_id: String,
+    pub source_publisher: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -471,6 +552,10 @@ pub struct VulnerabilityBundledAdvisory {
     pub summary: Option<String>,
     pub advisory_publications: Option<Vec<VulnerabilityPublication>>,
     pub matches: VulnerabilityBundledMatches,
+    /// With `VulnerabilityGroup::Analysis`.
+    pub analysis: Option<VulnerabilityFindingAnalysis>,
+    #[serde(skip)]
+    pub analysis_error: Option<PackageFacetError>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -658,6 +743,7 @@ impl VulnerabilityApi for ApiClient {
             min_severity: Option<VulnerabilitySeverity>,
             include_withdrawn: Option<bool>,
             include_bundled_only_findings: Option<bool>,
+            disputed_only: Option<bool>,
             limit: Option<u8>,
             transitive_advisory_limit: Option<u16>,
             after: Option<&'a str>,
@@ -670,6 +756,7 @@ impl VulnerabilityApi for ApiClient {
             min_severity: request.min_severity,
             include_withdrawn: request.include_withdrawn,
             include_bundled_only_findings: request.include_bundled_only_findings,
+            disputed_only: request.disputed_only,
             limit: request.limit,
             transitive_advisory_limit: request.transitive_advisory_limit,
             after: request.after,

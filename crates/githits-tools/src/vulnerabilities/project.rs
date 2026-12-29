@@ -3,8 +3,9 @@ use super::{VulnerabilityAdvisory, VulnerabilityOutcome, VulnerabilityScope};
 use crate::format::{date, json_score};
 use crate::publications::{primary, publication_json, publisher};
 use githits_api::{
-    VulnerabilityBundledComponentScoreGroup, VulnerabilityBundledComponentSeverity,
-    VulnerabilityBundledGroup, VulnerabilityUpgradeGuidance, VulnerabilityUpgradePathDetail,
+    PackageFacetError, VulnerabilityBundledComponentScoreGroup,
+    VulnerabilityBundledComponentSeverity, VulnerabilityBundledGroup, VulnerabilityFindingAnalysis,
+    VulnerabilityUpgradeGuidance, VulnerabilityUpgradePathDetail,
 };
 use serde_json::{Value, json};
 use std::cmp::{Ordering, Reverse};
@@ -149,6 +150,9 @@ impl VulnerabilityOutcome {
         if let Some(count) = self.undecided_outside_components {
             summary["undecidedOutsideComponentsCount"] = json!(count);
         }
+        if let Some(count) = self.disputed_exclusions() {
+            summary["nonAffectingDisagreementCount"] = json!(count);
+        }
         if !self.bundled.is_empty() {
             summary["regularAffectedVulnerabilityCount"] =
                 json!(counts.regular_affected_vulnerability_count);
@@ -197,10 +201,18 @@ impl VulnerabilityOutcome {
         {
             result["requestedVersion"] = json!(requested);
         }
+        let scope = self.query.scope;
+        let advisory_scope = if self.query.disputed {
+            Some(json!("disputed"))
+        } else {
+            scope
+                .filter(|scope| *scope != VulnerabilityScope::Affected)
+                .map(|scope| json!(scope))
+        };
         let filter = omit_nulls(json!({
             "minSeverity":self.query.min_severity,
             "includeWithdrawn":self.query.include_withdrawn.filter(|value| *value),
-            "advisoryScope":self.query.scope.filter(|scope| *scope != VulnerabilityScope::Affected),
+            "advisoryScope":advisory_scope,
         }));
         if !filter.as_object().unwrap().is_empty() {
             result["filter"] = filter;
@@ -297,6 +309,12 @@ impl VulnerabilityOutcome {
         if own.iter().any(|found| !found.complete) {
             advisory["assessmentComplete"] = json!(false);
         }
+        add_analysis(
+            advisory,
+            row.analysis.as_ref(),
+            row.analysis_error.as_ref(),
+            false,
+        );
         if own.is_empty() {
             return;
         }
@@ -410,6 +428,21 @@ pub(super) fn bundled_severity_counts(group: &VulnerabilityBundledGroup) -> Vec<
         .collect()
 }
 
+/// Why the finding has its conclusion, or why that could not be read.
+pub(super) fn add_analysis(
+    finding: &mut Value,
+    analysis: Option<&VulnerabilityFindingAnalysis>,
+    error: Option<&PackageFacetError>,
+    compact: bool,
+) {
+    if let Some(analysis) = analysis {
+        finding["analysis"] = super::analysis::json(analysis, compact);
+    }
+    if let Some(error) = error {
+        finding["analysisError"] = super::analysis::error_json(error);
+    }
+}
+
 fn publications(row: &VulnerabilityAdvisory) -> Option<Vec<Value>> {
     some_items(&row.advisory_publications).map(|ps| {
         ps.iter()
@@ -444,6 +477,12 @@ fn advisory(row: &VulnerabilityAdvisory, compact: bool) -> Value {
         "withdrawnAt":withdrawn,
         "isMalicious":row.is_malicious.filter(|value| *value),
     }));
+    add_analysis(
+        &mut result,
+        row.analysis.as_ref(),
+        row.analysis_error.as_ref(),
+        compact,
+    );
     if compact {
         if let Some(p) = primary(&row.osv_id, &row.advisory_publications) {
             result["advisoryUrl"] = json!(p.advisory_url);

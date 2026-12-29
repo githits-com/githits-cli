@@ -3694,12 +3694,27 @@ export function vulnerabilityOpening(text: string): string {
     .trim();
 }
 
+/** Native counts the symbols of a matching file. TypeScript names them. */
+function countMatchedSymbols(value: unknown): unknown {
+  return JSON.parse(
+    JSON.stringify(value, (_key, entry) => {
+      const record = asComparisonRecord(entry);
+      if (!record || !("path" in record) || !Array.isArray(record.symbols))
+        return entry;
+      const { symbols, ...file } = record;
+      return symbols.length
+        ? { ...file, matchedSymbolCount: symbols.length }
+        : file;
+    }),
+  );
+}
+
 export function compareVulnerabilityJson(
   actual: unknown,
   expected: unknown,
 ): PackageComparison {
-  return compareJsonFields(actual, expected, (path) =>
-    /^(?:summary\.(?:latestAdvisoryModifiedAt|samplePublishers|nonAffectingExamples)|registryRepository|bundledUpgradeGuidance\.(?:(?:candidates\.\d+\.)?coverageGaps\.\d+\.divergedFixBoundary)|advisories\.\d+\.relationship|bundledAdvisoryGroups\.\d+\.advisories\.\d+\.matches)$/.test(
+  return compareJsonFields(actual, countMatchedSymbols(expected), (path) =>
+    /^(?:summary\.(?:latestAdvisoryModifiedAt|samplePublishers|nonAffectingExamples)|registryRepository|bundledUpgradeGuidance\.(?:(?:candidates\.\d+\.)?coverageGaps\.\d+\.divergedFixBoundary)|advisories\.\d+\.relationship|bundledAdvisoryGroups\.\d+\.advisories\.\d+\.matches\.\d+\.replacement\.(?:path|sha512))$/.test(
       path,
     ),
   );
@@ -3748,22 +3763,22 @@ export function compareVulnerabilityText(
     known.push("latest advisory edit");
     expected = expected.replace(/^Latest advisory edit:\s+\S+\n/m, "");
   }
-  if (!actual.includes("      File:") && expected.includes("      File:")) {
-    known.push("individual bundled file matches and verified fixes");
-    // Native lists paths per group. TypeScript repeats them per advisory.
-    const paths = new Set(
-      Array.from(expected.matchAll(/^ {6}File: .*$/gm), ([line]) =>
-        line
-          .slice("      File: ".length)
-          .replace(/ \(\d+ matching symbols?\)$/, ""),
-      ),
-    );
-    actual = actual.replace(
-      /\n {4}File: ([^\n]*)/g,
-      (line: string, path: string) => (paths.has(path) ? "" : line),
-    );
+  // 0.50.0 gives this section of a single report only per platform.
+  const upgrade = actual.match(/\n\n {2}Upgrade to [\s\S]*?(?=\n\n|\n*$)/)?.[0];
+  if (upgrade && !/^ {2}Upgrades? to /m.test(expected)) {
+    known.push("checks of an upgrade as a whole");
+    actual = actual.replace(upgrade, "");
+  }
+  // `--details` prints the texts of bundled advisories in both clients.
+  const exception = ", except for bundled components";
+  const footer = /^Use (?:--details|details=true) for full\s+advisory\s+texts/m;
+  if (
+    footer.test(expected) &&
+    expected.replace(/\s+/g, " ").includes(exception)
+  ) {
+    known.push("bundled exception in the details hint");
     expected = expected.replace(
-      /\n {6}(?:File:|Verified fix for this advisory)[^\n]*(?:\n {6}[^\n]*)*/g,
+      /,\s+except\s+for\s+bundled\s+components(?=\.)/,
       "",
     );
   }
@@ -4478,9 +4493,15 @@ async function runVulnerabilityCliSubset(
         if (!(key in expected.results[2].details))
           delete report.results[2].details[key];
       }
+      // Native checks of a batch also give sample IDs and the fix boundary.
+      const observed = JSON.parse(JSON.stringify(report), (_key, value) => {
+        if (!asComparisonRecord(value)?.nextStep) return value;
+        const { sampleAdvisoryIds, divergedFixBoundary, ...check } = value;
+        return check;
+      });
       reportToolComparison(
         context,
-        compareJsonFields(report, expected, () => false),
+        compareJsonFields(observed, expected, () => false),
       );
     }
   }

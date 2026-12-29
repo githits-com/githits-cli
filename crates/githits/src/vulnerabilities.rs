@@ -217,7 +217,7 @@ pub(crate) async fn execute(
         ));
     }
     let transitive = input.include_transitive == Some(true);
-    let query = input.prepare_for(VulnerabilitySyntax::Mcp)?;
+    let query = input.prepare()?;
     let environment = Environment::from_env()?;
     let credential = environment.credential().await?;
     if transitive && let Some(progress) = progress {

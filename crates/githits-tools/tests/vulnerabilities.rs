@@ -940,7 +940,7 @@ fn rejects_unknown_filters_and_unsupported_transitive_analysis() {
                 advisory_scope: Some("Disputed".into()),
                 ..input("npm:fixture", Format::Text)
             }
-            .prepare_for(syntax)
+            .prepare()
             .err()
             .unwrap();
             assert_eq!(error.code, "INVALID_ARGUMENT");
@@ -1629,7 +1629,7 @@ async fn compact_mcp_loads_and_lists_every_related_advisory_across_pages() {
     second["vulnerabilities"]["related"] = related(5..6, None);
     let api = Fixture::new([Ok(first), Ok(second)]);
     let outcome = input("npm:fixture", Format::Text)
-        .prepare_for(Mcp)
+        .prepare()
         .unwrap()
         .run(&api)
         .await
@@ -1694,7 +1694,7 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
         let mut args = input("npm:fixture", format);
         args.include_transitive = Some(true);
         args.verbose = Some(verbose);
-        let outcome = args.prepare_for(syntax).unwrap().run(&api).await.unwrap();
+        let outcome = args.prepare().unwrap().run(&api).await.unwrap();
         let calls = api.calls.lock().unwrap();
         let mut fields = vec![
             Coverage,
@@ -1822,7 +1822,7 @@ async fn compact_mcp_lists_every_transitive_row() {
         let mut args = input("npm:fixture", Format::Text);
         args.include_transitive = Some(true);
         args.details = Some(details);
-        let outcome = args.prepare_for(Mcp).unwrap().run(&api).await.unwrap();
+        let outcome = args.prepare().unwrap().run(&api).await.unwrap();
         // The request asks for every row; no display cap hides the sixth and seventh.
         assert_eq!(api.calls.lock().unwrap()[0].transitive_limit, None);
         if details {
@@ -2212,7 +2212,7 @@ async fn compact_related_validates_the_entire_first_page_before_truncating() {
         for format in [Format::Text, Format::Json] {
             let api = Fixture::new([Ok(first.clone())]);
             let error = input("npm:fixture", format)
-                .prepare_for(Mcp)
+                .prepare()
                 .unwrap()
                 .run(&api)
                 .await
@@ -2257,7 +2257,7 @@ async fn unknown_dependency_rows_only_promise_reasons_when_present() {
             let mut args = input("npm:fixture", Format::Text);
             args.advisory_scope = Some("unknown".into());
             args.include_transitive = Some(true);
-            let result = args.prepare_for(syntax).unwrap().run(&api).await.unwrap();
+            let result = args.prepare().unwrap().run(&api).await.unwrap();
             let text = result.text(VulnerabilityTextOptions {
                 syntax,
                 verbose: false,
@@ -2715,7 +2715,7 @@ async fn related_only_reports_offer_the_cli_action_and_keep_verbose_fix_commits(
             let api = Fixture::new([Ok(regular.clone())]);
             let mut args = input("vcpkg:curl@8.19.0#0", Format::Text);
             args.verbose = Some(verbose);
-            let report = args.prepare_for(syntax).unwrap().run(&api).await.unwrap();
+            let report = args.prepare().unwrap().run(&api).await.unwrap();
             let text = report.text(VulnerabilityTextOptions {
                 syntax,
                 verbose,
@@ -2770,7 +2770,7 @@ async fn package_and_related_links_prefer_originals_and_share_numbered_reference
             let api = Fixture::new([Ok(regular.clone())]);
             let mut args = input("npm:fixture@2", Format::Text);
             args.verbose = Some(verbose);
-            let report = args.prepare_for(syntax).unwrap().run(&api).await.unwrap();
+            let report = args.prepare().unwrap().run(&api).await.unwrap();
             let text = report.text(VulnerabilityTextOptions {
                 syntax,
                 verbose,
@@ -3076,7 +3076,7 @@ async fn disagreement_follows_the_disputed_row_in_short_and_long_lists() {
             for syntax in [Cli, Mcp] {
                 let api = Fixture::new([Ok(report.clone())]);
                 let outcome = input("npm:fixture@2.0.0", Format::Text)
-                    .prepare_for(syntax)
+                    .prepare()
                     .unwrap()
                     .run(&api)
                     .await
@@ -3225,7 +3225,7 @@ async fn disagreement_names_only_filters_excluding_affected_rows() {
                 report["filters"]["min_severity"] = json!(severity);
                 report["filters"]["include_withdrawn"] = json!(true);
                 let outcome = request
-                    .prepare_for(syntax)
+                    .prepare()
                     .unwrap()
                     .run(&Fixture::new([Ok(report.clone())]))
                     .await
@@ -3352,7 +3352,7 @@ async fn verbose_text_prints_each_evidence_row_and_shared_repository_check_once(
     let mut args = input("npm:fixture@2.0.0", Format::Text);
     args.verbose = Some(true);
     let text = args
-        .prepare_for(VulnerabilitySyntax::Cli)
+        .prepare()
         .unwrap()
         .run(&api)
         .await
