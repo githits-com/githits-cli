@@ -5686,7 +5686,8 @@ fn verbose_text_lists_each_bundled_file_and_origin_once() {
     }
 }
 
-/// A file says which build has it unless all of them do.
+/// A file says which build has it unless all of them do. Groups of one place can
+/// match different files, and share its origins.
 #[test]
 fn verbose_text_names_the_build_of_a_file_that_only_one_has() {
     let build = |release: &str, files: &[&str]| {
@@ -5699,8 +5700,9 @@ fn verbose_text_names_the_build_of_a_file_that_only_one_has() {
     let mut first = krb5_report("affected", &[]);
     let report = &mut first["vulnerabilities"];
     report["component_coverage"][0]["distribution_origins"] = origins.clone();
-    for group in report["bundled"]["groups"].as_array_mut().unwrap() {
-        group["member_paths"] = serde_json::json!(["a.so", "b.so", "c.so"]);
+    let groups = report["bundled"]["groups"].as_array_mut().unwrap();
+    for (group, files) in groups.iter_mut().zip([&["a.so", "c.so"][..], &["b.so"]]) {
+        group["member_paths"] = files.into();
         group["distribution_origins"] = origins.clone();
     }
     let second = krb5_advisories(&first);
@@ -5710,6 +5712,7 @@ fn verbose_text_names_the_build_of_a_file_that_only_one_has() {
             "      File: a.so\n",
             "      File: b.so (1-51)\n",
             "\n    File: c.so\n",
+            "file (listed above)",
         ] {
             assert_eq!(text.matches(fact).count(), 1, "{fact}\n{text}");
         }
