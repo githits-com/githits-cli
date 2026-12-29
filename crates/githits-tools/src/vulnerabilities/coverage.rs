@@ -17,7 +17,7 @@ use super::upgrades::{Installed, distinct, group_by, platform_name};
 use crate::sanitize;
 use githits_api::{
     VulnerabilityComponentCoverage as Coverage, VulnerabilityCoverageGap as Gap,
-    VulnerabilityMatchedSeverity as Severity,
+    VulnerabilityDistributionOrigin, VulnerabilityMatchedSeverity as Severity,
 };
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -43,7 +43,7 @@ pub(super) struct Known<'a> {
     /// Whether the text of an affected row names a row's unchecked patches.
     pub patches_stated: &'a dyn Fn(&Coverage) -> bool,
     /// Whether the text of an affected row lists a file of a platform.
-    pub files_stated: &'a dyn Fn(&str, &str) -> bool,
+    pub origins_stated: HashSet<&'a VulnerabilityDistributionOrigin>,
     /// The release as `registry:name@version`.
     pub target: String,
     pub syntax: VulnerabilitySyntax,
@@ -257,7 +257,7 @@ impl<'a> Open<'a> {
                     .collect(),
                 possible_listed: known.shows_bundled,
                 patches_stated: known.patches_stated,
-                files_stated: known.files_stated,
+                origins_stated: &known.origins_stated,
             }
             .lines();
         }
@@ -1124,7 +1124,7 @@ pub(super) mod tests {
             shows_bundled: true,
             verbose: false,
             patches_stated: &|_| false,
-            files_stated: &|_, _| false,
+            origins_stated: HashSet::new(),
             severity_filtered: false,
             target: "pypi:demo@1.0".into(),
             syntax: VulnerabilitySyntax::Cli,

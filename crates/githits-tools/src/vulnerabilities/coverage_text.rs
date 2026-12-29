@@ -29,7 +29,7 @@ pub(super) struct Components<'a> {
     /// Whether an affected row already names a row's unchecked vendor patches.
     pub patches_stated: &'a dyn Fn(&Coverage) -> bool,
     /// Whether an affected row already lists a file of a platform.
-    pub files_stated: &'a dyn Fn(&str, &str) -> bool,
+    pub origins_stated: &'a HashSet<&'a Origin>,
 }
 
 /// A reason of a row, by its index there.
@@ -147,7 +147,9 @@ impl Components<'_> {
         }
         let mut headed = false;
         for merged in merge(&settled) {
-            let facts = self.facts(&merged, |origin| self.gap_origins.contains(origin));
+            let facts = self.facts(&merged, |origin| {
+                self.gap_origins.contains(origin) || self.origins_stated.contains(origin)
+            });
             if facts.is_empty() {
                 continue;
             }
@@ -197,7 +199,7 @@ impl Components<'_> {
             let platforms = smaller.iter().map(|row| row.platform.as_str());
             lines.push(folded_line(platforms, own.len(), None, &missing));
         }
-        lines.extend(self.facts(every, |_| false));
+        lines.extend(self.facts(every, |origin| self.origins_stated.contains(origin)));
         lines.extend(component_check_lines(self.checks, rows, every, true));
 
         let shown: Vec<Reason<'_>> = row
@@ -264,12 +266,7 @@ impl Components<'_> {
                 .map(|origin| (row.platform.as_str(), origin))
         });
         let platforms = distinct(merged.iter().map(|row| row.platform.as_str()));
-        let mut lines = merged_lines(
-            &origins.collect::<Vec<_>>(),
-            &platforms,
-            "    ",
-            self.files_stated,
-        );
+        let mut lines = merged_lines(&origins.collect::<Vec<_>>(), &platforms, "    ");
         let patches: Vec<_> = merged
             .iter()
             .map(|row| {
@@ -741,7 +738,7 @@ mod tests {
             gap_origins: HashSet::new(),
             possible_listed: true,
             patches_stated: &|_| patches_stated,
-            files_stated: &|_, _| false,
+            origins_stated: &HashSet::new(),
         }
         .lines()
     }

@@ -5640,6 +5640,22 @@ fn krb5_report(scope: &str, undecided: &[&str]) -> serde_json::Value {
     })
 }
 
+/// The advisory list of a verbose `krb5_report`.
+fn krb5_advisories(report: &serde_json::Value) -> serde_json::Value {
+    let entries = ["CVE-A", "CVE-B"].map(|id| {
+        serde_json::json!({
+            "osv_id":id,"affects_inspected_version":true,"assessment_status":"affected",
+            "assessment_reasons":[],"matched_affected_version_ranges":[],"duplicate_ids":[]
+        })
+    });
+    let mut list = report.clone();
+    list["filters"]["include_bundled_only_findings"] = true.into();
+    list["vulnerabilities"] = serde_json::json!({
+        "advisories":{"entries":entries,"page_info":{"total_count":2,"has_next_page":false}}
+    });
+    list
+}
+
 /// Each fact about where a file came from, and each file, is in a report once.
 fn assert_origin_once(text: &str) {
     for fact in [
@@ -5655,19 +5671,9 @@ fn assert_origin_once(text: &str) {
 /// whether or not the component has undecided advisories.
 #[test]
 fn verbose_text_lists_each_bundled_file_and_origin_once() {
-    let entries = ["CVE-A", "CVE-B"].map(|id| {
-        serde_json::json!({
-            "osv_id":id,"affects_inspected_version":true,"assessment_status":"affected",
-            "assessment_reasons":[],"matched_affected_version_ranges":[],"duplicate_ids":[]
-        })
-    });
     for undecided in [&[][..], &["CVE-C"]] {
         let first = krb5_report("affected", undecided);
-        let mut second = first.clone();
-        second["filters"]["include_bundled_only_findings"] = true.into();
-        second["vulnerabilities"] = serde_json::json!({
-            "advisories":{"entries":entries,"page_info":{"total_count":2,"has_next_page":false}}
-        });
+        let second = krb5_advisories(&first);
         for text in vulnerability_texts(&[first, second], &["npm:demo@2.0.0"], &["--verbose"]) {
             assert_origin_once(&text);
             let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -5676,6 +5682,39 @@ fn verbose_text_lists_each_bundled_file_and_origin_once() {
                 1,
                 "{text}"
             );
+        }
+    }
+}
+
+/// A file says which build has it unless all of them do.
+#[test]
+fn verbose_text_names_the_build_of_a_file_that_only_one_has() {
+    let build = |release: &str, files: &[&str]| {
+        let mut origin = krb5_origin();
+        origin["release"] = release.into();
+        origin["member_paths"] = files.into();
+        origin
+    };
+    let origins = serde_json::json!([build("1-50", &["a.so"]), build("1-51", &["a.so", "b.so"])]);
+    let mut first = krb5_report("affected", &[]);
+    let report = &mut first["vulnerabilities"];
+    report["component_coverage"][0]["distribution_origins"] = origins.clone();
+    for group in report["bundled"]["groups"].as_array_mut().unwrap() {
+        group["member_paths"] = serde_json::json!(["a.so", "b.so", "c.so"]);
+        group["distribution_origins"] = origins.clone();
+    }
+    let second = krb5_advisories(&first);
+    for text in vulnerability_texts(&[first, second], &["npm:demo@2.0.0"], &["--verbose"]) {
+        for fact in [
+            "Verified distribution builds: centos:7 krb5-libs 1-50, 1-51 (x86_64)\n",
+            "      File: a.so\n",
+            "      File: b.so (1-51)\n",
+            "\n    File: c.so\n",
+        ] {
+            assert_eq!(text.matches(fact).count(), 1, "{fact}\n{text}");
+        }
+        for file in ["a.so", "b.so", "c.so"] {
+            assert_eq!(text.matches(file).count(), 1, "{file}\n{text}");
         }
     }
 }

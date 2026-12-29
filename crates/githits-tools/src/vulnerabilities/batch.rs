@@ -780,7 +780,7 @@ fn open_checks<'a>(
         severity_filtered: false,
         verbose: options.verbose,
         patches_stated,
-        files_stated: &|_, _| false,
+        origins_stated: std::collections::HashSet::new(),
         target: assessment
             .version
             .as_ref()

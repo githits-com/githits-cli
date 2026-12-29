@@ -130,15 +130,27 @@ fn facts(origin: &Origin) -> impl Iterator<Item = String> {
     })
 }
 
+/// The origins of an affected group's place. The coverage row has every origin
+/// there, the group only those of its matching files.
+pub(super) fn affected_origins<'a>(
+    group: &'a githits_api::VulnerabilityBundledGroup,
+    coverage: &'a [Coverage],
+) -> &'a [Origin] {
+    coverage
+        .iter()
+        .find(|row| Installed::from(group).same_place(*row))
+        .map(|row| row.distribution_origins.as_slice())
+        .filter(|own| !own.is_empty())
+        .unwrap_or(&group.distribution_origins)
+}
+
 /// The origins of a row's `platforms` in full, each fact once: the releases of a
 /// package, then its files and declaration details. A file or detail names its
-/// platforms or releases only when it is not in all of them. A file that the
-/// report already lists for a platform, by `files_stated`, is left out.
+/// platforms or releases only when it is not in all of them.
 pub(super) fn merged_lines(
     placed: &[(&str, &Origin)],
     platforms: &[&str],
     indent: &str,
-    files_stated: &dyn Fn(&str, &str) -> bool,
 ) -> Vec<String> {
     let packages = group_by(placed.iter().copied(), |(_, origin)| {
         (
@@ -157,11 +169,7 @@ pub(super) fn merged_lines(
         );
         let checked = distinct(own.iter().map(|(platform, _)| *platform));
         let files = own.iter().flat_map(|&(platform, origin)| {
-            let paths = origin
-                .member_paths
-                .iter()
-                .filter(move |path| !files_stated(platform, path));
-            paths.map(move |path| {
+            origin.member_paths.iter().map(move |path| {
                 (
                     format!("File: {}", escape_line_value(path)),
                     platform,

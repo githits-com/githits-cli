@@ -3,6 +3,7 @@ mod bundled;
 use super::coverage::{
     Known, Listed, Open, component_check_lines, is_command_row, is_release_check,
 };
+use super::origins::{affected_origins, merged_lines};
 use super::outcome;
 use super::platforms::{At, id_line};
 use super::project::{
@@ -18,7 +19,8 @@ use super::{
 use crate::format::{escape_line_value, sanitize, shell_quote, wrap_terminal_prose};
 pub(super) use bundled::{batch_checks, compact_section};
 use githits_api::{
-    VulnerabilityComponentCoverage, VulnerabilityCoverageGap, VulnerabilityUpgradeReason,
+    VulnerabilityComponentCoverage, VulnerabilityCoverageGap, VulnerabilityDistributionOrigin,
+    VulnerabilityUpgradeReason,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
@@ -174,14 +176,13 @@ impl VulnerabilityOutcome {
                 && row.unchecked_vendor_patch_member_count == row.member_count
                 && files.len() as u64 >= row.member_count
         };
-        let files_stated = |platform: &str, path: &str| {
-            show_bundled
-                && self.bundled.iter().any(|group| {
-                    group.platform == platform
-                        && group.member_paths.iter().any(|known| known == path)
-                })
-        };
-        let open = self.open(&installed, &patches_stated, &files_stated, options);
+        let origins_stated = self
+            .bundled
+            .iter()
+            .filter(|_| show_bundled && options.verbose)
+            .flat_map(|group| affected_origins(group, &self.component_coverage))
+            .collect();
+        let open = self.open(&installed, &patches_stated, origins_stated, options);
         if count == 0 {
             let filtered =
                 self.query.min_severity.is_some() || self.query.include_withdrawn == Some(true);
@@ -430,7 +431,7 @@ impl VulnerabilityOutcome {
         &'a self,
         installed: &'a [Installed<'a>],
         patches_stated: &'a dyn Fn(&VulnerabilityComponentCoverage) -> bool,
-        files_stated: &'a dyn Fn(&str, &str) -> bool,
+        origins_stated: HashSet<&'a VulnerabilityDistributionOrigin>,
         options: VulnerabilityTextOptions,
     ) -> Open<'a> {
         fn names(row: &VulnerabilityAdvisory) -> Vec<&str> {
@@ -479,7 +480,7 @@ impl VulnerabilityOutcome {
             severity_filtered: self.query.min_severity.is_some(),
             verbose: options.verbose,
             patches_stated,
-            files_stated,
+            origins_stated,
             target: format!("{}:{}{version}", package.registry, package.name),
             syntax: options.syntax,
         })
@@ -867,6 +868,7 @@ impl VulnerabilityOutcome {
         // Another row of the same library can have the same files, such as one
         // for an optional feature. They are listed once.
         let mut listed = HashSet::new();
+        let mut listed_origins = HashSet::new();
         for component in bundled::unique(self.bundled.iter().map(|g| g.component.as_str())) {
             let groups = self.bundled.iter().zip(installed);
             for (group, entry) in groups.filter(|(group, _)| group.component == component) {
@@ -886,10 +888,28 @@ impl VulnerabilityOutcome {
                     .collect();
                 let repeated = !keys.is_empty() && keys.iter().all(|key| listed.contains(key));
                 listed.extend(keys);
+                // An origin lists its own files. Wheels of a platform share theirs.
+                let own = affected_origins(group, &self.component_coverage);
+                let place = (component, &group.component_version, &group.platform, own);
+                let origins: Vec<_> = own
+                    .iter()
+                    .filter(|_| !repeated)
+                    .map(|origin| (group.platform.as_str(), origin))
+                    .collect();
+                let shown = !origins.is_empty() && listed_origins.insert(place);
+                let origin_lines = if shown {
+                    merged_lines(&origins, &[&group.platform], "    ")
+                } else {
+                    Vec::new()
+                };
                 let files = group
                     .member_paths
                     .iter()
-                    .filter(|_| !repeated)
+                    .filter(|path| {
+                        !repeated
+                            && !(shown
+                                && own.iter().any(|origin| origin.member_paths.contains(path)))
+                    })
                     .map(|path| format!("    File: {}", escape_line_value(path)));
                 let count = group.advisory_count;
                 let noun = plural(count, "advisory", "advisories");
@@ -952,8 +972,9 @@ impl VulnerabilityOutcome {
                     "{line} | artifact {}",
                     sanitize(&group.artifact_path)
                 ));
-                lines.extend(files);
+                lines.extend(origin_lines);
                 lines.extend(component_check_lines(checks, &entries, &[entry], true));
+                lines.extend(files);
                 let scores: HashMap<_, _> = bundled_scores(&group.component_severity).collect();
                 for id in super::severity::ranked_ids(group) {
                     let summary = self
