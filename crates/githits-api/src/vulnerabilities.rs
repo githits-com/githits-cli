@@ -51,6 +51,8 @@ pub enum VulnerabilityGroup {
     Analysis,
     /// Includes the analysis.
     AnalysisClaims,
+    UpstreamAdvisories,
+    NonAffectingExamples,
 }
 
 impl VulnerabilityGroup {
@@ -73,6 +75,8 @@ impl VulnerabilityGroup {
             Self::EvidenceReferences => "vulnerabilities.evidence.references",
             Self::Analysis => "vulnerabilities.analysis",
             Self::AnalysisClaims => "vulnerabilities.analysis.claims",
+            Self::UpstreamAdvisories => "vulnerabilities.upstream_advisories",
+            Self::NonAffectingExamples => "vulnerabilities.non_affecting_examples",
             Self::Bundled => "vulnerabilities.bundled",
             Self::BundledDetails => "vulnerabilities.bundled.details",
             Self::Components => "vulnerabilities.components",
@@ -138,6 +142,74 @@ pub struct VulnerabilityEvidence {
     pub component_coverage: Option<Vec<VulnerabilityComponentCoverage>>,
     /// Undecided advisories that no component row holds.
     pub undecided_outside_components_count: Option<u64>,
+    /// With `VulnerabilityGroup::UpstreamAdvisories`. The inner value is `None`
+    /// when they could not be read.
+    #[serde(default, deserialize_with = "present")]
+    pub upstream_advisories: Option<Option<VulnerabilityUpstreamAdvisories>>,
+    pub non_affecting_examples: Option<VulnerabilityNonAffectingExamples>,
+}
+
+/// Tell a null value from a missing field.
+pub(crate) fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
+/// The upstream maintainer's advisories for a vcpkg port.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct VulnerabilityUpstreamAdvisories {
+    pub truncated: bool,
+    pub entries: Vec<VulnerabilityUpstreamAdvisory>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct VulnerabilityUpstreamAdvisory {
+    pub osv_id: String,
+    pub ghsa_id: String,
+    pub source_url: String,
+    pub summary: String,
+    pub description_excerpt: Option<String>,
+    pub description_truncated: bool,
+    pub repository_url: String,
+    /// The upstream commit that the port builds, before its own patches.
+    pub commit_sha: String,
+    #[serde(serialize_with = "upper_case")]
+    pub commit_status: String,
+    /// False when a commit range is unresolved, even if another one matches.
+    pub complete: bool,
+    pub components: Vec<VulnerabilityUpstreamComponent>,
+}
+
+fn upper_case<S: serde::Serializer>(code: &str, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&code.to_ascii_uppercase())
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct VulnerabilityUpstreamComponent {
+    pub name: Option<String>,
+    pub ecosystem: Option<String>,
+    pub vulnerable_version_range: Option<String>,
+    pub patched_versions: Option<String>,
+}
+
+/// Up to three advisories that do not affect the inspected version.
+#[derive(Debug, Deserialize)]
+pub struct VulnerabilityNonAffectingExamples {
+    pub entries: Vec<VulnerabilityNonAffectingExample>,
+    pub latest_advisory_modified_at: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct VulnerabilityNonAffectingExample {
+    pub osv_id: String,
+    #[serde(default)]
+    pub fixed_in_versions: Vec<String>,
+    pub advisory_publications: Vec<VulnerabilityPublication>,
 }
 
 /// What GitHits could not finish checking for one bundled component version on

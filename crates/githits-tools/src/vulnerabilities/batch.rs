@@ -16,6 +16,7 @@ use super::{
     upgrade_coverage,
     upgrade_paths::Paths,
     upgrades::{self, Installed},
+    upstream::{self, Excerpts},
 };
 use crate::format::sanitize;
 use crate::publications::{Links, primary};
@@ -113,6 +114,9 @@ impl<'a> VulnerabilityBatchQuery<'a> {
         } else {
             VulnerabilityGroup::Analysis
         });
+        if self.targets.iter().any(|target| target.registry == "vcpkg") {
+            fields.push(VulnerabilityGroup::UpstreamAdvisories);
+        }
         let mut results = api
             .package_vulnerabilities_batch(&self.targets, &fields)
             .await
@@ -345,6 +349,7 @@ impl VulnerabilityBatchOutcome<'_> {
         let mut output = vec![wrap(&self.summary())];
         // One numbered sources section for the batch, as in single reports.
         let mut links = Links::default();
+        let mut excerpts = Excerpts::new();
         for (
             index,
             BatchItem {
@@ -378,6 +383,7 @@ impl VulnerabilityBatchOutcome<'_> {
             };
             output.extend(target_body(
                 &mut links,
+                (!options.verbose).then_some((&mut excerpts, index + 1)),
                 target,
                 package_name,
                 assessment,
@@ -397,6 +403,7 @@ const BATCH_INDENT: &str = "  ";
 /// One target's body: indented prose, then the shared advisory blocks, then guidance.
 fn target_body(
     links: &mut Links,
+    excerpts: Option<(&mut Excerpts, usize)>,
     target: &str,
     package_name: &str,
     assessment: &VulnerabilityAssessment,
@@ -480,6 +487,8 @@ fn target_body(
         verbose_flag(options.syntax),
     );
     let summary_end = lines.len();
+    let upstream = upstream::lines(assessment.upstream_advisories.as_ref(), excerpts);
+    lines.extend(upstream);
     if options.verbose || assessment.coverage_gaps.is_empty() {
         let reasons = assessment
             .assessment_reasons
@@ -897,7 +906,7 @@ fn opening(
         ));
     } else if affected || undecided || !is_complete(assessment) {
         if !affected && !undecided {
-            lines.push(NONE_CONFIRMED.into());
+            lines.push(upstream::none_confirmed(assessment.upstream_advisories.as_ref()).into());
         }
         match assessment.unknown_vulnerability_count {
             0 => {}
@@ -1301,6 +1310,68 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A compact batch prints an excerpt once and points to it.
+    #[tokio::test]
+    async fn targets_share_the_excerpt_of_an_upstream_advisory() {
+        let port = json!({
+            "version": "3.4.4#0", "assessment_status": "unknown", "assessment_complete": false,
+            "assessment_reasons": [], "coverage_gaps": [], "affected_vulnerability_count": 0,
+            "non_affecting_vulnerability_count": 0, "upgrade_guidance": null,
+            "unknown_vulnerability_count": 0, "upgrade_paths": [], "upgrade_path_details": [],
+            "findings": [], "bundled": {"platform_groups": []},
+            "upstream_advisories": {"truncated": false, "entries": [{
+                "osv_id": "GHSA-1", "ghsa_id": "GHSA-1", "source_url": "https://e.test/GHSA-1",
+                "summary": "Bad read", "description_excerpt": "Only when enabled.",
+                "description_truncated": false, "repository_url": "https://e.test/repo",
+                "commit_sha": "abc", "commit_status": "affected", "complete": true, "components": []
+            }]}
+        });
+        let mut unread = port.clone();
+        unread["upstream_advisories"] = json!(null);
+        let api = Fixture(json!({"results": [port, port, unread]}));
+        let specs = [
+            "vcpkg:a@1".to_owned(),
+            "vcpkg:b@1".into(),
+            "vcpkg:c@1".into(),
+        ];
+        let query = VulnerabilityBatchQuery::prepare(&specs).unwrap();
+        let outcome = query.run(&api, Format::Text, false).await.unwrap();
+        for (verbose, excerpts, pointers) in [(false, 1, 1), (true, 2, 0)] {
+            let options = VulnerabilityTextOptions {
+                syntax: VulnerabilitySyntax::Cli,
+                verbose,
+                color: false,
+                width: 80,
+            };
+            let text = outcome.text(options, |_| String::new());
+            assert_eq!(
+                text.matches("    Only when enabled.\n").count(),
+                excerpts,
+                "{text}"
+            );
+            assert_eq!(
+                text.matches("  Same advisory excerpt as [1].\n").count(),
+                pointers,
+                "{text}"
+            );
+            assert_eq!(text.matches("  GHSA-1 | Bad read\n").count(), 2, "{text}");
+            assert_eq!(
+                text.matches("Port assessment incomplete.").count(),
+                2,
+                "{text}"
+            );
+            assert_eq!(
+                text.matches("Upstream advisory evidence unavailable.")
+                    .count(),
+                1
+            );
+        }
+        let json = outcome.json(false, |_| String::new());
+        let own = |index: usize| &json["results"][index]["assessment"]["upstreamAdvisories"];
+        assert_eq!(own(0)["entries"][0]["commitStatus"], "AFFECTED");
+        assert_eq!(own(2), &json!(null));
     }
 
     /// Mirrors the TypeScript test: findings follow report order, not service order.

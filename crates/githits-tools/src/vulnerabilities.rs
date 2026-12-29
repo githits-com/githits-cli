@@ -4,6 +4,7 @@ mod coverage;
 mod coverage_json;
 mod coverage_text;
 mod details;
+mod examples;
 pub use batch::{VulnerabilityBatchOutcome, VulnerabilityBatchQuery};
 mod origins;
 mod outcome;
@@ -17,6 +18,7 @@ mod text;
 mod upgrade_coverage;
 mod upgrade_paths;
 mod upgrades;
+mod upstream;
 
 pub(crate) use coverage::compact_coverage_gaps;
 pub(crate) use text::{
@@ -92,6 +94,9 @@ pub struct VulnerabilityOutcome {
     upgrade_paths: Vec<String>,
     upgrade_path_details: Vec<githits_api::VulnerabilityUpgradePathDetail>,
     guidance: Option<githits_api::VulnerabilityUpgradeGuidance>,
+    /// `None` unless the package is a vcpkg port.
+    upstream: Option<Option<githits_api::VulnerabilityUpstreamAdvisories>>,
+    examples: Option<githits_api::VulnerabilityNonAffectingExamples>,
 }
 
 pub fn supports_registry(registry: &str) -> bool {
@@ -213,6 +218,18 @@ impl VulnerabilityQuery {
             VulnerabilityGroup::Analysis
         };
         fields.push(analysis);
+        if self.target.registry == "vcpkg" {
+            fields.push(VulnerabilityGroup::UpstreamAdvisories);
+        }
+        // Only a clean report shows these, and nothing knows yet whether it is.
+        if self.target.version.is_some()
+            && !self.include_transitive
+            && self.min_severity.is_none()
+            && self.include_withdrawn != Some(true)
+            && matches!(self.scope, None | Some(Affected))
+        {
+            fields.push(VulnerabilityGroup::NonAffectingExamples);
+        }
         let mut request = VulnerabilityRequest {
             registry: self.target.registry,
             name: &self.target.name,
@@ -396,6 +413,8 @@ impl VulnerabilityQuery {
             component_coverage: vulnerabilities.component_coverage.unwrap_or_default(),
             undecided_outside_components: vulnerabilities.undecided_outside_components_count,
             guidance: vulnerabilities.upgrade_guidance,
+            upstream: vulnerabilities.upstream_advisories,
+            examples: vulnerabilities.non_affecting_examples,
             upgrade_paths: vulnerabilities.upgrade_paths.unwrap_or_default(),
             upgrade_path_details: vulnerabilities.upgrade_path_details.unwrap_or_default(),
         })

@@ -157,6 +157,14 @@ impl VulnerabilityOutcome {
             summary["regularAffectedVulnerabilityCount"] =
                 json!(counts.regular_affected_vulnerability_count);
         }
+        if let Some(examples) = self.examples() {
+            super::examples::add_json(
+                summary.as_object_mut().unwrap(),
+                examples,
+                package.version.as_deref(),
+                compact,
+            );
+        }
         if !self.advisories.is_empty() {
             summary["bySeverity"] = Value::Object(
                 ["malware", "critical", "high", "medium", "low", "unrated"]
@@ -170,6 +178,9 @@ impl VulnerabilityOutcome {
         let mut result = json!({"registry":package.registry,"name":package.name,"version":package.version,"summary":summary});
         if let Some(data) = crate::format::lifecycle_json(self.lifecycle.as_ref(), !compact) {
             result["lifecycle"] = data;
+        }
+        if let Some(upstream) = &self.upstream {
+            result["upstreamAdvisories"] = json!(upstream);
         }
         if self.query.include_transitive {
             result["transitive"] = self.transitive_json();
@@ -479,15 +490,7 @@ fn advisory(row: &VulnerabilityAdvisory, compact: bool) -> Value {
         compact,
     );
     if compact {
-        if let Some(p) = primary(&row.osv_id, &row.advisory_publications) {
-            result["advisoryUrl"] = json!(p.advisory_url);
-            result["sourcePublisher"] = json!(publisher(&p.source));
-            if p.advisory_id != row.osv_id {
-                result["sourceId"] = json!(p.advisory_id);
-            }
-        } else {
-            result["advisoryUrl"] = json!(advisory_record_url(&row.osv_id));
-        }
+        citation_json(&mut result, &row.osv_id, &row.advisory_publications);
     } else {
         if let Some(ps) = publications(row) {
             result["advisoryPublications"] = json!(ps);
@@ -550,6 +553,23 @@ pub fn encode_uri_component(id: &str) -> String {
     encoded
 }
 
+/// The one link that compact JSON gives for an advisory, and whose it is.
+pub(super) fn citation_json(
+    row: &mut Value,
+    id: &str,
+    publications: &[githits_api::VulnerabilityPublication],
+) {
+    if let Some(p) = primary(id, publications) {
+        row["advisoryUrl"] = json!(p.advisory_url);
+        row["sourcePublisher"] = json!(publisher(&p.source));
+        if p.advisory_id != id {
+            row["sourceId"] = json!(p.advisory_id);
+        }
+    } else {
+        row["advisoryUrl"] = json!(advisory_record_url(id));
+    }
+}
+
 fn advisory_record_url(id: &str) -> String {
     let encoded = encode_uri_component(id);
     if id.starts_with("CVE-") {
@@ -561,7 +581,7 @@ fn advisory_record_url(id: &str) -> String {
     }
 }
 
-fn omit_nulls(mut value: Value) -> Value {
+pub(super) fn omit_nulls(mut value: Value) -> Value {
     value
         .as_object_mut()
         .unwrap()
@@ -569,7 +589,7 @@ fn omit_nulls(mut value: Value) -> Value {
     value
 }
 
-fn some_items<T>(items: &[T]) -> Option<&[T]> {
+pub(super) fn some_items<T>(items: &[T]) -> Option<&[T]> {
     (!items.is_empty()).then_some(items)
 }
 
