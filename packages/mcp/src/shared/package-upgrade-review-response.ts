@@ -988,15 +988,25 @@ function compactText(
       const quote = shortened
         ? Array.from(item.text).slice(0, 240).join("")
         : item.text;
-      const intro = `${item.version}${item.source === "generated" ? " (generated from commits)" : ""} [${label?.tier === "must_act" ? "action" : label?.tier === "should_know" ? "review" : label?.tier === "no_impact" ? "no impact" : (label?.tier ?? "unclassified")}${label?.ambiguous ? ", uncertain" : ""}] ${[item.heading, item.context?.heading === item.heading ? undefined : item.context?.heading, item.context?.text].filter(Boolean).join(" ")}`;
-      const text = `${quote.replace(/^(?:[^\S\n]*\n)+/, "").trimEnd()}${item.textTruncated || shortened ? "..." : ""}`;
+      const intro = `${item.version}${item.source === "generated" ? " (generated from commits)" : ""} [${label?.tier === "must_act" ? "action" : label?.tier === "should_know" ? "review" : label?.tier === "no_impact" ? "no impact" : (label?.tier ?? "unclassified")}${label?.ambiguous ? ", uncertain" : ""}] ${[item.heading, item.context?.heading === item.heading ? undefined : item.context?.heading].filter(Boolean).join(" ")}`;
+      const end = item.textTruncated || shortened ? "..." : "";
+      // Blank lines around a quote are no part of its list.
+      const unpadded = (value: string): string =>
+        value.replace(/^(?:[^\S\n]*\n)+/, "").replace(/\n\s*$/, "");
+      const parts = [
+        unpadded(item.context?.text ?? ""),
+        `${unpadded(quote)}${end}`,
+      ].filter(Boolean);
       // Nested items and code keep their lines, as in the verbose statements.
-      if (text.includes("\n"))
-        renderStatementText(lines, text, `${safeRiskText(intro)} `, width, {
-          base: "  ",
-          marker: true,
-        });
-      else line(`${intro} ${text}`);
+      if (parts.some((part) => part.includes("\n")))
+        renderStatementText(
+          lines,
+          parts.join("\n"),
+          `${safeRiskText(intro).trimEnd()} `,
+          width,
+          { base: "  ", marker: true },
+        );
+      else line([intro.trimEnd(), ...parts].join(" "));
       if (shortened) line("Excerpt. Use verbose for the full bounded quote.");
       if (item.textTruncated || item.context?.textTruncated)
         line(
