@@ -404,7 +404,7 @@ impl<'a> Evidence<'a> {
             gap_origins: HashSet::new(),
             possible_listed: false,
             patches_stated: &|_| false,
-            files_stated: &|_, _| false,
+            origins_stated: &HashSet::new(),
             upgrade: Some(Upgrade {
                 unlisted,
                 checked: platforms(results),

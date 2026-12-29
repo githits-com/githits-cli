@@ -114,7 +114,7 @@ impl Sources {
     pub(super) async fn load(
         api: &impl AdvisoryApi,
         direct: &[VulnerabilityAdvisory],
-        bundled: &[VulnerabilityAdvisory],
+        bundled: Vec<&String>,
         related: Option<&RelatedAdvisories>,
     ) -> Result<Self, ToolError> {
         let mut sources = Self::default();
@@ -129,10 +129,10 @@ impl Sources {
                 format!("{}; {status}", severity_label(row)),
             ));
         }
-        for row in bundled {
+        for id in bundled {
             sources
                 .bundled
-                .push((row.osv_id.clone(), "Affects bundled components".into()));
+                .push((id.clone(), "Affects bundled components".into()));
         }
         if let Some(related) = related {
             sources.has_related = true;

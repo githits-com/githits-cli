@@ -27,7 +27,8 @@ pub use text::{VulnerabilitySyntax, VulnerabilityTextOptions};
 
 use crate::{ApiError, Format, Target, ToolError};
 use githits_api::{
-    VulnerabilityAdvisories, VulnerabilityAdvisory, VulnerabilityApi, VulnerabilityBundledGroup,
+    VulnerabilityAdvisories, VulnerabilityAdvisory, VulnerabilityApi, VulnerabilityBundled,
+    VulnerabilityBundledAdvisories, VulnerabilityBundledAdvisory, VulnerabilityBundledGroup,
     VulnerabilityFilters, VulnerabilityGroup, VulnerabilityPackage, VulnerabilityReport,
     VulnerabilityRequest, VulnerabilityScope, VulnerabilitySeverity, VulnerabilitySummary,
 };
@@ -78,7 +79,10 @@ pub struct VulnerabilityOutcome {
     transitive: Option<githits_api::VulnerabilityTransitive>,
     related: Option<RelatedAdvisories>,
     bundled: Vec<VulnerabilityBundledGroup>,
+    /// The advisory records of the bundled groups, for JSON.
     bundled_advisories: HashMap<String, VulnerabilityAdvisory>,
+    /// What each bundled advisory matches, in verbose reports.
+    bundled_matches: HashMap<String, VulnerabilityBundledAdvisory>,
     component_coverage: Vec<githits_api::VulnerabilityComponentCoverage>,
     /// Undecided advisories that no component row holds, when the report says.
     undecided_outside_components: Option<u64>,
@@ -205,6 +209,17 @@ impl VulnerabilityQuery {
             fields.push(VulnerabilityGroup::TransitiveAdvisories);
         }
         fields.push(VulnerabilityGroup::Evidence);
+        // Text lists the affected bundled components in these scopes only.
+        let matches = self.verbose && matches!(self.scope, None | Some(Affected | All));
+        if matches {
+            fields.push(VulnerabilityGroup::BundledDetails);
+        }
+        let evidence = if self.verbose {
+            fields.push(VulnerabilityGroup::EvidenceReferences);
+            VulnerabilityGroup::EvidenceReferences
+        } else {
+            VulnerabilityGroup::Evidence
+        };
         let mut request = VulnerabilityRequest {
             registry: self.target.registry,
             name: &self.target.name,
@@ -233,7 +248,10 @@ impl VulnerabilityQuery {
         {
             coverage::upgrades_beside_reasons(guidance);
         }
-        let bundled = vulnerabilities.bundled.ok_or_else(malformed)?.groups;
+        let VulnerabilityBundled {
+            groups: bundled,
+            advisories: first_matches,
+        } = vulnerabilities.bundled.ok_or_else(malformed)?;
         let bundled_ids: HashSet<_> = bundled
             .iter()
             .flat_map(|group| group.advisory_ids.iter().map(String::as_str))
@@ -248,8 +266,19 @@ impl VulnerabilityQuery {
         }
         // A cursor belongs to the resolved release and to the exact row filters.
         request.version = package.version.as_deref();
-        request.fields = &[Advisories, VulnerabilityGroup::Evidence, Coverage];
+        let page_fields = [Advisories, evidence, Coverage];
+        request.fields = &page_fields;
         request.transitive_advisory_limit = None;
+        let bundled_matches = match first_matches {
+            Some(first) if matches && !bundled.is_empty() => {
+                let listed = vulnerabilities.advisories.as_ref();
+                let listed = listed.map_or(&[][..], |page| &page.entries);
+                self.collect_matches(api, &package, &request, &bundled, listed, first)
+                    .await?
+            }
+            None if matches => return Err(malformed()),
+            _ => Vec::new(),
+        };
         let mut advisories = self
             .collect_pages(
                 api,
@@ -267,7 +296,7 @@ impl VulnerabilityQuery {
                     api,
                     &package,
                     &VulnerabilityRequest {
-                        fields: &[Related, VulnerabilityGroup::Evidence],
+                        fields: &[Related, evidence],
                         scope: None,
                         include_bundled_only_findings: None,
                         ..request
@@ -284,11 +313,14 @@ impl VulnerabilityQuery {
             None
         };
 
-        let bundled_advisories = if (self.verbose || self.details)
+        // Verbose text has all it prints in the matches. JSON adds the dates and
+        // aliases of the records, and source reports need their IDs.
+        let bundled_advisories = if (self.details || self.json_output && self.verbose)
+            && !(matches && !self.json_output)
             && matches!(filters.advisory_scope, Affected | All)
             && !bundled.is_empty()
         {
-            request.fields = if self.verbose || self.json_output {
+            request.fields = if self.json_output {
                 &[Advisories, VulnerabilityGroup::Evidence]
             } else {
                 &[Advisories]
@@ -318,7 +350,12 @@ impl VulnerabilityQuery {
             }
         }
         let sources = if self.details {
-            details::Sources::load(api, &advisories, &bundled_advisories, related.as_ref()).await?
+            let shown = if bundled_advisories.is_empty() {
+                bundled_matches.iter().map(|row| &row.osv_id).collect()
+            } else {
+                bundled_advisories.iter().map(|row| &row.osv_id).collect()
+            };
+            details::Sources::load(api, &advisories, shown, related.as_ref()).await?
         } else {
             details::Sources::default()
         };
@@ -336,6 +373,10 @@ impl VulnerabilityQuery {
             transitive: vulnerabilities.transitive,
             bundled,
             bundled_advisories: bundled_advisories
+                .into_iter()
+                .map(|row| (row.osv_id.clone(), row))
+                .collect(),
+            bundled_matches: bundled_matches
                 .into_iter()
                 .map(|row| (row.osv_id.clone(), row))
                 .collect(),
@@ -390,6 +431,73 @@ impl VulnerabilityQuery {
             }
         }
         Ok(report)
+    }
+
+    /// What each advisory of the `bundled` groups matches. `listed` are the
+    /// advisories of the first response, which has their titles and links once.
+    async fn collect_matches(
+        &self,
+        api: &impl VulnerabilityApi,
+        package: &VulnerabilityPackage,
+        request: &VulnerabilityRequest<'_>,
+        bundled: &[VulnerabilityBundledGroup],
+        listed: &[VulnerabilityAdvisory],
+        mut page: VulnerabilityBundledAdvisories,
+    ) -> Result<Vec<VulnerabilityBundledAdvisory>, ToolError> {
+        let mut wanted: HashSet<_> = bundled
+            .iter()
+            .flat_map(|group| group.advisory_ids.iter().map(String::as_str))
+            .collect();
+        let mut cursors = HashSet::new();
+        let mut rows = Vec::new();
+        loop {
+            for mut row in page.entries {
+                let in_groups = row.matches.entries.iter().all(|found| {
+                    bundled.get(found.group_index).is_some_and(|group| {
+                        let files = group.member_paths.len();
+                        found.members.iter().all(|file| file.member_index < files)
+                    })
+                });
+                if !in_groups || !wanted.remove(row.osv_id.as_str()) {
+                    return Err(malformed());
+                }
+                if let Some(known) = listed.iter().find(|known| known.osv_id == row.osv_id) {
+                    row.summary = row.summary.or_else(|| known.summary.clone());
+                    row.advisory_publications
+                        .get_or_insert_with(|| known.advisory_publications.clone());
+                }
+                rows.push(row);
+            }
+            let Some(after) = page.next_cursor else {
+                return if wanted.is_empty() {
+                    Ok(rows)
+                } else {
+                    Err(changed_report())
+                };
+            };
+            if !cursors.insert(after.clone()) {
+                return Err(malformed());
+            }
+            let next = self
+                .fetch(
+                    api,
+                    &VulnerabilityRequest {
+                        fields: &[VulnerabilityGroup::BundledDetails],
+                        // These filters belong to the package list only.
+                        scope: None,
+                        include_bundled_only_findings: None,
+                        after: Some(&after),
+                        ..*request
+                    },
+                )
+                .await?;
+            let next_bundled = next.vulnerabilities.bundled.ok_or_else(malformed)?;
+            // Matches point into the groups of their own response.
+            if &next.package != package || !same_groups(bundled, &next_bundled.groups) {
+                return Err(changed_report());
+            }
+            page = next_bundled.advisories.ok_or_else(malformed)?;
+        }
     }
 
     async fn collect_pages(
@@ -461,6 +569,20 @@ impl VulnerabilityQuery {
             .ok_or_else(malformed)?;
         }
     }
+}
+
+fn same_groups(a: &[VulnerabilityBundledGroup], b: &[VulnerabilityBundledGroup]) -> bool {
+    fn key(group: &VulnerabilityBundledGroup) -> impl PartialEq + '_ {
+        (
+            &group.component,
+            &group.component_version,
+            &group.platform,
+            &group.artifact_path,
+            &group.member_paths,
+            &group.advisory_ids,
+        )
+    }
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| key(a) == key(b))
 }
 
 fn malformed() -> ToolError {

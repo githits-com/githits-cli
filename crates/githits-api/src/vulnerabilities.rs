@@ -39,11 +39,13 @@ pub enum VulnerabilityGroup {
     UpgradeProfiles,
     UpgradeCoverage,
     Bundled,
+    BundledDetails,
     Components,
     ComponentDetails,
     Transitive,
     TransitiveAdvisories,
     Evidence,
+    EvidenceReferences,
 }
 
 impl VulnerabilityGroup {
@@ -63,7 +65,9 @@ impl VulnerabilityGroup {
             Self::Transitive => "vulnerabilities.transitive",
             Self::TransitiveAdvisories => "vulnerabilities.transitive.advisories",
             Self::Evidence => "vulnerabilities.evidence",
+            Self::EvidenceReferences => "vulnerabilities.evidence.references",
             Self::Bundled => "vulnerabilities.bundled",
+            Self::BundledDetails => "vulnerabilities.bundled.details",
             Self::Components => "vulnerabilities.components",
             Self::ComponentDetails => "vulnerabilities.components.details",
         }
@@ -257,7 +261,7 @@ pub struct VulnerabilityTransitiveAdvisory {
     pub advisory_publications: Option<Vec<VulnerabilityPublication>>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct VulnerabilityPublication {
     #[serde(rename(serialize = "advisoryId"))]
     pub advisory_id: String,
@@ -398,6 +402,9 @@ pub struct VulnerabilityOriginalCheck {
     pub source_stale: Option<bool>,
     pub source_content_changed: Option<bool>,
     pub withdrawn_at: Option<String>,
+    /// With `VulnerabilityGroup::EvidenceReferences`.
+    #[serde(default)]
+    pub supporting_references: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -443,6 +450,54 @@ pub struct VulnerabilityRangeDisplay {
 #[derive(Debug, Deserialize)]
 pub struct VulnerabilityBundled {
     pub groups: Vec<VulnerabilityBundledGroup>,
+    /// With `VulnerabilityGroup::BundledDetails`.
+    pub advisories: Option<VulnerabilityBundledAdvisories>,
+}
+
+/// One page of the advisories of the bundled groups. It can be empty and still
+/// have a cursor.
+#[derive(Debug, Deserialize)]
+pub struct VulnerabilityBundledAdvisories {
+    pub entries: Vec<VulnerabilityBundledAdvisory>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct VulnerabilityBundledAdvisory {
+    pub osv_id: String,
+    /// This and the publications are absent when the advisory list of the same
+    /// response has them.
+    pub summary: Option<String>,
+    pub advisory_publications: Option<Vec<VulnerabilityPublication>>,
+    pub matches: VulnerabilityBundledMatches,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct VulnerabilityBundledMatches {
+    pub entries: Vec<VulnerabilityBundledMatch>,
+}
+
+/// What one original advisory matches in one group of the same response.
+#[derive(Debug, Deserialize)]
+pub struct VulnerabilityBundledMatch {
+    /// The position in `VulnerabilityBundled::groups`.
+    pub group_index: usize,
+    pub advisory_id: String,
+    pub source: String,
+    pub members: Vec<VulnerabilityBundledMember>,
+    /// The release whose artifact for the platform was verified to clear it.
+    pub verified_replacement_version: Option<String>,
+    pub complete: bool,
+    #[serde(default)]
+    pub supporting_references: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct VulnerabilityBundledMember {
+    /// The position in the group's `member_paths`.
+    pub member_index: usize,
+    pub matched_symbol_count: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]

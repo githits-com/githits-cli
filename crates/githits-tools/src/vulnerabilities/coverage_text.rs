@@ -1,7 +1,7 @@
 //! Verbose text of what GitHits could not decide about bundled components: each
 //! component with the backend's reasons, and every advisory a reason covers.
 use super::coverage::{component_check_lines, message, retry_note};
-use super::origins::{gap_labels, merged_lines};
+use super::origins::{FileNotes, gap_labels, merged_lines};
 use super::platforms::{fold_rows, folded_line, id_line, merge_platforms};
 use super::text::{mentions_advisory_id, plural, prose};
 use super::upgrades::{distinct, group_by, platform_name};
@@ -30,8 +30,8 @@ pub(super) struct Components<'a> {
     pub patches_stated: &'a dyn Fn(&Coverage) -> bool,
     /// What a suggested upgrade adds; `None` for the release itself.
     pub upgrade: Option<Upgrade<'a>>,
-    /// Whether an affected row already lists a file of a platform.
-    pub files_stated: &'a dyn Fn(&str, &str) -> bool,
+    /// Origins that the text of an affected row details.
+    pub origins_stated: &'a HashSet<&'a Origin>,
 }
 
 /// The parts that only the rows of a suggested upgrade have.
@@ -331,7 +331,9 @@ impl Components<'_> {
         }
         let mut headed = false;
         for merged in merge(&settled) {
-            let facts = self.facts(&merged, |origin| self.gap_origins.contains(origin));
+            let facts = self.facts(&merged, |origin| {
+                self.gap_origins.contains(origin) || self.origins_stated.contains(origin)
+            });
             if facts.is_empty() {
                 continue;
             }
@@ -403,7 +405,7 @@ impl Components<'_> {
             let platforms = smaller.iter().map(|row| row.platform.as_str());
             lines.push(folded_line(platforms, own.len(), None, &missing));
         }
-        lines.extend(self.facts(every, |_| false));
+        lines.extend(self.facts(every, |origin| self.origins_stated.contains(origin)));
         lines.extend(component_check_lines(self.checks, rows, every, true));
         lines.extend(same.iter().flat_map(|same| same.lines.clone()));
         // A pointer to the installed release stands for the reasons and for the
@@ -479,7 +481,7 @@ impl Components<'_> {
             &origins.collect::<Vec<_>>(),
             &platforms,
             "    ",
-            self.files_stated,
+            &FileNotes::new(),
         );
         let shared = merged
             .iter()
@@ -978,7 +980,7 @@ mod tests {
             possible_listed: true,
             patches_stated: &|_| patches_stated,
             upgrade: None,
-            files_stated: &|_, _| false,
+            origins_stated: &HashSet::new(),
         }
         .lines()
     }

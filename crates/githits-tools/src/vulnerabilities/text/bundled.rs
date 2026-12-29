@@ -38,10 +38,7 @@ pub(in crate::vulnerabilities) fn compact_section(
     } else {
         checked_platforms(installed, coverage)
     };
-    let mut components = group_by(installed, |group| group.component);
-    components.sort_by(|(_, a), (_, b)| {
-        compare_libraries(&ranked(a.iter().copied()), &ranked(b.iter().copied()))
-    });
+    let components = by_component(installed);
     let gap_ids: HashSet<_> = guidance
         .iter()
         .flat_map(|guidance| &guidance.coverage_gaps)
@@ -121,6 +118,17 @@ pub(in crate::vulnerabilities) fn compact_section(
     lines.extend(rows);
     lines.extend(verdicts);
     lines
+}
+
+/// The groups of each component, the most severe component first.
+pub(super) fn by_component<'a, 'g>(
+    installed: &'g [Installed<'a>],
+) -> Vec<(&'a str, Vec<&'g Installed<'a>>)> {
+    let mut components = group_by(installed, |group| group.component);
+    components.sort_by(|(_, a), (_, b)| {
+        compare_libraries(&ranked(a.iter().copied()), &ranked(b.iter().copied()))
+    });
+    components
 }
 
 /// The upstream releases that fix a component's advisories, or without an

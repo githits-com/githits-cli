@@ -42,8 +42,8 @@ pub(super) struct Known<'a> {
     pub verbose: bool,
     /// Whether the text of an affected row names a row's unchecked patches.
     pub patches_stated: &'a dyn Fn(&Coverage) -> bool,
-    /// Whether the text of an affected row lists a file of a platform.
-    pub files_stated: &'a dyn Fn(&str, &str) -> bool,
+    /// Origins that the text of an affected row details.
+    pub origins_stated: HashSet<&'a githits_api::VulnerabilityDistributionOrigin>,
     /// The release as `registry:name@version`.
     pub target: String,
     pub syntax: VulnerabilitySyntax,
@@ -251,7 +251,7 @@ impl<'a> Open<'a> {
                 possible_listed: known.shows_bundled,
                 patches_stated: known.patches_stated,
                 upgrade: None,
-                files_stated: known.files_stated,
+                origins_stated: &known.origins_stated,
             }
             .lines();
         }
@@ -943,8 +943,8 @@ pub(super) fn is_release_check(gap: &Gap) -> bool {
 /// says only what it adds to them.
 pub(super) fn beside_reasons(gaps: &mut [Gap]) {
     for gap in gaps {
-        if let Some(message) = gap.additional_message.take() {
-            gap.message = message;
+        if let Some(message) = &mut gap.additional_message {
+            std::mem::swap(message, &mut gap.message);
         }
     }
 }
@@ -1067,6 +1067,37 @@ pub(super) fn retry_note(gap: &Gap, verbose: bool) -> Option<String> {
     }
 }
 
+/// What each check about an affected advisory says: those about it alone, then
+/// those about several. One about a component explains only its own rows.
+pub(super) fn guidance_about(gaps: &[Gap], id: &str, at: &impl At) -> Vec<String> {
+    let applies = |gap: &&Gap| {
+        gap.component.is_none()
+            || gap.component.as_deref() == Some(at.component())
+                && gap.component_version.as_deref() == Some(at.version())
+                && gap
+                    .platform
+                    .as_deref()
+                    .is_none_or(|own| own == at.platform())
+    };
+    let (alone, several): (Vec<_>, Vec<_>) = gaps
+        .iter()
+        .filter(applies)
+        .filter(|gap| {
+            advisory_id(gap) == Some(id)
+                || gap.advisory_ids.iter().flatten().any(|known| known == id)
+        })
+        .partition(|gap| advisory_id(gap) == Some(id));
+    alone
+        .into_iter()
+        .chain(several)
+        .map(|gap| {
+            // The reasons of a component row are not beside the advisory.
+            let whole = gap.additional_message.as_ref().unwrap_or(&gap.message);
+            format!("{} {}", prose(whole), prose(&gap.next_step))
+        })
+        .collect()
+}
+
 /// Each check keeps the backend's reason and next step. One advisory's reasons
 /// come first and a shared next step appears once; one with a time to come back
 /// stays whole. Reason-code, then text order (UTF-16, as in TypeScript) keeps
@@ -1158,7 +1189,7 @@ pub(super) mod tests {
             shows_bundled: true,
             verbose: false,
             patches_stated: &|_| false,
-            files_stated: &|_, _| false,
+            origins_stated: HashSet::new(),
             severity_filtered: false,
             target: "pypi:demo@1.0".into(),
             syntax: VulnerabilitySyntax::Cli,
