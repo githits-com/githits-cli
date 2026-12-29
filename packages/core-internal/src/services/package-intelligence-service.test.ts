@@ -2954,6 +2954,34 @@ describe("PackageIntelligenceServiceImpl.packageVulnerabilities", () => {
             { message: "unauthorized", extensions: { code: "UNAUTHORIZED" } },
           ],
         }),
+      // The reader tolerates the first error and must not hide the second.
+      "GraphQL UNAUTHORIZED after a failed analysis read": () => {
+        const body = structuredClone(VULNS_HAPPY_BODY);
+        const { advisories } = body.data.packageVulnerabilities.security;
+        Object.assign(advisories.entries[0]!, { analysis: null });
+        return jsonResponse({
+          ...body,
+          errors: [
+            {
+              message: "analysis unavailable",
+              path: [
+                "packageVulnerabilities",
+                "security",
+                "advisories",
+                "entries",
+                0,
+                "analysis",
+              ],
+              extensions: { code: "UPSTREAM_ERROR", retryable: true },
+            },
+            {
+              message: "unauthorized",
+              path: null,
+              extensions: { code: "UNAUTHORIZED" },
+            },
+          ],
+        });
+      },
     };
     /**
      * Four advisory pages, then the dependency audit. `refuse` holds the

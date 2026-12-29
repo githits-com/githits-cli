@@ -1638,8 +1638,14 @@ const graphQLErrorSchema = z.object({
   extensions: z.record(z.string(), z.unknown()).optional(),
   path: z.array(z.union([z.string(), z.number().int()])).optional(),
 });
-const graphQLErrorsSchema = z.object({
-  errors: z.array(graphQLErrorSchema).min(1),
+/** Only what classifies an error, so an unusual sibling path hides no refusal. */
+const graphQLRefusalSchema = z.object({
+  errors: z.array(
+    z.object({
+      message: z.string(),
+      extensions: z.record(z.string(), z.unknown()).nullish(),
+    }),
+  ),
 });
 
 const registryRepositorySchema = z.object({
@@ -4270,37 +4276,9 @@ export class PackageIntelligenceServiceImpl
     decode: (body: unknown) => T,
   ): Promise<T> {
     return withServiceDiagnostics(this.runtime.diagnostics, operation, () =>
-      executeWithTokenRefresh({
-        getToken: () => this.tokenProvider.getToken(),
-        forceRefresh: () => this.tokenProvider.forceRefresh(),
-        shouldRefresh: isTokenRefreshableError,
-        signal,
-        executeWithToken: async (token) => {
-          let response: PkgseerGraphqlResponse;
-          try {
-            response = await postAdvisoryQuery({
-              endpointUrl: this.endpointUrl,
-              token,
-              query,
-              variables,
-              signal,
-              fetchFn: this.fetchFn,
-              clientHeaders: this.runtime.clientHeaders,
-              userAgent: this.runtime.userAgent,
-              diagnostics: this.runtime.diagnostics,
-            });
-          } catch (cause) {
-            if (cause instanceof PkgseerTransportError) {
-              throw this.createTransportError(cause);
-            }
-            throw cause;
-          }
-          if (response.status < 200 || response.status >= 300) {
-            throw this.createHttpError(response);
-          }
-          return decode(response.parsedBody);
-        },
-      }),
+      this.requestWithTokenRefresh(signal, async (token) =>
+        decode(await this.postQuery(token, query, variables, signal)),
+      ),
     );
   }
 
@@ -4622,7 +4600,7 @@ export class PackageIntelligenceServiceImpl
     const report = await fetchPackageVulnerabilityReport(params, {
       request: ({ query, variables }) =>
         this.requestWithTokenRefresh(signal, (token) =>
-          this.fetchVulnerabilityReportPage(token, query, variables, signal),
+          this.postQuery(token, query, variables, signal),
         ),
       graphQLError: (errors) =>
         promoteGenericVersionNotFound(this.createGraphQLError(errors), params),
@@ -4647,7 +4625,12 @@ export class PackageIntelligenceServiceImpl
     return report;
   }
 
-  private async fetchVulnerabilityReportPage(
+  /**
+   * Post one query and return its body. A refused token always throws, so the
+   * caller's `requestWithTokenRefresh` can repeat this request. Decoders may
+   * tolerate the other errors in a body or classify them after it returns.
+   */
+  private async postQuery(
     token: string,
     query: string,
     variables: Record<string, unknown>,
@@ -4673,14 +4656,12 @@ export class PackageIntelligenceServiceImpl
     }
     if (response.status < 200 || response.status >= 300)
       throw this.createHttpError(response);
-    // The report reader classifies its own GraphQL errors after this returns.
-    // A refused token has to surface here, where this request can repeat.
-    const refused = graphQLErrorsSchema.safeParse(response.parsedBody);
-    if (refused.success) {
-      const error = createPackageIntelligenceGraphQLError(
-        refused.data.errors,
-        this.runtime.clientVersion,
-      );
+    const { data } = graphQLRefusalSchema.safeParse(response.parsedBody);
+    for (const { message, extensions } of data?.errors ?? []) {
+      // Without diagnostics: the decoder reports the errors it handles.
+      const error = createPackageIntelligenceGraphQLError([
+        { message, extensions: extensions ?? undefined },
+      ]);
       if (isTokenRefreshableError(error)) throw error;
     }
     return response.parsedBody;
@@ -4700,41 +4681,22 @@ export class PackageIntelligenceServiceImpl
       );
     }
 
-    let response: PkgseerGraphqlResponse;
-    try {
-      response = await postPkgseerGraphql({
-        endpointUrl: this.endpointUrl,
-        token,
-        query: buildPackageTransitiveVulnerabilityAuditQuery(advisoryScope),
-        variables: {
-          registry: params.registry,
-          name: directIdentity.name,
-          version: directIdentity.version,
-          minSeverity,
-          scope: advisoryScope,
-          includeTransitiveAdvisoryDetails:
-            params.includeTransitiveAdvisoryDetails === true,
-        },
-        signal,
-        fetchFn: this.fetchFn,
-        clientHeaders: this.runtime.clientHeaders,
-        userAgent: this.runtime.userAgent,
-        diagnostics: this.runtime.diagnostics,
-      });
-    } catch (cause) {
-      if (cause instanceof PkgseerTransportError) {
-        throw this.createTransportError(cause);
-      }
-      throw cause;
-    }
-
-    if (response.status < 200 || response.status >= 300) {
-      throw this.createHttpError(response);
-    }
-
-    const parsed = transitiveAuditGraphQLResponseSchema.safeParse(
-      response.parsedBody,
+    const body = await this.postQuery(
+      token,
+      buildPackageTransitiveVulnerabilityAuditQuery(advisoryScope),
+      {
+        registry: params.registry,
+        name: directIdentity.name,
+        version: directIdentity.version,
+        minSeverity,
+        scope: advisoryScope,
+        includeTransitiveAdvisoryDetails:
+          params.includeTransitiveAdvisoryDetails === true,
+      },
+      signal,
     );
+
+    const parsed = transitiveAuditGraphQLResponseSchema.safeParse(body);
     if (!parsed.success) {
       throw new MalformedPackageIntelligenceResponseError(
         "Malformed response from the package-intelligence service.",
@@ -5651,42 +5613,28 @@ export class PackageIntelligenceServiceImpl
   ): Promise<{ report: ChangelogReport; statements?: ChangelogStatementPage }> {
     const exact = params.version !== undefined;
     const statementView = (params.view ?? "statements") === "statements";
-    let response: PkgseerGraphqlResponse;
-    try {
-      response = await postPkgseerGraphql({
-        endpointUrl: this.endpointUrl,
-        token,
-        query: packageChangelogQuery(params, offset),
-        variables: {
-          registry: params.registry,
-          name: params.packageName,
-          ...(exact
-            ? { version: params.version }
-            : {
-                fromVersion: params.fromVersion,
-                toVersion: params.toVersion,
-                limit: params.limit,
-              }),
-          ...(statementView ? { offset, tiers: params.statementTiers } : {}),
-        },
-        signal,
-        fetchFn: this.fetchFn,
-        clientHeaders: this.runtime.clientHeaders,
-        userAgent: this.runtime.userAgent,
-        diagnostics: this.runtime.diagnostics,
-      });
-    } catch (cause) {
-      if (cause instanceof PkgseerTransportError)
-        throw this.createTransportError(cause);
-      throw cause;
-    }
-    if (response.status < 200 || response.status >= 300)
-      throw this.createHttpError(response);
+    const body = await this.postQuery(
+      token,
+      packageChangelogQuery(params, offset),
+      {
+        registry: params.registry,
+        name: params.packageName,
+        ...(exact
+          ? { version: params.version }
+          : {
+              fromVersion: params.fromVersion,
+              toVersion: params.toVersion,
+              limit: params.limit,
+            }),
+        ...(statementView ? { offset, tiers: params.statementTiers } : {}),
+      },
+      signal,
+    );
     const parsed = (
       exact
         ? exactChangelogGraphQLResponseSchema
         : changelogGraphQLResponseSchema
-    ).safeParse(response.parsedBody);
+    ).safeParse(body);
     if (!parsed.success)
       throw new MalformedPackageIntelligenceResponseError(
         "Malformed response from the package-intelligence service.",
