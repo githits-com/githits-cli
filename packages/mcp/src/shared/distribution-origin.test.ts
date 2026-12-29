@@ -376,6 +376,19 @@ describe("distribution origin labels", () => {
     expect(line(row("x86", builds("1-50", "1-51")), row("arm", []))).toEqual([
       `x86: ${label("1-50, 1-51")}`,
     ]);
+    // The order of the architectures does not matter.
+    const on = (release: string, ...architectures: string[]) =>
+      architectures.map((architecture) => origin({ release, architecture }));
+    expect(
+      line(
+        row("x86", [
+          ...on("1-50", "x86_64", "aarch64"),
+          ...on("1-51", "aarch64", "x86_64"),
+        ]),
+      ),
+    ).toEqual([
+      "Verified distribution builds: centos:7 krb5-libs 1-50, 1-51 (x86_64, aarch64)",
+    ]);
     // A build on other platforms, of another architecture or package stays apart.
     expect(
       line(row("x86", builds("1-50", "1-51")), row("arm", builds("1-51"))),

@@ -172,7 +172,7 @@ function releaseLabels(
   });
   const labels = groupBy(releases, ({ origin, names, architectures }) => [
     names,
-    architectures,
+    [...architectures].sort(),
     kind(origin),
     origin.stream ?? origin.distribution,
     origin.packageName,
