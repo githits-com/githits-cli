@@ -806,7 +806,7 @@ async fn compact_text_separates_bundled_advisories_from_regular_findings() {
             "1 advisory affects bundled components (1 unrated); none are known to affect the\n",
             "package itself.\n\n",
             "Affected bundled components (Linux x64)\n",
-            "  Go standard library 1.22.10: 1 advisory, 1 unscored\n",
+            "  Go standard library 1.22.10: 1 advisory, 1 unrated\n",
             "    IDs: bundled\n\n",
             "Use --verbose for files and evidence.\n",
         )
@@ -993,7 +993,7 @@ async fn compact_text_ranks_bundled_advisories_by_score_then_identity() {
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
-            .contains("6 advisories, 1 critical, 3 high, 1 low, 1 unscored (highest 9.8)")
+            .contains("6 advisories, 1 critical, 3 high, 1 low, 1 unrated (highest 9.8)")
     );
     let json = report.json();
     let group = &json["bundledAdvisoryGroups"][0];
@@ -1515,22 +1515,23 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
         args.verbose = Some(verbose);
         let outcome = args.prepare_for(syntax).unwrap().run(&api).await.unwrap();
         let calls = api.calls.lock().unwrap();
-        assert_eq!(
-            calls[0].fields,
-            [
-                Coverage,
-                VulnerabilityGroup::SourceChecks,
-                Advisories,
-                UpgradePaths,
-                VulnerabilityGroup::UpgradePathDetails,
-                Bundled,
-                Related,
-                Lifecycle,
-                VulnerabilityGroup::UpgradeGuidance,
-                TransitiveAdvisories,
-                Evidence
-            ]
-        );
+        let mut fields = vec![
+            Coverage,
+            VulnerabilityGroup::SourceChecks,
+            Advisories,
+            UpgradePaths,
+            VulnerabilityGroup::UpgradePathDetails,
+            Bundled,
+            Related,
+            Lifecycle,
+            VulnerabilityGroup::UpgradeGuidance,
+        ];
+        // Only the compact component section uses the component rows.
+        if format == Format::Text && !verbose {
+            fields.push(VulnerabilityGroup::Components);
+        }
+        fields.extend([TransitiveAdvisories, Evidence]);
+        assert_eq!(calls[0].fields, fields);
         // Every surface asks for every transitive row and loads every Related page.
         assert_eq!(calls[0].transitive_limit, None);
         assert_eq!(calls.len(), 2);

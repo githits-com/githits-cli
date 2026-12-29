@@ -38,6 +38,7 @@ pub enum VulnerabilityGroup {
     UpgradeGuidance,
     UpgradeProfiles,
     Bundled,
+    Components,
     Transitive,
     TransitiveAdvisories,
     Evidence,
@@ -60,6 +61,7 @@ impl VulnerabilityGroup {
             Self::TransitiveAdvisories => "vulnerabilities.transitive.advisories",
             Self::Evidence => "vulnerabilities.evidence",
             Self::Bundled => "vulnerabilities.bundled",
+            Self::Components => "vulnerabilities.components",
         }
     }
 }
@@ -115,6 +117,49 @@ pub struct VulnerabilityEvidence {
     pub transitive: Option<VulnerabilityTransitive>,
     pub upgrade_paths: Option<Vec<String>>,
     pub upgrade_path_details: Option<Vec<VulnerabilityUpgradePathDetail>>,
+    pub component_coverage: Option<Vec<VulnerabilityComponentCoverage>>,
+}
+
+/// What GitHits could not finish checking for one bundled component version on
+/// one platform. A row can have nothing unresolved and carry only its other facts.
+#[derive(Debug, Deserialize)]
+pub struct VulnerabilityComponentCoverage {
+    pub component: String,
+    pub component_version: String,
+    pub platform: String,
+    pub unresolved_advisory_count: u64,
+    pub continuing_advisory_count: u64,
+    /// Files of the component, and those without a vendor patch check.
+    pub member_count: u64,
+    pub unchecked_vendor_patch_member_count: u64,
+    pub advisory_ids: Vec<String>,
+    /// Unresolved advisories whose published range includes the version.
+    pub version_matched_advisory_ids: Vec<String>,
+    pub version_matched_severity: VulnerabilityMatchedSeverity,
+    #[serde(default)]
+    pub distribution_origins: Vec<VulnerabilityDistributionOrigin>,
+}
+
+#[derive(Debug, Deserialize, Eq, Hash, PartialEq)]
+pub struct VulnerabilityDistributionOrigin {
+    /// `verified_build` or `declared_sbom`.
+    pub evidence_kind: String,
+    pub distribution: String,
+    pub package_name: String,
+    pub release: String,
+    pub stream: Option<String>,
+    pub architecture: Option<String>,
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+pub struct VulnerabilityMatchedSeverity {
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub highest_score: Option<f64>,
+    pub critical: u64,
+    pub high: u64,
+    pub medium: u64,
+    pub low: u64,
+    pub unscored: u64,
 }
 
 /// What the registry says about one version of `upgrade_paths`.

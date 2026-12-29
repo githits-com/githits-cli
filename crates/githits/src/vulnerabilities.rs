@@ -108,8 +108,7 @@ impl VulnerabilityArgs {
                         Ok(render(&report, format, options))
                     }
                     Query::Batch(query) => {
-                        let profiles = format == Format::Text || options.verbose;
-                        let report = query.run(&api, profiles).await?;
+                        let report = query.run(&api, format, options.verbose).await?;
                         failed = report.failed() > 0;
                         // Retrying the whole batch would charge successful positions again.
                         let retry = |target: &str| {
@@ -187,10 +186,7 @@ pub(crate) async fn execute(
         let environment = Environment::from_env()?;
         let credential = environment.credential().await?;
         let report = query
-            .run(
-                &client(environment, credential)?,
-                format == Format::Text || options.verbose,
-            )
+            .run(&client(environment, credential)?, format, options.verbose)
             .await?
             .for_mcp();
         let retry = |target: &str| {

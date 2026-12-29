@@ -302,11 +302,16 @@ impl VulnerabilityOutcome {
                 blocks.push(self.bundled_text(&installed, options, &mut links));
             } else {
                 let verified = upgrade.as_ref().is_some_and(|upgrade| upgrade.verified);
-                let section = compact_section(&installed, self.guidance.as_ref(), verified)
-                    .iter()
-                    .map(|line| wrap_indented(line, options.width))
-                    .collect::<Vec<_>>()
-                    .join("\n");
+                let section = compact_section(
+                    &installed,
+                    &self.component_coverage,
+                    self.guidance.as_ref(),
+                    verified,
+                )
+                .iter()
+                .map(|line| wrap_indented(line, options.width))
+                .collect::<Vec<_>>()
+                .join("\n");
                 blocks.push(section);
                 blocks.push(format!(
                     "Use {} for files and evidence.",
