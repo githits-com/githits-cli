@@ -189,6 +189,7 @@ integrity. On a mismatch the job fails, attaches the correct lock as the
 job summary:
 
 ```bash
+rm plugins/claude/package-lock.json   # gh does not overwrite files
 gh run download <run-id> --name claude-plugin-lock --dir plugins/claude
 bun run plugins:generate   # README states the locked dependency count
 git add plugins/claude/package-lock.json plugins/claude/README.md

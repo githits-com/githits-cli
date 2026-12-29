@@ -2367,3 +2367,102 @@ describe("resolved releases and unreviewed entries", () => {
     expect(text).not.toContain("Not reviewed");
   });
 });
+
+describe("release statements in a compact upgrade review", () => {
+  const compact = async (
+    fields: Partial<LeanChangelogStatement>,
+    surface: "cli" | "mcp" = "cli",
+  ): Promise<string[]> => {
+    const backend = structuredClone(backendResponse);
+    const changelog = backend.reviews[0]!.changelog;
+    changelog.statements!.items = [
+      {
+        version: "5.0.0",
+        source: "CHANGELOG_FILE",
+        text: "",
+        textTruncated: false,
+        classification: { tier: "MUST_ACT", ambiguous: false },
+        ...fields,
+      } as never,
+    ];
+    const text = await renderUpgradeReview(
+      createMockPackageIntelligenceService({
+        packageUpgradeReview: async () => backend,
+      }),
+      buildPackageUpgradeReviewRequest({
+        registry: "npm",
+        packageName: "zod",
+        currentVersion: "4.3.6",
+        targetVersion: "4.4.3",
+      }),
+      { json: false, surface, terminalWidth: 60 },
+    );
+    const lines = text.split("\n");
+    const start = lines.findIndex((line) => line.startsWith("5.0.0 "));
+    return lines.slice(
+      start,
+      lines.findIndex((line) => line.startsWith("Full evidence")),
+    );
+  };
+
+  it.each(["cli", "mcp"] as const)(
+    "%s: keeps nested items as an indented list with their own markers",
+    async (surface) => {
+      expect(
+        (
+          await compact(
+            {
+              text: "* breaking:\n  * `res.status()` accepts only integers greater than 99 and less than 1000\n    * throws a `RangeError` otherwise\n  - deps: send@1.0.0\n",
+            },
+            surface,
+          )
+        ).slice(0, 5),
+      ).toEqual([
+        "5.0.0 [action] * breaking:",
+        "    * `res.status()` accepts only integers greater than 99",
+        "      and less than 1000",
+        "      * throws a `RangeError` otherwise",
+        "    - deps: send@1.0.0",
+      ]);
+    },
+  );
+
+  it("puts the statement below context with nested items, after the heading", async () => {
+    expect(
+      (
+        await compact({
+          heading: "Changes",
+          context: { text: "* Parent\n  * Detail", textTruncated: false },
+          text: "  * Next",
+        })
+      ).slice(0, 3),
+    ).toEqual([
+      "5.0.0 [action] Changes * Parent",
+      "    * Detail",
+      "    * Next",
+    ]);
+  });
+
+  it("keeps a statement of one line on the line of its version", async () => {
+    expect(
+      (
+        await compact({
+          context: { text: "* Parent", textTruncated: false },
+          text: "\n* Drops Node 16\n",
+        })
+      )[0],
+    ).toBe("5.0.0 [action] * Parent * Drops Node 16");
+  });
+
+  it("marks a nested statement that was cut", async () => {
+    const lines = await compact({
+      text: "* one\n  * two\n",
+      textTruncated: true,
+    });
+    expect(lines.slice(0, 3)).toEqual([
+      "5.0.0 [action] * one",
+      "    * two...",
+      "Truncated. Use --verbose --json for full text.",
+    ]);
+  });
+});

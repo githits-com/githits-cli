@@ -633,6 +633,54 @@ describe("coverage of an upgrade on several platforms", () => {
     },
   );
 
+  it("leaves a reason to the rows that give the cause of each of its advisories", () => {
+    const [stated] = row("x64", ["CVE-1"]).reasons;
+    const reason = {
+      code: "diverged_git_fix_boundary",
+      summary: "Git history does not show whether this release has the fix.",
+      nextStep: stated!.nextStep,
+      retryAt: null,
+    };
+    // The backend sends no message for a check that the row explains.
+    const about = (fields: object = {}, message = "") => ({
+      ...check(message, {
+        advisoryId: "CVE-1",
+        component: "liba",
+        componentVersion: "2",
+      }),
+      reason: "DIVERGED_GIT_FIX_BOUNDARY",
+      nextStep: stated!.nextStep,
+      ...fields,
+    });
+    const on = (gap: ReturnType<typeof about>, fields: object = {}) =>
+      text(
+        result("x64", {
+          coverageGaps: [gap],
+          componentCoverage: [row("x64", ["CVE-1"])],
+          components: [component(["CVE-1"])],
+          reason: { ...reason, ...fields },
+        }),
+      );
+    const rows = [
+      "GitHits could not determine whether 1 bundled advisory applies.",
+      "  liba 2: 1 advisory",
+      "    Check the releases.",
+      "      1: The fix is on another branch.",
+      "        IDs: CVE-1",
+    ].join("\n");
+    expect(on(about())).toBe(rows);
+    expect(on(about(), { retryAt: "2026-12-27T10:00:00Z" })).toBe(
+      `Undecided: Read again after 2026-12-27T10:00:00Z.\n${rows}`,
+    );
+    // Nothing says that the rows explain these.
+    const kept = `Undecided: ${reason.summary}`;
+    expect(on(about({}, "The tag is missing."))).toContain(kept);
+    expect(on(about({ reason: "another_check" }))).toContain(kept);
+    expect(on(about(), { nextStep: "Ask the publisher." })).toContain(
+      `${kept} Ask the publisher.`,
+    );
+  });
+
   it("keeps the retry time of a reason that the component rows give", () => {
     const [stated] = row("x64", ["CVE-1"]).reasons;
     const reason = {

@@ -13,6 +13,7 @@ import {
   compactOriginLabels,
   detailOriginLines,
   gapOriginLines,
+  mergedOriginLines,
   originLabel,
   rowOriginLabels,
 } from "./distribution-origin.js";
@@ -353,6 +354,87 @@ describe("distribution origin labels", () => {
     // platforms still names its platform.
     expect(rowOriginLabels([row("x86"), row("arm")], [row("x86")])).toEqual([
       `x86: ${VERIFIED_KERBEROS}`,
+    ]);
+  });
+
+  it("lists the verified builds of one package on one line for the same platforms", () => {
+    const builds = (...releases: string[]) =>
+      releases.map((release) => origin({ release }));
+    const row = (platform: string, origins: DistributionOrigin[]) => ({
+      component: "MIT Kerberos",
+      componentVersion: "1",
+      platform,
+      distributionOrigins: origins,
+    });
+    const line = (...rows: ReturnType<typeof row>[]) =>
+      rowOriginLabels(rows, rows);
+    const label = (releases: string) =>
+      `Verified distribution builds: centos:7 krb5-libs ${releases} (x86_64)`;
+    expect(line(row("x86", builds("1-50", "1-51", "1-54")))).toEqual([
+      label("1-50, 1-51, 1-54"),
+    ]);
+    expect(line(row("x86", builds("1-50", "1-51")), row("arm", []))).toEqual([
+      `x86: ${label("1-50, 1-51")}`,
+    ]);
+    // The order of the architectures does not matter.
+    const on = (release: string, ...architectures: string[]) =>
+      architectures.map((architecture) => origin({ release, architecture }));
+    expect(
+      line(
+        row("x86", [
+          ...on("1-50", "x86_64", "aarch64"),
+          ...on("1-51", "aarch64", "x86_64"),
+        ]),
+      ),
+    ).toEqual([
+      "Verified distribution builds: centos:7 krb5-libs 1-50, 1-51 (x86_64, aarch64)",
+    ]);
+    // A build on other platforms, of another architecture or package stays apart.
+    expect(
+      line(row("x86", builds("1-50", "1-51")), row("arm", builds("1-51"))),
+    ).toEqual([
+      "x86: Verified distribution build: centos:7 krb5-libs 1-50 (x86_64)",
+      "Verified distribution build: centos:7 krb5-libs 1-51 (x86_64)",
+    ]);
+    expect(
+      line(
+        row("x86", [
+          ...builds("1-50"),
+          origin({ release: "1-51", architecture: "i686" }),
+          origin({ release: "1-52", packageName: "libkadm5" }),
+        ]),
+      ),
+    ).toHaveLength(3);
+    // Each declaration says what was not checked for its own release.
+    expect(
+      line(
+        row(
+          "x86",
+          builds("1-50", "1-51").map((build) => ({
+            ...build,
+            evidenceKind: "DECLARED_SBOM",
+          })),
+        ),
+      ),
+    ).toHaveLength(2);
+  });
+
+  it("lists the verified builds of one package on one line above their details", () => {
+    const entry = (distributionOrigins: DistributionOrigin[]) => [
+      { platform: "x86", distributionOrigins },
+    ];
+    expect(
+      mergedOriginLines(
+        entry([
+          origin({ release: "1-50", memberPaths: ["a.so"] }),
+          origin({ release: "1-51", memberPaths: ["a.so", "b.so"] }),
+        ]),
+        "",
+      ),
+    ).toEqual([
+      "Verified distribution builds: centos:7 krb5-libs 1-50, 1-51 (x86_64)",
+      "  File: a.so",
+      "  File: b.so (1-51)",
     ]);
   });
 });

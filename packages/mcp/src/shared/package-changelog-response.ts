@@ -529,12 +529,17 @@ export function formatChangelogVersionStatements(
   return lines;
 }
 
-/** Preserve nested lines and code, wrap prose without flattening the unit. */
-function renderStatementText(
+/**
+ * Preserve nested lines and code, wrap prose without flattening the unit. The
+ * first line follows `prefix`, and all others are below it from `base` on.
+ */
+export function renderStatementText(
   lines: string[],
   text: string,
   prefix: string,
   width: number,
+  /** `marker` keeps the bullet of the first line, for a prefix without one. */
+  { base = "      ", marker = false }: { base?: string; marker?: boolean } = {},
 ): void {
   const raw = text.split("\n");
   const first = sanitizeTerminalText((raw[0] ?? "").replace(/\t/g, "    "));
@@ -543,13 +548,17 @@ function renderStatementText(
   raw.forEach((line, index) => {
     const safe = sanitizeTerminalText(line.replace(/\t/g, "    "));
     const content =
-      index === 0 ? safe.replace(/^\s*(?:[-*+] |\d+[.)] )/, "") : safe;
+      index > 0
+        ? safe
+        : marker
+          ? safe.trimStart()
+          : safe.replace(/^\s*(?:[-*+] |\d+[.)] )/, "");
     if (!content.trim()) {
       lines.push("");
       return;
     }
     const leading = safe.match(/^ */)?.[0] ?? "";
-    const indent = index === 0 ? prefix : `      ${leading}`;
+    const indent = index === 0 ? prefix : `${base}${leading}`;
     const value = index === 0 ? content : content.trimStart();
     const isFence = value.startsWith("```") || value.startsWith("~~~");
     const nestedBullet = /^(?:[-*+]|\d+[.)]) +/.test(value.trimStart());
@@ -560,7 +569,7 @@ function renderStatementText(
         ...wrapTerminalProse(
           `${indent}${value}`,
           width,
-          index === 0 ? "      " : `${indent}${nestedBullet ? "  " : ""}`,
+          index === 0 ? base : `${indent}${nestedBullet ? "  " : ""}`,
         ),
       );
     if (isFence) fenced = !fenced;

@@ -43,13 +43,15 @@ export function originLabel(
   reference = false,
   /** Those of every origin the label stands for. */
   architectures: readonly (string | null | undefined)[] = [origin.architecture],
+  /** Those of every verified build the label stands for. */
+  releases: readonly string[] = [origin.release],
 ): string {
   const names = [...new Set(architectures.filter((name) => !!name))];
   const architecture = names.length ? ` (${names.join(", ")})` : "";
   let label: string;
   switch (kind(origin)) {
     case "VERIFIED_BUILD":
-      label = `Verified distribution build: ${subject(origin)}${architecture}`;
+      label = `Verified distribution build${releases.length > 1 ? "s" : ""}: ${subject({ ...origin, release: releases.join(", ") })}${architecture}`;
       break;
     case "DECLARED_SBOM":
       label = reference
@@ -80,9 +82,9 @@ export function compactOriginLabels(
 /**
  * Compact origin lines for one component row: the origins of the coverage
  * rows at its groups' coordinates. The same release on several platforms is
- * one label with all of its architectures. A label names its platforms unless
- * it holds on every platform of the row, even where another has no coverage
- * row.
+ * one label with all of its architectures, and verified builds of one package
+ * share one with all of their releases. A label names its platforms unless it
+ * holds on every platform of the row, even where another has no coverage row.
  */
 export function rowOriginLabels(
   groups: readonly OriginCoordinate[],
@@ -93,9 +95,7 @@ export function rowOriginLabels(
     | undefined,
 ): string[] {
   const platforms = checkedPlatforms(groups);
-  return [...releasesOf(placedOrigins(rowsAt(groups, rows))).values()].map(
-    (same) => releaseLabel(same, platforms),
-  );
+  return releaseLabels(placedOrigins(rowsAt(groups, rows)), platforms);
 }
 
 interface PlacedOrigin {
@@ -144,26 +144,51 @@ export function filesOfOnePackage(
   );
 }
 
-/** Origins that read the same but for the architecture. */
-function releasesOf(
+/**
+ * A label for each release. Verified builds of one package that are on the same
+ * platforms, for the same architectures, differ only in the release and share
+ * one label.
+ */
+function releaseLabels(
   origins: readonly PlacedOrigin[],
-): Map<string, PlacedOrigin[]> {
-  return groupBy(origins, ({ origin }) => originLabel(origin, false, []));
-}
-
-function releaseLabel(
-  same: readonly PlacedOrigin[],
   platforms: ReadonlySet<string>,
-): string {
-  const [first] = same;
-  if (!first) return "";
-  const names = platformNames(same, platforms);
-  const label = originLabel(
-    first.origin,
-    false,
-    same.map(({ origin }) => origin.architecture),
-  );
-  return names ? `${names}: ${label}` : label;
+): string[] {
+  // Origins that read the same but for the architecture are one release.
+  const releases = [
+    ...groupBy(origins, ({ origin }) =>
+      originLabel(origin, false, []),
+    ).values(),
+  ].flatMap((same) => {
+    const [first] = same;
+    if (!first) return [];
+    const { origin } = first;
+    return {
+      origin,
+      names: platformNames(same, platforms),
+      architectures: [
+        ...new Set(same.map(({ origin }) => origin.architecture)),
+      ],
+    };
+  });
+  const labels = groupBy(releases, ({ origin, names, architectures }) => [
+    names,
+    [...architectures].sort(),
+    kind(origin),
+    origin.stream ?? origin.distribution,
+    origin.packageName,
+    kind(origin) === "VERIFIED_BUILD" ? null : origin.release,
+  ]);
+  return [...labels.values()].flatMap((builds) => {
+    const [first] = builds;
+    if (!first) return [];
+    const label = originLabel(
+      first.origin,
+      false,
+      first.architectures,
+      builds.map(({ origin }) => origin.release),
+    );
+    return first.names ? `${first.names}: ${label}` : label;
+  });
 }
 
 /**
@@ -225,9 +250,7 @@ export function mergedOriginLines(
       return all.length ? ` (${sanitizeTerminalText(all.join("; "))})` : "";
     };
     return [
-      ...[...releasesOf(own).values()].map(
-        (same) => `${indent}${releaseLabel(same, platforms)}`,
-      ),
+      ...releaseLabels(own, platforms).map((label) => `${indent}${label}`),
       ...[...files.values()].map(
         (having) =>
           `${indent}  File: ${escapeLineValue(having[0]?.path ?? "")}${note(having, having[0]?.more)}`,
