@@ -408,6 +408,49 @@ describe("complete changelog pagination", () => {
     },
   );
 
+  it("repeats only the statement page whose token was refused", async () => {
+    const pages = [
+      page([statement(0)], 3),
+      page([statement(1)], 3, 1),
+      page([statement(2)], 3, 2),
+    ];
+    const sent: string[] = [];
+    let token = "old";
+    const fetchFn = mock(async (_url: unknown, init?: RequestInit) => {
+      const { variables } = JSON.parse(String(init?.body));
+      const used = new Headers(init?.headers).get("Authorization");
+      sent.push(`${variables.offset} ${used?.replace("Bearer ", "")}`);
+      if (variables.offset === 1 && token === "old")
+        return new Response("{}", { status: 401 });
+      return Response.json({
+        data: {
+          packageChangelog: {
+            package: { name: "express", registry: "NPM" },
+            source: "releases",
+            entries: [{ version: "1.0.0", body: "raw notes" }],
+            statements: pages[variables.offset],
+          },
+        },
+      });
+    });
+    const service = new PackageIntelligenceServiceImpl(
+      "https://example.com",
+      createMockTokenProvider({
+        getToken: mock(async () => token),
+        forceRefresh: mock(async () => {
+          token = "new";
+          return token;
+        }),
+      }),
+      fetchFn as unknown as typeof fetch,
+    );
+    const report = await service.packageChangelog({
+      registry: "NPM",
+      packageName: "express",
+    });
+    expect(sent).toEqual(["0 old", "1 old", "1 new", "2 new"]);
+    expect(report.statements?.items).toHaveLength(3);
+  });
   it("aborts a later statement page when the caller cancels", async () => {
     const controller = new AbortController();
     const reason = new Error("caller cancelled on statement page two");

@@ -11,9 +11,10 @@
  * - GraphQL-error classification on structured responses.
  * - Zod schemas for each query's response shape (packageInfo,
  *   packageVulnerabilities, and transitive vulnerability audits).
- * - Outer `executeWithTokenRefresh` wrapper so GraphQL-level
- *   `UNAUTHORIZED` errors — classified after the POST — continue to
- *   trigger token refresh.
+ * - The `executeWithTokenRefresh` wrapper around each request, so
+ *   GraphQL-level `UNAUTHORIZED` errors, classified after the POST,
+ *   trigger token refresh. Reports read in several pages wrap each page,
+ *   so a refresh repeats one request and not the report.
  */
 
 import { z } from "zod";
@@ -1636,6 +1637,9 @@ const graphQLErrorSchema = z.object({
   message: z.string(),
   extensions: z.record(z.string(), z.unknown()).optional(),
   path: z.array(z.union([z.string(), z.number().int()])).optional(),
+});
+const graphQLErrorsSchema = z.object({
+  errors: z.array(graphQLErrorSchema).min(1),
 });
 
 const registryRepositorySchema = z.object({
@@ -4590,47 +4594,36 @@ export class PackageIntelligenceServiceImpl
     return withServiceDiagnostics(
       this.runtime.diagnostics,
       "pkg-intel.vulnerabilities.request",
-      () =>
-        executeWithTokenRefresh({
-          getToken: () => this.tokenProvider.getToken(),
-          forceRefresh: () => this.tokenProvider.forceRefresh(),
-          shouldRefresh: isTokenRefreshableError,
-          signal,
-          executeWithToken: (token) =>
-            this.executePackageVulnerabilities(token, params, signal),
-        }),
+      () => this.executePackageVulnerabilities(params, signal),
     );
   }
 
+  /**
+   * Send one request of an operation that reads several. A refused token is
+   * renewed and only this request repeats, so pages already read are kept.
+   */
+  private requestWithTokenRefresh<T>(
+    signal: AbortSignal | undefined,
+    request: (token: string) => Promise<T>,
+  ): Promise<T> {
+    return executeWithTokenRefresh({
+      getToken: () => this.tokenProvider.getToken(),
+      forceRefresh: () => this.tokenProvider.forceRefresh(),
+      shouldRefresh: isTokenRefreshableError,
+      signal,
+      executeWithToken: request,
+    });
+  }
+
   private async executePackageVulnerabilities(
-    token: string,
     params: PackageVulnerabilitiesParams,
     signal: AbortSignal | undefined,
   ): Promise<VulnerabilityReport> {
     const report = await fetchPackageVulnerabilityReport(params, {
-      request: async ({ query, variables }) => {
-        let response: PkgseerGraphqlResponse;
-        try {
-          response = await postAdvisoryQuery({
-            endpointUrl: this.endpointUrl,
-            token,
-            query,
-            variables,
-            signal,
-            fetchFn: this.fetchFn,
-            clientHeaders: this.runtime.clientHeaders,
-            userAgent: this.runtime.userAgent,
-            diagnostics: this.runtime.diagnostics,
-          });
-        } catch (cause) {
-          if (cause instanceof PkgseerTransportError)
-            throw this.createTransportError(cause);
-          throw cause;
-        }
-        if (response.status < 200 || response.status >= 300)
-          throw this.createHttpError(response);
-        return response.parsedBody;
-      },
+      request: ({ query, variables }) =>
+        this.requestWithTokenRefresh(signal, (token) =>
+          this.fetchVulnerabilityReportPage(token, query, variables, signal),
+        ),
       graphQLError: (errors) =>
         promoteGenericVersionNotFound(this.createGraphQLError(errors), params),
     });
@@ -4639,16 +4632,58 @@ export class PackageIntelligenceServiceImpl
         throw new PackageIntelligenceValidationError(
           "No package release selected for dependency vulnerability analysis; request a version.",
         );
-      report.transitive = await this.fetchTransitiveVulnerabilityAudit(
-        token,
-        { ...report.package, version: report.package.version },
-        params.minSeverity,
-        params.advisoryScope ?? "AFFECTED",
-        params,
-        signal,
+      const identity = { ...report.package, version: report.package.version };
+      report.transitive = await this.requestWithTokenRefresh(signal, (token) =>
+        this.fetchTransitiveVulnerabilityAudit(
+          token,
+          identity,
+          params.minSeverity,
+          params.advisoryScope ?? "AFFECTED",
+          params,
+          signal,
+        ),
       );
     }
     return report;
+  }
+
+  private async fetchVulnerabilityReportPage(
+    token: string,
+    query: string,
+    variables: Record<string, unknown>,
+    signal: AbortSignal | undefined,
+  ): Promise<unknown> {
+    let response: PkgseerGraphqlResponse;
+    try {
+      response = await postAdvisoryQuery({
+        endpointUrl: this.endpointUrl,
+        token,
+        query,
+        variables,
+        signal,
+        fetchFn: this.fetchFn,
+        clientHeaders: this.runtime.clientHeaders,
+        userAgent: this.runtime.userAgent,
+        diagnostics: this.runtime.diagnostics,
+      });
+    } catch (cause) {
+      if (cause instanceof PkgseerTransportError)
+        throw this.createTransportError(cause);
+      throw cause;
+    }
+    if (response.status < 200 || response.status >= 300)
+      throw this.createHttpError(response);
+    // The report reader classifies its own GraphQL errors after this returns.
+    // A refused token has to surface here, where this request can repeat.
+    const refused = graphQLErrorsSchema.safeParse(response.parsedBody);
+    if (refused.success) {
+      const error = createPackageIntelligenceGraphQLError(
+        refused.data.errors,
+        this.runtime.clientVersion,
+      );
+      if (isTokenRefreshableError(error)) throw error;
+    }
+    return response.parsedBody;
   }
 
   private async fetchTransitiveVulnerabilityAudit(
@@ -5527,20 +5562,11 @@ export class PackageIntelligenceServiceImpl
     return withServiceDiagnostics(
       this.runtime.diagnostics,
       "pkg-intel.changelog.request",
-      () =>
-        executeWithTokenRefresh({
-          getToken: () => this.tokenProvider.getToken(),
-          forceRefresh: () => this.tokenProvider.forceRefresh(),
-          shouldRefresh: isTokenRefreshableError,
-          signal,
-          executeWithToken: (token) =>
-            this.executePackageChangelog(token, params, signal),
-        }),
+      () => this.executePackageChangelog(params, signal),
     );
   }
 
   private async executePackageChangelog(
-    token: string,
     params: PackageChangelogParams,
     signal: AbortSignal | undefined,
   ): Promise<ChangelogReport> {
@@ -5549,11 +5575,8 @@ export class PackageIntelligenceServiceImpl
     let report: ChangelogReport | undefined;
     while (nextOffset !== null) {
       const offset: number = nextOffset;
-      const page = await this.fetchPackageChangelogPage(
-        token,
-        params,
-        offset,
-        signal,
+      const page = await this.requestWithTokenRefresh(signal, (token) =>
+        this.fetchPackageChangelogPage(token, params, offset, signal),
       );
       if (offset === 0) report = page.report;
       if ((params.view ?? "statements") !== "statements") break;
