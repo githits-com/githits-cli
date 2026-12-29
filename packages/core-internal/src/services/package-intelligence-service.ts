@@ -11,9 +11,10 @@
  * - GraphQL-error classification on structured responses.
  * - Zod schemas for each query's response shape (packageInfo,
  *   packageVulnerabilities, and transitive vulnerability audits).
- * - Outer `executeWithTokenRefresh` wrapper so GraphQL-level
- *   `UNAUTHORIZED` errors — classified after the POST — continue to
- *   trigger token refresh.
+ * - The `executeWithTokenRefresh` wrapper around each request, so
+ *   GraphQL-level `UNAUTHORIZED` errors, classified after the POST,
+ *   trigger token refresh. Reports read in several pages wrap each page,
+ *   so a refresh repeats one request and not the report.
  */
 
 import { z } from "zod";
@@ -1636,6 +1637,15 @@ const graphQLErrorSchema = z.object({
   message: z.string(),
   extensions: z.record(z.string(), z.unknown()).optional(),
   path: z.array(z.union([z.string(), z.number().int()])).optional(),
+});
+/** Only what classifies an error, so an unusual sibling path hides no refusal. */
+const graphQLRefusalSchema = z.object({
+  errors: z.array(
+    z.object({
+      message: z.string(),
+      extensions: z.record(z.string(), z.unknown()).nullish(),
+    }),
+  ),
 });
 
 const registryRepositorySchema = z.object({
@@ -4266,37 +4276,9 @@ export class PackageIntelligenceServiceImpl
     decode: (body: unknown) => T,
   ): Promise<T> {
     return withServiceDiagnostics(this.runtime.diagnostics, operation, () =>
-      executeWithTokenRefresh({
-        getToken: () => this.tokenProvider.getToken(),
-        forceRefresh: () => this.tokenProvider.forceRefresh(),
-        shouldRefresh: isTokenRefreshableError,
-        signal,
-        executeWithToken: async (token) => {
-          let response: PkgseerGraphqlResponse;
-          try {
-            response = await postAdvisoryQuery({
-              endpointUrl: this.endpointUrl,
-              token,
-              query,
-              variables,
-              signal,
-              fetchFn: this.fetchFn,
-              clientHeaders: this.runtime.clientHeaders,
-              userAgent: this.runtime.userAgent,
-              diagnostics: this.runtime.diagnostics,
-            });
-          } catch (cause) {
-            if (cause instanceof PkgseerTransportError) {
-              throw this.createTransportError(cause);
-            }
-            throw cause;
-          }
-          if (response.status < 200 || response.status >= 300) {
-            throw this.createHttpError(response);
-          }
-          return decode(response.parsedBody);
-        },
-      }),
+      this.requestWithTokenRefresh(signal, async (token) =>
+        decode(await this.postQuery(token, query, variables, signal)),
+      ),
     );
   }
 
@@ -4590,47 +4572,36 @@ export class PackageIntelligenceServiceImpl
     return withServiceDiagnostics(
       this.runtime.diagnostics,
       "pkg-intel.vulnerabilities.request",
-      () =>
-        executeWithTokenRefresh({
-          getToken: () => this.tokenProvider.getToken(),
-          forceRefresh: () => this.tokenProvider.forceRefresh(),
-          shouldRefresh: isTokenRefreshableError,
-          signal,
-          executeWithToken: (token) =>
-            this.executePackageVulnerabilities(token, params, signal),
-        }),
+      () => this.executePackageVulnerabilities(params, signal),
     );
   }
 
+  /**
+   * Send one request of an operation that reads several. A refused token is
+   * renewed and only this request repeats, so pages already read are kept.
+   */
+  private requestWithTokenRefresh<T>(
+    signal: AbortSignal | undefined,
+    request: (token: string) => Promise<T>,
+  ): Promise<T> {
+    return executeWithTokenRefresh({
+      getToken: () => this.tokenProvider.getToken(),
+      forceRefresh: () => this.tokenProvider.forceRefresh(),
+      shouldRefresh: isTokenRefreshableError,
+      signal,
+      executeWithToken: request,
+    });
+  }
+
   private async executePackageVulnerabilities(
-    token: string,
     params: PackageVulnerabilitiesParams,
     signal: AbortSignal | undefined,
   ): Promise<VulnerabilityReport> {
     const report = await fetchPackageVulnerabilityReport(params, {
-      request: async ({ query, variables }) => {
-        let response: PkgseerGraphqlResponse;
-        try {
-          response = await postAdvisoryQuery({
-            endpointUrl: this.endpointUrl,
-            token,
-            query,
-            variables,
-            signal,
-            fetchFn: this.fetchFn,
-            clientHeaders: this.runtime.clientHeaders,
-            userAgent: this.runtime.userAgent,
-            diagnostics: this.runtime.diagnostics,
-          });
-        } catch (cause) {
-          if (cause instanceof PkgseerTransportError)
-            throw this.createTransportError(cause);
-          throw cause;
-        }
-        if (response.status < 200 || response.status >= 300)
-          throw this.createHttpError(response);
-        return response.parsedBody;
-      },
+      request: ({ query, variables }) =>
+        this.requestWithTokenRefresh(signal, (token) =>
+          this.postQuery(token, query, variables, signal),
+        ),
       graphQLError: (errors) =>
         promoteGenericVersionNotFound(this.createGraphQLError(errors), params),
     });
@@ -4639,16 +4610,61 @@ export class PackageIntelligenceServiceImpl
         throw new PackageIntelligenceValidationError(
           "No package release selected for dependency vulnerability analysis; request a version.",
         );
-      report.transitive = await this.fetchTransitiveVulnerabilityAudit(
-        token,
-        { ...report.package, version: report.package.version },
-        params.minSeverity,
-        params.advisoryScope ?? "AFFECTED",
-        params,
-        signal,
+      const identity = { ...report.package, version: report.package.version };
+      report.transitive = await this.requestWithTokenRefresh(signal, (token) =>
+        this.fetchTransitiveVulnerabilityAudit(
+          token,
+          identity,
+          params.minSeverity,
+          params.advisoryScope ?? "AFFECTED",
+          params,
+          signal,
+        ),
       );
     }
     return report;
+  }
+
+  /**
+   * Post one query and return its body. A refused token always throws, so the
+   * caller's `requestWithTokenRefresh` can repeat this request. Decoders may
+   * tolerate the other errors in a body or classify them after it returns.
+   */
+  private async postQuery(
+    token: string,
+    query: string,
+    variables: Record<string, unknown>,
+    signal: AbortSignal | undefined,
+  ): Promise<unknown> {
+    let response: PkgseerGraphqlResponse;
+    try {
+      response = await postAdvisoryQuery({
+        endpointUrl: this.endpointUrl,
+        token,
+        query,
+        variables,
+        signal,
+        fetchFn: this.fetchFn,
+        clientHeaders: this.runtime.clientHeaders,
+        userAgent: this.runtime.userAgent,
+        diagnostics: this.runtime.diagnostics,
+      });
+    } catch (cause) {
+      if (cause instanceof PkgseerTransportError)
+        throw this.createTransportError(cause);
+      throw cause;
+    }
+    if (response.status < 200 || response.status >= 300)
+      throw this.createHttpError(response);
+    const { data } = graphQLRefusalSchema.safeParse(response.parsedBody);
+    for (const { message, extensions } of data?.errors ?? []) {
+      // Without diagnostics: the decoder reports the errors it handles.
+      const error = createPackageIntelligenceGraphQLError([
+        { message, extensions: extensions ?? undefined },
+      ]);
+      if (isTokenRefreshableError(error)) throw error;
+    }
+    return response.parsedBody;
   }
 
   private async fetchTransitiveVulnerabilityAudit(
@@ -4665,41 +4681,22 @@ export class PackageIntelligenceServiceImpl
       );
     }
 
-    let response: PkgseerGraphqlResponse;
-    try {
-      response = await postPkgseerGraphql({
-        endpointUrl: this.endpointUrl,
-        token,
-        query: buildPackageTransitiveVulnerabilityAuditQuery(advisoryScope),
-        variables: {
-          registry: params.registry,
-          name: directIdentity.name,
-          version: directIdentity.version,
-          minSeverity,
-          scope: advisoryScope,
-          includeTransitiveAdvisoryDetails:
-            params.includeTransitiveAdvisoryDetails === true,
-        },
-        signal,
-        fetchFn: this.fetchFn,
-        clientHeaders: this.runtime.clientHeaders,
-        userAgent: this.runtime.userAgent,
-        diagnostics: this.runtime.diagnostics,
-      });
-    } catch (cause) {
-      if (cause instanceof PkgseerTransportError) {
-        throw this.createTransportError(cause);
-      }
-      throw cause;
-    }
-
-    if (response.status < 200 || response.status >= 300) {
-      throw this.createHttpError(response);
-    }
-
-    const parsed = transitiveAuditGraphQLResponseSchema.safeParse(
-      response.parsedBody,
+    const body = await this.postQuery(
+      token,
+      buildPackageTransitiveVulnerabilityAuditQuery(advisoryScope),
+      {
+        registry: params.registry,
+        name: directIdentity.name,
+        version: directIdentity.version,
+        minSeverity,
+        scope: advisoryScope,
+        includeTransitiveAdvisoryDetails:
+          params.includeTransitiveAdvisoryDetails === true,
+      },
+      signal,
     );
+
+    const parsed = transitiveAuditGraphQLResponseSchema.safeParse(body);
     if (!parsed.success) {
       throw new MalformedPackageIntelligenceResponseError(
         "Malformed response from the package-intelligence service.",
@@ -5527,20 +5524,11 @@ export class PackageIntelligenceServiceImpl
     return withServiceDiagnostics(
       this.runtime.diagnostics,
       "pkg-intel.changelog.request",
-      () =>
-        executeWithTokenRefresh({
-          getToken: () => this.tokenProvider.getToken(),
-          forceRefresh: () => this.tokenProvider.forceRefresh(),
-          shouldRefresh: isTokenRefreshableError,
-          signal,
-          executeWithToken: (token) =>
-            this.executePackageChangelog(token, params, signal),
-        }),
+      () => this.executePackageChangelog(params, signal),
     );
   }
 
   private async executePackageChangelog(
-    token: string,
     params: PackageChangelogParams,
     signal: AbortSignal | undefined,
   ): Promise<ChangelogReport> {
@@ -5549,11 +5537,8 @@ export class PackageIntelligenceServiceImpl
     let report: ChangelogReport | undefined;
     while (nextOffset !== null) {
       const offset: number = nextOffset;
-      const page = await this.fetchPackageChangelogPage(
-        token,
-        params,
-        offset,
-        signal,
+      const page = await this.requestWithTokenRefresh(signal, (token) =>
+        this.fetchPackageChangelogPage(token, params, offset, signal),
       );
       if (offset === 0) report = page.report;
       if ((params.view ?? "statements") !== "statements") break;
@@ -5628,42 +5613,28 @@ export class PackageIntelligenceServiceImpl
   ): Promise<{ report: ChangelogReport; statements?: ChangelogStatementPage }> {
     const exact = params.version !== undefined;
     const statementView = (params.view ?? "statements") === "statements";
-    let response: PkgseerGraphqlResponse;
-    try {
-      response = await postPkgseerGraphql({
-        endpointUrl: this.endpointUrl,
-        token,
-        query: packageChangelogQuery(params, offset),
-        variables: {
-          registry: params.registry,
-          name: params.packageName,
-          ...(exact
-            ? { version: params.version }
-            : {
-                fromVersion: params.fromVersion,
-                toVersion: params.toVersion,
-                limit: params.limit,
-              }),
-          ...(statementView ? { offset, tiers: params.statementTiers } : {}),
-        },
-        signal,
-        fetchFn: this.fetchFn,
-        clientHeaders: this.runtime.clientHeaders,
-        userAgent: this.runtime.userAgent,
-        diagnostics: this.runtime.diagnostics,
-      });
-    } catch (cause) {
-      if (cause instanceof PkgseerTransportError)
-        throw this.createTransportError(cause);
-      throw cause;
-    }
-    if (response.status < 200 || response.status >= 300)
-      throw this.createHttpError(response);
+    const body = await this.postQuery(
+      token,
+      packageChangelogQuery(params, offset),
+      {
+        registry: params.registry,
+        name: params.packageName,
+        ...(exact
+          ? { version: params.version }
+          : {
+              fromVersion: params.fromVersion,
+              toVersion: params.toVersion,
+              limit: params.limit,
+            }),
+        ...(statementView ? { offset, tiers: params.statementTiers } : {}),
+      },
+      signal,
+    );
     const parsed = (
       exact
         ? exactChangelogGraphQLResponseSchema
         : changelogGraphQLResponseSchema
-    ).safeParse(response.parsedBody);
+    ).safeParse(body);
     if (!parsed.success)
       throw new MalformedPackageIntelligenceResponseError(
         "Malformed response from the package-intelligence service.",
