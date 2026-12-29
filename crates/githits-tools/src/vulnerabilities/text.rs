@@ -3,6 +3,7 @@ mod bundled;
 use super::coverage::{
     Known, Listed, Open, component_check_lines, is_command_row, is_release_check,
 };
+use super::coverage_text::Release;
 use super::origins::{affected_origins, merged_lines};
 use super::outcome;
 use super::platforms::{At, id_line};
@@ -11,13 +12,14 @@ use super::project::{
     severity_band,
 };
 use super::source_checks::clock;
+use super::upgrade_coverage;
 use super::upgrade_paths::Paths;
 use super::upgrades::{self, Installed, platform_name};
 use super::{
     VulnerabilityAdvisory, VulnerabilityOutcome, VulnerabilityScope, VulnerabilitySeverity,
 };
 use crate::format::{escape_line_value, sanitize, shell_quote, wrap_terminal_prose};
-pub(super) use bundled::{batch_checks, compact_section};
+pub(super) use bundled::compact_section;
 use githits_api::{
     VulnerabilityComponentCoverage, VulnerabilityCoverageGap, VulnerabilityDistributionOrigin,
     VulnerabilityUpgradeReason,
@@ -330,6 +332,31 @@ impl VulnerabilityOutcome {
                 );
                 wrap_lines(&affected, options.width)
             });
+        }
+        if let Some(guidance) = self
+            .guidance
+            .as_ref()
+            .filter(|_| show_bundled && options.verbose)
+        {
+            let release = Release {
+                name: format!(
+                    "{} {}",
+                    package.name,
+                    package.version.as_deref().unwrap_or_default()
+                )
+                .trim()
+                .into(),
+                position: "below",
+                rows: &self.component_coverage,
+                gaps: &open.component_gaps,
+            };
+            let lookup = options.syntax == VulnerabilitySyntax::Cli;
+            let checks =
+                upgrade_coverage::blocks(&package.name, &installed, guidance, &release, lookup);
+            for block in checks {
+                let block: Vec<_> = block.iter().map(|line| format!("  {line}")).collect();
+                blocks.push(wrap_lines(&block, options.width));
+            }
         }
         let possible = open.possible_section(&affected);
         if !possible.is_empty() {
@@ -2207,35 +2234,6 @@ pub(super) fn lookup_line(ids: &[&str], lookup: bool, indent: &str) -> Vec<Strin
     vec![format!("{indent}Details: {}", advisory_lookup_command(ids))]
 }
 
-pub(super) fn verbose_coverage_gaps(
-    gaps: &[VulnerabilityCoverageGap],
-    lookup: bool,
-) -> Vec<String> {
-    let mut lines = Vec::new();
-    for gap in gaps {
-        let subject = gap
-            .advisory_id
-            .as_ref()
-            .filter(|id| !id.is_empty() && !mentions_advisory_id(&gap.message, id))
-            .map_or_else(String::new, |id| format!("{id}. "));
-        lines.push(format!(
-            "{}: {subject}{} {}",
-            gap.reason, gap.message, gap.next_step
-        ));
-        if let Some(retry) = &gap.retry_at {
-            lines.push(format!("Scheduled retry: {retry}"));
-        }
-        let ids: Vec<_> = gap
-            .advisory_id
-            .as_deref()
-            .filter(|id| !id.is_empty())
-            .into_iter()
-            .collect();
-        lines.extend(lookup_line(&ids, lookup, ""));
-    }
-    lines
-}
-
 /// The first whole minute at which a retry can help.
 pub(super) fn retry_minute(value: &str) -> Option<String> {
     let utc = OffsetDateTime::parse(value, &Rfc3339)
@@ -2357,26 +2355,6 @@ mod tests {
         );
     }
 
-    /// Mirrors the TypeScript test: verbose lines name each advisory whose
-    /// message does not.
-    #[test]
-    fn verbose_names_each_advisory_its_message_does_not() {
-        let message = "The recorded Git boundaries are not settled.";
-        let step = "Check the publisher's affected releases.";
-        let gaps = ["CVE-2024-25062", "CVE-2024-34459"]
-            .map(|id| gap("diverged_git_fix_boundary", message, step, Some(id)));
-        let verbose = verbose_coverage_gaps(&gaps, false);
-        for id in ["CVE-2024-25062", "CVE-2024-34459"] {
-            assert!(verbose.contains(&format!(
-                "diverged_git_fix_boundary: {id}. {message} {step}"
-            )));
-            assert_eq!(
-                advisory_gap_message(&gaps[0]),
-                format!("CVE-2024-25062 — {message}")
-            );
-        }
-    }
-
     #[test]
     fn a_wrapped_reason_continues_under_its_text() {
         let lines = [
@@ -2443,17 +2421,12 @@ mod tests {
                 format!("CVE-2024-1000 — {message}")
             };
             assert_eq!(advisory_gap_message(&gap), expected);
-            let verbose = verbose_coverage_gaps(&[gap], false);
-            assert_eq!(
-                verbose[0].starts_with("invalid_range: CVE-2024-1000. "),
-                !named
-            );
         }
     }
 
     /// Mirrors TypeScript: an empty advisory ID is treated as absent.
     #[test]
-    fn empty_advisory_id_adds_no_subject_or_lookup() {
+    fn empty_advisory_id_adds_no_subject() {
         let gap = gap(
             "invalid_range",
             "The range is invalid.",
@@ -2461,9 +2434,5 @@ mod tests {
             Some(""),
         );
         assert_eq!(advisory_gap_message(&gap), "The range is invalid.");
-        assert_eq!(
-            verbose_coverage_gaps(&[gap], true),
-            ["invalid_range: The range is invalid. Check it."]
-        );
     }
 }

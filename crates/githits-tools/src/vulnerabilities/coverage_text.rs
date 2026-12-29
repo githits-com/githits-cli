@@ -28,12 +28,164 @@ pub(super) struct Components<'a> {
     pub possible_listed: bool,
     /// Whether an affected row already names a row's unchecked vendor patches.
     pub patches_stated: &'a dyn Fn(&Coverage) -> bool,
-    /// Whether an affected row already lists a file of a platform.
+    /// What a suggested upgrade adds; `None` for the release itself.
+    pub upgrade: Option<Upgrade<'a>>,
+    /// Origins that the text of an affected row details.
     pub origins_stated: &'a HashSet<&'a Origin>,
 }
 
-/// A reason of a row, by its index there.
-type Reason<'a> = (usize, &'a [String]);
+/// The parts that only the rows of a suggested upgrade have.
+pub(super) struct Upgrade<'a> {
+    /// Unresolved advisories that no reason names.
+    pub unlisted: Vec<&'a Unlisted<'a>>,
+    /// Every platform with a result, also those without a row.
+    pub checked: Vec<&'a str>,
+    pub installed: &'a Release<'a>,
+}
+
+/// Unresolved advisories of a suggested upgrade's component that no row holds.
+#[derive(Clone, PartialEq)]
+pub(super) struct Unlisted<'a> {
+    pub component: &'a str,
+    pub ids: Vec<&'a str>,
+    /// Given when several platforms were compared; it then has a line of its own.
+    pub platforms: Option<String>,
+}
+
+impl Unlisted<'_> {
+    pub fn lines(&self) -> Vec<String> {
+        let count = self.ids.len() as u64;
+        let platforms = self
+            .platforms
+            .as_ref()
+            .map_or_else(String::new, |names| format!(" ({names})"));
+        let mut lines = vec![format!(
+            "{}{platforms}: {count} {} without a per-advisory check",
+            prose(self.component),
+            plural(count, "advisory", "advisories")
+        )];
+        lines.extend(listed(&self.ids, "  "));
+        lines
+    }
+}
+
+/// The installed release, whose rows an upgrade's rows can point to.
+pub(super) struct Release<'a> {
+    /// Such as `lxml 5.3.0`.
+    pub name: String,
+    /// Where its rows are from the upgrade: `above` or `below`.
+    pub position: &'static str,
+    pub rows: &'a [Coverage],
+    /// The checks that its rows print.
+    pub gaps: &'a [Gap],
+}
+
+impl Release<'_> {
+    /// An upgrade's row has the platform's name in text.
+    fn row(&self, at: &Coverage) -> Option<&Coverage> {
+        self.rows.iter().find(|row| {
+            row.component == at.component
+                && row.component_version == at.component_version
+                && platform_name(&row.platform) == platform_name(&at.platform)
+        })
+    }
+
+    fn has_origin(&self, origin: &Origin) -> bool {
+        self.rows
+            .iter()
+            .any(|row| row.distribution_origins.contains(origin))
+    }
+
+    /// Whether its row at the same place prints the same note.
+    fn has_note(&self, note: &Note<'_>, at: &Coverage) -> bool {
+        let Some(row) = self.row(at).filter(|row| row.unresolved_advisory_count > 0) else {
+            return false;
+        };
+        let rows: Vec<_> = undecided(self.rows);
+        self.gaps
+            .iter()
+            .filter(|gap| {
+                rows_for_gap(gap, &rows)
+                    .iter()
+                    .any(|own| std::ptr::eq(*own, row))
+            })
+            .filter_map(|gap| row_note(gap, row))
+            .any(|own| own.says_the_same(note))
+    }
+}
+
+/// What an upgrade's entry has in common with the installed release.
+struct Same<'a> {
+    lines: Vec<String>,
+    /// The advisories that still need their reasons.
+    rest: Vec<&'a str>,
+}
+
+/// The advisories of an upgrade's entry that the installed release has undecided
+/// for the same reasons, on every platform of the entry: a pointer to them, and
+/// the others. The first platform has all of the entry's advisories.
+fn same_as_installed<'a>(every: &[&'a Coverage], installed: &Release<'_>) -> Same<'a> {
+    let own = reasons_by_id(every[0]);
+    let places: Vec<_> = every
+        .iter()
+        .map(|entry| (*entry, installed.row(entry)))
+        .collect();
+    let known: Vec<_> = places
+        .iter()
+        .map(|(entry, row)| (*entry, row.map(reasons_by_id).unwrap_or_default()))
+        .collect();
+    let (same, rest): (Vec<_>, Vec<_>) = own.keys().copied().partition(|id| {
+        known.iter().all(|(entry, reasons)| {
+            !entry.advisory_ids.iter().any(|own| own == id) || reasons.get(id) == own.get(id)
+        })
+    });
+    if same.is_empty() {
+        return Same {
+            lines: Vec::new(),
+            rest,
+        };
+    }
+    let all = distinct(
+        places
+            .iter()
+            .filter_map(|(_, row)| *row)
+            .flat_map(|row| reasons_by_id(row).into_keys()),
+    );
+    let missing: Vec<_> = all.iter().filter(|id| !same.contains(id)).collect();
+    let (name, position) = (sanitize(&installed.name), installed.position);
+    let total = all.len() as u64;
+    let noun = plural(total, "advisory", "advisories");
+    let lines = if missing.is_empty() && rest.is_empty() {
+        vec![format!(
+            "    The same advisories, for the same reasons, as in {name}; they are listed {position}."
+        )]
+    } else if missing.is_empty() {
+        vec![format!(
+            "    The {total} {noun} listed {position} for {name}, for the same reasons, and {} more:",
+            rest.len()
+        )]
+    } else if missing.len() < same.len() {
+        // Name whichever IDs are fewer.
+        let missing: Vec<_> = missing.into_iter().map(|id| sanitize(id)).collect();
+        vec![format!(
+            "    {} of the {total} advisories listed {position} for {name}, for the same reasons: all but {}.",
+            same.len(),
+            missing.join(", ")
+        )]
+    } else {
+        let mut lines = vec![format!(
+            "    {} for the same {} as in {name}, listed {position}.",
+            same.len(),
+            plural(same.len() as u64, "reason", "reasons")
+        )];
+        lines.extend(listed(&same, "      "));
+        lines
+    };
+    Same { lines, rest }
+}
+
+/// The advisories of a row's reason that its entry lists, by the reason's index.
+type Reason<'a> = (usize, Vec<&'a str>);
 
 /// What a check adds to the row it belongs to.
 struct Note<'a> {
@@ -44,9 +196,20 @@ struct Note<'a> {
     ids: Vec<&'a str>,
     advisory_id: Option<&'a str>,
     progress: String,
-    /// Its origins, when they are not exactly the row's.
+    /// What it is about, whether or not text names it.
+    scope: HashSet<&'a Origin>,
+    /// Names its origins, when they are not exactly the row's.
     origins: Vec<String>,
     platforms: Vec<&'a str>,
+}
+
+impl Note<'_> {
+    fn says_the_same(&self, other: &Note<'_>) -> bool {
+        self.texts == other.texts
+            && self.progress == other.progress
+            && self.scope == other.scope
+            && self.ids.iter().collect::<HashSet<_>>() == other.ids.iter().collect()
+    }
 }
 
 /// The ID lists of one row, so that a repeated one becomes a pointer.
@@ -92,20 +255,12 @@ impl<'a> Lists<'a> {
     }
 
     /// The IDs of a note under a reason that has the IDs `above`.
-    fn note_lines(
-        &mut self,
-        ids: &[&'a str],
-        above: Option<&[String]>,
-        indent: &str,
-    ) -> Vec<String> {
+    fn note_lines(&mut self, ids: &[&'a str], above: Option<&[&str]>, indent: &str) -> Vec<String> {
         let own: HashSet<_> = ids.iter().copied().collect();
         let Some(above) = above else {
             return self.lines(ids, indent);
         };
-        let missing: Vec<_> = above
-            .iter()
-            .filter(|id| !own.contains(id.as_str()))
-            .collect();
+        let missing: Vec<_> = above.iter().filter(|id| !own.contains(**id)).collect();
         if above.len() - missing.len() != own.len() {
             self.lines(ids, indent)
         } else if missing.is_empty() {
@@ -128,22 +283,51 @@ impl Components<'_> {
     /// same reasons share an entry. What a check adds follows the reason it is
     /// about. Rows without an undecided advisory follow with their origins.
     pub fn lines(self) -> Vec<String> {
-        let checked = distinct(self.rows.iter().map(|row| row.platform.as_str()));
+        let checked = match &self.upgrade {
+            Some(upgrade) if !upgrade.checked.is_empty() => upgrade.checked.clone(),
+            _ => distinct(self.rows.iter().map(|row| row.platform.as_str())),
+        };
+        let unlisted = self
+            .upgrade
+            .as_ref()
+            .map_or(&[][..], |upgrade| &upgrade.unlisted);
         let (rows, settled): (Vec<_>, Vec<_>) = self
             .rows
             .iter()
             .partition(|row| row.unresolved_advisory_count > 0);
         let mut lines = Vec::new();
-        if !rows.is_empty() {
+        if !rows.is_empty() || !unlisted.is_empty() {
             lines.extend(self.statement.clone());
         }
-        for (merged, folded) in fold_rows(merge(&rows), |row| reasons_by_id(row[0])) {
+        let is_of = |rest: &Unlisted<'_>, row: &Coverage| {
+            rest.component.eq_ignore_ascii_case(&row.component)
+        };
+        let entries = fold_rows(merge(&rows), |row| reasons_by_id(row[0]));
+        for (index, (merged, folded)) in entries.iter().enumerate() {
             let every: Vec<_> = merged
                 .iter()
                 .chain(folded.iter().flatten())
                 .copied()
                 .collect();
-            self.entry(&mut lines, &rows, &merged, &folded, &every, &checked);
+            self.entry(&mut lines, &rows, merged, folded, &every, &checked);
+            // They follow the last entry of their component.
+            for rest in unlisted {
+                let later = entries[index + 1..]
+                    .iter()
+                    .any(|(next, _)| is_of(rest, next[0]));
+                if rest.platforms.is_none() && is_of(rest, merged[0]) && !later {
+                    lines.push(format!(
+                        "    {} more without a per-advisory check",
+                        rest.ids.len()
+                    ));
+                    lines.extend(listed(&rest.ids, "      "));
+                }
+            }
+        }
+        for rest in unlisted {
+            if rest.platforms.is_some() || !rows.iter().any(|row| is_of(rest, row)) {
+                lines.extend(rest.lines().iter().map(|line| format!("  {line}")));
+            }
         }
         let mut headed = false;
         for merged in merge(&settled) {
@@ -177,8 +361,30 @@ impl Components<'_> {
             0 => String::new(),
             count => format!(", {count} {CONTINUING}"),
         };
-        let counted: u64 = row.reasons.iter().map(|reason| reason.advisory_count).sum();
-        let repeated = if counted > total {
+        let installed = self.upgrade.as_ref().map(|upgrade| upgrade.installed);
+        let same = installed.map(|installed| same_as_installed(every, installed));
+        let shown: Vec<Reason<'_>> = row
+            .reasons
+            .iter()
+            .enumerate()
+            .map(|(at, reason)| {
+                let ids = reason.advisory_ids.iter().map(String::as_str);
+                let rest = |id: &&str| same.as_ref().is_none_or(|same| same.rest.contains(id));
+                (at, ids.filter(rest).collect())
+            })
+            .collect();
+        // The backend's count holds for the reason's whole list.
+        let count = |(at, ids): &Reason<'_>| {
+            let reason = &row.reasons[*at];
+            if ids.len() == reason.advisory_ids.len() {
+                reason.advisory_count
+            } else {
+                ids.len() as u64
+            }
+        };
+        let shown: Vec<_> = shown.into_iter().filter(|own| count(own) > 0).collect();
+        let open = same.as_ref().map_or(total, |same| same.rest.len() as u64);
+        let repeated = if shown.iter().map(count).sum::<u64>() > open {
             ", some with several reasons"
         } else {
             ""
@@ -201,14 +407,16 @@ impl Components<'_> {
         }
         lines.extend(self.facts(every, |origin| self.origins_stated.contains(origin)));
         lines.extend(component_check_lines(self.checks, rows, every, true));
-
-        let shown: Vec<Reason<'_>> = row
-            .reasons
-            .iter()
-            .enumerate()
-            .map(|(at, reason)| (at, reason.advisory_ids.as_slice()))
-            .collect();
-        let notes = self.notes(rows, every, &shown);
+        lines.extend(same.iter().flat_map(|same| same.lines.clone()));
+        // A pointer to the installed release stands for the reasons and for the
+        // checks that are the same there, not for what the upgrade adds to them.
+        let elsewhere = |note: &Note<'_>, at: &Coverage| {
+            let (Some(installed), Some(same)) = (installed, &same) else {
+                return false;
+            };
+            !note.ids.iter().any(|id| same.rest.contains(id)) && installed.has_note(note, at)
+        };
+        let notes = self.notes(rows, every, &shown, elsewhere);
         let mut lists = Lists {
             possible: if self.possible_listed {
                 self.possible_ids(row)
@@ -217,12 +425,13 @@ impl Components<'_> {
             },
             printed: HashMap::new(),
         };
-        let reasons = row.reasons.iter().enumerate();
-        for (step, own) in group_by(reasons, |(_, reason)| prose(&reason.next_step)) {
+        for (step, own) in group_by(&shown, |(at, _)| prose(&row.reasons[*at].next_step)) {
             if !step.is_empty() {
                 lines.push(format!("    {step}"));
             }
-            for (at, reason) in own {
+            for entry in own {
+                let (at, ids) = entry;
+                let reason = &row.reasons[*at];
                 let running = reason.progress == "continuing";
                 let still = if running {
                     format!(", {CONTINUING}")
@@ -231,15 +440,14 @@ impl Components<'_> {
                 };
                 lines.push(format!(
                     "      {}{still}: {}",
-                    reason.advisory_count,
+                    count(entry),
                     prose(&reason.summary)
                 ));
-                let ids: Vec<_> = reason.advisory_ids.iter().map(String::as_str).collect();
-                lines.extend(lists.lines(&ids, "        "));
-                let above = Some((reason.advisory_ids.as_slice(), running));
+                lines.extend(lists.lines(ids, "        "));
+                let above = Some((ids.as_slice(), running));
                 lines.extend(note_lines(
                     &notes,
-                    Some(at),
+                    Some(*at),
                     every.len(),
                     above,
                     &mut lists,
@@ -259,24 +467,36 @@ impl Components<'_> {
 
     /// The builds and unchecked vendor patches of a row.
     fn facts(&self, merged: &[&Coverage], known: impl Fn(&Origin) -> bool) -> Vec<String> {
+        let installed = self.upgrade.as_ref().map(|upgrade| upgrade.installed);
+        let in_installed =
+            |origin: &Origin| installed.is_some_and(|installed| installed.has_origin(origin));
         let origins = merged.iter().flat_map(|row| {
             row.distribution_origins
                 .iter()
-                .filter(|origin| !known(origin))
+                .filter(|origin| !known(origin) && !in_installed(origin))
                 .map(|origin| (row.platform.as_str(), origin))
         });
         let platforms = distinct(merged.iter().map(|row| row.platform.as_str()));
         let mut lines = merged_lines(&origins.collect::<Vec<_>>(), &platforms, "    ");
+        let shared = merged
+            .iter()
+            .flat_map(|row| &row.distribution_origins)
+            .any(in_installed);
+        lines.extend(installed.filter(|_| shared).map(|installed| {
+            format!(
+                "    From the same distribution builds as in {}.",
+                sanitize(&installed.name)
+            )
+        }));
         let patches: Vec<_> = merged
             .iter()
             .map(|row| {
-                let unchecked = row.unchecked_vendor_patch_member_count;
-                (unchecked > 0 && !(self.patches_stated)(row)).then(|| {
-                    let files = if unchecked < row.member_count {
-                        format!(" ({unchecked} of {} files)", row.member_count)
-                    } else {
-                        String::new()
-                    };
+                let own = unchecked_files(row);
+                let stated = (self.patches_stated)(row)
+                    || installed
+                        .and_then(|installed| installed.row(row))
+                        .is_some_and(|same| unchecked_files(same) == own);
+                own.filter(|_| !stated).map(|files| {
                     format!(
                         "    Vendor patches not checked for {} {}{files}.",
                         prose(&row.component),
@@ -328,6 +548,7 @@ impl Components<'_> {
         rows: &[&'n Coverage],
         merged: &[&'n Coverage],
         shown: &[Reason<'_>],
+        elsewhere: impl Fn(&Note<'n>, &Coverage) -> bool,
     ) -> Vec<Note<'n>> {
         let mut notes: Vec<Note<'n>> = Vec::new();
         for gap in self.gaps {
@@ -336,7 +557,7 @@ impl Components<'_> {
                 if !own.iter().any(|other| std::ptr::eq(*other, *row)) {
                     continue;
                 }
-                let Some(mut note) = row_note(gap, row) else {
+                let Some(mut note) = row_note(gap, row).filter(|note| !elsewhere(note, row)) else {
                     continue;
                 };
                 note.at = smallest_reason(shown, &note.ids);
@@ -381,6 +602,24 @@ fn listed(ids: &[&str], indent: &str) -> Vec<String> {
     } else {
         vec![id_line(ids, indent)]
     }
+}
+
+/// Which files of a row had no vendor patch check, unless each had one: empty for
+/// all of them.
+fn unchecked_files(row: &Coverage) -> Option<String> {
+    match row.unchecked_vendor_patch_member_count {
+        0 => None,
+        count if count < row.member_count => {
+            Some(format!(" ({count} of {} files)", row.member_count))
+        }
+        _ => Some(String::new()),
+    }
+}
+
+fn undecided(rows: &[Coverage]) -> Vec<&Coverage> {
+    rows.iter()
+        .filter(|row| row.unresolved_advisory_count > 0)
+        .collect()
 }
 
 /// Why a row leaves each of its advisories undecided, to compare rows.
@@ -488,15 +727,12 @@ fn rows_for_gap<'a>(gap: &Gap, rows: &[&'a Coverage]) -> Vec<&'a Coverage> {
 
 /// Whether the rows say all of a check, or print what it adds to them.
 pub(super) fn is_in_rows(gap: &Gap, rows: &[Coverage]) -> bool {
-    let undecided: Vec<_> = rows
-        .iter()
-        .filter(|row| row.unresolved_advisory_count > 0)
-        .collect();
-    // The backend sends no message for a check that the reasons explain.
-    let explained = prose(&gap.message).is_empty()
-        && gap.retry_at.is_none()
-        && gap.distribution_origins.is_empty();
-    explained || !rows_for_gap(gap, &undecided).is_empty()
+    is_explained(gap) || !rows_for_gap(gap, &undecided(rows)).is_empty()
+}
+
+/// The backend sends no message for a check that the reasons explain.
+pub(super) fn is_explained(gap: &Gap) -> bool {
+    prose(&gap.message).is_empty() && gap.retry_at.is_none() && gap.distribution_origins.is_empty()
 }
 
 /// The message and next step of a check, each whole, unless the row has the same
@@ -560,6 +796,7 @@ fn row_note<'a>(gap: &'a Gap, row: &'a Coverage) -> Option<Note<'a>> {
         ids,
         advisory_id: gap.advisory_id.as_deref().filter(|id| !id.is_empty()),
         progress: progress.join(", "),
+        scope,
         origins: if whole_row {
             Vec::new()
         } else {
@@ -578,7 +815,7 @@ fn note_lines<'a>(
     notes: &[Note<'a>],
     at: Option<usize>,
     platforms: usize,
-    above: Option<(&[String], bool)>,
+    above: Option<(&[&str], bool)>,
     lists: &mut Lists<'a>,
     indent: &str,
 ) -> Vec<String> {
@@ -738,6 +975,7 @@ mod tests {
             gap_origins: HashSet::new(),
             possible_listed: true,
             patches_stated: &|_| patches_stated,
+            upgrade: None,
             origins_stated: &HashSet::new(),
         }
         .lines()
@@ -833,6 +1071,112 @@ mod tests {
         assert!(!is_in_rows(&gap("Commit 12.", "A", Some("any")), &rows));
         // The backend sends no text for a check that the reasons explain.
         assert!(is_in_rows(&gap("", "D", None), &rows));
+    }
+
+    /// A suggested upgrade's row against the installed release's.
+    fn upgrade_lines(own: (Value, &[Gap]), theirs: (Value, &[Gap])) -> Vec<String> {
+        let parse = |row: Value| serde_json::from_value::<Vec<Coverage>>(json!([row])).unwrap();
+        let (rows, installed) = (parse(own.0), parse(theirs.0));
+        Components {
+            rows: &rows,
+            gaps: own.1,
+            checks: &[],
+            statement: None,
+            gap_origins: HashSet::new(),
+            possible_listed: false,
+            patches_stated: &|_| false,
+            upgrade: Some(Upgrade {
+                unlisted: Vec::new(),
+                checked: vec!["linux-x64"],
+                installed: &Release {
+                    name: "demo 1".into(),
+                    position: "above",
+                    rows: &installed,
+                    gaps: theirs.1,
+                },
+            }),
+            origins_stated: &HashSet::new(),
+        }
+        .lines()
+    }
+
+    #[test]
+    fn an_upgrade_tells_checks_of_different_builds_apart() {
+        let build = |release: &str| {
+            json!({
+                "evidence_kind":"verified_build","distribution":"alpine","package_type":"apk",
+                "package_name":"curl","release":release,"stream":"alpine:3.22"
+            })
+        };
+        let at = |origins: &[Value]| {
+            let mut own = row("linux-x64", &["A"], &[reason("No tag.", "stopped", &["A"])]);
+            own["distribution_origins"] = json!(origins);
+            own
+        };
+        let about = |origins: &[Value]| {
+            let mut own = gap("See the notice.", "A", None);
+            own.distribution_origins = serde_json::from_value(json!(origins)).unwrap();
+            [own]
+        };
+        let also = |own: (Value, &[Gap]), theirs: (Value, &[Gap])| {
+            upgrade_lines(own, theirs)
+                .join("\n")
+                .contains("Also: See the notice.")
+        };
+        let (first, second) = ([build("2-r0")], [build("2-r1")]);
+        assert!(!also(
+            (at(&first), &about(&first)),
+            (at(&first), &about(&first))
+        ));
+        // Each row lists its own build, so neither check names it again.
+        assert!(also(
+            (at(&second), &about(&second)),
+            (at(&first), &about(&first))
+        ));
+        // Nor is a check without a build the same as one about a build.
+        assert!(also(
+            (at(&first), &about(&[])),
+            (at(&first), &about(&first))
+        ));
+    }
+
+    #[test]
+    fn an_upgrade_points_to_shared_advisories_in_id_order() {
+        let at = |ids: &[&str], reasons: &[(&str, &[&str])]| {
+            let reasons: Vec<_> = reasons
+                .iter()
+                .map(|(summary, ids)| reason(summary, "stopped", ids))
+                .collect();
+            row("linux-x64", ids, &reasons)
+        };
+        // Fewer are missing than shared, so those are named.
+        let text = upgrade_lines(
+            (at(&["C", "B", "A"], &[("No tag.", &["C", "B", "A"])]), &[]),
+            (
+                at(
+                    &["E", "D", "C", "B", "A"],
+                    &[("No tag.", &["E", "D", "C", "B", "A"])],
+                ),
+                &[],
+            ),
+        )
+        .join("\n");
+        assert!(
+            text.contains("for the same reasons: all but D, E."),
+            "{text}"
+        );
+        // Otherwise the shared ones are.
+        let text = upgrade_lines(
+            (at(&["B", "A"], &[("No tag.", &["B", "A"])]), &[]),
+            (
+                at(&["D", "C", "B", "A"], &[("No tag.", &["D", "C", "B", "A"])]),
+                &[],
+            ),
+        );
+        let list = text
+            .iter()
+            .position(|line| line.contains("2 for the same reasons"));
+        assert_eq!(text[list.unwrap() + 1], "      IDs: A, B", "{text:?}");
     }
 
     #[test]

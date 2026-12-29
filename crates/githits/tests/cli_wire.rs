@@ -1721,8 +1721,8 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                         request.contains("vulnerabilities.upgrade_guidance.profiles"),
                         !as_json || verbose
                     );
-                    // Every layout reads the component rows. Verbose text adds
-                    // their reasons, and JSON also those of each upgrade.
+                    // Every layout reads the component rows. Verbose text and
+                    // JSON add their reasons, and the checks of each upgrade.
                     let fields = request.split_once("fields=").unwrap().1;
                     let fields = fields.split(['&', ' ']).next().unwrap().replace("%2C", ",");
                     let selects = |name| fields.split(',').any(|field| field == name);
@@ -1733,7 +1733,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                     );
                     assert_eq!(
                         selects("vulnerabilities.upgrade_guidance.coverage"),
-                        as_json
+                        as_json || verbose
                     );
                     assert!(request.contains("include_bundled_only_findings=false"));
                     respond(&mut client, "200 OK", &first);
@@ -6100,11 +6100,14 @@ mod vulnerability_batch {
                         "{words}"
                     );
                     // Compact text says that a check is open; verbose text explains it.
-                    assert_eq!(
-                        words.contains("candidate_gap: GHSA-bundle. Another check is incomplete."),
-                        verbose,
-                        "{words}"
-                    );
+                    // Without a lookup, the advisory labels its check.
+                    let check = if mcp {
+                        "Upgrade to form-data 5.0.0 1 undecided advisory GHSA-bundle: Another check is incomplete."
+                    } else {
+                        "Upgrade to form-data 5.0.0 1 undecided advisory Another check is incomplete."
+                    };
+                    assert_eq!(words.contains(check), verbose, "{words}");
+                    assert!(!words.contains("candidate_gap"), "{words}");
                     // Candidate gaps name the CLI advisory lookup; MCP has no such tool.
                     assert_eq!(
                         words.contains("Details: githits vulns GHSA-bundle"),
@@ -6280,24 +6283,22 @@ mod vulnerability_batch {
     }
 
     /// The comparison per platform is requested only for PyPI and where the layout
-    /// shows it. All text reads the component rows, verbose text also their
-    /// reasons, and JSON the coverage of each upgrade too.
+    /// shows it. All layouts read the component rows; verbose text and JSON also
+    /// their reasons and the coverage of each upgrade.
     #[test]
     fn batch_requests_only_the_evidence_its_layout_shows() {
         let base = "vulnerabilities.upgrade_paths.details,vulnerabilities.upgrade_guidance,vulnerabilities.bundled";
         let profiles = format!("{base},vulnerabilities.upgrade_guidance.profiles");
         let compact = format!("{profiles},vulnerabilities.components");
-        let verbose_text = format!("{compact},vulnerabilities.components.details");
         let compact_npm = format!("{base},vulnerabilities.components");
-        let verbose_npm = format!("{compact_npm},vulnerabilities.components.details");
         let coverage = "vulnerabilities.upgrade_guidance.coverage,vulnerabilities.components,vulnerabilities.components.details";
-        let json = format!("{base},{coverage}");
-        let full_json = format!("{profiles},{coverage}");
+        let without_profiles = format!("{base},{coverage}");
+        let everything = format!("{profiles},{coverage}");
         for (spec, flags, expected) in [
             ("pypi:requests@2.0.0", &[][..], compact.as_str()),
-            ("pypi:requests@2.0.0", &["--verbose"], &verbose_text),
-            ("pypi:requests@2.0.0", &["--json"], &json),
-            ("pypi:requests@2.0.0", &["--json", "--verbose"], &full_json),
+            ("pypi:requests@2.0.0", &["--verbose"], &everything),
+            ("pypi:requests@2.0.0", &["--json"], &without_profiles),
+            ("pypi:requests@2.0.0", &["--json", "--verbose"], &everything),
             ("npm:demo@2.0.0", &[], &compact_npm),
         ] {
             let body = json!({"results":[
@@ -6317,11 +6318,11 @@ mod vulnerability_batch {
         }
         for (spec, format, verbose, expected) in [
             ("pypi:requests@2.0.0", "text", false, compact.as_str()),
-            ("pypi:requests@2.0.0", "text", true, &verbose_text),
-            ("pypi:requests@2.0.0", "json", false, &json),
-            ("pypi:requests@2.0.0", "json", true, &full_json),
+            ("pypi:requests@2.0.0", "text", true, &everything),
+            ("pypi:requests@2.0.0", "json", false, &without_profiles),
+            ("pypi:requests@2.0.0", "json", true, &everything),
             ("npm:demo@2.0.0", "text", false, &compact_npm),
-            ("npm:demo@2.0.0", "text", true, &verbose_npm),
+            ("npm:demo@2.0.0", "text", true, &without_profiles),
         ] {
             let body = json!({"results":[
                 result(0,"non_affecting",Some("4.0.6")),result(1,"non_affecting",Some("2.0.0"))

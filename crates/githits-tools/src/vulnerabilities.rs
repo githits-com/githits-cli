@@ -13,6 +13,7 @@ pub use project::{encode_uri_component, visible_summary};
 mod severity;
 pub(crate) mod source_checks;
 mod text;
+mod upgrade_coverage;
 mod upgrade_paths;
 mod upgrades;
 
@@ -181,7 +182,8 @@ impl VulnerabilityQuery {
             Related,
             VulnerabilityGroup::Lifecycle,
         ];
-        if self.json_output || matches!(self.scope, None | Some(Affected | All)) {
+        let guidance = self.json_output || matches!(self.scope, None | Some(Affected | All));
+        if guidance {
             fields.push(VulnerabilityGroup::UpgradeGuidance);
             // Only PyPI releases ship several wheels. Compact JSON keeps the
             // comparison of each upgrade as a whole.
@@ -190,8 +192,8 @@ impl VulnerabilityQuery {
                 fields.push(VulnerabilityGroup::UpgradeProfiles);
             }
         }
-        // Verbose text still shows the checks of an upgrade on their own.
-        if self.json_output {
+        // Compact text gives the result of each upgrade, not the checks behind it.
+        if guidance && (self.json_output || self.verbose) {
             fields.push(VulnerabilityGroup::UpgradeCoverage);
         }
         fields.push(VulnerabilityGroup::Components);
@@ -225,6 +227,11 @@ impl VulnerabilityQuery {
         let mut summary = vulnerabilities.summary.take().ok_or_else(malformed)?;
         if !self.json_output {
             coverage::beside_reasons(&mut summary.coverage_gaps);
+        }
+        if !self.json_output
+            && let Some(guidance) = &mut vulnerabilities.upgrade_guidance
+        {
+            coverage::upgrades_beside_reasons(guidance);
         }
         let bundled = vulnerabilities.bundled.ok_or_else(malformed)?.groups;
         let bundled_ids: HashSet<_> = bundled

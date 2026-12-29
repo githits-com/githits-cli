@@ -3,10 +3,11 @@
 use super::text::{open_reason, plural, prose};
 use crate::sanitize;
 use githits_api::{
-    VulnerabilityBundledComponentSeverity, VulnerabilityBundledGroup, VulnerabilityPlatformGroup,
-    VulnerabilityReplacementCheck, VulnerabilityUpgradeCandidate as Candidate,
-    VulnerabilityUpgradeComparison, VulnerabilityUpgradeGuidance as Guidance,
-    VulnerabilityUpgradeReason as Reason,
+    VulnerabilityBundledComponentSeverity, VulnerabilityBundledGroup,
+    VulnerabilityComponentCoverage as Coverage, VulnerabilityCoverageGap as Gap,
+    VulnerabilityPlatformGroup, VulnerabilityReplacementCheck,
+    VulnerabilityUpgradeCandidate as Candidate, VulnerabilityUpgradeComparison,
+    VulnerabilityUpgradeGuidance as Guidance, VulnerabilityUpgradeReason as Reason,
 };
 use std::collections::HashSet;
 
@@ -197,6 +198,8 @@ struct View<'a> {
     musl: Option<&'a str>,
     reason: Option<&'a Reason>,
     rows: Vec<Row<'a>>,
+    coverage: &'a [Coverage],
+    gaps: &'a [Gap],
     /// The components the backend says the upgrade fixes. Clearing every
     /// installed advisory is not enough: the upgrade can add others. This holds
     /// while other checks run, so it does not depend on the comparison. `None` on
@@ -214,6 +217,8 @@ impl<'a> View<'a> {
             musl: None,
             reason: None,
             rows: candidate.components.iter().map(Row::from).collect(),
+            coverage: &candidate.component_coverage,
+            gaps: &candidate.coverage_gaps,
             fixes: Some(
                 candidate
                     .components
@@ -240,6 +245,8 @@ impl<'a> View<'a> {
             musl: own.and_then(|row| row.required_musl_version.as_deref()),
             reason: own.and_then(|row| row.reason.as_ref()),
             rows: own.map_or_else(Vec::new, |row| join_rows(&row.components)),
+            coverage: own.map_or(&[], |row| &row.component_coverage),
+            gaps: own.map_or(&[], |row| &row.coverage_gaps),
             fixes: None,
         }
     }
@@ -1104,6 +1111,87 @@ fn upgrade_sentence(
         format!("No upgrade is confirmed to fix {them}: {phrases}.")
     };
     pending.map_or_else(|| lead.clone(), |pending| format!("{lead} {pending}"))
+}
+
+/// The suggested upgrades with the checks behind each result.
+pub(super) struct Compared<'a> {
+    /// The affected platforms that were compared when others were not, in a
+    /// report without a comparison per platform.
+    pub scope: String,
+    pub upgrades: Vec<(&'a str, Vec<ComparedOn<'a>>)>,
+}
+
+/// One suggested upgrade's result, on one platform if they were compared apart.
+pub(super) struct ComparedOn<'a> {
+    pub platform: Option<String>,
+    /// Confirmed advisories that no installed component has.
+    pub added: Vec<&'a str>,
+    pub package_affected: bool,
+    pub reason: Option<&'a Reason>,
+    pub components: Vec<ComparedComponent<'a>>,
+    pub coverage: &'a [Coverage],
+    pub gaps: &'a [Gap],
+}
+
+/// The advisories that a component of an upgrade is not free of.
+pub(super) struct ComparedComponent<'a> {
+    pub name: &'a str,
+    pub unresolved: Vec<&'a str>,
+    pub confirmed: Vec<&'a str>,
+}
+
+impl<'a> ComparedOn<'a> {
+    fn new(groups: &[&'a Installed<'a>], view: &View<'a>, platform: Option<String>) -> Self {
+        let installed = advisories_by_component(groups.iter().copied());
+        let both = |one: &[&'a str], other: &[&'a str]| distinct([one, other].concat());
+        Self {
+            platform,
+            added: compare(&installed, view, false).added,
+            package_affected: view.package_check == "affected",
+            reason: view.reason,
+            components: view
+                .rows
+                .iter()
+                .map(|row| ComparedComponent {
+                    name: row.component,
+                    unresolved: both(&row.unresolved, &row.unresolved_candidate),
+                    confirmed: both(&row.remaining, &row.introduced),
+                })
+                .collect(),
+            coverage: view.coverage,
+            gaps: view.gaps,
+        }
+    }
+}
+
+pub(super) fn compared<'a>(groups: &'a [Installed<'a>], guidance: &'a Guidance) -> Compared<'a> {
+    let wheels = wheels(groups, &guidance.candidates);
+    let scope = scope(groups, &guidance.candidates);
+    let results = |index: usize| {
+        if wheels.is_empty() {
+            return vec![ComparedOn::new(&scope.compared, &scope.views[index], None)];
+        }
+        wheels
+            .iter()
+            .map(|wheel| {
+                let name = wheel_names(&[wheel], &wheels);
+                ComparedOn::new(&wheel.groups, &wheel.views[index], Some(name))
+            })
+            .collect()
+    };
+    Compared {
+        upgrades: guidance
+            .candidates
+            .iter()
+            .enumerate()
+            .map(|(index, candidate)| (candidate.version.as_str(), results(index)))
+            .collect(),
+        scope: if wheels.is_empty() {
+            scope.platforms
+        } else {
+            String::new()
+        },
+    }
 }
 
 /// One row per suggested upgrade and result for a verbose batch, which also

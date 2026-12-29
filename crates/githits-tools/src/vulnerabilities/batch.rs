@@ -1,5 +1,6 @@
-use super::coverage::{Known, Open};
+use super::coverage::{Known, Open, coverage_gaps};
 use super::coverage_json::{self, Codes};
+use super::coverage_text::Release;
 use super::{
     VulnerabilitySyntax, VulnerabilityTextOptions, malformed,
     outcome::{
@@ -9,9 +10,10 @@ use super::{
     platforms::At,
     project::{guidance_json, path_details_json},
     text::{
-        advisory_sources, batch_advisory_blocks, batch_checks, compact_section, keep_lookup_whole,
-        prose, upgrade_review_action, verbose_flag, wrap_lines,
+        advisory_sources, batch_advisory_blocks, compact_section, keep_lookup_whole, prose,
+        upgrade_review_action, verbose_flag, wrap_lines,
     },
+    upgrade_coverage,
     upgrade_paths::Paths,
     upgrades::{self, Installed},
 };
@@ -97,8 +99,8 @@ impl<'a> VulnerabilityBatchQuery<'a> {
         {
             fields.push(VulnerabilityGroup::UpgradeProfiles);
         }
-        // Verbose text still shows the checks of an upgrade on their own.
-        if format == Format::Json {
+        // Compact text gives the result of each upgrade, not the checks behind it.
+        if format == Format::Json || verbose {
             fields.push(VulnerabilityGroup::UpgradeCoverage);
         }
         fields.push(VulnerabilityGroup::Components);
@@ -116,6 +118,9 @@ impl<'a> VulnerabilityBatchQuery<'a> {
         for assessment in results.iter_mut().flatten() {
             if format == Format::Text {
                 super::coverage::beside_reasons(&mut assessment.coverage_gaps);
+                if let Some(guidance) = &mut assessment.upgrade_guidance {
+                    super::coverage::upgrades_beside_reasons(guidance);
+                }
             }
             // The REST response retains uppercase GraphQL reason names.
             for reason in &mut assessment.assessment_reasons {
@@ -569,6 +574,8 @@ fn target_body(
             options.verbose,
         );
         if let Some(guidance) = guidance.filter(|_| options.verbose) {
+            let checks = coverage_gaps(guidance.coverage_gaps.iter(), lookup, &[], true);
+            section.extend(checks.iter().map(|line| format!("  {line}")));
             section.extend(upgrades::batch_rows(package_name, &installed, guidance));
         }
         sections.push(section);
@@ -576,7 +583,24 @@ fn target_body(
     sections.push(open.possible_section(sections.first().map_or(&[], Vec::as_slice)));
     sections.extend(open.sections());
     if let Some(guidance) = guidance.filter(|_| options.verbose) {
-        sections.extend(batch_checks(package_name, guidance, lookup));
+        let installed_release = Release {
+            name: format!(
+                "{package_name} {}",
+                assessment.version.as_deref().unwrap_or_default()
+            )
+            .trim()
+            .into(),
+            position: "above",
+            rows: coverage,
+            gaps: &open.component_gaps,
+        };
+        sections.extend(upgrade_coverage::blocks(
+            package_name,
+            &installed,
+            guidance,
+            &installed_release,
+            lookup,
+        ));
     }
     for section in sections.iter().filter(|section| !section.is_empty()) {
         body.push(String::new());
