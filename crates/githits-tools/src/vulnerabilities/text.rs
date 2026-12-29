@@ -1740,6 +1740,9 @@ pub(crate) fn assessment_reason(reason: &str) -> Option<&'static str> {
         "DIVERGED_GIT_FIX_BOUNDARY" => {
             "The fix history diverges on this branch. Check the original fix and branch"
         }
+        "SOURCE_CONFLICT" => {
+            "Independent sources disagree about whether this release is affected. Check the sources before choosing a fix"
+        }
         "SHIPPED_COMPONENTS_INCOMPLETE" => "Bundled-component checks are incomplete",
         "CVE_ENVIRONMENT_UNPROVED" => "The environment required by the CVE could not be verified",
         "FIX_CATALOGUE_UNAVAILABLE" => "The fix catalogue is unavailable",
@@ -2409,6 +2412,19 @@ mod tests {
             report_assessment_reason(reason, &[]),
             Some("Bundled-component checks are incomplete")
         );
+    }
+
+    /// Mirrors the TypeScript wording table.
+    #[test]
+    fn source_conflict_tells_the_reader_to_check_the_sources() {
+        for reason in ["SOURCE_CONFLICT", "source_conflict"] {
+            assert_eq!(
+                assessment_reason(reason),
+                Some(
+                    "Independent sources disagree about whether this release is affected. Check the sources before choosing a fix"
+                )
+            );
+        }
     }
 
     /// Mirrors the TypeScript test: identical messages that do not name their
