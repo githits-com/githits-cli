@@ -9,7 +9,7 @@ production still lacks. It replaces the 2026-12-29 audit of 0.50.0 against
 production.
 
 **Result.** Text matches in nearly every case, package reports included. The
-remaining differences are [accepted](#accepted-changes), except three open
+remaining differences are [accepted](#accepted-changes), except four open
 [public API gaps](#public-api-gaps). The audit also found two
 [native defects](#native-defects), both fixed since, and
 [backend issues](#backend-issues) that need no client change.
@@ -132,6 +132,7 @@ fields the TypeScript client selects.
 | Title of each bundled advisory in verbose batches | Batch `bundledAdvisoryGroups` advisory titles | `summary` on `advisories` of `BatchVulnerabilityAssessment`, unless `include_bundled_only_findings` is false | Adopted |
 | Whether each upgrade review advisory was fully assessed | `assessmentStatus` and `assessmentReasons` | The same fields in snake case on the current and target advisories of an upgrade review | Adopted |
 | All affected version ranges of a vulnerable dependency in `--transitive` JSON. Native gives only the ranges that match the resolved version. Text is the same. | `affectedRanges` on transitive occurrences | None. Dependency findings have `matched_affected_version_ranges`. | Not decided |
+| Fewer details reports per day. Source reports are read one ID per request, so native memray details costs 167 to 171 units against 56. See [timings](#timings). | `sourceDetails` on each page of advisories | None. `GET /v1/vulnerabilities/{id}` takes one ID. | Not decided |
 | `example --explain` | `includeExplanation` on the REST request | An explanation option on `ExampleRequest`. Native returns `UNSUPPORTED_OPTION` before generation. | Not planned yet |
 
 ## Accepted changes
@@ -217,8 +218,13 @@ faster there, with more requests and bytes. Of the 3070 KB that its 164 source
 reports take for memray, about 390 KB is printed. The rest is the combined
 advisory result (2206 KB), affected versions and ranges (421 KB) and package
 groups (45 KB), which the public API always sends and has no option to leave
-out. Running two memray details cases at once reached the rate limit of the
-development service on both clients.
+out.
+
+Two native memray details reports in one minute use 338 of the 360 requests that
+a user has per minute, so little else fits beside them. One report costs 167 to
+171 units against 56 on TypeScript. An ordinary account has 1,000 units per UTC
+day, so 5 such reports fit natively against 17. The daily allowance is from the
+backend code, not measured.
 
 ## Local checks
 

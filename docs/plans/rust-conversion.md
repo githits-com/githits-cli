@@ -8,7 +8,7 @@
 clients from main on the development services. Text matches in nearly every
 case, package reports included. The public API fields that native reads are not
 in production yet, and cutover waits for them. Then repeat the audit there. The
-audit's [gap table](rust-parity-audit.md#public-api-gaps) lists the three rows
+audit's [gap table](rust-parity-audit.md#public-api-gaps) lists the four rows
 that still have no field.
 
 ### Recommended order of work
@@ -162,8 +162,9 @@ selectors.
 All of them are merged but not yet in production. `pkg vulns`, `pkg info` and
 `pkg upgrade-review` read every one.
 
-The table's other three rows have no field yet: bundled files of excluded
-advisories, all ranges of a vulnerable dependency, and `example --explain`.
+The table's other four rows have no field yet: bundled files of excluded
+advisories, all ranges of a vulnerable dependency, source reports for several
+advisories in one request, and `example --explain`.
 
 **Cut at the switch.** Cutover drops verbose data that no reader needs. Do not
 add public API fields for the audit's
