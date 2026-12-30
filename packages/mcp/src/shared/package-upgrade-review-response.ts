@@ -1906,14 +1906,17 @@ function formatAdvisoryProse(
   // Diff rows have no concrete report on the producer; NOT_ASSESSED adds no evidence.
   if (uncertainty !== undefined && advisory.assessmentStatus !== "NOT_ASSESSED")
     parts.push(safeRiskText(uncertainty));
-  // The diff row and the target's own assessment can each name a disagreement.
-  const notice = targetAdvisoryNotice([
-    ...(advisory.assessmentReasons ?? []),
-    ...(versionReasons ?? []),
-  ]);
+  // The diff row and the release's own assessment can each carry reasons.
+  const allReasons = [
+    ...new Set([
+      ...(advisory.assessmentReasons ?? []),
+      ...(versionReasons ?? []),
+    ]),
+  ];
+  const notice = targetAdvisoryNotice(allReasons);
   if (notice) parts.push(version ? `${version}: ${notice}` : notice);
-  // A target notice can already state a reason the diff row repeats.
-  const reasons = assessmentExplanations(advisory.assessmentReasons).filter(
+  // The notice already states its disagreements.
+  const reasons = [...new Set(assessmentExplanations(allReasons))].filter(
     (reason) => !notice?.includes(reason),
   );
   if (reasons.length) parts.push(reasons.join("; "));

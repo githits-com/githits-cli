@@ -1734,6 +1734,14 @@ async fn verbose_text_states_each_reason_of_an_advisory_once() {
             json!(["reviewed_fix_disagreement", "source_conflict"]),
             format!("2.0.0: {disagreement} {conflict}."),
         ),
+        (
+            json!(["package_review_unproved", "PACKAGE_REVIEW_UNPROVED"]),
+            "The reviewed advisory could not be verified against the maintainer's repository and revision".to_owned(),
+        ),
+        (
+            json!(["package_patch_spelling_unproved"]),
+            "The advisory's prerelease fix version could not be matched to a published version, so it is not recommended yet".to_owned(),
+        ),
     ] {
         let row = json!({"id":"OPEN-1","aliases":[],"summary":"Title","fixed_in":["3.0.0"]});
         let mut own = row.clone();
