@@ -263,9 +263,10 @@ impl UpgradeReviewQuery {
     pub async fn run(self, api: &impl UpgradeReviewApi) -> Result<UpgradeReviewOutcome, ToolError> {
         use UpgradeReviewGroup::{
             Changelog, ChangelogBody, Compatibility, DependencyIssues, DirectDependencies,
-            DirectSecurityAllPublications, DirectSecurityPublications, Lifecycle, MigrationGuides,
-            RiskCoverage, StatementClassification, StatementCoverage, StatementFullText,
-            TransitiveDependencies, TransitiveSecurity, TransitiveSecurityPublications,
+            DirectSecurityAllPublications, DirectSecurityAssessment, DirectSecurityPublications,
+            Lifecycle, MigrationGuides, ResolvedVersions, RiskCoverage, StatementClassification,
+            StatementCoverage, StatementFullText, TransitiveDependencies, TransitiveSecurity,
+            TransitiveSecurityPublications,
         };
         let compact = !self.verbose;
         let coverage_only = compact && self.packages.len() > 1;
@@ -279,7 +280,12 @@ impl UpgradeReviewQuery {
             Lifecycle,
             DirectDependencies,
             Compatibility,
+            ResolvedVersions,
         ];
+        // Compact JSON gives counts, not assessment details.
+        if !compact || self.format == Format::Text {
+            fields.push(DirectSecurityAssessment);
+        }
         if !compact {
             fields.insert(3, TransitiveDependencies);
         }

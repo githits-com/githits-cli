@@ -31,7 +31,9 @@ pub struct UpgradeReviewPackage<'a> {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UpgradeReviewGroup {
+    ResolvedVersions,
     Lifecycle,
+    DirectSecurityAssessment,
     DirectSecurityAllPublications,
     TransitiveSecurityPublications,
     DirectSecurityPublications,
@@ -52,7 +54,9 @@ pub enum UpgradeReviewGroup {
 impl UpgradeReviewGroup {
     fn selector(self) -> &'static str {
         match self {
+            Self::ResolvedVersions => "resolved_versions",
             Self::Lifecycle => "lifecycle",
+            Self::DirectSecurityAssessment => "security.direct.assessment",
             Self::DirectSecurityAllPublications => "security.direct.all_publications",
             Self::TransitiveSecurityPublications => "security.transitive.publications",
             Self::DirectSecurityPublications => "security.direct.publications",
@@ -91,6 +95,10 @@ pub struct UpgradeReview {
     pub name: String,
     pub current_version: String,
     pub target_version: String,
+    /// Exact releases reviewed, with `ResolvedVersions`. Each is null when no
+    /// release matched its request.
+    pub current_resolved_version: Option<String>,
+    pub target_resolved_version: Option<String>,
     pub latest_version: Option<String>,
     pub version_delta: String,
     pub unknown_details: Vec<UpgradeUnknownEvidence>,
@@ -181,6 +189,9 @@ pub struct UpgradeVersionSecurity {
 
 #[derive(Debug, Deserialize)]
 pub struct UpgradeAdvisory {
+    /// With `DirectSecurityAssessment`, on the advisories of the current and
+    /// target release only. A comparison row has no single assessment.
+    pub assessment_status: Option<String>,
     pub assessment_reasons: Option<Vec<String>>,
     pub id: Option<String>,
     pub aliases: Vec<String>,

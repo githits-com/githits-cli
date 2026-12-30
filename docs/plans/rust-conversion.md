@@ -6,11 +6,12 @@
 14 tools plus `quick_start`, the retained CLI commands and the local stdio
 host. The [macOS parity audit](rust-parity-audit.md) compared both release
 builds against production. Code, discovery, changelog and dependency tools
-match apart from small error, rounding and input differences. The gap that
-blocks cutover is package reports: `pkg vulns`, `pkg info` and verbose
-`pkg upgrade-review`. Most of the missing evidence is on the public API's main
-branch but not in production, and the rest needs one more approved API change.
-The native defects that needed no new API data are fixed.
+match apart from small error, rounding and input differences. The gap was in
+package reports: `pkg vulns`, `pkg info` and verbose `pkg upgrade-review`.
+Native now reads the public API fields that close it. They work on the
+development service, and cutover waits until they are in production. The audit's
+[gap table](rust-parity-audit.md#public-api-gaps) lists the two rows that still
+have no field.
 
 ### Recommended order of work
 
@@ -160,8 +161,8 @@ shared JSON contract.
 names each field and its state. All additions are opt-in through `fields`
 selectors.
 
-All of them are merged but not yet in production. `pkg vulns` and `pkg info` read every one. `pkg upgrade-review` still lacks the
-assessment status and reasons of each advisory.
+All of them are merged but not yet in production. `pkg vulns`, `pkg info` and
+`pkg upgrade-review` read every one.
 
 `example --explain` needs an option on the example request and is not in these
 changes.
@@ -176,8 +177,7 @@ across all advisory streams. Rust returns a retryable error on changed
 pages. TypeScript restarts once and reports incomplete results from
 the latest attempt if churn persists.
 
-**Upgrade review.** Verify assessment status and reasons on direct and
-transitive advisory changes and check the
+**Upgrade review.** Check the
 [MCP client size limit](open-backlog.md#mcp-output-size-for-large-upgrade-reviews)
 on large reports.
 
