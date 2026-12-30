@@ -1261,9 +1261,9 @@ impl Text {
             if let Some(notice) = advisory
                 .assessment_reasons
                 .as_deref()
-                .and_then(crate::vulnerabilities::reviewed_fix_notice)
+                .and_then(crate::vulnerabilities::target_advisory_notice)
             {
-                self.wrapped("      ", notice, "        ", "");
+                self.wrapped("      ", &notice, "        ", "");
             }
         }
         if advisories.len() > 2 {
@@ -1301,7 +1301,7 @@ impl Text {
             .filter_map(|row| {
                 Some((
                     row.id.as_deref()?,
-                    crate::vulnerabilities::reviewed_fix_notice(
+                    crate::vulnerabilities::target_advisory_notice(
                         row.assessment_reasons.as_deref()?,
                     )?,
                 ))

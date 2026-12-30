@@ -61,6 +61,7 @@ import {
   noSeverityMatch,
   reviewedFixNotice,
   severityFilterHint,
+  sourceConflictNotice,
 } from "./vulnerability-assessment.js";
 
 export type VersionDelta =
@@ -419,7 +420,7 @@ function summarizeReview(
           id,
           summary: compactAdvisorySummary(summary),
           notice: text
-            ? reviewedFixNotice(assessmentReasons ?? undefined)
+            ? targetAdvisoryNotice(assessmentReasons ?? undefined)
             : undefined,
           severity,
           severityLabel: lowerEnum(severityLabel),
@@ -1826,6 +1827,20 @@ function formatVulnerabilitySection(
   return lines;
 }
 
+/**
+ * Notices for a target advisory: the source disagreements that tell the reader
+ * to check the sources before choosing this release.
+ */
+function targetAdvisoryNotice(
+  reasons: readonly string[] | undefined,
+): string | undefined {
+  return (
+    [reviewedFixNotice(reasons), sourceConflictNotice(reasons)]
+      .filter(Boolean)
+      .join(" ") || undefined
+  );
+}
+
 function appendAdvisoryLines(
   lines: string[],
   label: string,
@@ -1842,7 +1857,7 @@ function appendAdvisoryLines(
   // Diff rows can lack the concrete version's assessment.
   const notices = new Map(
     assessed?.advisories.flatMap((row) => {
-      const notice = reviewedFixNotice(row.assessmentReasons);
+      const notice = targetAdvisoryNotice(row.assessmentReasons);
       return row.id && notice ? [[row.id, notice] as const] : [];
     }),
   );
@@ -1892,7 +1907,10 @@ function formatAdvisoryProse(
     parts.push(safeRiskText(uncertainty));
   const notice = reviewedFixNotice(advisory.assessmentReasons) ?? versionNotice;
   if (notice) parts.push(version ? `${version}: ${notice}` : notice);
-  const reasons = assessmentExplanations(advisory.assessmentReasons);
+  // A target notice can already state a reason the diff row repeats.
+  const reasons = assessmentExplanations(advisory.assessmentReasons).filter(
+    (reason) => !notice?.includes(reason),
+  );
   if (reasons.length) parts.push(reasons.join("; "));
   if (advisory.summary) parts.push(advisory.summary);
   if (advisory.fixedIn?.length)

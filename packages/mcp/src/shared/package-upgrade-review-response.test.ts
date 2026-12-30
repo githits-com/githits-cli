@@ -1969,6 +1969,43 @@ it("shows a bundled component and a reviewed fix disagreement once each in the s
   }
 });
 
+it("tells the reader once to check conflicting sources for a target advisory", async () => {
+  const backend = structuredClone(backendResponse);
+  const security = backend.reviews[0]!.security;
+  // The diff row repeats the target's reason; the sentence still prints once.
+  security.added[0]!.assessmentReasons = ["SOURCE_CONFLICT"];
+  security.target!.advisories = [
+    { ...security.added[0]!, assessmentReasons: ["SOURCE_CONFLICT"] },
+  ];
+  const service = createMockPackageIntelligenceService({
+    packageUpgradeReview: async () => backend,
+  });
+  for (const verbose of [false, true]) {
+    const request = buildPackageUpgradeReviewRequest({
+      registry: "npm",
+      packageName: "zod",
+      currentVersion: "4.3.6",
+      targetVersion: "4.4.3",
+      verbose,
+    });
+    for (const surface of ["cli", "mcp"] as const)
+      for (const terminalWidth of [40, 80]) {
+        const text = (
+          await renderUpgradeReview(service, request, {
+            json: false,
+            surface,
+            terminalWidth,
+          })
+        ).replace(/\s+/g, " ");
+        expect(
+          text.split(
+            "Independent sources disagree about whether this release is affected. Check the sources before choosing a fix",
+          ),
+        ).toHaveLength(2);
+      }
+  }
+});
+
 it("distinguishes hidden upgrade findings from a clean version or dependency tree", async () => {
   const backend = structuredClone(backendResponse);
   backend.reviews[0]!.unknownDetails = [

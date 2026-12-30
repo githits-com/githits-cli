@@ -2009,6 +2009,21 @@ pub(crate) fn reviewed_fix_notice(reasons: &[String]) -> Option<&'static str> {
         .then_some(REVIEWED_FIX)
 }
 
+/// Notices for a target advisory: the source disagreements that tell the
+/// reader to check the sources before choosing this release.
+pub(crate) fn target_advisory_notice(reasons: &[String]) -> Option<String> {
+    let conflict = reasons
+        .iter()
+        .any(|reason| reason.eq_ignore_ascii_case("SOURCE_CONFLICT"))
+        .then(|| assessment_reason("SOURCE_CONFLICT").map(|text| format!("{text}.")))
+        .flatten();
+    let notices = [reviewed_fix_notice(reasons).map(str::to_owned), conflict]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+    (!notices.is_empty()).then(|| notices.join(" "))
+}
+
 /// A report reason. Listed gaps state why shipped-code checks are incomplete,
 /// including a remainder gap for checks beyond the backend's display limit, so
 /// the summary reason is not repeated above them. A reason about one advisory
@@ -2402,6 +2417,22 @@ mod tests {
                 )
             );
         }
+    }
+
+    /// Mirrors the TypeScript target notice: each disagreement once, in order.
+    #[test]
+    fn a_target_notice_names_each_source_disagreement() {
+        let reasons = |codes: &[&str]| codes.iter().map(|c| (*c).to_owned()).collect::<Vec<_>>();
+        let conflict = "Independent sources disagree about whether this release is affected. Check the sources before choosing a fix.";
+        assert_eq!(
+            target_advisory_notice(&reasons(&["source_conflict"])).as_deref(),
+            Some(conflict)
+        );
+        assert_eq!(
+            target_advisory_notice(&reasons(&["REVIEWED_FIX_DISAGREEMENT", "SOURCE_CONFLICT"])),
+            Some(format!("{REVIEWED_FIX} {conflict}"))
+        );
+        assert_eq!(target_advisory_notice(&reasons(&["FUTURE_REASON"])), None);
     }
 
     #[test]
