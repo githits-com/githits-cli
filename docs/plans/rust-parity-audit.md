@@ -151,6 +151,7 @@ accepted. List them in the cutover release notes.
 | Linked symbol names in bundled matches | Internal matching detail. The file, source and verdict carry the evidence. |
 | `contentDigest` and `assessedContentDigest` | Copied source fingerprints. Native keeps `sourceContentChanged`, which states the consequence. |
 | `affectedEntryIndices` and `sourceModifiedNs` | Internal positions and nanosecond timestamps. |
+| Related advisory `assessmentComplete` | The public API does not send it. Each of the advisory's evidence rows keeps its own `complete`. Found in verbose JSON for `vcpkg:openexr@3.4.4`, which therefore does not match exactly. |
 | Finding `relationship` | Always `PACKAGE` for these rows. Related advisories have their own list. |
 | Transitive `calculatedAt`, per-package `nonAffectingCount`, and `publishedAt` and `modifiedAt` on each row | JSON only. The approved public API design leaves them out. |
 | `changelog.sampledEntries` | Repeated all four entries of `changelog.entries` in the Express 5.0.0 to 5.2.1 report. |

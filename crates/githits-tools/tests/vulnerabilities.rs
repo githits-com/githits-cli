@@ -4365,20 +4365,103 @@ async fn only_an_unfiltered_check_of_a_release_asks_for_examples() {
         }),
     ];
     for (index, (target, change)) in changes.into_iter().enumerate() {
-        let api = Fixture::new([Err(ApiError::InvalidConfiguration)]);
-        let mut args = input(target, Format::Text);
-        change(&mut args);
-        let _ = args.prepare().unwrap().run(&api).await;
-        let calls = api.calls.lock().unwrap();
-        let asked = calls[0]
-            .fields
-            .contains(&VulnerabilityGroup::NonAffectingExamples);
-        assert_eq!(asked, index == 0, "case {index}");
-        assert!(
-            !calls[0]
+        for (format, verbose, details) in MODES {
+            let api = Fixture::new([Err(ApiError::InvalidConfiguration)]);
+            let mut args = input(target, format);
+            args.verbose = Some(verbose);
+            args.details = Some(details);
+            change(&mut args);
+            let _ = args.prepare().unwrap().run(&api).await;
+            let calls = api.calls.lock().unwrap();
+            let asked = calls[0]
                 .fields
-                .contains(&VulnerabilityGroup::UpstreamAdvisories)
-        );
+                .contains(&VulnerabilityGroup::NonAffectingExamples);
+            let case = format!("case {index}, verbose {verbose}, details {details}");
+            assert_eq!(asked, index == 0, "{case}");
+            assert!(
+                !calls[0]
+                    .fields
+                    .contains(&VulnerabilityGroup::UpstreamAdvisories),
+                "{case}"
+            );
+        }
+    }
+}
+
+/// Format, verbose and details of each view.
+const MODES: [(Format, bool, bool); 8] = [
+    (Format::Text, false, false),
+    (Format::Text, true, false),
+    (Format::Text, false, true),
+    (Format::Text, true, true),
+    (Format::Json, false, false),
+    (Format::Json, true, false),
+    (Format::Json, false, true),
+    (Format::Json, true, true),
+];
+
+/// Without an example the report still says how recent its data is.
+#[tokio::test]
+async fn a_clean_report_without_examples_keeps_the_latest_edit() {
+    use githits_tools::VulnerabilitySyntax::Cli;
+    let mut empty = clean_page();
+    empty["vulnerabilities"]["non_affecting_examples"]["entries"] = json!([]);
+    for verbose in [false, true] {
+        let mut args = input("npm:fixture@2.0.0", Format::Text);
+        args.verbose = Some(verbose);
+        let api = Fixture::new([Ok(empty.clone())]);
+        let report = args.prepare().unwrap().run(&api).await.unwrap();
+        let text = report.text(githits_tools::VulnerabilityTextOptions {
+            verbose,
+            ..text_options(Cli)
+        });
+        assert_eq!(text.matches("Latest advisory edit: 2026-09-10").count(), 1);
+        assert!(!text.to_lowercase().contains("example"), "{text}");
+        assert!(!text.contains("Source-reported"), "{text}");
+        let mut args = input("npm:fixture@2.0.0", Format::Json);
+        args.verbose = Some(verbose);
+        let api = Fixture::new([Ok(empty.clone())]);
+        let report = args.prepare().unwrap().run(&api).await.unwrap();
+        let summary = &report.json()["summary"];
+        assert_eq!(summary["latestAdvisoryModifiedAt"], "2026-09-10T03:50:18Z");
+        for absent in ["nonAffectingExamples", "samplePublishers"] {
+            assert!(summary.get(absent).is_none(), "{summary}");
+        }
+    }
+}
+
+/// The request failed, so the caller gets its code and whether to retry. A null
+/// page without an error is only unavailable evidence.
+#[tokio::test]
+async fn a_port_whose_upstream_could_not_be_read_fails() {
+    for (code, retryable, expected, retry) in [
+        ("TIMEOUT", json!(true), "TIMEOUT", true),
+        ("RATE_LIMITED", json!(true), "RATE_LIMITED", true),
+        ("UPSTREAM_ERROR", json!(true), "BACKEND_ERROR", true),
+        ("UPSTREAM_ERROR", json!(false), "BACKEND_ERROR", false),
+        ("NOT_FOUND", json!(null), "BACKEND_ERROR", false),
+    ] {
+        for (format, verbose, details) in MODES {
+            let mut page = port_page(json!(null));
+            page["facet_errors"] = json!([{"facet":"vulnerabilities.upstream_advisories",
+                "code":code,"detail":"Use the rest.","retryable":retryable}]);
+            let api = Fixture::new([Ok(page)]);
+            let mut args = input("vcpkg:fixture@2.0.0", format);
+            args.verbose = Some(verbose);
+            args.details = Some(details);
+            let error = args.prepare().unwrap().run(&api).await.err().unwrap();
+            assert_eq!((error.code, error.retryable), (expected, retry), "{code}");
+            assert_eq!(
+                error.message,
+                "The upstream advisories of this port could not be read."
+            );
+            let calls = api.calls.lock().unwrap();
+            assert!(
+                calls[0]
+                    .fields
+                    .contains(&VulnerabilityGroup::UpstreamAdvisories)
+            );
+        }
     }
 }
 
