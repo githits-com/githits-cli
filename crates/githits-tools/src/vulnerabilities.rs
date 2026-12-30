@@ -332,7 +332,7 @@ impl VulnerabilityQuery {
             }
             let request = VulnerabilityRequest {
                 fields: if self.json_output {
-                    &[Advisories, VulnerabilityGroup::Evidence, analysis]
+                    &[Advisories, analysis]
                 } else {
                     &[Advisories]
                 },
