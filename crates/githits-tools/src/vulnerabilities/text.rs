@@ -1285,7 +1285,7 @@ struct Layout<'a> {
 }
 
 /// The surface's spelling of verbose output.
-pub(super) fn verbose_flag(syntax: VulnerabilitySyntax) -> &'static str {
+pub(crate) fn verbose_flag(syntax: VulnerabilitySyntax) -> &'static str {
     match syntax {
         VulnerabilitySyntax::Cli => "--verbose",
         VulnerabilitySyntax::Mcp => "verbose=true",
@@ -2045,18 +2045,6 @@ pub(crate) fn mentions_advisory_id(text: &str, id: &str) -> bool {
         })
 }
 
-/// Backend messages usually name their advisory. When an advisory-scoped
-/// message does not, the client names it, so every line says which advisory
-/// it explains.
-pub(crate) fn advisory_gap_message(gap: &VulnerabilityCoverageGap) -> String {
-    match gap.advisory_id.as_deref() {
-        Some(id) if !id.is_empty() && !mentions_advisory_id(&gap.message, id) => {
-            format!("{id} — {}", gap.message)
-        }
-        _ => gap.message.clone(),
-    }
-}
-
 pub(crate) fn assessment_reason(reason: &str) -> Option<&'static str> {
     Some(match reason.to_ascii_uppercase().as_str() {
         "SOURCE_NOT_ASSESSED" => "Some advisory assessments are not available for this release",
@@ -2459,25 +2447,6 @@ mod tests {
                 named,
                 "{message}"
             );
-            let gap = gap("invalid_range", message, "Check it.", Some("CVE-2024-1000"));
-            let expected = if named {
-                message.to_owned()
-            } else {
-                format!("CVE-2024-1000 — {message}")
-            };
-            assert_eq!(advisory_gap_message(&gap), expected);
         }
-    }
-
-    /// Mirrors TypeScript: an empty advisory ID is treated as absent.
-    #[test]
-    fn empty_advisory_id_adds_no_subject() {
-        let gap = gap(
-            "invalid_range",
-            "The range is invalid.",
-            "Check it.",
-            Some(""),
-        );
-        assert_eq!(advisory_gap_message(&gap), "The range is invalid.");
     }
 }

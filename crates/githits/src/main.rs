@@ -267,12 +267,6 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
                 width: crate::terminal::stdout_width(80),
                 color: crate::terminal::stdout_color(),
                 vulnerability_syntax: Some(githits_tools::VulnerabilitySyntax::Cli),
-                unresolved_advisory_action: Some(|target| {
-                    format!(
-                        "githits pkg vulns '{}' --scope unknown",
-                        target.replace('\'', "'\"'\"'")
-                    )
-                }),
                 ..TextOptions::default()
             };
             let width = options.width;

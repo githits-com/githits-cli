@@ -92,12 +92,12 @@ and parse each with `Target::parse()`.
 Run `Target::run()` with the host's `PackageApi` implementation. Use
 `format_pkg_info_json()` for the JSON result contract, `format_json()` for
 just the successful overview, or `format_text()` for its text. Text takes
-the host's width, color setting, clock, and optional unresolved-advisory
-action through `TextOptions`.
+the host's width, color setting and clock through `TextOptions`.
 Use `Target::run_info_batch()` with `PackageBatchApi` and
 `format_pkg_info_batch()` for an ordered set of results and errors. The host
-supplies any retry or unresolved-advisory action.
-Set `TextOptions.vulnerability_syntax` to offer a CLI or MCP follow-up when sources disagree about a fix. Leave it and `TextOptions.unresolved_advisory_action` unset for a host without an advisory tool.
+supplies any retry action. Set `TextOptions.vulnerability_syntax` to give the CLI
+or MCP calls that list a release's advisories, fixes and reasons. Leave it unset
+for a host without an advisory tool.
 Invalid inputs and API failures return a `ToolError` with the shared error
 message, code, retryability and structured details. Its JSON and text
 formatters are shared across adapters. The binary supplies local credential
@@ -517,11 +517,18 @@ replacement so hosts can render their own command or tool action.
 
 `pkg_info` requests package metadata, the selected release, downloads, GitHub
 metadata, advisory history and `selected_version.lifecycle`. Both single and
-batch requests select `security.assessment` for counts, completion and reasons
-and `security.coverage_gaps` for unresolved advisory checks. Both paths
-render supplied gaps with the same guidance as the vulnerability report. When only reasons are available, an incomplete assessment explains
-them without inventing advisory IDs. The package summary JSON keeps each
-gap's check, reason, message, next step and optional retry time.
+batch requests select `security.assessment` for completion and reasons,
+`security.severity` and `security.components` for the counts of affected and
+undecided advisories, and `security.coverage_gaps` for unfinished checks.
+`format/security.rs` renders them as described under
+[overview undecided counts](package-vulnerability-assessments.md#ordinary-package-findings-and-related-matches):
+the Vulnerabilities field counts the checks about advisories, and only checks of
+the whole release print below it. When only reasons are available, an incomplete
+assessment explains them. The package summary JSON keeps each gap's check,
+reason, message, next step, progress and optional retry time.
+`package.github_repository.availability` adds whether GitHub still serves the
+repository and when that was read. Text says so only for a missing or replaced
+repository.
 
 `selected_version.registry_repository` identifies the package registry
 separately from the source repository. A supplied version can be a selector

@@ -1,5 +1,5 @@
 use super::{changelog_summary, date, nonempty_object, sanitize};
-use crate::vulnerabilities::severity_band;
+use crate::vulnerabilities::{severity_band, severity_json};
 use githits_api::{PackageInfo, SelectedVersion};
 use serde_json::{Value, json};
 use unicode_width::UnicodeWidthStr;
@@ -31,11 +31,11 @@ pub(super) fn assessment_json(
         .iter()
         .flatten()
         .map(|gap| {
-            // Package summary JSON carries the explanation. The separate ID
-            // selects the compact text grouping, as in the TypeScript host.
+            // The vulnerability report has the advisories of each check.
             super::without_nulls(json!({
                 "check": gap.check, "reason": gap.reason, "message": gap.message,
                 "nextStep": gap.next_step, "retryAt": gap.retry_at,
+                "progress": gap.progress.as_ref().map(|value| value.to_ascii_uppercase()),
             }))
         })
         .collect();
@@ -48,6 +48,12 @@ pub(super) fn assessment_json(
         "assessmentReasons": reasons,
         "coverageGaps": (!gaps.is_empty()).then_some(gaps),
         "unknownVulnerabilityCount": security.unknown_vulnerability_count,
+        "affectedSeveritySummary": security.affected_severity.as_ref().map(severity_json),
+        "affectedMalwareCount": security.affected_malware_count,
+        "undecidedBundledAdvisoryCount": security.undecided_bundled_advisory_count,
+        "versionMatchedBundledAdvisoryCount": security.version_matched_bundled_advisory_count,
+        "versionMatchedBundledSeveritySummary":
+            security.version_matched_bundled_severity.as_ref().map(severity_json),
     }))
 }
 

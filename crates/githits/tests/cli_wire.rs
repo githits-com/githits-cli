@@ -2118,6 +2118,9 @@ fn pkg_info_batch_preserves_positions_partial_facets_and_registry_recovery() {
         assert!(fields.contains("selected_version.license_info.evidence"));
         assert!(!fields.contains("selected_version.license_info.artifacts"));
         assert!(fields.contains("security.assessment"));
+        assert!(fields.contains("security.severity"));
+        assert!(fields.contains("security.components"));
+        assert!(fields.contains("package.github_repository.availability"));
         assert!(fields.contains("security.coverage_gaps"));
         assert!(fields.contains("security.source_checks"));
         assert!(fields.contains("selected_version.registry_repository"));
@@ -2260,6 +2263,9 @@ fn pkg_info_uses_the_public_api_override_and_keeps_stdout_machine_readable() {
     assert!(request.contains("selected_version.license_info.evidence"));
     assert!(!request.contains("selected_version.license_info.artifacts"));
     assert!(request.contains("security.assessment"));
+    assert!(request.contains("security.severity"));
+    assert!(request.contains("security.components"));
+    assert!(request.contains("package.github_repository.availability"));
     assert!(request.contains("security.coverage_gaps"));
     assert!(request.contains("security.source_checks"));
     assert!(request.contains("selected_version.registry_repository"));

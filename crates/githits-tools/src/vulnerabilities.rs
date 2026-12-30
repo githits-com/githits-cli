@@ -21,11 +21,15 @@ mod upgrade_paths;
 mod upgrades;
 mod upstream;
 
-pub(crate) use coverage::compact_coverage_gaps;
+pub(crate) use coverage::{
+    FINDINGS_LABEL, REASONS_AND_IDS, is_command_row, is_release_check, release_check_lines,
+    severity_split, undecided_sentence,
+};
+pub(crate) use coverage_json::severity_json;
 pub(crate) use text::{
-    INCOMPLETE_ASSESSMENT, NO_DEPENDENCY_MATCH, advisory_gap_message, advisory_lookup_command,
-    assessment_reason, keep_lookup_whole, mentions_advisory_id, no_severity_match, report_call,
-    reviewed_fix_notice, reviewed_fix_pointer, severity_filter_hint, severity_name,
+    INCOMPLETE_ASSESSMENT, NO_DEPENDENCY_MATCH, assessment_reason, mentions_advisory_id,
+    no_severity_match, report_call, reviewed_fix_notice, reviewed_fix_pointer,
+    severity_filter_hint, severity_name, verbose_flag,
 };
 pub use text::{VulnerabilitySyntax, VulnerabilityTextOptions};
 
