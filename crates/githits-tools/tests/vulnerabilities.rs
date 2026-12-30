@@ -171,23 +171,37 @@ async fn source_reports_follow_advisory_page_order_and_keep_group_order_separate
     let combined = page(&[row("second"), row("other"), row("first")], 3, None, true);
     let missing = |id: &str| json!({"requested_id":id,"advisory":null,"affected_packages":null,"diagnostics":[]});
     for format in [Format::Json, Format::Text] {
-        let api = Fixture::new([
-            Ok(regular.clone()),
-            Ok(combined.clone()),
-            Ok(missing("second")),
-            Ok(missing("first")),
-        ]);
+        // Text takes the reports from the matches, so it does not read the records.
+        let json = matches!(format, Format::Json);
+        let order = if json {
+            ["second", "first"]
+        } else {
+            ["first", "second"]
+        };
+        let mut responses = vec![Ok(regular.clone())];
+        responses.extend(json.then(|| Ok(combined.clone())));
+        responses.extend(order.map(|id| Ok(missing(id))));
+        let api = Fixture::new(responses);
         let mut args = input("npm:fixture@2", format);
         args.details = Some(true);
         let outcome = args.prepare().unwrap().run(&api).await.unwrap();
         let data = outcome.json();
-        assert_eq!(data["bundledSourceDetails"][0]["advisoryId"], "second");
-        assert_eq!(data["bundledSourceDetails"][1]["advisoryId"], "first");
-        // Neither format prints the original checks of a bundled advisory.
+        for (index, id) in order.iter().enumerate() {
+            assert_eq!(data["bundledSourceDetails"][index]["advisoryId"], *id);
+        }
+        let calls = api.calls.lock().unwrap();
+        assert_eq!(calls.len(), if json { 2 } else { 1 });
         assert!(
-            !api.calls.lock().unwrap()[1]
+            calls[0]
                 .fields
-                .contains(&VulnerabilityGroup::Evidence)
+                .contains(&VulnerabilityGroup::BundledDetails)
+        );
+        // JSON does not print the original checks of a bundled advisory.
+        assert!(
+            calls
+                .iter()
+                .skip(1)
+                .all(|call| !call.fields.contains(&VulnerabilityGroup::Evidence))
         );
     }
 }
@@ -661,7 +675,7 @@ async fn bundled_details_validate_terminal_count_before_accepting_all_group_ids(
     summary(&mut regular, 0, &["bundled"]);
     let incomplete = page(&[row("bundled")], 2, None, true);
     let api = Fixture::new([Ok(regular), Ok(incomplete)]);
-    let mut args = input("npm:fixture@2", Format::Text);
+    let mut args = input("npm:fixture@2", Format::Json);
     args.details = Some(true);
     let error = args.prepare().unwrap().run(&api).await.err().unwrap();
     assert_eq!(error.code, "PROTOCOL_ERROR");
@@ -3021,22 +3035,32 @@ async fn details_show_the_cve_list_record_of_a_finding_that_cites_only_it() {
             "advisory_publications":{"entries":[publication("osv",false,"osv-vector"),publication("cve_list",true,"cve-vector")],"truncated":false}
         }},"affected_packages":null,"diagnostics":[]})
     };
-    let read = async |bundled: bool, sources: &[&str], state: &str| {
+    let read_format = async |bundled: bool, sources: &[&str], state: &str, format: Format| {
         let mut finding = row("CVE-x");
-        finding["advisory_publications"] = cited(sources);
         let mut responses = Vec::new();
         if bundled {
+            // Only the matches of a bundled advisory name its sources.
+            finding
+                .as_object_mut()
+                .unwrap()
+                .remove("advisory_publications");
             let mut first = page(&[], 0, None, false);
             summary(&mut first, 0, &["CVE-x"]);
-            responses.extend([Ok(first), Ok(page(&[finding], 1, None, true))]);
+            first["vulnerabilities"]["bundled"]["advisories"]["entries"][0]["advisory_publications"] =
+                cited(sources);
+            responses.push(Ok(first));
+            if matches!(format, Format::Json) {
+                responses.push(Ok(page(&[finding], 1, None, true)));
+            }
         } else {
+            finding["advisory_publications"] = cited(sources);
             let mut first = page(&[finding], 1, None, false);
             summary(&mut first, 1, &[]);
             responses.push(Ok(first));
         }
         responses.push(Ok(source(state)));
         let api = Fixture::new(responses);
-        let mut args = input("npm:fixture@2", Format::Json);
+        let mut args = input("npm:fixture@2", format);
         args.details = Some(true);
         let report = args.prepare().unwrap().run(&api).await.unwrap();
         let key = if bundled {
@@ -3051,6 +3075,11 @@ async fn details_show_the_cve_list_record_of_a_finding_that_cites_only_it() {
             width: 80,
         });
         (report.json()[key][0]["source"].clone(), text)
+    };
+    let read = async |bundled: bool, sources: &[&str], state: &str| {
+        let (record, _) = read_format(bundled, sources, state, Format::Json).await;
+        let (_, text) = read_format(bundled, sources, state, Format::Text).await;
+        (record, text)
     };
     for bundled in [false, true] {
         let (record, text) = read(bundled, &["cve_list"], "active").await;

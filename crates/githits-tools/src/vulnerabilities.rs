@@ -212,8 +212,10 @@ impl VulnerabilityQuery {
         // Full JSON has the evidence of verbose text, also when only
         // `--details` asks for it.
         let detailed = self.verbose || self.json_output && self.details;
-        // Text lists the affected bundled components in these scopes only.
-        let matches = detailed && matches!(self.scope, None | Some(Affected | All));
+        // Text lists the affected bundled components in these scopes only. Source
+        // reports need the sources that a finding cites, which only the matches have.
+        let matches =
+            (detailed || self.details) && matches!(self.scope, None | Some(Affected | All));
         if matches {
             fields.push(VulnerabilityGroup::BundledDetails);
         }
@@ -300,14 +302,17 @@ impl VulnerabilityQuery {
                     let listed = vulnerabilities.advisories.as_ref();
                     let listed = listed.map_or(&[][..], |page| &page.entries);
                     // Only JSON gives the references of a match, and it takes
-                    // the analysis from the records.
-                    let extra = if self.json_output {
-                        VulnerabilityGroup::EvidenceReferences
-                    } else {
-                        analysis
-                    };
+                    // the analysis from the records. Compact text gives neither.
+                    let fields = [
+                        VulnerabilityGroup::BundledDetails,
+                        if self.json_output {
+                            VulnerabilityGroup::EvidenceReferences
+                        } else {
+                            analysis
+                        },
+                    ];
                     let request = VulnerabilityRequest {
-                        fields: &[VulnerabilityGroup::BundledDetails, extra],
+                        fields: if detailed { &fields } else { &fields[..1] },
                         // These filters belong to the package list only.
                         scope: None,
                         include_bundled_only_findings: None,
@@ -320,11 +325,11 @@ impl VulnerabilityQuery {
                 _ => Ok(Vec::new()),
             }
         };
-        // Verbose text has all it prints in the matches. JSON adds the dates,
-        // aliases and analysis of the records, and source reports need their IDs.
+        // Text has all it prints in the matches. JSON adds the dates, aliases and
+        // analysis of the records.
         let records = async {
-            let wanted = (self.details || self.json_output && self.verbose)
-                && !(matches && !self.json_output)
+            let wanted = self.json_output
+                && detailed
                 && matches!(filters.advisory_scope, Affected | All)
                 && !bundled.is_empty();
             if !wanted {
@@ -396,20 +401,20 @@ impl VulnerabilityQuery {
             }
         }
         let sources = if self.details {
-            let shown = if bundled_advisories.is_empty() {
-                bundled_matches
-                    .iter()
-                    .map(|row| {
-                        let cited = row.advisory_publications.as_deref();
-                        (&row.osv_id, cited.unwrap_or_default())
-                    })
-                    .collect()
+            // JSON lists the reports in the order of the records.
+            let order: Vec<_> = if bundled_advisories.is_empty() {
+                bundled_matches.iter().map(|row| &row.osv_id).collect()
             } else {
-                bundled_advisories
-                    .iter()
-                    .map(|row| (&row.osv_id, row.advisory_publications.as_slice()))
-                    .collect()
+                bundled_advisories.iter().map(|row| &row.osv_id).collect()
             };
+            let cited: HashMap<_, _> = bundled_matches
+                .iter()
+                .filter_map(|row| Some((&row.osv_id, row.advisory_publications.as_deref()?)))
+                .collect();
+            let shown = order
+                .into_iter()
+                .map(|id| (id, cited.get(id).copied().unwrap_or_default()))
+                .collect();
             details::Sources::load(api, &advisories, shown, related.as_ref()).await?
         } else {
             details::Sources::default()
