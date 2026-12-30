@@ -212,9 +212,13 @@ With the fix native takes about as long as TypeScript or less. The largest
 gap is 1.3 seconds, in verbose opencv JSON. Compact upgrade reviews and
 vulnerability batches transfer up to twice the TypeScript bytes on native.
 
-Details reports read the source report of every advisory. Native is much faster
-there, with more requests and bytes. Running two memray details cases at once
-reached the rate limit of the development service on both clients.
+Details reports read the source report of every advisory once. Native is much
+faster there, with more requests and bytes. Of the 3070 KB that its 164 source
+reports take for memray, about 390 KB is printed. The rest is the combined
+advisory result (2206 KB), affected versions and ranges (421 KB) and package
+groups (45 KB), which the public API always sends and has no option to leave
+out. Running two memray details cases at once reached the rate limit of the
+development service on both clients.
 
 ## Local checks
 
