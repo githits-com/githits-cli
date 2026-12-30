@@ -1989,6 +1989,99 @@ async fn compact_transitive_rows_carry_the_fix_or_unfixed_range_on_the_headline(
 }
 
 #[tokio::test]
+async fn verbose_dependency_rows_that_do_not_affect_the_version_list_advisory_fixes() {
+    use VulnerabilitySyntax::{Cli, Mcp};
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let entry = |id: &str, status: &str, fixes: Value| {
+        let affected = status == "affected";
+        let checked = if affected { vec!["1.4.1"] } else { vec![] };
+        json!({
+            "registry":"npm","name":"dep","version":"1.0.0","osv_id":id,
+            "aliases":[format!("CVE-{id}")],"summary":"Dependency title",
+            "severity_score":7.5,"severity_type":"CVSS_V3",
+            "assessment_status":status,"assessment_reasons":[],
+            "matched_affected_version_ranges":if affected {vec!["<1.4.1"]} else {vec![]},
+            "fixed_in_versions":fixes,"nearest_fixed_version":checked.first(),
+            "higher_fixed_versions":checked,"advisory_publications":[]
+        })
+    };
+    let mut first = page(&[], 0, None, false);
+    summary(&mut first, 0, &[]);
+    first["filters"]["advisory_scope"] = json!("all");
+    first["vulnerabilities"]["transitive"] = json!({
+        "resolved_version_count":1,"affected_package_count":1,"affected_finding_count":1,
+        "non_affecting_finding_count":3,"unknown_finding_count":1,
+        "advisories":{"total_count":5,"package_count":1,"truncated":false,
+            "by_severity":{"malware":0,"critical":0,"high":5,"medium":0,"low":0,"unrated":0},
+            "entries":[
+                entry("GHSA-affected", "affected", json!(["0.9.9", "1.4.1"])),
+                entry("GHSA-past", "non_affecting", json!(["1.4.1", "2.0.3"])),
+                entry("GHSA-empty", "non_affecting", json!([])),
+                entry("GHSA-absent", "non_affecting", Value::Null),
+                entry("GHSA-unknown", "unknown", json!(["1.4.1", "2.0.3"])),
+            ]}
+    });
+    let api = Fixture::new([Ok(first)]);
+    let mut args = input("npm:fixture", Format::Text);
+    args.advisory_scope = Some("all".into());
+    args.include_transitive = Some(true);
+    let outcome = args.prepare().unwrap().run(&api).await.unwrap();
+    let rows = |syntax, verbose, width| {
+        let text = outcome.text(VulnerabilityTextOptions {
+            syntax,
+            verbose,
+            color: false,
+            width,
+        });
+        let start = text.find("  high      dep@1.0.0").unwrap();
+        text[start..].split("\n\n").next().unwrap().to_owned()
+    };
+    for syntax in [Cli, Mcp] {
+        assert_eq!(
+            rows(syntax, true, 80),
+            concat!(
+                "  high      dep@1.0.0  GHSA-affected\n",
+                "            Dependency title\n",
+                "            matched         <1.4.1\n",
+                "            nearest fix     1.4.1\n",
+                "            aliases         CVE-GHSA-affected\n",
+                "  high      dep@1.0.0 [non-affecting]  GHSA-past\n",
+                "            Dependency title\n",
+                "            advisory fixes  1.4.1, 2.0.3\n",
+                "            aliases         CVE-GHSA-past\n",
+                "  high      dep@1.0.0 [non-affecting]  GHSA-empty\n",
+                "            Dependency title\n",
+                "            aliases         CVE-GHSA-empty\n",
+                "  high      dep@1.0.0 [non-affecting]  GHSA-absent\n",
+                "            Dependency title\n",
+                "            aliases         CVE-GHSA-absent\n",
+                "  high      dep@1.0.0 [unknown]  GHSA-unknown\n",
+                "            Dependency title\n",
+                "            advisory fixes  1.4.1, 2.0.3\n",
+                "            aliases         CVE-GHSA-unknown",
+            )
+        );
+        // Versions stay whole and align under the first one.
+        assert!(
+            rows(syntax, true, 38).contains(concat!(
+                "            advisory fixes  1.4.1\n",
+                "                            2.0.3\n",
+            )),
+            "{}",
+            rows(syntax, true, 38)
+        );
+        assert!(!rows(syntax, false, 80).contains("advisory fixes"));
+    }
+    let report = outcome.json();
+    let occurrences = &report["transitive"]["packages"][0]["occurrences"];
+    assert_eq!(occurrences[0]["fixedIn"], json!(["0.9.9", "1.4.1"]));
+    assert_eq!(occurrences[1]["fixedIn"], json!(["1.4.1", "2.0.3"]));
+    assert!(occurrences[2].get("fixedIn").is_none());
+    assert!(occurrences[3].get("fixedIn").is_none());
+    assert_eq!(occurrences[4]["fixedIn"], json!(["1.4.1", "2.0.3"]));
+}
+
+#[tokio::test]
 async fn compact_transitive_headline_fits_at_exactly_the_width() {
     use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
     // Wide characters count by display width (two columns each).

@@ -1234,6 +1234,14 @@ impl VulnerabilityOutcome {
                     lines.push(detail("reason", reason));
                 }
             }
+            // Affected rows show their checked fixes above instead.
+            if options.verbose
+                && !affected
+                && let Some(fixes) = &row.fixed_in_versions
+                && !fixes.is_empty()
+            {
+                lines.push(dependency_list("advisory fixes", fixes, width));
+            }
             if options.verbose
                 && let Some(ids) = &row.aliases
                 && !ids.is_empty()
