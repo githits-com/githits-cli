@@ -4439,12 +4439,21 @@ async fn a_port_whose_upstream_could_not_be_read_fails() {
         ("RATE_LIMITED", json!(true), "RATE_LIMITED", true),
         ("UPSTREAM_ERROR", json!(true), "BACKEND_ERROR", true),
         ("UPSTREAM_ERROR", json!(false), "BACKEND_ERROR", false),
+        ("TIMEOUT", json!(null), "TIMEOUT", true),
+        ("RATE_LIMITED", json!(null), "RATE_LIMITED", true),
+        ("UPSTREAM_ERROR", json!(null), "BACKEND_ERROR", true),
+        ("UPSTREAM_ERROR", json!("absent"), "BACKEND_ERROR", true),
         ("NOT_FOUND", json!(null), "BACKEND_ERROR", false),
+        ("NOT_FOUND", json!("absent"), "BACKEND_ERROR", false),
     ] {
         for (format, verbose, details) in MODES {
             let mut page = port_page(json!(null));
             page["facet_errors"] = json!([{"facet":"vulnerabilities.upstream_advisories",
                 "code":code,"detail":"Use the rest.","retryable":retryable}]);
+            if retryable == "absent" {
+                let error = page["facet_errors"][0].as_object_mut().unwrap();
+                error.remove("retryable");
+            }
             let api = Fixture::new([Ok(page)]);
             let mut args = input("vcpkg:fixture@2.0.0", format);
             args.verbose = Some(verbose);
