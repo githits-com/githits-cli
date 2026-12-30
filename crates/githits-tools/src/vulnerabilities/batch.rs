@@ -1400,9 +1400,9 @@ mod tests {
         };
         let error = |code: &str, retryable: Value| {
             let mut error = json!({"facet": "vulnerabilities.upstream_advisories", "code": code,
-                "detail": "Use the rest."});
-            if !retryable.is_null() {
-                error["retryable"] = retryable;
+                "detail": "Use the rest.", "retryable": retryable});
+            if error["retryable"] == "absent" {
+                error.as_object_mut().unwrap().remove("retryable");
             }
             json!([error])
         };
@@ -1411,13 +1411,15 @@ mod tests {
             port(error("RATE_LIMITED", json!(true))),
             port(error("UPSTREAM_ERROR", json!(false))),
             port(error("TIMEOUT", json!(null))),
+            port(error("UPSTREAM_ERROR", json!(null))),
+            port(error("UPSTREAM_ERROR", json!("absent"))),
         ]}));
-        let specs = ["a", "b", "c", "d"].map(|name| format!("vcpkg:{name}@1"));
+        let specs = ["a", "b", "c", "d", "e", "f"].map(|name| format!("vcpkg:{name}@1"));
         for format in [Format::Text, Format::Json] {
             for verbose in [false, true] {
                 let query = VulnerabilityBatchQuery::prepare(&specs).unwrap();
                 let outcome = query.run(&api, format, verbose).await.unwrap();
-                assert_eq!(outcome.failed(), 3);
+                assert_eq!(outcome.failed(), 5);
                 let json = outcome.json(verbose, str::to_owned);
                 let rows = json["results"].as_array().unwrap();
                 assert_eq!(rows[0]["assessment"]["upstreamAdvisories"], json!(null));
@@ -1425,6 +1427,8 @@ mod tests {
                     (&rows[1], "RATE_LIMITED", true),
                     (&rows[2], "UPSTREAM_ERROR", false),
                     (&rows[3], "TIMEOUT", true),
+                    (&rows[4], "UPSTREAM_ERROR", true),
+                    (&rows[5], "UPSTREAM_ERROR", true),
                 ] {
                     assert!(row.get("assessment").is_none(), "{row}");
                     assert_eq!(row["code"], code);
