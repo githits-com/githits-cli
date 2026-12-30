@@ -1028,8 +1028,30 @@ mod tests {
     use githits_api::ApiError;
 
     /// The batch `results`, and `next` with the pages of the single report. A
-    /// row without advisory lists has empty ones.
+    /// row without advisory lists has empty ones. A further page of the list
+    /// `failed` ends in the `failure`.
     struct Fixture(Value);
+
+    fn page_failure(name: &str) -> ApiError {
+        match name {
+            "sign_in" => ApiError::Unauthenticated,
+            "terms" => ApiError::TermsAcceptanceRequired(Box::new(
+                serde_json::from_value(json!({
+                    "code": "TERMS_ACCEPTANCE_REQUIRED", "detail": "Accept the terms."
+                }))
+                .unwrap(),
+            )),
+            "refresh_network" => ApiError::AuthenticationRefreshNetwork {
+                message: "Could not reach the GitHits sign-in service.".into(),
+            },
+            "rate_limit" => ApiError::RateLimited {
+                retry_after_seconds: Some(1),
+            },
+            "timeout" => ApiError::Timeout,
+            "upstream" => ApiError::UpstreamFailure { retryable: true },
+            other => panic!("unknown failure {other}"),
+        }
+    }
 
     fn empty_page() -> Value {
         json!({"entries": [], "page_info": {"total_count": 0, "has_next_page": false, "end_cursor": null}})
@@ -1046,8 +1068,8 @@ mod tests {
             };
             assert_eq!(request.include_bundled_only_findings, own_only);
             assert_eq!(request.after, Some("more"));
-            if self.0["refused"] == json!(list) {
-                return Err(ApiError::Unauthenticated);
+            if self.0["failed"] == json!(list) {
+                return Err(page_failure(self.0["failure"].as_str().unwrap()));
             }
             let page = self.0["next"]
                 .get(list)
@@ -1693,18 +1715,36 @@ mod tests {
         }
     }
 
-    /// Another failure of a further page only marks its list, see above.
     #[tokio::test]
-    async fn a_refused_sign_in_on_a_further_page_fails_the_batch() {
+    async fn only_a_refusal_on_a_further_page_fails_the_batch() {
+        let specs = ["npm:demo@1.0".to_owned(), "npm:demo@1.0".to_owned()];
         for list in ["advisories", "related"] {
             let mut row = affected_release();
             row[list] = listing(&[], 1);
-            let api = Fixture(json!({"results": [affected_release(), row], "refused": list}));
-            let specs = ["npm:demo@1.0".to_owned(), "npm:demo@1.0".to_owned()];
-            let query = VulnerabilityBatchQuery::prepare(&specs).unwrap();
-            let error = query.run(&api, Format::Text, false).await.err().unwrap();
-            let expected = ToolError::from_batch_api(ApiError::Unauthenticated);
-            assert_eq!(error.json(), expected.json(), "{list}");
+            let run = async |failure: &str| {
+                let api = Fixture(json!({
+                    "results": [affected_release(), row], "failed": list, "failure": failure
+                }));
+                let query = VulnerabilityBatchQuery::prepare(&specs).unwrap();
+                query.run(&api, Format::Text, false).await
+            };
+            for failure in ["sign_in", "terms"] {
+                let error = run(failure).await.err().unwrap();
+                let expected = ToolError::from_batch_api(page_failure(failure));
+                assert_eq!(error.json(), expected.json(), "{list}: {failure}");
+            }
+            for failure in ["refresh_network", "rate_limit", "timeout", "upstream"] {
+                let outcome = run(failure).await.unwrap();
+                let complete: Vec<_> = outcome
+                    .items
+                    .iter()
+                    .map(|item| (item.pages.affected.complete, item.pages.related.complete))
+                    .collect();
+                let failed = (list != "advisories", list != "related");
+                assert_eq!(complete, [(true, true), failed], "{list}: {failure}");
+                let findings = &outcome.items[1].result.as_ref().unwrap().findings;
+                assert_eq!(findings.len(), 1, "{list}: {failure}");
+            }
         }
     }
 
