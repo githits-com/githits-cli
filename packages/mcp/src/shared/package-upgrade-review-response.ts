@@ -1855,11 +1855,12 @@ function appendAdvisoryLines(
   if (advisories.length === 0) return;
   lines.push(attention ? attentionLine(`  ${label}`, useColors) : `  ${label}`);
   // Diff rows can lack the concrete version's assessment.
-  const notices = new Map(
-    assessed?.advisories.flatMap((row) => {
-      const notice = targetAdvisoryNotice(row.assessmentReasons);
-      return row.id && notice ? [[row.id, notice] as const] : [];
-    }),
+  const targetReasons = new Map(
+    assessed?.advisories.flatMap((row) =>
+      row.id && row.assessmentReasons?.length
+        ? [[row.id, row.assessmentReasons] as const]
+        : [],
+    ),
   );
   for (const advisory of advisories.slice(0, limit)) {
     const sources = publicationLinks.references(
@@ -1870,7 +1871,7 @@ function appendAdvisoryLines(
     const prose = formatAdvisoryProse(
       advisory,
       assessed?.version,
-      advisory.id && notices.get(advisory.id),
+      (advisory.id && targetReasons.get(advisory.id)) || undefined,
     );
     if (prose) {
       appendWrappedText(lines, `${prefix}: `, prose, width, "      ");
@@ -1895,7 +1896,7 @@ function formatAdvisoryPrefix(advisory: UpgradeAdvisorySummary): string {
 function formatAdvisoryProse(
   advisory: UpgradeAdvisorySummary,
   version?: string,
-  versionNotice?: string,
+  versionReasons?: readonly string[],
 ): string {
   const parts: string[] = [];
   const uncertainty = formatAssessmentUncertainty(
@@ -1905,7 +1906,11 @@ function formatAdvisoryProse(
   // Diff rows have no concrete report on the producer; NOT_ASSESSED adds no evidence.
   if (uncertainty !== undefined && advisory.assessmentStatus !== "NOT_ASSESSED")
     parts.push(safeRiskText(uncertainty));
-  const notice = reviewedFixNotice(advisory.assessmentReasons) ?? versionNotice;
+  // The diff row and the target's own assessment can each name a disagreement.
+  const notice = targetAdvisoryNotice([
+    ...(advisory.assessmentReasons ?? []),
+    ...(versionReasons ?? []),
+  ]);
   if (notice) parts.push(version ? `${version}: ${notice}` : notice);
   // A target notice can already state a reason the diff row repeats.
   const reasons = assessmentExplanations(advisory.assessmentReasons).filter(

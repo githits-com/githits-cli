@@ -1970,39 +1970,53 @@ it("shows a bundled component and a reviewed fix disagreement once each in the s
 });
 
 it("tells the reader once to check conflicting sources for a target advisory", async () => {
-  const backend = structuredClone(backendResponse);
-  const security = backend.reviews[0]!.security;
-  // The diff row repeats the target's reason; the sentence still prints once.
-  security.added[0]!.assessmentReasons = ["SOURCE_CONFLICT"];
-  security.target!.advisories = [
-    { ...security.added[0]!, assessmentReasons: ["SOURCE_CONFLICT"] },
+  const conflict =
+    "Independent sources disagree about whether this release is affected. Check the sources before choosing a fix";
+  const reviewed =
+    "GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.";
+  // [diff row reasons, target row reasons]: the target alone, both rows, and
+  // a diff row naming only the other disagreement.
+  const cases: [string[], string[]][] = [
+    [[], ["SOURCE_CONFLICT"]],
+    [["SOURCE_CONFLICT"], ["SOURCE_CONFLICT"]],
+    [
+      ["REVIEWED_FIX_DISAGREEMENT"],
+      ["REVIEWED_FIX_DISAGREEMENT", "SOURCE_CONFLICT"],
+    ],
   ];
-  const service = createMockPackageIntelligenceService({
-    packageUpgradeReview: async () => backend,
-  });
-  for (const verbose of [false, true]) {
-    const request = buildPackageUpgradeReviewRequest({
-      registry: "npm",
-      packageName: "zod",
-      currentVersion: "4.3.6",
-      targetVersion: "4.4.3",
-      verbose,
+  for (const [diffReasons, targetReasons] of cases) {
+    const backend = structuredClone(backendResponse);
+    const security = backend.reviews[0]!.security;
+    security.added[0]!.assessmentReasons = diffReasons;
+    security.target!.advisories = [
+      { ...security.added[0]!, assessmentReasons: targetReasons },
+    ];
+    const service = createMockPackageIntelligenceService({
+      packageUpgradeReview: async () => backend,
     });
-    for (const surface of ["cli", "mcp"] as const)
-      for (const terminalWidth of [40, 80]) {
-        const text = (
-          await renderUpgradeReview(service, request, {
-            json: false,
-            surface,
-            terminalWidth,
-          })
-        ).replace(/\s+/g, " ");
-        expect(
-          text.split(
-            "Independent sources disagree about whether this release is affected. Check the sources before choosing a fix",
-          ),
-        ).toHaveLength(2);
-      }
+    for (const verbose of [false, true]) {
+      const request = buildPackageUpgradeReviewRequest({
+        registry: "npm",
+        packageName: "zod",
+        currentVersion: "4.3.6",
+        targetVersion: "4.4.3",
+        verbose,
+      });
+      for (const surface of ["cli", "mcp"] as const)
+        for (const terminalWidth of [40, 80]) {
+          const text = (
+            await renderUpgradeReview(service, request, {
+              json: false,
+              surface,
+              terminalWidth,
+            })
+          ).replace(/\s+/g, " ");
+          expect(text.split(conflict)).toHaveLength(2);
+          expect(text.split(reviewed)).toHaveLength(
+            targetReasons.includes("REVIEWED_FIX_DISAGREEMENT") ? 2 : 1,
+          );
+        }
+    }
   }
 });
 
