@@ -397,9 +397,18 @@ impl VulnerabilityQuery {
         }
         let sources = if self.details {
             let shown = if bundled_advisories.is_empty() {
-                bundled_matches.iter().map(|row| &row.osv_id).collect()
+                bundled_matches
+                    .iter()
+                    .map(|row| {
+                        let cited = row.advisory_publications.as_deref();
+                        (&row.osv_id, cited.unwrap_or_default())
+                    })
+                    .collect()
             } else {
-                bundled_advisories.iter().map(|row| &row.osv_id).collect()
+                bundled_advisories
+                    .iter()
+                    .map(|row| (&row.osv_id, row.advisory_publications.as_slice()))
+                    .collect()
             };
             details::Sources::load(api, &advisories, shown, related.as_ref()).await?
         } else {

@@ -2989,6 +2989,98 @@ async fn details_keep_current_osv_source_separate_from_package_assessment() {
     assert!(!text.contains("details=true"));
 }
 
+/// The OSV record of the same ID can state another severity than the CVE List
+/// record that the finding rests on.
+#[tokio::test]
+async fn details_show_the_cve_list_record_of_a_finding_that_cites_only_it() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let cited = |sources: &[&str]| {
+        sources
+            .iter()
+            .map(|source| {
+                json!({"advisory_id":"CVE-x","original_id":"CVE-x","source":source,
+                    "advisory_url":format!("https://{source}.example.test/CVE-x")})
+            })
+            .collect::<Value>()
+    };
+    let source = |state: &str| {
+        let publication = |publisher: &str, representative: bool, score: &str| {
+            json!({"original_id":"CVE-x","source_publisher":publisher,
+                "url":format!("https://{publisher}.example.test/CVE-x"),"state":state,
+                "representative":representative,
+                "severity":[{"type":"CVSS_V3","score":score,"source":null,"provider":"ADP"}],
+                "references":[{"type":"WEB","url":"https://example.test/fix"}],"affected":[],
+                "severity_truncated":false,"references_truncated":true,"affected_truncated":false})
+        };
+        json!({"requested_id":"CVE-x","advisory":{
+            "osv_id":"CVE-x","summary":null,"details":"OSV text","source_url":"https://osv.example.test/CVE-x","aliases":[],"affected":[],"published_at":null,"modified_at":"2026-01-01","withdrawn_at":null,
+            "source_metadata":{"schema_version":"1.9","related_ids":[],"upstream_ids":[],"credits":[]},
+            "content_safety":{"filtered":false,"modifications":[]},"severity":[{"type":"CVSS_V3","score":"osv-vector","source":null}],"references":[]
+        },"advisory_result":{"status":"found","advisory":{
+            "id":"CVE-x","aliases":[],"aliases_truncated":false,"summary":"CVE List text","details":"CVE List text","details_truncated":true,"published_at":"2026-02-01","modified_at":"2026-02-02",
+            "advisory_publications":{"entries":[publication("osv",false,"osv-vector"),publication("cve_list",true,"cve-vector")],"truncated":false}
+        }},"affected_packages":null,"diagnostics":[]})
+    };
+    let read = async |bundled: bool, sources: &[&str], state: &str| {
+        let mut finding = row("CVE-x");
+        finding["advisory_publications"] = cited(sources);
+        let mut responses = Vec::new();
+        if bundled {
+            let mut first = page(&[], 0, None, false);
+            summary(&mut first, 0, &["CVE-x"]);
+            responses.extend([Ok(first), Ok(page(&[finding], 1, None, true))]);
+        } else {
+            let mut first = page(&[finding], 1, None, false);
+            summary(&mut first, 1, &[]);
+            responses.push(Ok(first));
+        }
+        responses.push(Ok(source(state)));
+        let api = Fixture::new(responses);
+        let mut args = input("npm:fixture@2", Format::Json);
+        args.details = Some(true);
+        let report = args.prepare().unwrap().run(&api).await.unwrap();
+        let key = if bundled {
+            "bundledSourceDetails"
+        } else {
+            "sourceDetails"
+        };
+        let text = report.text(VulnerabilityTextOptions {
+            syntax: VulnerabilitySyntax::Mcp,
+            verbose: false,
+            color: false,
+            width: 80,
+        });
+        (report.json()[key][0]["source"].clone(), text)
+    };
+    for bundled in [false, true] {
+        let (record, text) = read(bundled, &["cve_list"], "active").await;
+        assert_eq!(record["sourceUrl"], "https://cve_list.example.test/CVE-x");
+        assert_eq!(record["severity"][0]["score"], "cve-vector");
+        assert_eq!(record["modifiedAt"], "2026-02-02");
+        assert_eq!(record["summary"], Value::Null);
+        assert_eq!(record["detailsTruncated"], true);
+        assert_eq!(record["referencesTruncated"], true);
+        // The API does not send these, so an empty value would be a claim.
+        for key in ["credits", "schemaVersion", "contentSafety", "state"] {
+            assert!(record.get(key).is_none(), "{key}");
+        }
+        assert!(text.contains("Source severity CVSS_V3: cve-vector"));
+        assert_eq!(text.matches("CVE List text").count(), 1);
+        assert!(text.contains("The text continues in the source record."));
+        assert!(text.contains("The source record has more references."));
+        assert!(!text.contains("osv-vector"));
+        for sources in [&["cve_list", "osv"][..], &["osv"], &[]] {
+            let (record, text) = read(bundled, sources, "active").await;
+            assert_eq!(record["sourceUrl"], "https://osv.example.test/CVE-x");
+            assert_eq!(record["schemaVersion"], "1.9");
+            assert!(!text.contains("cve-vector"));
+        }
+        let (record, text) = read(bundled, &["cve_list"], "rejected").await;
+        assert_eq!(record["state"], "REJECTED");
+        assert!(text.contains("[REJECTED]"));
+    }
+}
+
 #[tokio::test]
 async fn source_failures_are_distinct_from_missing_records_and_protocol_errors() {
     let mut regular = page(&[row("GHSA-x")], 1, None, false);

@@ -1,13 +1,17 @@
-//! Current OSV reports are independent of the package verdict.
+//! Current source reports are independent of the package verdict.
 use super::{
     RelatedAdvisories, VulnerabilityAdvisory, VulnerabilityOutcome,
     text::{severity_label, wrap_words},
 };
 use crate::{ApiError, ToolError, sanitize};
 use futures_util::{StreamExt, stream::FuturesUnordered};
-use githits_api::advisory::{AdvisoryApi, AdvisoryError, AdvisoryRequest, SourceAdvisory};
+use githits_api::VulnerabilityPublication;
+use githits_api::advisory::{
+    AdvisoryApi, AdvisoryError, AdvisoryReport, AdvisoryRequest, ContentSafety, Reference,
+    Severity, SourceAdvisory, SourceMetadata,
+};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 impl VulnerabilityOutcome {
     pub fn source_failed(&self) -> bool {
@@ -27,7 +31,101 @@ struct SourceError {
     timeout_ms: Option<u128>,
 }
 
-type SourceResult = Result<Option<SourceAdvisory>, SourceError>;
+type SourceResult = Result<Option<SourceReport>, SourceError>;
+
+/// The record a finding cites. The API returns OSV records in full. Of a CVE
+/// List record it does not send the credits, schema version or content
+/// normalization, so those are unknown here, not empty.
+struct SourceReport {
+    id: String,
+    aliases: Vec<String>,
+    url: String,
+    summary: Option<String>,
+    details: Option<String>,
+    details_truncated: bool,
+    published_at: Option<String>,
+    modified_at: Option<String>,
+    withdrawn_at: Option<String>,
+    /// Upper-case state of a record that is no longer active.
+    inactive: Option<String>,
+    severity: Vec<Severity>,
+    references: Vec<Reference>,
+    references_truncated: bool,
+    metadata: Option<SourceMetadata>,
+    content_safety: Option<ContentSafety>,
+}
+
+impl From<SourceAdvisory> for SourceReport {
+    fn from(s: SourceAdvisory) -> Self {
+        Self {
+            id: s.osv_id,
+            aliases: s.aliases,
+            url: s.source_url,
+            summary: s.summary,
+            details: s.details,
+            details_truncated: false,
+            published_at: s.published_at,
+            modified_at: Some(s.modified_at),
+            inactive: s.withdrawn_at.is_some().then(|| "WITHDRAWN".into()),
+            withdrawn_at: s.withdrawn_at,
+            severity: s.severity,
+            references: s.references,
+            references_truncated: false,
+            metadata: s.source_metadata,
+            content_safety: Some(s.content_safety),
+        }
+    }
+}
+
+const CVE_LIST: &str = "cve_list";
+
+/// Whether the CVE List is the only source that a finding cites. Its OSV
+/// record, if there is one, is then not the evidence of the finding and can
+/// contradict it, for example on severity.
+fn cites_only_cve_list(publications: &[VulnerabilityPublication]) -> bool {
+    !publications.is_empty()
+        && publications
+            .iter()
+            .all(|p| p.source.eq_ignore_ascii_case(CVE_LIST))
+}
+
+/// The CVE List record from the combined advisory of the same response.
+fn cve_list_report(id: &str, report: &mut AdvisoryReport) -> Option<SourceReport> {
+    let advisory = report.advisory_result.take()?.advisory?;
+    let record = advisory
+        .advisory_publications
+        .entries
+        .into_iter()
+        .find(|p| p.source_publisher == CVE_LIST && p.original_id == id)?;
+    Some(SourceReport {
+        id: record.original_id,
+        aliases: advisory.aliases,
+        url: record.url,
+        // The API repeats the text as the summary of a record without a title.
+        summary: advisory
+            .summary
+            .filter(|summary| advisory.details.as_ref() != Some(summary)),
+        details: advisory.details,
+        details_truncated: advisory.details_truncated,
+        published_at: advisory.published_at,
+        modified_at: advisory.modified_at,
+        withdrawn_at: None,
+        inactive: (record.state != "active").then(|| record.state.to_ascii_uppercase()),
+        severity: record
+            .severity
+            .into_iter()
+            .map(|s| Severity {
+                r#type: s.r#type,
+                score: s.score,
+                source: s.source,
+            })
+            .collect(),
+        references: record.references,
+        references_truncated: record.references_truncated,
+        metadata: None,
+        content_safety: None,
+    })
+}
 
 fn unavailable(code: &str, retryable: bool, retry_after_seconds: Option<u64>) -> SourceResult {
     if code == "NOT_FOUND" {
@@ -44,16 +142,24 @@ fn unavailable(code: &str, retryable: bool, retry_after_seconds: Option<u64>) ->
 
 fn source_result(
     id: &str,
-    response: Result<githits_api::advisory::AdvisoryReport, AdvisoryError>,
+    cve_list: bool,
+    response: Result<AdvisoryReport, AdvisoryError>,
 ) -> Result<SourceResult, ToolError> {
     let fatal = |e| crate::error::source_transport(e, "Invalid advisory source response.");
     Ok(match response {
-        Ok(report) => {
-            if let Some(record) = report.advisory {
-                if record.osv_id != id || record.source_metadata.is_none() {
-                    return Err(super::malformed());
+        Ok(mut report) => {
+            let record = if cve_list {
+                cve_list_report(id, &mut report)
+            } else {
+                match report.advisory.take() {
+                    Some(record) if record.osv_id != id || record.source_metadata.is_none() => {
+                        return Err(super::malformed());
+                    }
+                    record => record.map(Into::into),
                 }
-                Ok(Some(record))
+            };
+            if record.is_some() {
+                Ok(record)
             } else if let Some(d) = report.diagnostics.iter().find(|d| d.section == "advisory") {
                 unavailable(&d.code, d.retryable, None)
             } else {
@@ -114,10 +220,18 @@ impl Sources {
     pub(super) async fn load(
         api: &impl AdvisoryApi,
         direct: &[VulnerabilityAdvisory],
-        bundled: Vec<&String>,
+        bundled: Vec<(&String, &[VulnerabilityPublication])>,
         related: Option<&RelatedAdvisories>,
     ) -> Result<Self, ToolError> {
         let mut sources = Self::default();
+        let cve_list: HashSet<&str> = direct
+            .iter()
+            .chain(related.iter().flat_map(|related| &related.entries))
+            .map(|row| (&row.osv_id, row.advisory_publications.as_slice()))
+            .chain(bundled.iter().copied())
+            .filter(|(_, publications)| cites_only_cve_list(publications))
+            .map(|(id, _)| id.as_str())
+            .collect();
         for row in direct {
             let status = match row.assessment_status.as_str() {
                 "affected" => "affects this version",
@@ -129,7 +243,7 @@ impl Sources {
                 format!("{}; {status}", severity_label(row)),
             ));
         }
-        for id in bundled {
+        for (id, _) in bundled {
             sources
                 .bundled
                 .push((id.clone(), "Affects bundled components".into()));
@@ -143,7 +257,7 @@ impl Sources {
                 ));
             }
         }
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         let requests = sources
             .direct
             .iter()
@@ -162,9 +276,10 @@ impl Sources {
                 .map(|request| async move { (request.id(), api.advisory(request).await) })
                 .collect::<FuturesUnordered<_>>();
             while let Some((id, response)) = pending.next().await {
-                sources
-                    .reports
-                    .insert(id.to_owned(), source_result(id, response)?);
+                sources.reports.insert(
+                    id.to_owned(),
+                    source_result(id, cve_list.contains(id), response)?,
+                );
             }
         }
         Ok(sources)
@@ -192,17 +307,34 @@ impl Sources {
         let mut row = json!({"advisoryId":id,"source":null});
         match &self.reports[id] {
             Ok(Some(s)) => {
-                let m = s
-                    .source_metadata
-                    .as_ref()
-                    .expect("selected source metadata");
-                row["source"] = json!({
-                    "osvId":s.osv_id,"aliases":s.aliases,"sourceUrl":s.source_url,
+                let mut source = json!({
+                    "osvId":s.id,"aliases":s.aliases,"sourceUrl":s.url,
                     "summary":s.summary,"details":s.details,"publishedAt":s.published_at,"modifiedAt":s.modified_at,
                     "withdrawnAt":s.withdrawn_at,"severity":s.severity,"references":s.references,
-                    "contentSafety":s.content_safety,"schemaVersion":m.schema_version,"relatedIds":m.related_ids,
-                    "upstreamIds":m.upstream_ids,"credits":m.credits
                 });
+                if let Some(safety) = &s.content_safety {
+                    source["contentSafety"] = json!(safety);
+                }
+                if let Some(m) = &s.metadata {
+                    source["schemaVersion"] = json!(m.schema_version);
+                    source["relatedIds"] = json!(m.related_ids);
+                    source["upstreamIds"] = json!(m.upstream_ids);
+                    source["credits"] = json!(m.credits);
+                }
+                if s.withdrawn_at.is_none()
+                    && let Some(state) = &s.inactive
+                {
+                    source["state"] = json!(state);
+                }
+                for (key, cut) in [
+                    ("detailsTruncated", s.details_truncated),
+                    ("referencesTruncated", s.references_truncated),
+                ] {
+                    if cut {
+                        source[key] = json!(true);
+                    }
+                }
+                row["source"] = source;
             }
             Ok(None) => {}
             Err(e) => row["error"] = json!(e),
@@ -232,15 +364,14 @@ impl Sources {
         for (i, (id, label)) in entries.iter().enumerate() {
             let report = &self.reports[id];
             let source = report.as_ref().ok().and_then(Option::as_ref);
-            let name = source.map_or(id, |s| &s.osv_id);
-            let withdrawn = if source.is_some_and(|s| s.withdrawn_at.is_some()) {
-                " [WITHDRAWN]"
-            } else {
-                ""
-            };
+            let name = source.map_or(id, |s| &s.id);
+            let inactive = source
+                .and_then(|s| s.inactive.as_ref())
+                .map(|state| format!(" [{state}]"))
+                .unwrap_or_default();
             let mut lines = vec![wrap_words(
                 &format!(
-                    "[{}/{}] {name} | Assessment: {label}{withdrawn}",
+                    "[{}/{}] {name} | Assessment: {label}{inactive}",
                     i + 1,
                     entries.len()
                 ),
@@ -275,7 +406,7 @@ impl Sources {
     }
 }
 
-fn render(lines: &mut Vec<String>, s: &SourceAdvisory, width: usize) {
+fn render(lines: &mut Vec<String>, s: &SourceReport, width: usize) {
     let line = |value: &str, indent: &str| {
         wrap_words(
             &value.replace(['\n', '\r', '\t'], " "),
@@ -285,21 +416,23 @@ fn render(lines: &mut Vec<String>, s: &SourceAdvisory, width: usize) {
         )
     };
     let mut add = |value: &str| lines.push(line(value, "  "));
-    add(&s.source_url);
+    add(&s.url);
     if let Some(summary) = &s.summary {
         add(summary);
     }
     if let Some(date) = &s.published_at {
         add(&format!("Published: {date}"));
     }
-    add(&format!("Modified: {}", s.modified_at));
+    if let Some(date) = &s.modified_at {
+        add(&format!("Modified: {date}"));
+    }
     if let Some(date) = &s.withdrawn_at {
         add(&format!("Withdrawn: {date}"));
     }
     if !s.aliases.is_empty() {
         add(&format!("Aliases: {}", s.aliases.join(", ")));
     }
-    if let Some(m) = &s.source_metadata {
+    if let Some(m) = &s.metadata {
         add(&format!("Source schema: {}", m.schema_version));
         for (label, ids) in [("Related", &m.related_ids), ("Upstream", &m.upstream_ids)] {
             if !ids.is_empty() {
@@ -331,6 +464,9 @@ fn render(lines: &mut Vec<String>, s: &SourceAdvisory, width: usize) {
                 format!("  {clean}")
             });
         }
+        if s.details_truncated {
+            lines.push("  The text continues in the source record.".into());
+        }
     } else {
         lines.push("  No advisory text supplied by source.".into());
     }
@@ -358,8 +494,12 @@ fn render(lines: &mut Vec<String>, s: &SourceAdvisory, width: usize) {
             "    ",
         ));
     }
-    let safety = &s.content_safety;
-    if safety.filtered || !safety.modifications.is_empty() {
+    if s.references_truncated {
+        lines.push("    The source record has more references.".into());
+    }
+    if let Some(safety) = &s.content_safety
+        && (safety.filtered || !safety.modifications.is_empty())
+    {
         let status = if safety.filtered {
             "modified"
         } else {
@@ -390,7 +530,8 @@ mod tests {
             ),
             (ApiError::Timeout, None),
         ] {
-            let result = source_result("fixture", Err(AdvisoryError::Transport(error))).unwrap();
+            let result =
+                source_result("fixture", false, Err(AdvisoryError::Transport(error))).unwrap();
             let Err(error) = result else {
                 panic!("missing diagnostic");
             };
