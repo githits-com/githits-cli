@@ -2020,6 +2020,46 @@ it("tells the reader once to check conflicting sources for a target advisory", a
   }
 });
 
+it("explains a reason that only the release's own assessment carries", async () => {
+  for (const [reason, text] of [
+    [
+      "PACKAGE_REVIEW_UNPROVED",
+      "The reviewed advisory could not be verified against the maintainer's repository and revision",
+    ],
+    [
+      "PACKAGE_PATCH_SPELLING_UNPROVED",
+      "The advisory's prerelease fix version could not be matched to a published version, so it is not recommended yet",
+    ],
+  ] as const) {
+    const backend = structuredClone(backendResponse);
+    const security = backend.reviews[0]!.security;
+    security.added[0]!.assessmentReasons = [];
+    security.target!.advisories = [
+      { ...security.added[0]!, assessmentReasons: [reason, reason] },
+    ];
+    const service = createMockPackageIntelligenceService({
+      packageUpgradeReview: async () => backend,
+    });
+    const request = buildPackageUpgradeReviewRequest({
+      registry: "npm",
+      packageName: "zod",
+      currentVersion: "4.3.6",
+      targetVersion: "4.4.3",
+      verbose: true,
+    });
+    for (const surface of ["cli", "mcp"] as const) {
+      const output = (
+        await renderUpgradeReview(service, request, {
+          json: false,
+          surface,
+          terminalWidth: 80,
+        })
+      ).replace(/\s+/g, " ");
+      expect(output.split(text)).toHaveLength(2);
+    }
+  }
+});
+
 it("distinguishes hidden upgrade findings from a clean version or dependency tree", async () => {
   const backend = structuredClone(backendResponse);
   backend.reviews[0]!.unknownDetails = [

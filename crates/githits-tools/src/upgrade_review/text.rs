@@ -1312,11 +1312,16 @@ impl Text {
                 .and_then(|row| row.assessment_reasons.as_deref())
                 .unwrap_or_default();
             let notice = crate::vulnerabilities::target_advisory_notice(reasons);
-            let explanations: Vec<_> = reasons
+            let mut explanations: Vec<_> = Vec::new();
+            for text in reasons
                 .iter()
                 .filter_map(|reason| crate::vulnerabilities::assessment_reason(reason))
                 .filter(|text| !notice.as_deref().is_some_and(|own| own.contains(text)))
-                .collect();
+            {
+                if !explanations.contains(&text) {
+                    explanations.push(text);
+                }
+            }
             let prose = [
                 own.and_then(|row| row.assessment_status.as_deref())
                     .filter(|status| !status.eq_ignore_ascii_case("not_assessed"))
