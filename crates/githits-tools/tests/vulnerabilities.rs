@@ -3081,6 +3081,13 @@ async fn details_show_the_cve_list_record_of_a_finding_that_cites_only_it() {
         let (_, text) = read_format(bundled, sources, state, Format::Text).await;
         (record, text)
     };
+    let unavailable = json!([
+        "schemaVersion",
+        "relatedIds",
+        "upstreamIds",
+        "credits",
+        "contentSafety"
+    ]);
     for bundled in [false, true] {
         let (record, text) = read(bundled, &["cve_list"], "active").await;
         assert_eq!(record["sourceUrl"], "https://cve_list.example.test/CVE-x");
@@ -3094,10 +3101,7 @@ async fn details_show_the_cve_list_record_of_a_finding_that_cites_only_it() {
         for key in ["credits", "schemaVersion", "contentSafety", "state"] {
             assert!(record.get(key).is_none(), "{key}");
         }
-        let unavailable = record["unavailableFields"].as_array().unwrap();
-        for key in ["credits", "schemaVersion", "contentSafety"] {
-            assert!(unavailable.contains(&json!(key)), "{key}");
-        }
+        assert_eq!(record["unavailableFields"], unavailable);
         assert!(text.contains("Source severity CVSS_V3: cve-vector"));
         assert_eq!(text.matches("CVE List text").count(), 1);
         assert!(text.contains("The text continues in the source record."));
@@ -3122,35 +3126,39 @@ async fn details_show_the_cve_list_record_of_a_finding_that_cites_only_it() {
         assert!(text.contains("[REJECTED]"));
     }
 
-    // A package and a bundled finding can share an ID and cite different
-    // records. Both come from the one response that the fixture has for the ID.
-    let shared = async |package: &[&str], bundled: &[&str], format: Format| {
+    // Package, bundled and related findings can share an ID and cite different
+    // records. All come from the one response that the fixture has for the ID.
+    let shared = async |findings: [Option<&[&str]>; 3], format: Format| {
         let json = matches!(format, Format::Json);
-        let mut finding = row("CVE-x");
-        finding["advisory_publications"] = cited(package);
-        let mut first = page(&[finding], 1, None, false);
-        summary(&mut first, 1, &["CVE-x"]);
-        first["vulnerabilities"]["bundled"]["advisories"]["entries"][0]["advisory_publications"] =
-            cited(bundled);
+        let [package, bundled, related] = findings;
+        let own = |sources: &[&str]| {
+            let mut finding = row("CVE-x");
+            finding["advisory_publications"] = cited(sources);
+            finding
+        };
+        let direct: Vec<_> = package.map(own).into_iter().collect();
+        let count = direct.len() as u64;
+        let mut first = page(&direct, count, None, false);
+        summary(&mut first, count, bundled.map_or(&[][..], |_| &["CVE-x"]));
+        if let Some(sources) = bundled {
+            first["vulnerabilities"]["bundled"]["advisories"]["entries"][0]["advisory_publications"] =
+                cited(sources);
+        }
+        if let Some(sources) = related {
+            first["vulnerabilities"]["related"] =
+                page(&[own(sources)], 1, None, false)["vulnerabilities"]["advisories"].take();
+        }
         let mut responses = vec![Ok(first)];
-        if json {
-            let mut record = row("CVE-x");
-            record
-                .as_object_mut()
-                .unwrap()
-                .remove("advisory_publications");
-            responses.push(Ok(page(&[record], 1, None, true)));
+        if json && bundled.is_some() {
+            responses.push(Ok(page(&[row("CVE-x")], 1, None, true)));
         }
         responses.push(Ok(source("active")));
         let mut args = input("npm:fixture@2", format);
         args.details = Some(true);
         let fixture = Fixture::new(responses);
         let report = args.prepare().unwrap().run(&fixture).await.unwrap();
-        if json {
-            let data = report.json();
-            return ["sourceDetails", "bundledSourceDetails"]
-                .map(|key| data[key][0]["source"]["severity"][0]["score"].clone());
-        }
+        assert!(fixture.responses.lock().unwrap().is_empty());
+        let data = report.json();
         let text = report.text(VulnerabilityTextOptions {
             syntax: VulnerabilitySyntax::Mcp,
             verbose: false,
@@ -3158,26 +3166,84 @@ async fn details_show_the_cve_list_record_of_a_finding_that_cites_only_it() {
             width: 80,
         });
         let sections: Vec<_> = text.split("Current advisory reports").skip(1).collect();
-        assert_eq!(sections.len(), 2);
-        let (bundled, package): (Vec<_>, Vec<_>) = sections
-            .into_iter()
-            .partition(|section| section.contains("Affects bundled components"));
-        [package[0], bundled[0]].map(|section| {
+        assert_eq!(sections.len(), findings.iter().flatten().count());
+        [
+            (&data["sourceDetails"], "affects this version"),
+            (&data["bundledSourceDetails"], "Affects bundled components"),
+            (&data["related"]["sourceDetails"], "Related; package"),
+        ]
+        .into_iter()
+        .zip(findings)
+        .filter(|(_, finding)| finding.is_some())
+        .map(|((rows, label), _)| {
+            if json {
+                return rows[0]["source"]["severity"][0]["score"].clone();
+            }
+            let section = sections.iter().find(|s| s.contains(label)).unwrap();
             let line = section
                 .lines()
                 .find_map(|line| line.trim().strip_prefix("Source severity CVSS_V3: "));
             json!(line.unwrap())
         })
+        .collect::<Vec<_>>()
     };
-    let (cve, both) = (&["cve_list"][..], &["cve_list", "osv"][..]);
+    let cve = Some(&["cve_list"][..]);
+    let both = Some(&["cve_list", "osv"][..]);
     for format in [Format::Json, Format::Text] {
+        for (findings, expected) in [
+            ([cve, both, None], ["cve-vector", "osv-vector"]),
+            ([both, cve, None], ["osv-vector", "cve-vector"]),
+            ([cve, None, both], ["cve-vector", "osv-vector"]),
+            ([both, None, cve], ["osv-vector", "cve-vector"]),
+            ([None, cve, both], ["cve-vector", "osv-vector"]),
+            ([None, both, cve], ["osv-vector", "cve-vector"]),
+        ] {
+            assert_eq!(shared(findings, format).await, expected, "{findings:?}");
+        }
+    }
+
+    // One section with both kinds says once what CVE List records lack.
+    let named = |value: Value, id: &str| -> Value {
+        serde_json::from_str(&value.to_string().replace("CVE-x", id)).unwrap()
+    };
+    let mixed = [
+        ("CVE-a", &["osv"][..]),
+        ("CVE-b", &["cve_list"]),
+        ("CVE-c", &["cve_list"]),
+    ];
+    for format in [Format::Json, Format::Text] {
+        let findings = mixed.map(|(id, sources)| {
+            let mut finding = row(id);
+            finding["advisory_publications"] = named(cited(sources), id);
+            finding
+        });
+        let mut first = page(&findings, 3, None, false);
+        summary(&mut first, 3, &[]);
+        let mut responses = vec![Ok(first)];
+        responses.extend(mixed.map(|(id, _)| Ok(named(source("active"), id))));
+        let mut args = input("npm:fixture@2", format);
+        args.details = Some(true);
+        let api = Fixture::new(responses);
+        let report = args.prepare().unwrap().run(&api).await.unwrap();
+        let data = report.json();
+        let records = data["sourceDetails"].as_array().unwrap();
+        assert_eq!(records.len(), 3);
+        assert_eq!(records[0]["source"]["schemaVersion"], "1.9");
+        assert!(records[0]["source"].get("unavailableFields").is_none());
+        for record in &records[1..] {
+            assert_eq!(record["source"]["unavailableFields"], unavailable);
+        }
+        let text = report.text(VulnerabilityTextOptions {
+            syntax: VulnerabilitySyntax::Mcp,
+            verbose: false,
+            color: false,
+            width: 400,
+        });
+        assert_eq!(text.matches("cve-vector").count(), 2);
+        assert_eq!(text.matches("osv-vector").count(), 1);
         assert_eq!(
-            shared(cve, both, format).await,
-            ["cve-vector", "osv-vector"]
-        );
-        assert_eq!(
-            shared(both, cve, format).await,
-            ["osv-vector", "cve-vector"]
+            text.matches("Source schema, related and upstream IDs, credits and content normalization are not available for CVE List records.").count(),
+            1
         );
     }
 }
