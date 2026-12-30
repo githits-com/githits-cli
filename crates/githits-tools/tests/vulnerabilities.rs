@@ -291,7 +291,8 @@ async fn separates_regular_and_bundled_rows_and_joins_only_group_ids() {
                 VulnerabilityGroup::ComponentDetails,
                 VulnerabilityGroup::BundledDetails,
                 VulnerabilityGroup::EvidenceReferences,
-                VulnerabilityGroup::AnalysisClaims
+                VulnerabilityGroup::AnalysisClaims,
+                VulnerabilityGroup::NonAffectingExamples
             ]
         );
         assert_eq!(calls[0].bundled_only, Some(false));
@@ -424,6 +425,7 @@ async fn json_keeps_coverage_and_paginates_related_independently() {
         } else {
             VulnerabilityGroup::Analysis
         });
+        fields.push(VulnerabilityGroup::NonAffectingExamples);
         assert_eq!(calls[0].fields, fields);
         assert_eq!(calls[1].fields, [Related, evidence]);
         assert_eq!(calls[1].version.as_deref(), Some("2.0.0"));
@@ -631,25 +633,27 @@ async fn empty_bundle_projection_keeps_the_regular_report_across_registries() {
         let calls = api.calls.lock().unwrap();
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].version.as_deref(), Some(version));
-        assert_eq!(
-            calls[0].fields,
-            [
-                Coverage,
-                VulnerabilityGroup::SourceChecks,
-                Advisories,
-                UpgradePaths,
-                VulnerabilityGroup::UpgradePathDetails,
-                Bundled,
-                Related,
-                Lifecycle,
-                VulnerabilityGroup::UpgradeGuidance,
-                VulnerabilityGroup::UpgradeCoverage,
-                VulnerabilityGroup::Components,
-                VulnerabilityGroup::ComponentDetails,
-                VulnerabilityGroup::Evidence,
-                VulnerabilityGroup::Analysis
-            ]
-        );
+        let mut fields = vec![
+            Coverage,
+            VulnerabilityGroup::SourceChecks,
+            Advisories,
+            UpgradePaths,
+            VulnerabilityGroup::UpgradePathDetails,
+            Bundled,
+            Related,
+            Lifecycle,
+            VulnerabilityGroup::UpgradeGuidance,
+            VulnerabilityGroup::UpgradeCoverage,
+            VulnerabilityGroup::Components,
+            VulnerabilityGroup::ComponentDetails,
+            VulnerabilityGroup::Evidence,
+            VulnerabilityGroup::Analysis,
+        ];
+        if registry == "vcpkg" {
+            fields.push(VulnerabilityGroup::UpstreamAdvisories);
+        }
+        fields.push(VulnerabilityGroup::NonAffectingExamples);
+        assert_eq!(calls[0].fields, fields);
         assert_eq!(calls[0].bundled_only, Some(false));
     }
 }
@@ -4246,4 +4250,310 @@ async fn a_failed_analysis_read_is_reported_once() {
         json!(["a", "missing"]);
     let error = run(unknown, Format::Text, false).await.err().unwrap();
     assert_eq!(error.code, "PROTOCOL_ERROR");
+}
+
+fn clean_page() -> Value {
+    let publication = |id: &str, source: &str| json!({"advisory_id":id,"source":source,"advisory_url":format!("https://e.test/{id}")});
+    let mut page = page(&[], 0, None, false);
+    summary(&mut page, 0, &[]);
+    let rows = &mut page["vulnerabilities"];
+    rows["summary"]["assessment_status"] = json!("non_affecting");
+    rows["summary"]["assessment_complete"] = json!(true);
+    rows["summary"]["current_version_affected"] = json!(false);
+    rows["summary"]["non_affecting_vulnerability_count"] = json!(4);
+    rows["non_affecting_examples"] = json!({
+        "latest_advisory_modified_at":"2026-09-10T03:50:18Z",
+        "entries":[
+            {"osv_id":"GHSA-1","fixed_in_versions":["1.5.0"],"advisory_publications":[publication("GHSA-1","github_project")]},
+            {"osv_id":"GHSA-2","fixed_in_versions":["1.9.0","2.0.0"],"advisory_publications":[publication("CVE-2","osv")]},
+            {"osv_id":"GHSA-3","advisory_publications":[]},
+        ]
+    });
+    page
+}
+
+/// A compact report shows the exclusion that a fix in this release explains.
+#[tokio::test]
+async fn a_clean_report_shows_what_it_ruled_out() {
+    use githits_tools::VulnerabilitySyntax::Cli;
+    let run = async |page: Value, format, verbose| {
+        let mut args = input("npm:fixture@2.0.0", format);
+        args.verbose = Some(verbose);
+        args.prepare()
+            .unwrap()
+            .run(&Fixture::new([Ok(page)]))
+            .await
+            .unwrap()
+    };
+    let text = run(clean_page(), Format::Text, false)
+        .await
+        .text(text_options(Cli));
+    let end = "\nNon-affecting example: GHSA-2 (OSV CVE-2)\nSource-reported fix: 2.0.0\nhttps://e.test/CVE-2\nPublishers of non-affecting examples: GitHub, OSV\nLatest advisory edit: 2026-09-10\n";
+    assert!(text.ends_with(end), "{text}");
+    let report = run(clean_page(), Format::Text, true).await;
+    let text = report.text(githits_tools::VulnerabilityTextOptions {
+        verbose: true,
+        ..text_options(Cli)
+    });
+    for line in [
+        "  GHSA-1 [1] | Source-reported fixes: 1.5.0",
+        "  GHSA-2 [2] | Source-reported fixes: 1.9.0, 2.0.0",
+        "  GHSA-3",
+        "Latest advisory edit: 2026-09-10T03:50:18Z",
+    ] {
+        assert_eq!(
+            text.lines().filter(|row| *row == line).count(),
+            1,
+            "{line}: {text}"
+        );
+    }
+
+    let compact = &run(clean_page(), Format::Json, false).await.json()["summary"];
+    assert_eq!(
+        compact["samplePublishers"],
+        json!(["GITHUB_PROJECT", "OSV"])
+    );
+    assert_eq!(
+        compact["nonAffectingExamples"],
+        json!([{
+            "id":"GHSA-2","advisoryUrl":"https://e.test/CVE-2","sourcePublisher":"OSV",
+            "sourceId":"CVE-2","matchingFix":"2.0.0"
+        }])
+    );
+    let full = &run(clean_page(), Format::Json, true).await.json()["summary"];
+    assert_eq!(full["nonAffectingExamples"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        full["nonAffectingExamples"][1]["fixedIn"],
+        json!(["1.9.0", "2.0.0"])
+    );
+
+    // An affected release has findings to show instead.
+    let mut affected = clean_page();
+    summary(&mut affected, 1, &[]);
+    affected["vulnerabilities"]["advisories"] =
+        page(&[row("GHSA-9")], 1, None, false)["vulnerabilities"]["advisories"].take();
+    let report = run(affected, Format::Text, false).await;
+    assert!(
+        !report
+            .text(text_options(Cli))
+            .contains("on-affecting example")
+    );
+    assert!(
+        report.json()["summary"]
+            .get("nonAffectingExamples")
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn only_an_unfiltered_check_of_a_release_asks_for_examples() {
+    type Change = fn(&mut VulnerabilityInput);
+    let changes: [(&str, Change); 6] = [
+        ("npm:fixture@2.0.0", |_| ()),
+        ("npm:fixture", |_| ()),
+        ("npm:fixture@2.0.0", |own| {
+            own.min_severity = Some("low".into())
+        }),
+        ("npm:fixture@2.0.0", |own| {
+            own.include_withdrawn = Some(true)
+        }),
+        ("npm:fixture@2.0.0", |own| {
+            own.advisory_scope = Some("all".into())
+        }),
+        ("npm:fixture@2.0.0", |own| {
+            own.include_transitive = Some(true)
+        }),
+    ];
+    for (index, (target, change)) in changes.into_iter().enumerate() {
+        for (format, verbose, details) in MODES {
+            let api = Fixture::new([Err(ApiError::InvalidConfiguration)]);
+            let mut args = input(target, format);
+            args.verbose = Some(verbose);
+            args.details = Some(details);
+            change(&mut args);
+            let _ = args.prepare().unwrap().run(&api).await;
+            let calls = api.calls.lock().unwrap();
+            let asked = calls[0]
+                .fields
+                .contains(&VulnerabilityGroup::NonAffectingExamples);
+            let case = format!("case {index}, verbose {verbose}, details {details}");
+            assert_eq!(asked, index == 0, "{case}");
+            assert!(
+                !calls[0]
+                    .fields
+                    .contains(&VulnerabilityGroup::UpstreamAdvisories),
+                "{case}"
+            );
+        }
+    }
+}
+
+/// Format, verbose and details of each view.
+const MODES: [(Format, bool, bool); 8] = [
+    (Format::Text, false, false),
+    (Format::Text, true, false),
+    (Format::Text, false, true),
+    (Format::Text, true, true),
+    (Format::Json, false, false),
+    (Format::Json, true, false),
+    (Format::Json, false, true),
+    (Format::Json, true, true),
+];
+
+/// Without an example the report still says how recent its data is.
+#[tokio::test]
+async fn a_clean_report_without_examples_keeps_the_latest_edit() {
+    use githits_tools::VulnerabilitySyntax::Cli;
+    let mut empty = clean_page();
+    empty["vulnerabilities"]["non_affecting_examples"]["entries"] = json!([]);
+    for verbose in [false, true] {
+        let mut args = input("npm:fixture@2.0.0", Format::Text);
+        args.verbose = Some(verbose);
+        let api = Fixture::new([Ok(empty.clone())]);
+        let report = args.prepare().unwrap().run(&api).await.unwrap();
+        let text = report.text(githits_tools::VulnerabilityTextOptions {
+            verbose,
+            ..text_options(Cli)
+        });
+        assert_eq!(text.matches("Latest advisory edit: 2026-09-10").count(), 1);
+        assert!(!text.to_lowercase().contains("example"), "{text}");
+        assert!(!text.contains("Source-reported"), "{text}");
+        let mut args = input("npm:fixture@2.0.0", Format::Json);
+        args.verbose = Some(verbose);
+        let api = Fixture::new([Ok(empty.clone())]);
+        let report = args.prepare().unwrap().run(&api).await.unwrap();
+        let summary = &report.json()["summary"];
+        assert_eq!(summary["latestAdvisoryModifiedAt"], "2026-09-10T03:50:18Z");
+        for absent in ["nonAffectingExamples", "samplePublishers"] {
+            assert!(summary.get(absent).is_none(), "{summary}");
+        }
+    }
+}
+
+/// The request failed, so the caller gets its code and whether to retry. A null
+/// page without an error is only unavailable evidence.
+#[tokio::test]
+async fn a_port_whose_upstream_could_not_be_read_fails() {
+    for (code, retryable, expected, retry) in [
+        ("TIMEOUT", json!(true), "TIMEOUT", true),
+        ("RATE_LIMITED", json!(true), "RATE_LIMITED", true),
+        ("UPSTREAM_ERROR", json!(true), "BACKEND_ERROR", true),
+        ("UPSTREAM_ERROR", json!(false), "BACKEND_ERROR", false),
+        ("TIMEOUT", json!(null), "TIMEOUT", true),
+        ("RATE_LIMITED", json!(null), "RATE_LIMITED", true),
+        ("UPSTREAM_ERROR", json!(null), "BACKEND_ERROR", true),
+        ("UPSTREAM_ERROR", json!("absent"), "BACKEND_ERROR", true),
+        ("NOT_FOUND", json!(null), "BACKEND_ERROR", false),
+        ("NOT_FOUND", json!("absent"), "BACKEND_ERROR", false),
+    ] {
+        for (format, verbose, details) in MODES {
+            let mut page = port_page(json!(null));
+            page["facet_errors"] = json!([{"facet":"vulnerabilities.upstream_advisories",
+                "code":code,"detail":"Use the rest.","retryable":retryable}]);
+            if retryable == "absent" {
+                let error = page["facet_errors"][0].as_object_mut().unwrap();
+                error.remove("retryable");
+            }
+            let api = Fixture::new([Ok(page)]);
+            let mut args = input("vcpkg:fixture@2.0.0", format);
+            args.verbose = Some(verbose);
+            args.details = Some(details);
+            let error = args.prepare().unwrap().run(&api).await.err().unwrap();
+            assert_eq!((error.code, error.retryable), (expected, retry), "{code}");
+            assert_eq!(
+                error.message,
+                "The upstream advisories of this port could not be read."
+            );
+            let calls = api.calls.lock().unwrap();
+            assert!(
+                calls[0]
+                    .fields
+                    .contains(&VulnerabilityGroup::UpstreamAdvisories)
+            );
+        }
+    }
+}
+
+fn port_page(upstream: Value) -> Value {
+    let mut page = page(&[], 0, None, false);
+    summary(&mut page, 0, &[]);
+    page["package"]["registry"] = json!("vcpkg");
+    let rows = &mut page["vulnerabilities"];
+    rows["summary"]["assessment_status"] = json!("unknown");
+    rows["summary"]["assessment_complete"] = json!(false);
+    rows["summary"]["current_version_affected"] = json!(null);
+    rows["upstream_advisories"] = upstream;
+    page
+}
+
+fn upstream_advisories() -> Value {
+    json!({"truncated":true,"entries":[{
+        "osv_id":"CVE-1","ghsa_id":"GHSA-1","source_url":"https://e.test/GHSA-1","summary":"Bad\nread",
+        "description_excerpt":"First line.\n\n  Second line.","description_truncated":true,
+        "repository_url":"https://e.test/repo","commit_sha":"abc","commit_status":"non_affecting","complete":false,
+        "components":[
+            {"ecosystem":"c/c++","name":"lib","vulnerable_version_range":"< 2","patched_versions":"2.1"},
+            {}
+        ]
+    }]})
+}
+
+/// Upstream evidence stays apart from the verdict on the port.
+#[tokio::test]
+async fn a_port_lists_the_advisories_of_its_upstream() {
+    use githits_tools::VulnerabilitySyntax::Cli;
+    let run = async |page: Value, format, severity: Option<&str>| {
+        let api = Fixture::new([Ok(page)]);
+        let mut args = input("vcpkg:fixture@2.0.0", format);
+        args.min_severity = severity.map(str::to_owned);
+        let report = args.prepare().unwrap().run(&api).await.unwrap();
+        assert!(
+            api.calls.lock().unwrap()[0]
+                .fields
+                .contains(&VulnerabilityGroup::UpstreamAdvisories)
+        );
+        report
+    };
+    let warning = "Port assessment incomplete. Check upstream evidence against your build.";
+    let text = run(port_page(upstream_advisories()), Format::Text, None)
+        .await
+        .text(text_options(Cli));
+    let block = [
+        "",
+        "Upstream only. Check local build settings and patches for exposure.",
+        "CVE-1 / GHSA-1 | Bad read",
+        "Git commit: non-affecting (incomplete) | https://e.test/repo @ abc",
+        "c/c++:lib | affected: < 2 | source patches: 2.1",
+        "Component unknown | affected: unknown | source patches: not reported",
+        "Advisory excerpt (partial)",
+        "  First line.",
+        "  Second line.",
+        "https://e.test/GHSA-1",
+        "Upstream advisory list truncated.",
+        "",
+    ];
+    assert_eq!(text.matches(&block.join("\n")).count(), 1, "{text}");
+    assert_eq!(text.lines().nth(1), Some(warning), "{text}");
+    let json = run(port_page(upstream_advisories()), Format::Json, None)
+        .await
+        .json();
+    let entry = &json["upstreamAdvisories"]["entries"][0];
+    assert_eq!(entry["commitStatus"], "NON_AFFECTING");
+    assert_eq!(entry["components"][1]["patchedVersions"], json!(null));
+
+    let mut filtered = port_page(upstream_advisories());
+    filtered["filters"]["min_severity"] = json!("low");
+    let text = run(filtered, Format::Text, Some("low"))
+        .await
+        .text(text_options(Cli));
+    assert_eq!(text.matches(warning).count(), 1, "{text}");
+
+    let failed = run(port_page(json!(null)), Format::Json, None).await;
+    assert_eq!(failed.json().get("upstreamAdvisories"), Some(&json!(null)));
+    let text = failed.text(text_options(Cli));
+    assert!(
+        text.contains("\nUpstream advisory evidence unavailable.\n"),
+        "{text}"
+    );
+    assert!(!text.contains(warning), "{text}");
 }

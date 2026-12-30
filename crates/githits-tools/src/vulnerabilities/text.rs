@@ -15,6 +15,7 @@ use super::upgrades::{self, Installed};
 use super::{
     VulnerabilityAdvisory, VulnerabilityOutcome, VulnerabilityScope, VulnerabilitySeverity,
 };
+use super::{examples, upstream};
 use crate::format::{sanitize, shell_quote, wrap_terminal_prose};
 pub(super) use bundled::compact_section;
 use githits_api::{
@@ -213,7 +214,12 @@ impl VulnerabilityOutcome {
                     || self
                         .related
                         .as_ref()
-                        .is_some_and(|page| !page.entries.is_empty());
+                        .is_some_and(|page| !page.entries.is_empty())
+                    || upstream::has_entries(self.upstream.as_ref());
+                if upstream::has_entries(self.upstream.as_ref()) && self.incomplete() {
+                    let warning = upstream::none_confirmed(self.upstream.as_ref());
+                    lines.push(wrap_indented(warning, options.width));
+                }
                 let headline = no_severity_match(affected, other_matches);
                 lines.push(wrap_indented(&open.with_verdict(headline), options.width));
                 lines.push(wrap_indented(&filter_hint(options), options.width));
@@ -312,7 +318,29 @@ impl VulnerabilityOutcome {
             }
         }
         lines.extend(checks);
+        let evidence = self.examples().map_or_else(Vec::new, |examples| {
+            let version = package.version.as_deref();
+            examples::lines(
+                examples,
+                version,
+                options.verbose,
+                options.width,
+                &mut links,
+            )
+        });
+        let own = upstream::lines(self.upstream.as_ref(), None);
+        // Undecided advisories matter more than evidence about excluded ones.
+        let evidence_first = open.sections().is_empty() && open.possible == 0;
+        if own.is_empty() && evidence_first {
+            lines.extend(evidence.iter().cloned());
+        }
         let mut blocks = vec![lines.join("\n")];
+        if !own.is_empty() {
+            blocks.push(wrap_upstream(&own, options.width));
+            if evidence_first && !evidence.is_empty() {
+                blocks.push(evidence.join("\n"));
+            }
+        }
         let notice = self.assessment_notice(&open, options);
         if !notice.is_empty() {
             blocks.push(notice);
@@ -436,6 +464,9 @@ impl VulnerabilityOutcome {
                 .iter()
                 .map(|section| wrap_lines(section, options.width)),
         );
+        if !evidence_first && !evidence.is_empty() {
+            blocks.push(evidence.join("\n"));
+        }
         if let Some(sources) = advisory_sources(&links, options.width) {
             blocks.push(sources);
         }
@@ -631,6 +662,20 @@ impl VulnerabilityOutcome {
             .filter(|_| !self.query.disputed)
     }
 
+    /// Whether the check of the package itself left something open.
+    fn incomplete(&self) -> bool {
+        self.summary.assessment_complete == Some(false)
+            || self.summary.unknown_vulnerability_count > 0
+            || self.summary.assessment_status != "non_affecting"
+    }
+
+    /// What a report without affected advisories ruled out.
+    pub(super) fn examples(&self) -> Option<&githits_api::VulnerabilityNonAffectingExamples> {
+        self.examples
+            .as_ref()
+            .filter(|_| self.summary.affected_vulnerability_count == 0)
+    }
+
     fn filtered_zero(&self) -> bool {
         self.query.min_severity.is_some()
             && self.summary.affected_vulnerability_count == 0
@@ -692,11 +737,8 @@ impl VulnerabilityOutcome {
         if reviewed_fix_notice(&self.summary.assessment_reasons).is_some() {
             return outcome::AFFECTED_VERSION.into();
         }
-        if self.summary.assessment_complete == Some(false)
-            || self.summary.unknown_vulnerability_count > 0
-            || self.summary.assessment_status != "non_affecting"
-        {
-            return outcome::NONE_CONFIRMED.into();
+        if self.incomplete() {
+            return upstream::none_confirmed(self.upstream.as_ref()).into();
         }
         if !self.advisories.is_empty() {
             match scope {
@@ -1841,7 +1883,12 @@ fn evidence_lines(
     };
     let shared = shared.filter(|shared| shared.has(e));
     let mut lines = Vec::new();
-    let mut push = |prefix: &str, value: &str| lines.push(wrap_words(value, width, prefix, "    "));
+    // A wrapped row continues under its label.
+    let wrapped = |prefix: &str, value: &str| {
+        let indent = &prefix[..prefix.len() - prefix.trim_start().len()];
+        wrap_words(value, width, prefix, indent)
+    };
+    let mut push = |prefix: &str, value: &str| lines.push(wrapped(prefix, value));
     push(
         "    Evidence:",
         &format!(
@@ -1874,9 +1921,7 @@ fn evidence_lines(
             .iter()
             .map(|reference| format!("      Reference: {}", sanitize(reference))),
     );
-    let mut push = |prefix: &str, value: &str| {
-        lines.push(wrap_words(value, width, prefix, "    "));
-    };
+    let mut push = |prefix: &str, value: &str| lines.push(wrapped(prefix, value));
     if shared.is_none() {
         for line in &evidence_context(e) {
             push("      ", line);
@@ -2058,6 +2103,12 @@ fn is_reason(line: &str) -> bool {
     label == "Also"
         || scope.is_some_and(|scope| !scope.contains(')'))
         || (!count.is_empty() && count.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+/// Rows of prose, each on its own line.
+fn wrap_upstream(lines: &[String], width: usize) -> String {
+    let lines = lines.iter().map(|line| wrap_terminal_prose(line, width));
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 /// Lines of a section, wrapped at their own indent. Command and file rows stay

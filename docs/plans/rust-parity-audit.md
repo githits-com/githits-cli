@@ -101,10 +101,11 @@ advisory details, evidence references and upgrade review assessments. GraphQL na
 | References that support a source's record | `supportingReferences` | `supporting_references` on original checks and bundled matches | Adopted |
 | Which upgrade fixes what on each platform. | `bundledUpgradeGuidance.candidates.profiles` and `bundledAdvisoryGroups.replacementCheck` | `profiles` on `VulnerabilityUpgradeCandidate` and the batch candidate, and `replacement_check` on bundled groups | Adopted |
 | Why sources disagree, and the `disputed` scope | `analysis`, `nonAffectingDisagreementCount` and the `disputedOnly` argument | `analysis` on advisories and batch findings, `non_affecting_disagreement_count`, and a `disputed_only=true` query parameter used with `advisory_scope=non_affecting`. The scope enum is closed in v1 and gains no value. | Adopted |
-| Upstream advisories for a vcpkg port | `upstreamAdvisories` | `upstream_advisories` on `VulnerabilityEvidence` and `BatchVulnerabilityAssessment` | On main |
-| Examples of non-affecting advisories in a clean verbose report | `nonAffectingExamples` and `latestAdvisoryModifiedAt` | `non_affecting_examples` on `VulnerabilityEvidence`, with `latest_advisory_modified_at` | On main |
+| Upstream advisories for a vcpkg port | `upstreamAdvisories` | `upstream_advisories` on `VulnerabilityEvidence` and `BatchVulnerabilityAssessment` | Adopted |
+| Examples of non-affecting advisories in a clean verbose report | `nonAffectingExamples` and `latestAdvisoryModifiedAt` | `non_affecting_examples` on `VulnerabilityEvidence`, with `latest_advisory_modified_at` | Adopted |
 | Matching file, source and verified fix for each bundled advisory | `evidence.bundledArtifact` | Per-advisory matches on `VulnerabilityBundled`, embedded through the bundled details selector | Adopted |
 | Bundled files that led to excluding an advisory. TypeScript verbose text lists them as evidence of a disputed opencv finding. Native gives the verdict and the reason. | `evidence.bundledArtifact` on non-affecting findings | None. Bundled matches cover affecting findings only. | Not planned yet |
+| Related advisories and matched version ranges in batch text. Found while comparing `vcpkg:openexr@3.4.4`; TypeScript added both in 0.50.0. | `relatedAdvisories` and the ranges of each batch finding | `related` and `advisories` on `BatchVulnerabilityAssessment` | Deployed, not read yet |
 | Title of each bundled advisory in verbose batches. Native lists the IDs. | Batch `bundledAdvisoryGroups` advisory titles | None. The batch response has IDs and scores for bundled advisories, not titles. | Not planned yet |
 | Whether each upgrade review advisory was fully assessed | `assessmentStatus` and `assessmentReasons` | The same fields in snake case on upgrade review advisories | On main |
 | `example --explain` | `includeExplanation` on the REST request | An explanation option on `ExampleRequest`. Native returns `UNSUPPORTED_OPTION` before generation. | Not planned yet |
@@ -150,6 +151,7 @@ accepted. List them in the cutover release notes.
 | Linked symbol names in bundled matches | Internal matching detail. The file, source and verdict carry the evidence. |
 | `contentDigest` and `assessedContentDigest` | Copied source fingerprints. Native keeps `sourceContentChanged`, which states the consequence. |
 | `affectedEntryIndices` and `sourceModifiedNs` | Internal positions and nanosecond timestamps. |
+| Related advisory `assessmentComplete` | The public API does not send it. Each of the advisory's evidence rows keeps its own `complete`. Found in verbose JSON for `vcpkg:openexr@3.4.4`, which therefore does not match exactly. |
 | Finding `relationship` | Always `PACKAGE` for these rows. Related advisories have their own list. |
 | Transitive `calculatedAt`, per-package `nonAffectingCount`, and `publishedAt` and `modifiedAt` on each row | JSON only. The approved public API design leaves them out. |
 | `changelog.sampledEntries` | Repeated all four entries of `changelog.entries` in the Express 5.0.0 to 5.2.1 report. |

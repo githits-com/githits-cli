@@ -3714,7 +3714,7 @@ export function compareVulnerabilityJson(
   expected: unknown,
 ): PackageComparison {
   return compareJsonFields(actual, countMatchedSymbols(expected), (path) =>
-    /^(?:summary\.(?:latestAdvisoryModifiedAt|samplePublishers|nonAffectingExamples)|registryRepository|bundledUpgradeGuidance\.(?:(?:candidates\.\d+\.)?coverageGaps\.\d+\.divergedFixBoundary)|advisories\.\d+\.relationship|bundledAdvisoryGroups\.\d+\.advisories\.\d+\.matches\.\d+\.replacement\.(?:path|sha512))$/.test(
+    /^(?:registryRepository|bundledUpgradeGuidance\.(?:(?:candidates\.\d+\.)?coverageGaps\.\d+\.divergedFixBoundary)|advisories\.\d+\.relationship|bundledAdvisoryGroups\.\d+\.advisories\.\d+\.matches\.\d+\.replacement\.(?:path|sha512))$/.test(
       path,
     ),
   );
@@ -3725,44 +3725,6 @@ export function compareVulnerabilityText(
   expected: string,
 ): PackageComparison {
   const known: string[] = [];
-  // REST lacks the whole sample. Its optional publishers and prose may wrap
-  // without indentation. Keep the edit date and coverage caveat independent.
-  const sampleHeading = /^(?:Non-affecting examples?:)/m;
-  if (!sampleHeading.test(actual) && sampleHeading.test(expected)) {
-    const sample = expected.match(
-      /^(?:Non-affecting examples?:)[\s\S]*?\n(?=Latest advisory edit:|Source coverage and feed freshness)/m,
-    )?.[0];
-    if (sample) {
-      known.push("excluded advisory sample");
-      expected = expected.replace(sample, "");
-      // Only remove the bibliography if every entry belongs to the omitted sample.
-      const sources = expected.match(
-        /\n\nAdvisory sources\n[\s\S]*?(?=\n\n|$)/,
-      )?.[0];
-      if (sources && !actual.includes("Advisory sources\n")) {
-        const references = new Set(
-          sample
-            .match(/\[\d+(?:,\d+)*\]/g)
-            ?.flatMap((ids) => ids.slice(1, -1).split(",")),
-        );
-        const entries = Array.from(
-          sources.matchAll(/^ {2}\[(\d+)\]/gm),
-          ([, id]) => id!,
-        );
-        if (entries.length && entries.every((id) => references.has(id))) {
-          known.push("advisory publications");
-          expected = expected.replace(sources, "");
-        }
-      }
-    }
-  }
-  if (
-    !actual.includes("Latest advisory edit:") &&
-    expected.includes("Latest advisory edit:")
-  ) {
-    known.push("latest advisory edit");
-    expected = expected.replace(/^Latest advisory edit:\s+\S+\n/m, "");
-  }
   // 0.50.0 gives this section of a single report only per platform.
   const upgrade = actual.match(/\n\n {2}Upgrade to [\s\S]*?(?=\n\n|\n*$)/)?.[0];
   if (upgrade && !/^ {2}Upgrades? to /m.test(expected)) {

@@ -16,6 +16,7 @@ use super::{
     upgrade_coverage,
     upgrade_paths::Paths,
     upgrades::{self, Installed},
+    upstream::{self, Excerpts},
 };
 use crate::format::sanitize;
 use crate::publications::{Links, primary};
@@ -113,12 +114,24 @@ impl<'a> VulnerabilityBatchQuery<'a> {
         } else {
             VulnerabilityGroup::Analysis
         });
+        if self.targets.iter().any(|target| target.registry == "vcpkg") {
+            fields.push(VulnerabilityGroup::UpstreamAdvisories);
+        }
         let mut results = api
             .package_vulnerabilities_batch(&self.targets, &fields)
             .await
             .map_err(ToolError::from_batch_api)?;
         if results.len() != self.specs.len() {
             return Err(malformed());
+        }
+        for result in &mut results {
+            let failed = result
+                .as_ref()
+                .ok()
+                .and_then(|own| upstream::problem(&own.facet_errors));
+            if let Some(problem) = failed {
+                *result = Err(problem);
+            }
         }
         for assessment in results.iter_mut().flatten() {
             for analysis in assessment.findings.iter().flat_map(|row| &row.analysis) {
@@ -345,6 +358,7 @@ impl VulnerabilityBatchOutcome<'_> {
         let mut output = vec![wrap(&self.summary())];
         // One numbered sources section for the batch, as in single reports.
         let mut links = Links::default();
+        let mut excerpts = Excerpts::new();
         for (
             index,
             BatchItem {
@@ -378,6 +392,7 @@ impl VulnerabilityBatchOutcome<'_> {
             };
             output.extend(target_body(
                 &mut links,
+                (!options.verbose).then_some((&mut excerpts, index + 1)),
                 target,
                 package_name,
                 assessment,
@@ -397,6 +412,7 @@ const BATCH_INDENT: &str = "  ";
 /// One target's body: indented prose, then the shared advisory blocks, then guidance.
 fn target_body(
     links: &mut Links,
+    excerpts: Option<(&mut Excerpts, usize)>,
     target: &str,
     package_name: &str,
     assessment: &VulnerabilityAssessment,
@@ -483,6 +499,8 @@ fn target_body(
         verbose_flag(options.syntax),
     );
     let summary_end = lines.len();
+    let upstream = upstream::lines(assessment.upstream_advisories.as_ref(), excerpts);
+    lines.extend(upstream);
     if options.verbose || assessment.coverage_gaps.is_empty() {
         let reasons = assessment
             .assessment_reasons
@@ -899,7 +917,7 @@ fn opening(
         ));
     } else if affected || undecided || !is_complete(assessment) {
         if !affected && !undecided {
-            lines.push(NONE_CONFIRMED.into());
+            lines.push(upstream::none_confirmed(assessment.upstream_advisories.as_ref()).into());
         }
         match assessment.unknown_vulnerability_count {
             0 => {}
@@ -1301,6 +1319,165 @@ mod tests {
                         assert!(!block.contains(url), "{block}");
                     }
                 }
+            }
+        }
+    }
+
+    /// A compact batch prints an excerpt once and points to it.
+    #[tokio::test]
+    async fn targets_share_the_excerpt_of_an_upstream_advisory() {
+        let port = json!({
+            "version": "3.4.4#0", "assessment_status": "unknown", "assessment_complete": false,
+            "assessment_reasons": [], "coverage_gaps": [], "affected_vulnerability_count": 0,
+            "non_affecting_vulnerability_count": 0, "upgrade_guidance": null,
+            "unknown_vulnerability_count": 0, "upgrade_paths": [], "upgrade_path_details": [],
+            "findings": [], "bundled": {"platform_groups": []},
+            "upstream_advisories": {"truncated": false, "entries": [{
+                "osv_id": "GHSA-1", "ghsa_id": "GHSA-1", "source_url": "https://e.test/GHSA-1",
+                "summary": "Bad read", "description_excerpt": "Only when enabled.",
+                "description_truncated": false, "repository_url": "https://e.test/repo",
+                "commit_sha": "abc", "commit_status": "affected", "complete": true, "components": []
+            }]}
+        });
+        let mut unread = port.clone();
+        unread["upstream_advisories"] = json!(null);
+        let api = Fixture(json!({"results": [port, port, unread]}));
+        let specs = [
+            "vcpkg:a@1".to_owned(),
+            "vcpkg:b@1".into(),
+            "vcpkg:c@1".into(),
+        ];
+        let query = VulnerabilityBatchQuery::prepare(&specs).unwrap();
+        let outcome = query.run(&api, Format::Text, false).await.unwrap();
+        for (verbose, excerpts, pointers) in [(false, 1, 1), (true, 2, 0)] {
+            let options = VulnerabilityTextOptions {
+                syntax: VulnerabilitySyntax::Cli,
+                verbose,
+                color: false,
+                width: 80,
+            };
+            let text = outcome.text(options, |_| String::new());
+            assert_eq!(
+                text.matches("    Only when enabled.\n").count(),
+                excerpts,
+                "{text}"
+            );
+            assert_eq!(
+                text.matches("  Same advisory excerpt as [1].\n").count(),
+                pointers,
+                "{text}"
+            );
+            assert_eq!(text.matches("  GHSA-1 | Bad read\n").count(), 2, "{text}");
+            assert_eq!(
+                text.matches("Port assessment incomplete.").count(),
+                2,
+                "{text}"
+            );
+            assert_eq!(
+                text.matches("Upstream advisory evidence unavailable.")
+                    .count(),
+                1
+            );
+        }
+        let json = outcome.json(false, |_| String::new());
+        let own = |index: usize| &json["results"][index]["assessment"]["upstreamAdvisories"];
+        assert_eq!(own(0)["entries"][0]["commitStatus"], "AFFECTED");
+        assert_eq!(own(2), &json!(null));
+    }
+
+    /// A failed read fails its own target; a null without an error does not.
+    #[tokio::test]
+    async fn an_unread_upstream_fails_only_its_target() {
+        let port = |errors: Value| {
+            json!({
+                "version": "1#0", "assessment_status": "unknown", "assessment_complete": false,
+                "assessment_reasons": [], "coverage_gaps": [], "affected_vulnerability_count": 0,
+                "non_affecting_vulnerability_count": 0, "upgrade_guidance": null,
+                "unknown_vulnerability_count": 0, "upgrade_paths": [], "upgrade_path_details": [],
+                "findings": [], "bundled": {"platform_groups": []},
+                "upstream_advisories": null, "facet_errors": errors
+            })
+        };
+        let error = |code: &str, retryable: Value| {
+            let mut error = json!({"facet": "vulnerabilities.upstream_advisories", "code": code,
+                "detail": "Use the rest.", "retryable": retryable});
+            if error["retryable"] == "absent" {
+                error.as_object_mut().unwrap().remove("retryable");
+            }
+            json!([error])
+        };
+        let api = Fixture(json!({"results": [
+            port(json!([])),
+            port(error("RATE_LIMITED", json!(true))),
+            port(error("UPSTREAM_ERROR", json!(false))),
+            port(error("TIMEOUT", json!(null))),
+            port(error("UPSTREAM_ERROR", json!(null))),
+            port(error("UPSTREAM_ERROR", json!("absent"))),
+        ]}));
+        let specs = ["a", "b", "c", "d", "e", "f"].map(|name| format!("vcpkg:{name}@1"));
+        for format in [Format::Text, Format::Json] {
+            for verbose in [false, true] {
+                let query = VulnerabilityBatchQuery::prepare(&specs).unwrap();
+                let outcome = query.run(&api, format, verbose).await.unwrap();
+                assert_eq!(outcome.failed(), 5);
+                let json = outcome.json(verbose, str::to_owned);
+                let rows = json["results"].as_array().unwrap();
+                assert_eq!(rows[0]["assessment"]["upstreamAdvisories"], json!(null));
+                for (row, code, retryable) in [
+                    (&rows[1], "RATE_LIMITED", true),
+                    (&rows[2], "UPSTREAM_ERROR", false),
+                    (&rows[3], "TIMEOUT", true),
+                    (&rows[4], "UPSTREAM_ERROR", true),
+                    (&rows[5], "UPSTREAM_ERROR", true),
+                ] {
+                    assert!(row.get("assessment").is_none(), "{row}");
+                    assert_eq!(row["code"], code);
+                    assert_eq!(row["retryable"], retryable);
+                    assert_eq!(
+                        row["error"],
+                        "The upstream advisories of this port could not be read."
+                    );
+                }
+            }
+        }
+    }
+
+    /// Records the selection of each request.
+    #[derive(Default)]
+    struct Selections(std::sync::Mutex<Vec<Vec<VulnerabilityGroup>>>);
+
+    impl VulnerabilityBatchApi for Selections {
+        async fn package_vulnerabilities_batch(
+            &self,
+            _targets: &[VulnerabilityTarget],
+            fields: &[VulnerabilityGroup],
+        ) -> Result<Vec<VulnerabilityResult>, ApiError> {
+            self.0.lock().unwrap().push(fields.to_vec());
+            Err(ApiError::Timeout)
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_batch_with_a_port_asks_for_upstream_advisories() {
+        for (specs, expected) in [
+            (vec!["npm:a@1", "vcpkg:b@1"], true),
+            (vec!["npm:a@1", "pypi:b@1"], false),
+        ] {
+            let specs: Vec<_> = specs.into_iter().map(str::to_owned).collect();
+            let api = Selections::default();
+            for format in [Format::Text, Format::Json] {
+                for verbose in [false, true] {
+                    let query = VulnerabilityBatchQuery::prepare(&specs).unwrap();
+                    assert!(query.run(&api, format, verbose).await.is_err());
+                }
+            }
+            let calls = api.0.into_inner().unwrap();
+            assert_eq!(calls.len(), 4);
+            for fields in calls {
+                let asked = fields.contains(&VulnerabilityGroup::UpstreamAdvisories);
+                assert_eq!(asked, expected, "{specs:?}: {fields:?}");
+                // A batch has no examples.
+                assert!(!fields.contains(&VulnerabilityGroup::NonAffectingExamples));
             }
         }
     }
