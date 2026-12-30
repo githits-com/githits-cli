@@ -2631,9 +2631,95 @@ async fn verbose_guidance_distinguishes_unchecked_ids_and_pending_packages() {
     let release = |ids: Vec<&str>| json!({"component":"SQLite","advisory_ids":ids,"fixed_release":"3.10","newest_release":"3.11","checked_at":"2026-12-15T00:00:00Z"});
     regular["vulnerabilities"]["upgrade_guidance"]["upstream_releases"] =
         json!([release(vec!["A"]), release(vec!["B", "C"])]);
-    let text = render(regular).await;
+    let text = render(regular.clone()).await;
     assert!(text.contains("Fixed in 3.10: A, B, C"));
     assert!(text.contains("Incomplete check: A. Tags unavailable. Retry."));
+    // The hint follows the releases, before a check about no listed component.
+    regular["vulnerabilities"]["upgrade_guidance"]["coverage_gaps"][0]["advisory_id"] =
+        json!("OTHER");
+    let text = render(regular.clone()).await;
+    let hint = text.find("    An upstream fix helps only once").unwrap();
+    assert!(
+        text.find("Fixed in 3.10: A, B, C").unwrap() < hint,
+        "{text}"
+    );
+    assert!(
+        hint < text.find("Incomplete check: OTHER.").unwrap(),
+        "{text}"
+    );
+    // The opening already says that there is no newer release.
+    regular["vulnerabilities"]["upgrade_guidance"]["status"] = json!("no_newer_stable_release");
+    let text = render(regular).await;
+    assert!(text.contains("Fixed in 3.10: A, B, C"), "{text}");
+    assert!(!text.contains("An upstream fix helps only once"), "{text}");
+}
+
+#[tokio::test]
+async fn upstream_fix_hint_stays_for_a_library_that_no_upgrade_was_compared_with() {
+    let mut regular = page(&[], 0, None, false);
+    summary(&mut regular, 0, &["CVE-liba", "CVE-libb"]);
+    let report = &mut regular["vulnerabilities"];
+    report["upgrade_paths"] = json!([]);
+    let first = report["bundled"]["groups"][0].clone();
+    let group = |component: &str, platform: &str, profile: &str, score: f64| {
+        let ids = [format!("CVE-{component}")];
+        let mut own = first.clone();
+        own["component"] = json!(component);
+        own["platform"] = json!(platform);
+        own["advisory_count"] = json!(1);
+        own["advisory_ids"] = json!(ids);
+        own["component_severity"] = json!({"highest_score":score,"scores":[
+            {"band":"medium","score":score,"score_type":"CVSS_V3","advisory_ids":ids}
+        ]});
+        own["replacement_check"] = json!({
+            "verified_versions":[],"verified_profiles":[],"unverified_profiles":[profile],"message":null
+        });
+        own
+    };
+    // Only x86-64 was compared, so liba has no upgrade row.
+    report["summary"]["bundled_group_count"] = json!(2);
+    report["bundled"]["groups"] = json!([
+        group("liba", "manylinux_2_28_aarch64", "linux-arm64", 6.0),
+        group("libb", "manylinux_2_28_x86_64", "linux-x64", 5.0),
+    ]);
+    let release = |component: &str| {
+        json!({
+            "component":component,"advisory_ids":[format!("CVE-{component}")],"fixed_release":"1.2",
+            "newest_release":"1.3","checked_at":"2026-12-15T00:00:00Z"
+        })
+    };
+    report["upgrade_guidance"] = json!({
+        "status":"no_verified_replacement","coverage_gaps":[],
+        "upstream_releases":[release("liba"), release("libb")],
+        "candidates":[{
+            "status":"partial","version":"9.0","package_check":"non_affecting","coverage_gaps":[],
+            "components":[{
+                "component":"libb","installed_versions":["1"],"candidate_versions":["1.2"],
+                "cleared_advisory_count":1,"remaining_advisory_ids":[],"unresolved_advisory_ids":[],
+                "introduced_advisory_ids":["CVE-new"],"unresolved_candidate_advisory_ids":[]
+            }]
+        }]
+    });
+    let outcome = input("pypi:fixture@2.0.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&Fixture::new([Ok(regular)]))
+        .await
+        .unwrap();
+    let text = outcome.text(githits_tools::VulnerabilityTextOptions {
+        syntax: githits_tools::VulnerabilitySyntax::Cli,
+        verbose: true,
+        color: false,
+        width: 200,
+    });
+    let hint = "    An upstream fix helps only once this package ships a build that includes it.";
+    let lines: Vec<_> = text.lines().collect();
+    let hints: Vec<_> = (0..lines.len()).filter(|at| lines[*at] == hint).collect();
+    let [at] = hints[..] else { panic!("{text}") };
+    assert_eq!(lines[at - 1], "    Fixed in 1.2: CVE-liba", "{text}");
+    assert!(lines[at + 1].starts_with("  libb "), "{text}");
+    let upgrades = lines.iter().filter(|line| line.starts_with("    Upgrade"));
+    assert_eq!(upgrades.count(), 1, "{text}");
 }
 
 #[tokio::test]
@@ -4279,20 +4365,103 @@ async fn only_an_unfiltered_check_of_a_release_asks_for_examples() {
         }),
     ];
     for (index, (target, change)) in changes.into_iter().enumerate() {
-        let api = Fixture::new([Err(ApiError::InvalidConfiguration)]);
-        let mut args = input(target, Format::Text);
-        change(&mut args);
-        let _ = args.prepare().unwrap().run(&api).await;
-        let calls = api.calls.lock().unwrap();
-        let asked = calls[0]
-            .fields
-            .contains(&VulnerabilityGroup::NonAffectingExamples);
-        assert_eq!(asked, index == 0, "case {index}");
-        assert!(
-            !calls[0]
+        for (format, verbose, details) in MODES {
+            let api = Fixture::new([Err(ApiError::InvalidConfiguration)]);
+            let mut args = input(target, format);
+            args.verbose = Some(verbose);
+            args.details = Some(details);
+            change(&mut args);
+            let _ = args.prepare().unwrap().run(&api).await;
+            let calls = api.calls.lock().unwrap();
+            let asked = calls[0]
                 .fields
-                .contains(&VulnerabilityGroup::UpstreamAdvisories)
-        );
+                .contains(&VulnerabilityGroup::NonAffectingExamples);
+            let case = format!("case {index}, verbose {verbose}, details {details}");
+            assert_eq!(asked, index == 0, "{case}");
+            assert!(
+                !calls[0]
+                    .fields
+                    .contains(&VulnerabilityGroup::UpstreamAdvisories),
+                "{case}"
+            );
+        }
+    }
+}
+
+/// Format, verbose and details of each view.
+const MODES: [(Format, bool, bool); 8] = [
+    (Format::Text, false, false),
+    (Format::Text, true, false),
+    (Format::Text, false, true),
+    (Format::Text, true, true),
+    (Format::Json, false, false),
+    (Format::Json, true, false),
+    (Format::Json, false, true),
+    (Format::Json, true, true),
+];
+
+/// Without an example the report still says how recent its data is.
+#[tokio::test]
+async fn a_clean_report_without_examples_keeps_the_latest_edit() {
+    use githits_tools::VulnerabilitySyntax::Cli;
+    let mut empty = clean_page();
+    empty["vulnerabilities"]["non_affecting_examples"]["entries"] = json!([]);
+    for verbose in [false, true] {
+        let mut args = input("npm:fixture@2.0.0", Format::Text);
+        args.verbose = Some(verbose);
+        let api = Fixture::new([Ok(empty.clone())]);
+        let report = args.prepare().unwrap().run(&api).await.unwrap();
+        let text = report.text(githits_tools::VulnerabilityTextOptions {
+            verbose,
+            ..text_options(Cli)
+        });
+        assert_eq!(text.matches("Latest advisory edit: 2026-09-10").count(), 1);
+        assert!(!text.to_lowercase().contains("example"), "{text}");
+        assert!(!text.contains("Source-reported"), "{text}");
+        let mut args = input("npm:fixture@2.0.0", Format::Json);
+        args.verbose = Some(verbose);
+        let api = Fixture::new([Ok(empty.clone())]);
+        let report = args.prepare().unwrap().run(&api).await.unwrap();
+        let summary = &report.json()["summary"];
+        assert_eq!(summary["latestAdvisoryModifiedAt"], "2026-09-10T03:50:18Z");
+        for absent in ["nonAffectingExamples", "samplePublishers"] {
+            assert!(summary.get(absent).is_none(), "{summary}");
+        }
+    }
+}
+
+/// The request failed, so the caller gets its code and whether to retry. A null
+/// page without an error is only unavailable evidence.
+#[tokio::test]
+async fn a_port_whose_upstream_could_not_be_read_fails() {
+    for (code, retryable, expected, retry) in [
+        ("TIMEOUT", json!(true), "TIMEOUT", true),
+        ("RATE_LIMITED", json!(true), "RATE_LIMITED", true),
+        ("UPSTREAM_ERROR", json!(true), "BACKEND_ERROR", true),
+        ("UPSTREAM_ERROR", json!(false), "BACKEND_ERROR", false),
+        ("NOT_FOUND", json!(null), "BACKEND_ERROR", false),
+    ] {
+        for (format, verbose, details) in MODES {
+            let mut page = port_page(json!(null));
+            page["facet_errors"] = json!([{"facet":"vulnerabilities.upstream_advisories",
+                "code":code,"detail":"Use the rest.","retryable":retryable}]);
+            let api = Fixture::new([Ok(page)]);
+            let mut args = input("vcpkg:fixture@2.0.0", format);
+            args.verbose = Some(verbose);
+            args.details = Some(details);
+            let error = args.prepare().unwrap().run(&api).await.err().unwrap();
+            assert_eq!((error.code, error.retryable), (expected, retry), "{code}");
+            assert_eq!(
+                error.message,
+                "The upstream advisories of this port could not be read."
+            );
+            let calls = api.calls.lock().unwrap();
+            assert!(
+                calls[0]
+                    .fields
+                    .contains(&VulnerabilityGroup::UpstreamAdvisories)
+            );
+        }
     }
 }
 
