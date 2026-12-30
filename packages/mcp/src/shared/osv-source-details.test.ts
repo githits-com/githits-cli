@@ -65,7 +65,7 @@ describe("full package source evidence", () => {
       expect(output).toContain("[WITHDRAWN]");
       expect(output).toContain(source.modifiedAt);
       expect(output).toContain(source.withdrawnAt!);
-      expect(output).toContain("OSV schema: 1.9.0");
+      expect(output).toContain("Source schema: 1.9.0");
       expect(output).toContain("Related IDs: RELATED-ID");
       expect(output).toContain("Upstream IDs: UPSTREAM-ID");
       expect(output).toContain("Researcher [FUTURE_ROLE]");
@@ -131,7 +131,7 @@ describe("full package source evidence", () => {
         source: null,
         error: {
           code: "RATE_LIMITED",
-          message: "Current OSV source unavailable (RATE_LIMITED).",
+          message: "Current source record unavailable (RATE_LIMITED).",
           retryable: true,
           retryAfterSeconds: 1.5,
         },
@@ -143,7 +143,7 @@ describe("full package source evidence", () => {
     }));
     const output = formatPackageVulnerabilitiesTerminal(item);
     expect(output).toContain("No advisory text supplied by source.");
-    expect(output).toContain("Current OSV source unavailable.");
+    expect(output).toContain("Current source record unavailable.");
     expect(output).toContain("RATE_LIMITED");
     expect(output.replace(/\s+/g, " ")).toContain("Retry after 1.5s.");
     const { sourceDetails: _, ...without } = item;
@@ -261,7 +261,7 @@ it.each([false, true])(
       /\s+/g,
       " ",
     );
-    const reports = output.split("Current advisory reports from OSV")[1]!;
+    const reports = output.split("Current advisory reports")[1]!;
     expect(reports).toBeDefined();
     if (alias)
       expect(reports.indexOf("BODY-LOW")).toBeLessThan(

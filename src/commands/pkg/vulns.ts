@@ -196,7 +196,7 @@ Registry warnings and upstream security support apply to the selected release.
 An end-of-support warning can appear even with zero matching advisories.
 Use --verbose for sources and dates. Missing evidence does not establish support.
 
-Use --details to include full advisory text and source metadata from OSV for every
+Use --details to include full advisory text and source metadata for every
 selected direct advisory. This adds live source reads and can produce long output;
 pipe to a pager or redirect as needed. --verbose and --json alone do not request
 source reports. Source reports do not recompute the assessment or recommend
@@ -256,7 +256,7 @@ export function registerPkgVulnsCommand(pkgCommand: Command): Command {
     )
     .option(
       "--details",
-      "Include full advisory text and source metadata from OSV (selected direct advisories; extra source reads)",
+      "Include full advisory text and source metadata (selected direct advisories; extra source reads)",
     )
     .option(
       "--json",

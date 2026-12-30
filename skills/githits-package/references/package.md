@@ -113,7 +113,7 @@ Reuse a well-sourced answer. Open a citation only for a specific gap or conflict
   for a related package requires applicability evidence before attribution.
 - `--verbose` expands affected ranges, fixes, bundled evidence and coverage
   gaps. Distinguish potential bundled matches from direct findings. For full
-  OSV reports on selected direct advisories, use `--details` on a single
+  source reports on selected direct advisories, use `--details` on a single
   package. Live sources can differ from imported assessments or fail
   independently. Preserve the assessment and diagnostics.
 - `githits vulns <ids...>` looks up advisory IDs and affected packages.

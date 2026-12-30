@@ -17,16 +17,21 @@ function sourceProseLines(value: string, width: number): string[] {
   );
 }
 
-/** Shared new OSV metadata for package explanations and advisory-wide detail. */
+/**
+ * Shared source metadata for package explanations and advisory-wide detail.
+ * Package reports can hold CVE List records, so they label the schema
+ * neutrally; the advisory lookup reads OSV records.
+ */
 export function formatOsvSourceMetadata(
   source: Partial<OsvSourceMetadata>,
   width: number = 80,
+  schemaLabel: string = "OSV schema",
 ): string[] {
   const lines: string[] = [];
   const add = (value: string): void => {
     lines.push(...sourceProseLines(value, width));
   };
-  if (source.schemaVersion) add(`  OSV schema: ${source.schemaVersion}`);
+  if (source.schemaVersion) add(`  ${schemaLabel}: ${source.schemaVersion}`);
   if (source.relatedIds?.length)
     add(`  Related IDs: ${source.relatedIds.join(", ")}`);
   if (source.upstreamIds?.length)
@@ -61,7 +66,7 @@ export function formatOsvSourceDetails(
   add(`  Modified: ${source.modifiedAt}`);
   if (source.withdrawnAt !== null) add(`  Withdrawn: ${source.withdrawnAt}`);
   if (source.aliases.length) add(`  Aliases: ${source.aliases.join(", ")}`);
-  lines.push(...formatOsvSourceMetadata(source, width));
+  lines.push(...formatOsvSourceMetadata(source, width, "Source schema"));
   if (source.details) {
     add("  Advisory text:");
     lines.push(...literalMarkdownLines(source.details));
@@ -100,7 +105,7 @@ export function formatPackageSourceDetails(
   if (!entries.length) return "";
   const blocks = [
     wrapTerminalProse(
-      "Current advisory reports from OSV (assessment above is not recomputed):",
+      "Current advisory reports (assessment above is not recomputed):",
       width,
     ).join("\n"),
   ];
@@ -117,7 +122,8 @@ export function formatPackageSourceDetails(
         formatOsvSourceDetails(entry.source, width, heading).join("\n"),
       );
     else {
-      const message = entry.error?.message ?? "Current OSV source unavailable.";
+      const message =
+        entry.error?.message ?? "Current source record unavailable.";
       const retry = entry.error
         ? ` ${entry.error.retryable ? "Retryable." : "Not retryable."}${entry.error.retryAfterSeconds !== undefined ? ` Retry after ${entry.error.retryAfterSeconds}s.` : ""}`
         : "";
