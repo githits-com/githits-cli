@@ -1,12 +1,56 @@
 //! The upstream maintainer's advisories for a vcpkg port. Their status applies
 //! to the upstream commit, before the port's own patches, so they never change
 //! the verdict on the port.
-use crate::publications::is_publication_url;
-use githits_api::VulnerabilityUpstreamAdvisories as Advisories;
+use crate::{ToolError, publications::is_publication_url};
+use githits_api::{
+    ApiError, PackageFacetError, VulnerabilityProblem,
+    VulnerabilityUpstreamAdvisories as Advisories,
+};
+use serde_json::Map;
 use std::collections::HashMap;
 
 /// What an unsettled port says when there are upstream advisories to read.
 const ASSESS_PORT: &str = "Port assessment incomplete. Check upstream evidence against your build.";
+
+const UNREAD: &str = "The upstream advisories of this port could not be read.";
+
+fn failed(errors: &[PackageFacetError]) -> Option<&PackageFacetError> {
+    errors
+        .iter()
+        .find(|error| error.facet == "vulnerabilities.upstream_advisories")
+}
+
+/// The error of a report whose upstream advisories could not be read. Unlike a
+/// null page without an error, this is a failed request: the caller can retry.
+pub(super) fn failure(errors: &[PackageFacetError]) -> Option<ToolError> {
+    let error = failed(errors)?;
+    let retryable = error.retryable.unwrap_or(false);
+    let known = ToolError::from_batch_api(match error.code.as_str() {
+        "TIMEOUT" => ApiError::Timeout,
+        "RATE_LIMITED" => ApiError::RateLimited {
+            retry_after_seconds: None,
+        },
+        "UPSTREAM_ERROR" => ApiError::TargetUpstreamFailure { retryable },
+        _ => ApiError::UpstreamFailure { retryable },
+    });
+    Some(ToolError {
+        message: UNREAD.into(),
+        retryable: error.retryable.unwrap_or(known.retryable),
+        ..known
+    })
+}
+
+/// The same failure for one position of a batch, which keeps the API's code.
+pub(super) fn problem(errors: &[PackageFacetError]) -> Option<VulnerabilityProblem> {
+    let failure = failure(errors)?;
+    let error = failed(errors)?;
+    Some(VulnerabilityProblem {
+        code: error.code.clone(),
+        detail: failure.message,
+        retryable: Some(failure.retryable),
+        details: Map::new(),
+    })
+}
 
 /// The verdict on a release without confirmed advisories.
 pub(super) fn none_confirmed(page: Option<&Option<Advisories>>) -> &'static str {

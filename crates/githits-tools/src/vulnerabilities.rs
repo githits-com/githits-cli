@@ -462,6 +462,9 @@ impl VulnerabilityQuery {
             // The first failure of the report's pages speaks for all.
             unread.get_or_init(|| error.clone());
         }
+        if let Some(error) = upstream::failure(&report.facet_errors) {
+            return Err(error);
+        }
         let parts = &report.vulnerabilities;
         let package = parts.advisories.iter().flat_map(|page| &page.entries);
         let bundled = parts.bundled.iter().flat_map(|own| &own.advisories);

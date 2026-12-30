@@ -477,13 +477,20 @@ fn gap_detail(gap: &VulnerabilityCoverageGap, partial: bool) -> String {
     )
 }
 
+/// What a component's upstream releases and the package's upgrades do for it.
+pub(super) struct ReleaseDetails {
+    pub lines: Vec<String>,
+    /// It has upstream releases, but no upgrade row says what brings them.
+    pub needs_fix_hint: bool,
+}
+
 pub(super) fn release_details(
     guidance: &Guidance,
     component: &str,
     name: &str,
     groups: &[Group],
     installed: &[Installed<'_>],
-) -> Vec<String> {
+) -> ReleaseDetails {
     let mut lines = Vec::new();
     let mut rows = guidance
         .upstream_releases
@@ -597,14 +604,22 @@ pub(super) fn release_details(
         }
     }
     // The opening says when there is no newer release.
+    let mut needs_fix_hint = false;
     if guidance.status != "no_newer_stable_release" {
-        lines.extend(upgrades::component_rows(
-            name, component, installed, guidance,
-        ));
+        let upgrades = upgrades::component_rows(name, component, installed, guidance);
+        needs_fix_hint = upgrades.is_empty() && !rows.is_empty();
+        lines.extend(upgrades);
     }
-    lines
+    ReleaseDetails {
+        lines,
+        needs_fix_hint,
+    }
 }
 
+pub(super) const UPSTREAM_FIX_HINT: &str =
+    "    An upstream fix helps only once this package ships a build that includes it.";
+
+/// Checks of the guidance that belong to no listed component.
 pub(super) fn guidance_notes(guidance: &Guidance, groups: &[Group]) -> Vec<String> {
     let mut lines = Vec::new();
     for gap in guidance
@@ -613,12 +628,6 @@ pub(super) fn guidance_notes(guidance: &Guidance, groups: &[Group]) -> Vec<Strin
         .filter(|gap| gap_owner(gap, groups).is_none())
     {
         lines.push(format!("  {}", gap_detail(gap, true)));
-    }
-    if !guidance.upstream_releases.is_empty() && guidance.candidates.is_empty() {
-        lines.push(
-            "    An upstream fix helps only once this package ships a build that includes it."
-                .into(),
-        );
     }
     lines
 }
