@@ -207,6 +207,30 @@ it("requires upgrade support, publication references and dependency layout", () 
     "reviews.0.lifecycle",
     "reviews.0.security.added.0.advisoryPublications",
   ]);
+  // Only comparison rows may lack an assessment.
+  const unassessed = { advisories: [{}], affectedCount: 1 };
+  const assessed = {
+    advisories: [{ assessmentReasons: ["MISSING_RANGES"] }],
+    affectedCount: 1,
+  };
+  expect(
+    compareUpgradeReviewJson(
+      { reviews: [{ security: { added: [{}], target: unassessed } }] },
+      {
+        reviews: [
+          {
+            security: {
+              added: [{ assessmentStatus: "NOT_ASSESSED" }],
+              target: assessed,
+            },
+          },
+        ],
+      },
+    ),
+  ).toEqual({
+    known: ["reviews.0.security.added.0.assessmentStatus"],
+    unexpected: ["reviews.0.security.target.advisories.0.assessmentReasons"],
+  });
   expect(compareUpgradeReviewText(expected, expected)).toEqual({
     known: [],
     unexpected: [],

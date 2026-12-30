@@ -107,7 +107,7 @@ advisory details, evidence references and upgrade review assessments. GraphQL na
 | Bundled files that led to excluding an advisory. TypeScript verbose text lists them as evidence of a disputed opencv finding. Native gives the verdict and the reason. | `evidence.bundledArtifact` on non-affecting findings | None. Bundled matches cover affecting findings only. | Not planned yet |
 | Related advisories and matched version ranges in batch text | `relatedAdvisories` and the ranges of each batch finding | `related` and `advisories` on `BatchVulnerabilityAssessment` | Adopted |
 | Title of each bundled advisory in verbose batches | Batch `bundledAdvisoryGroups` advisory titles | `summary` on `advisories` of `BatchVulnerabilityAssessment`, unless `include_bundled_only_findings` is false | Adopted |
-| Whether each upgrade review advisory was fully assessed | `assessmentStatus` and `assessmentReasons` | The same fields in snake case on upgrade review advisories | On main |
+| Whether each upgrade review advisory was fully assessed | `assessmentStatus` and `assessmentReasons` | The same fields in snake case on the current and target advisories of an upgrade review | Adopted |
 | `example --explain` | `includeExplanation` on the REST request | An explanation option on `ExampleRequest`. Native returns `UNSUPPORTED_OPTION` before generation. | Not planned yet |
 
 This confirms the three expected gaps: component coverage rows, distribution
@@ -126,9 +126,11 @@ embeds evidence the same way.
 - Planned retirements: `docs`, `code files`, `code read` and `code grep`.
   Native routing, certificate stores and proxy handling are documented
   [migration differences](../implementation/config.md#native-proxy-settings).
-- Upgrade review JSON gives resolved versions only when both releases resolved.
-  For `npm:express@5.0.0..999.999.999` TypeScript returns
-  `currentResolvedVersion` alone. The paired smoke still reports this.
+- Verbose upgrade review JSON leaves `assessmentStatus` off comparison rows
+  (`added`, `fixed`, `unchanged` and the others). TypeScript passes on the
+  backend's `NOT_ASSESSED` there, which only says that a comparison of two
+  releases has no assessment of its own. The rows of the current and target
+  release have one in both clients.
 - Useful native additions: `licenseInfo.explanation`, evidence `advisoryUrl`
   and `sourceContentChanged`, sample advisory IDs in batch gaps, and
   transitive severity buckets, affected package count, publications and

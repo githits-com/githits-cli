@@ -1294,7 +1294,7 @@ impl Text {
         }
         self.line(&format!("  {label}"), style);
         let limit = self.limit(2);
-        // Diff rows can lack the concrete version's assessment.
+        // A comparison row has no assessment; the release it is about has one.
         let notices = version
             .into_iter()
             .flat_map(|v| &v.advisories)
@@ -1314,41 +1314,19 @@ impl Text {
                 self.advisory_links
                     .references(advisory.advisory_publications.iter(), usize::MAX)
             );
-            let mut prose = match (
-                advisory.summary.as_deref().filter(|text| !text.is_empty()),
-                advisory.fixed_in.is_empty(),
-            ) {
-                (Some(text), true) => text.to_owned(),
-                (Some(text), false) => {
-                    format!("{text} | fixed in {}", advisory.fixed_in.join(", "))
-                }
-                (None, false) => format!("fixed in {}", advisory.fixed_in.join(", ")),
-                (None, true) => String::new(),
-            };
-            let reasons = advisory.assessment_reasons.as_deref().unwrap_or_default();
-            let notice = crate::vulnerabilities::reviewed_fix_notice(reasons)
-                .or_else(|| notices.get(advisory.id.as_deref()?).copied());
-            if notice.is_some() || !reasons.is_empty() {
-                let mut parts = Vec::new();
-                if let Some(notice) = notice {
-                    parts.push(match version {
-                        Some(summary) => format!("{}: {notice}", summary.version),
-                        None => notice.to_owned(),
-                    });
-                }
-                let explanation = reasons
-                    .iter()
-                    .filter_map(|r| crate::vulnerabilities::assessment_reason(r))
-                    .collect::<Vec<_>>()
-                    .join("; ");
-                if !explanation.is_empty() {
-                    parts.push(explanation);
-                }
-                if !prose.is_empty() {
-                    parts.push(prose);
-                }
-                prose = parts.join(" | ");
-            }
+            let notice = advisory.id.as_deref().and_then(|id| notices.get(id));
+            let prose = [
+                notice
+                    .zip(version)
+                    .map(|(notice, release)| format!("{}: {notice}", release.version)),
+                advisory.summary.clone().filter(|text| !text.is_empty()),
+                (!advisory.fixed_in.is_empty())
+                    .then(|| format!("fixed in {}", advisory.fixed_in.join(", "))),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" | ");
             if prose.is_empty() {
                 self.line(&prefix, "");
             } else {

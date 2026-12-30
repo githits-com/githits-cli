@@ -2478,8 +2478,11 @@ function reportToolComparison(context: string, diff: PackageComparison): void {
   );
 }
 
+// Comparison rows have no assessment of their own: the backend marks them
+// NOT_ASSESSED, and the public API leaves them out. The rows of the current and
+// target release have one and must match.
 const UPGRADE_REVIEW_JSON_GAPS =
-  /^reviews\.\d+\.(?:changelog\.sampledEntries|security\.(?:(?:added|removed|notAddressed|fixed|introduced|unchanged)\.\d+|(?:current|target)\.advisories\.\d+|transitive\.(?:introduced|fixed|stillAffected)PackageDetails\.\d+)\.(?:assessmentStatus|assessmentReasons))$/;
+  /^reviews\.\d+\.(?:changelog\.sampledEntries|security\.(?:added|removed|notAddressed|fixed|introduced|unchanged)\.\d+\.(?:assessmentStatus|assessmentReasons))$/;
 
 export function compareUpgradeReviewJson(
   actual: unknown,

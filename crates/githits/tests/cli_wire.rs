@@ -1369,6 +1369,18 @@ fn upgrade_review_generation_reasons_and_follow_ups_match_across_cli_and_mcp() {
         (command, server)
     };
     for (verbose, json_format) in [(false, false), (true, false), (false, true), (true, true)] {
+        // Compact JSON counts advisories, so it reads no assessment of each.
+        let assessment = verbose || !json_format;
+        let assert_selection = |request: &str| {
+            let route = request.lines().next().unwrap();
+            assert!(route.starts_with("POST /v1/package-upgrade-reviews?"));
+            assert!(route.contains("resolved_versions"), "{route}");
+            assert_eq!(
+                route.contains("security.direct.assessment"),
+                assessment,
+                "{route}"
+            );
+        };
         let (mut command, server) = fixture();
         let output = command
             .args(["pkg", "upgrade-review", &spec])
@@ -1376,12 +1388,7 @@ fn upgrade_review_generation_reasons_and_follow_ups_match_across_cli_and_mcp() {
             .args(json_format.then_some("--json"))
             .output()
             .unwrap();
-        assert!(
-            server
-                .join()
-                .unwrap()
-                .starts_with("POST /v1/package-upgrade-reviews?")
-        );
+        assert_selection(&server.join().unwrap());
         assert!(
             output.status.success(),
             "{}",
@@ -1397,12 +1404,7 @@ fn upgrade_review_generation_reasons_and_follow_ups_match_across_cli_and_mcp() {
                 "target_version":"v2.0.0","verbose":verbose,"format":if json_format {"json"} else {"text"}
             }),
         );
-        assert!(
-            server
-                .join()
-                .unwrap()
-                .starts_with("POST /v1/package-upgrade-reviews?")
-        );
+        assert_selection(&server.join().unwrap());
         assert_ne!(mcp_result["isError"], true, "{mcp_result}");
         let mcp = mcp_result["content"][0]["text"].as_str().unwrap();
         if json_format {
