@@ -2082,6 +2082,12 @@ pub(crate) fn assessment_reason(reason: &str) -> Option<&'static str> {
         "SOURCE_CONFLICT" => {
             "Independent sources disagree about whether this release is affected. Check the sources before choosing a fix"
         }
+        "PACKAGE_REVIEW_UNPROVED" => {
+            "The reviewed advisory could not be verified against the maintainer's repository and revision"
+        }
+        "PACKAGE_PATCH_SPELLING_UNPROVED" => {
+            "The advisory's prerelease fix version could not be matched to a published version, so it is not recommended yet"
+        }
         "SHIPPED_COMPONENTS_INCOMPLETE" => "Bundled-component checks are incomplete",
         "CVE_ENVIRONMENT_UNPROVED" => "The environment required by the CVE could not be verified",
         "FIX_CATALOGUE_UNAVAILABLE" => "The fix catalogue is unavailable",
@@ -2416,6 +2422,23 @@ mod tests {
                     "Independent sources disagree about whether this release is affected. Check the sources before choosing a fix"
                 )
             );
+        }
+    }
+
+    /// Mirrors the TypeScript wording table for the package verdict reasons.
+    #[test]
+    fn package_verdict_reasons_say_what_could_not_be_verified() {
+        for (reason, text) in [
+            (
+                "PACKAGE_REVIEW_UNPROVED",
+                "The reviewed advisory could not be verified against the maintainer's repository and revision",
+            ),
+            (
+                "package_patch_spelling_unproved",
+                "The advisory's prerelease fix version could not be matched to a published version, so it is not recommended yet",
+            ),
+        ] {
+            assert_eq!(assessment_reason(reason), Some(text));
         }
     }
 
