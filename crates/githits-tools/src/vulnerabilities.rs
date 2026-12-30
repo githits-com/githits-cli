@@ -29,7 +29,7 @@ pub(crate) use coverage_json::severity_json;
 pub(crate) use text::{
     INCOMPLETE_ASSESSMENT, NO_DEPENDENCY_MATCH, assessment_reason, mentions_advisory_id,
     no_severity_match, report_call, reviewed_fix_notice, reviewed_fix_pointer,
-    severity_filter_hint, severity_name, verbose_flag,
+    severity_filter_hint, severity_name, target_advisory_notice, verbose_flag,
 };
 pub use text::{VulnerabilitySyntax, VulnerabilityTextOptions};
 
@@ -332,7 +332,7 @@ impl VulnerabilityQuery {
             }
             let request = VulnerabilityRequest {
                 fields: if self.json_output {
-                    &[Advisories, VulnerabilityGroup::Evidence, analysis]
+                    &[Advisories, analysis]
                 } else {
                     &[Advisories]
                 },

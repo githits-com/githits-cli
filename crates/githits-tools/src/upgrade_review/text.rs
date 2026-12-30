@@ -1261,9 +1261,9 @@ impl Text {
             if let Some(notice) = advisory
                 .assessment_reasons
                 .as_deref()
-                .and_then(crate::vulnerabilities::reviewed_fix_notice)
+                .and_then(crate::vulnerabilities::target_advisory_notice)
             {
-                self.wrapped("      ", notice, "        ", "");
+                self.wrapped("      ", &notice, "        ", "");
             }
         }
         if advisories.len() > 2 {
@@ -1295,17 +1295,10 @@ impl Text {
         self.line(&format!("  {label}"), style);
         let limit = self.limit(2);
         // A comparison row has no assessment; the release it is about has one.
-        let notices = version
+        let assessed = version
             .into_iter()
-            .flat_map(|v| &v.advisories)
-            .filter_map(|row| {
-                Some((
-                    row.id.as_deref()?,
-                    crate::vulnerabilities::reviewed_fix_notice(
-                        row.assessment_reasons.as_deref()?,
-                    )?,
-                ))
-            })
+            .flat_map(|release| &release.advisories)
+            .filter_map(|row| Some((row.id.as_deref()?, row)))
             .collect::<std::collections::HashMap<_, _>>();
         for advisory in advisories.iter().take(limit) {
             let prefix = format!(
@@ -1314,11 +1307,24 @@ impl Text {
                 self.advisory_links
                     .references(advisory.advisory_publications.iter(), usize::MAX)
             );
-            let notice = advisory.id.as_deref().and_then(|id| notices.get(id));
+            let own = advisory.id.as_deref().and_then(|id| assessed.get(id));
+            let reasons = own
+                .and_then(|row| row.assessment_reasons.as_deref())
+                .unwrap_or_default();
+            let notice = crate::vulnerabilities::target_advisory_notice(reasons);
+            let explanations: Vec<_> = reasons
+                .iter()
+                .filter_map(|reason| crate::vulnerabilities::assessment_reason(reason))
+                .filter(|text| !notice.as_deref().is_some_and(|own| own.contains(text)))
+                .collect();
             let prose = [
+                own.and_then(|row| row.assessment_status.as_deref())
+                    .filter(|status| !status.eq_ignore_ascii_case("not_assessed"))
+                    .and_then(|status| status_uncertainty(status, true)),
                 notice
                     .zip(version)
                     .map(|(notice, release)| format!("{}: {notice}", release.version)),
+                (!explanations.is_empty()).then(|| explanations.join("; ")),
                 advisory.summary.clone().filter(|text| !text.is_empty()),
                 (!advisory.fixed_in.is_empty())
                     .then(|| format!("fixed in {}", advisory.fixed_in.join(", "))),
@@ -1695,9 +1701,17 @@ fn display_count(count: Option<u64>, unavailable: &str) -> String {
 }
 
 fn uncertainty_text(summary: &UpgradeVersionSecurity, filtered: bool) -> Option<String> {
-    let status = summary.assessment_status.to_ascii_uppercase();
-    match (status.as_str(), summary.affected_count > 0) {
-        ("AFFECTED", false) if filtered => None,
+    let affected = summary.affected_count > 0;
+    if filtered && !affected && summary.assessment_status.eq_ignore_ascii_case("affected") {
+        return None;
+    }
+    status_uncertainty(&summary.assessment_status, affected)
+}
+
+/// What `status` adds to a row that already says whether the release is affected.
+fn status_uncertainty(status: &str, affected: bool) -> Option<String> {
+    let status = status.to_ascii_uppercase();
+    match (status.as_str(), affected) {
         ("AFFECTED", true) | ("NON_AFFECTING", false) => None,
         ("UNSUPPORTED", _) => Some("vulnerability data unavailable for this package assessment; no findings is not evidence of safety".into()),
         ("UNKNOWN", _) => Some("assessment incomplete".into()),

@@ -2009,6 +2009,21 @@ pub(crate) fn reviewed_fix_notice(reasons: &[String]) -> Option<&'static str> {
         .then_some(REVIEWED_FIX)
 }
 
+/// Notices for a target advisory: the source disagreements that tell the
+/// reader to check the sources before choosing this release.
+pub(crate) fn target_advisory_notice(reasons: &[String]) -> Option<String> {
+    let conflict = reasons
+        .iter()
+        .any(|reason| reason.eq_ignore_ascii_case("SOURCE_CONFLICT"))
+        .then(|| assessment_reason("SOURCE_CONFLICT").map(|text| format!("{text}.")))
+        .flatten();
+    let notices = [reviewed_fix_notice(reasons).map(str::to_owned), conflict]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+    (!notices.is_empty()).then(|| notices.join(" "))
+}
+
 /// A report reason. Listed gaps state why shipped-code checks are incomplete,
 /// including a remainder gap for checks beyond the backend's display limit, so
 /// the summary reason is not repeated above them. A reason about one advisory
@@ -2063,6 +2078,9 @@ pub(crate) fn assessment_reason(reason: &str) -> Option<&'static str> {
         "UNSUPPORTED_BRANCH_VERSION" => "This branch version could not be evaluated",
         "DIVERGED_GIT_FIX_BOUNDARY" => {
             "The fix history diverges on this branch. Check the original fix and branch"
+        }
+        "SOURCE_CONFLICT" => {
+            "Independent sources disagree about whether this release is affected. Check the sources before choosing a fix"
         }
         "SHIPPED_COMPONENTS_INCOMPLETE" => "Bundled-component checks are incomplete",
         "CVE_ENVIRONMENT_UNPROVED" => "The environment required by the CVE could not be verified",
@@ -2386,6 +2404,35 @@ mod tests {
             report_assessment_reason(reason, &[], &[]),
             Some("Bundled-component checks are incomplete")
         );
+    }
+
+    /// Mirrors the TypeScript wording table.
+    #[test]
+    fn source_conflict_tells_the_reader_to_check_the_sources() {
+        for reason in ["SOURCE_CONFLICT", "source_conflict"] {
+            assert_eq!(
+                assessment_reason(reason),
+                Some(
+                    "Independent sources disagree about whether this release is affected. Check the sources before choosing a fix"
+                )
+            );
+        }
+    }
+
+    /// Mirrors the TypeScript target notice: each disagreement once, in order.
+    #[test]
+    fn a_target_notice_names_each_source_disagreement() {
+        let reasons = |codes: &[&str]| codes.iter().map(|c| (*c).to_owned()).collect::<Vec<_>>();
+        let conflict = "Independent sources disagree about whether this release is affected. Check the sources before choosing a fix.";
+        assert_eq!(
+            target_advisory_notice(&reasons(&["source_conflict"])).as_deref(),
+            Some(conflict)
+        );
+        assert_eq!(
+            target_advisory_notice(&reasons(&["REVIEWED_FIX_DISAGREEMENT", "SOURCE_CONFLICT"])),
+            Some(format!("{REVIEWED_FIX} {conflict}"))
+        );
+        assert_eq!(target_advisory_notice(&reasons(&["FUTURE_REASON"])), None);
     }
 
     #[test]

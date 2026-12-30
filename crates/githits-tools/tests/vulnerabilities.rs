@@ -183,11 +183,11 @@ async fn source_reports_follow_advisory_page_order_and_keep_group_order_separate
         let data = outcome.json();
         assert_eq!(data["bundledSourceDetails"][0]["advisoryId"], "second");
         assert_eq!(data["bundledSourceDetails"][1]["advisoryId"], "first");
-        assert_eq!(
-            api.calls.lock().unwrap()[1]
+        // Neither format prints the original checks of a bundled advisory.
+        assert!(
+            !api.calls.lock().unwrap()[1]
                 .fields
-                .contains(&VulnerabilityGroup::Evidence),
-            format == Format::Json
+                .contains(&VulnerabilityGroup::Evidence)
         );
     }
 }
@@ -296,13 +296,10 @@ async fn separates_regular_and_bundled_rows_and_joins_only_group_ids() {
             ]
         );
         assert_eq!(calls[0].bundled_only, Some(false));
+        // Original checks would cut the page size, and JSON prints none here.
         assert_eq!(
             calls[1].fields,
-            [
-                Advisories,
-                VulnerabilityGroup::Evidence,
-                VulnerabilityGroup::AnalysisClaims
-            ]
+            [Advisories, VulnerabilityGroup::AnalysisClaims]
         );
         assert_eq!(calls[1].bundled_only, Some(true));
         assert_eq!(calls[1].version.as_deref(), Some("2.0.0"));
@@ -701,7 +698,27 @@ async fn bundled_matches_continue_with_only_their_own_selector() {
         let mut records = page(&[row("bundled"), row("shared")], 2, None, false);
         records["filters"]["include_bundled_only_findings"] = json!(true);
         records["filters"]["min_severity"] = json!("low");
-        let api = Fixture::new([Ok(first.clone()), Ok(more), Ok(records)]);
+        // The API sends the links of a record only with its original checks.
+        for record in records["vulnerabilities"]["advisories"]["entries"]
+            .as_array_mut()
+            .unwrap()
+        {
+            record
+                .as_object_mut()
+                .unwrap()
+                .remove("advisory_publications");
+        }
+        let mut first = first.clone();
+        let parts = &mut first["vulnerabilities"];
+        for (own, id) in [
+            ("/bundled/advisories/entries", "CVE-bundled"),
+            ("/advisories/entries", "CVE-shared"),
+        ] {
+            parts.pointer_mut(own).unwrap()[0]["advisory_publications"] = json!([{
+                "advisory_id":id,"source":"osv","advisory_url":format!("https://e.test/{id}")
+            }]);
+        }
+        let api = Fixture::new([Ok(first), Ok(more), Ok(records)]);
         let mut args = input("npm:fixture@2", Format::Json);
         args.verbose = Some(true);
         args.min_severity = Some("low".into());
@@ -709,6 +726,13 @@ async fn bundled_matches_continue_with_only_their_own_selector() {
         let own = report["bundledAdvisoryGroups"][0]["advisories"]
             .as_array()
             .unwrap();
+        for advisory in own {
+            assert_eq!(
+                advisory["advisoryPublications"][0]["originalId"],
+                format!("CVE-{}", advisory["id"].as_str().unwrap()),
+                "{advisory}"
+            );
+        }
         let shared = own.iter().find(|row| row["id"] == "shared").unwrap();
         assert_eq!(
             shared["matches"][0]["supportingReferences"],
