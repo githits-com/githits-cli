@@ -24,18 +24,23 @@ fn failed(errors: &[PackageFacetError]) -> Option<&PackageFacetError> {
 /// null page without an error, this is a failed request: the caller can retry.
 pub(super) fn failure(errors: &[PackageFacetError]) -> Option<ToolError> {
     let error = failed(errors)?;
-    let retryable = error.retryable.unwrap_or(false);
+    // Without advice, a retry can help with each known code but not with others.
+    let retryable = error.retryable;
     let known = ToolError::from_batch_api(match error.code.as_str() {
         "TIMEOUT" => ApiError::Timeout,
         "RATE_LIMITED" => ApiError::RateLimited {
             retry_after_seconds: None,
         },
-        "UPSTREAM_ERROR" => ApiError::TargetUpstreamFailure { retryable },
-        _ => ApiError::UpstreamFailure { retryable },
+        "UPSTREAM_ERROR" => ApiError::TargetUpstreamFailure {
+            retryable: retryable.unwrap_or(true),
+        },
+        _ => ApiError::UpstreamFailure {
+            retryable: retryable.unwrap_or(false),
+        },
     });
     Some(ToolError {
         message: UNREAD.into(),
-        retryable: error.retryable.unwrap_or(known.retryable),
+        retryable: retryable.unwrap_or(known.retryable),
         ..known
     })
 }
