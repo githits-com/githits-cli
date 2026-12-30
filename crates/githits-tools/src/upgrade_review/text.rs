@@ -1261,9 +1261,9 @@ impl Text {
             if let Some(notice) = advisory
                 .assessment_reasons
                 .as_deref()
-                .and_then(crate::vulnerabilities::reviewed_fix_notice)
+                .and_then(crate::vulnerabilities::target_advisory_notice)
             {
-                self.wrapped("      ", notice, "        ", "");
+                self.wrapped("      ", &notice, "        ", "");
             }
         }
         if advisories.len() > 2 {
@@ -1311,15 +1311,17 @@ impl Text {
             let reasons = own
                 .and_then(|row| row.assessment_reasons.as_deref())
                 .unwrap_or_default();
+            let notice = crate::vulnerabilities::target_advisory_notice(reasons);
             let explanations: Vec<_> = reasons
                 .iter()
                 .filter_map(|reason| crate::vulnerabilities::assessment_reason(reason))
+                .filter(|text| !notice.as_deref().is_some_and(|own| own.contains(text)))
                 .collect();
             let prose = [
                 own.and_then(|row| row.assessment_status.as_deref())
                     .filter(|status| !status.eq_ignore_ascii_case("not_assessed"))
                     .and_then(|status| status_uncertainty(status, true)),
-                crate::vulnerabilities::reviewed_fix_notice(reasons)
+                notice
                     .zip(version)
                     .map(|(notice, release)| format!("{}: {notice}", release.version)),
                 (!explanations.is_empty()).then(|| explanations.join("; ")),

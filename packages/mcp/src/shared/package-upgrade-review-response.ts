@@ -61,6 +61,7 @@ import {
   noSeverityMatch,
   reviewedFixNotice,
   severityFilterHint,
+  sourceConflictNotice,
 } from "./vulnerability-assessment.js";
 
 export type VersionDelta =
@@ -419,7 +420,7 @@ function summarizeReview(
           id,
           summary: compactAdvisorySummary(summary),
           notice: text
-            ? reviewedFixNotice(assessmentReasons ?? undefined)
+            ? targetAdvisoryNotice(assessmentReasons ?? undefined)
             : undefined,
           severity,
           severityLabel: lowerEnum(severityLabel),
@@ -1826,6 +1827,20 @@ function formatVulnerabilitySection(
   return lines;
 }
 
+/**
+ * Notices for a target advisory: the source disagreements that tell the reader
+ * to check the sources before choosing this release.
+ */
+function targetAdvisoryNotice(
+  reasons: readonly string[] | undefined,
+): string | undefined {
+  return (
+    [reviewedFixNotice(reasons), sourceConflictNotice(reasons)]
+      .filter(Boolean)
+      .join(" ") || undefined
+  );
+}
+
 function appendAdvisoryLines(
   lines: string[],
   label: string,
@@ -1840,11 +1855,12 @@ function appendAdvisoryLines(
   if (advisories.length === 0) return;
   lines.push(attention ? attentionLine(`  ${label}`, useColors) : `  ${label}`);
   // Diff rows can lack the concrete version's assessment.
-  const notices = new Map(
-    assessed?.advisories.flatMap((row) => {
-      const notice = reviewedFixNotice(row.assessmentReasons);
-      return row.id && notice ? [[row.id, notice] as const] : [];
-    }),
+  const targetReasons = new Map(
+    assessed?.advisories.flatMap((row) =>
+      row.id && row.assessmentReasons?.length
+        ? [[row.id, row.assessmentReasons] as const]
+        : [],
+    ),
   );
   for (const advisory of advisories.slice(0, limit)) {
     const sources = publicationLinks.references(
@@ -1855,7 +1871,7 @@ function appendAdvisoryLines(
     const prose = formatAdvisoryProse(
       advisory,
       assessed?.version,
-      advisory.id && notices.get(advisory.id),
+      (advisory.id && targetReasons.get(advisory.id)) || undefined,
     );
     if (prose) {
       appendWrappedText(lines, `${prefix}: `, prose, width, "      ");
@@ -1880,7 +1896,7 @@ function formatAdvisoryPrefix(advisory: UpgradeAdvisorySummary): string {
 function formatAdvisoryProse(
   advisory: UpgradeAdvisorySummary,
   version?: string,
-  versionNotice?: string,
+  versionReasons?: readonly string[],
 ): string {
   const parts: string[] = [];
   const uncertainty = formatAssessmentUncertainty(
@@ -1890,9 +1906,16 @@ function formatAdvisoryProse(
   // Diff rows have no concrete report on the producer; NOT_ASSESSED adds no evidence.
   if (uncertainty !== undefined && advisory.assessmentStatus !== "NOT_ASSESSED")
     parts.push(safeRiskText(uncertainty));
-  const notice = reviewedFixNotice(advisory.assessmentReasons) ?? versionNotice;
+  // The diff row and the target's own assessment can each name a disagreement.
+  const notice = targetAdvisoryNotice([
+    ...(advisory.assessmentReasons ?? []),
+    ...(versionReasons ?? []),
+  ]);
   if (notice) parts.push(version ? `${version}: ${notice}` : notice);
-  const reasons = assessmentExplanations(advisory.assessmentReasons);
+  // A target notice can already state a reason the diff row repeats.
+  const reasons = assessmentExplanations(advisory.assessmentReasons).filter(
+    (reason) => !notice?.includes(reason),
+  );
   if (reasons.length) parts.push(reasons.join("; "));
   if (advisory.summary) parts.push(advisory.summary);
   if (advisory.fixedIn?.length)
