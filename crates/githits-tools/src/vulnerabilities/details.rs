@@ -19,7 +19,7 @@ impl VulnerabilityOutcome {
     }
 }
 
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SourceError {
     code: String,
@@ -39,6 +39,7 @@ type SourceResult = Result<Option<SourceReport>, SourceError>;
 struct SourceReport {
     id: String,
     aliases: Vec<String>,
+    aliases_truncated: bool,
     url: String,
     summary: Option<String>,
     details: Option<String>,
@@ -49,6 +50,7 @@ struct SourceReport {
     /// Upper-case state of a record that is no longer active.
     inactive: Option<String>,
     severity: Vec<Severity>,
+    severity_truncated: bool,
     references: Vec<Reference>,
     references_truncated: bool,
     metadata: Option<SourceMetadata>,
@@ -60,6 +62,7 @@ impl From<SourceAdvisory> for SourceReport {
         Self {
             id: s.osv_id,
             aliases: s.aliases,
+            aliases_truncated: false,
             url: s.source_url,
             summary: s.summary,
             details: s.details,
@@ -69,6 +72,7 @@ impl From<SourceAdvisory> for SourceReport {
             inactive: s.withdrawn_at.is_some().then(|| "WITHDRAWN".into()),
             withdrawn_at: s.withdrawn_at,
             severity: s.severity,
+            severity_truncated: false,
             references: s.references,
             references_truncated: false,
             metadata: s.source_metadata,
@@ -78,15 +82,44 @@ impl From<SourceAdvisory> for SourceReport {
 }
 
 const CVE_LIST: &str = "cve_list";
+/// JSON keys of an OSV report that the API does not send for the CVE List.
+const CVE_LIST_UNAVAILABLE: [&str; 5] = [
+    "schemaVersion",
+    "relatedIds",
+    "upstreamIds",
+    "credits",
+    "contentSafety",
+];
 
-/// Whether the CVE List is the only source that a finding cites. Its OSV
-/// record, if there is one, is then not the evidence of the finding and can
-/// contradict it, for example on severity.
-fn cites_only_cve_list(publications: &[VulnerabilityPublication]) -> bool {
-    !publications.is_empty()
-        && publications
-            .iter()
-            .all(|p| p.source.eq_ignore_ascii_case(CVE_LIST))
+/// Which record of an advisory ID a finding cites. Findings of one report can
+/// share an ID and cite different records.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Cited {
+    Osv,
+    CveList,
+}
+
+struct Entry {
+    id: String,
+    label: String,
+    cited: Cited,
+}
+
+impl Cited {
+    /// The CVE List only when a finding names no other source. The OSV record
+    /// of the ID, if there is one, is then not the evidence of the finding and
+    /// can contradict it, for example on severity.
+    fn by(publications: &[VulnerabilityPublication]) -> Self {
+        let only_cve_list = !publications.is_empty()
+            && publications
+                .iter()
+                .all(|p| p.source.eq_ignore_ascii_case(CVE_LIST));
+        if only_cve_list {
+            Self::CveList
+        } else {
+            Self::Osv
+        }
+    }
 }
 
 /// The CVE List record from the combined advisory of the same response.
@@ -100,6 +133,7 @@ fn cve_list_report(id: &str, report: &mut AdvisoryReport) -> Option<SourceReport
     Some(SourceReport {
         id: record.original_id,
         aliases: advisory.aliases,
+        aliases_truncated: advisory.aliases_truncated,
         url: record.url,
         // The API repeats the text as the summary of a record without a title.
         summary: advisory
@@ -120,6 +154,7 @@ fn cve_list_report(id: &str, report: &mut AdvisoryReport) -> Option<SourceReport
                 source: s.source,
             })
             .collect(),
+        severity_truncated: record.severity_truncated,
         references: record.references,
         references_truncated: record.references_truncated,
         metadata: None,
@@ -140,31 +175,36 @@ fn unavailable(code: &str, retryable: bool, retry_after_seconds: Option<u64>) ->
     })
 }
 
-fn source_result(
+/// The cited records of one ID, all from the same response.
+fn source_results(
     id: &str,
-    cve_list: bool,
+    cited: &[Cited],
     response: Result<AdvisoryReport, AdvisoryError>,
-) -> Result<SourceResult, ToolError> {
+) -> Result<Vec<SourceResult>, ToolError> {
     let fatal = |e| crate::error::source_transport(e, "Invalid advisory source response.");
-    Ok(match response {
+    let failure = match response {
         Ok(mut report) => {
-            let record = if cve_list {
-                cve_list_report(id, &mut report)
-            } else {
-                match report.advisory.take() {
-                    Some(record) if record.osv_id != id || record.source_metadata.is_none() => {
-                        return Err(super::malformed());
-                    }
-                    record => record.map(Into::into),
-                }
-            };
-            if record.is_some() {
-                Ok(record)
-            } else if let Some(d) = report.diagnostics.iter().find(|d| d.section == "advisory") {
-                unavailable(&d.code, d.retryable, None)
-            } else {
-                Ok(None)
-            }
+            return cited
+                .iter()
+                .map(|cited| {
+                    let record = match cited {
+                        Cited::CveList => cve_list_report(id, &mut report),
+                        Cited::Osv => match report.advisory.take() {
+                            Some(record)
+                                if record.osv_id != id || record.source_metadata.is_none() =>
+                            {
+                                return Err(super::malformed());
+                            }
+                            record => record.map(Into::into),
+                        },
+                    };
+                    let failed = report.diagnostics.iter().find(|d| d.section == "advisory");
+                    Ok(match (record, failed) {
+                        (None, Some(d)) => unavailable(&d.code, d.retryable, None),
+                        (record, _) => Ok(record),
+                    })
+                })
+                .collect();
         }
         Err(AdvisoryError::Transport(ApiError::Connect | ApiError::Network)) => {
             unavailable("UPSTREAM_ERROR", true, None)
@@ -203,17 +243,24 @@ fn source_result(
             };
             unavailable(code, status == 429 || status >= 500, retry_after_seconds)
         }
-    })
+    };
+    Ok(cited
+        .iter()
+        .map(|_| match &failure {
+            Err(error) => Err(error.clone()),
+            Ok(_) => Ok(None),
+        })
+        .collect())
 }
 
 #[derive(Default)]
 pub(super) struct Sources {
-    direct: Vec<(String, String)>,
-    bundled: Vec<(String, String)>,
-    related: Vec<(String, String)>,
+    direct: Vec<Entry>,
+    bundled: Vec<Entry>,
+    related: Vec<Entry>,
     /// The report has a related list, which can be empty.
     has_related: bool,
-    reports: HashMap<String, SourceResult>,
+    reports: HashMap<(String, Cited), SourceResult>,
 }
 
 impl Sources {
@@ -224,48 +271,54 @@ impl Sources {
         related: Option<&RelatedAdvisories>,
     ) -> Result<Self, ToolError> {
         let mut sources = Self::default();
-        let cve_list: HashSet<&str> = direct
-            .iter()
-            .chain(related.iter().flat_map(|related| &related.entries))
-            .map(|row| (&row.osv_id, row.advisory_publications.as_slice()))
-            .chain(bundled.iter().copied())
-            .filter(|(_, publications)| cites_only_cve_list(publications))
-            .map(|(id, _)| id.as_str())
-            .collect();
         for row in direct {
             let status = match row.assessment_status.as_str() {
                 "affected" => "affects this version",
                 "non_affecting" => "non-affecting",
                 other => other,
             };
-            sources.direct.push((
-                row.osv_id.clone(),
-                format!("{}; {status}", severity_label(row)),
-            ));
+            sources.direct.push(Entry {
+                id: row.osv_id.clone(),
+                label: format!("{}; {status}", severity_label(row)),
+                cited: Cited::by(&row.advisory_publications),
+            });
         }
-        for (id, _) in bundled {
-            sources
-                .bundled
-                .push((id.clone(), "Affects bundled components".into()));
+        for (id, publications) in bundled {
+            sources.bundled.push(Entry {
+                id: id.clone(),
+                label: "Affects bundled components".into(),
+                cited: Cited::by(publications),
+            });
         }
         if let Some(related) = related {
             sources.has_related = true;
             for row in &related.entries {
-                sources.related.push((
-                    row.osv_id.clone(),
-                    "Related; package applicability unproved".into(),
-                ));
+                sources.related.push(Entry {
+                    id: row.osv_id.clone(),
+                    label: "Related; package applicability unproved".into(),
+                    cited: Cited::by(&row.advisory_publications),
+                });
             }
         }
+        // Each ID is read once, whatever its findings cite.
         let mut seen = HashSet::new();
-        let requests = sources
+        let mut cited: HashMap<&str, Vec<Cited>> = HashMap::new();
+        let mut requests = Vec::new();
+        for entry in sources
             .direct
             .iter()
             .chain(&sources.bundled)
             .chain(&sources.related)
-            .filter(|(id, _)| seen.insert(id.as_str()))
-            .map(|(id, _)| AdvisoryRequest::source(id).map_err(|_| super::malformed()))
-            .collect::<Result<Vec<_>, _>>()?;
+        {
+            if !seen.insert((entry.id.as_str(), entry.cited)) {
+                continue;
+            }
+            let records = cited.entry(&entry.id).or_default();
+            if records.is_empty() {
+                requests.push(AdvisoryRequest::source(&entry.id).map_err(|_| super::malformed())?);
+            }
+            records.push(entry.cited);
+        }
         // A short group bounds in-flight reads. All futures live inside the
         // request, so a fatal response cancels the rest on return.
         let mut requests = requests.into_iter();
@@ -276,20 +329,21 @@ impl Sources {
                 .map(|request| async move { (request.id(), api.advisory(request).await) })
                 .collect::<FuturesUnordered<_>>();
             while let Some((id, response)) = pending.next().await {
-                sources.reports.insert(
-                    id.to_owned(),
-                    source_result(id, cve_list.contains(id), response)?,
-                );
+                let records = &cited[id];
+                let results = source_results(id, records, response)?;
+                for (cited, result) in records.iter().zip(results) {
+                    sources.reports.insert((id.to_owned(), *cited), result);
+                }
             }
         }
         Ok(sources)
     }
 
     pub(super) fn project(&self, result: &mut Value) {
-        let rows = |entries: &[(String, String)]| {
+        let rows = |entries: &[Entry]| {
             entries
                 .iter()
-                .map(|(id, _)| self.source_json(id))
+                .map(|entry| self.source_json(entry))
                 .collect::<Value>()
         };
         if !self.direct.is_empty() {
@@ -303,9 +357,13 @@ impl Sources {
         }
     }
 
-    fn source_json(&self, id: &str) -> Value {
-        let mut row = json!({"advisoryId":id,"source":null});
-        match &self.reports[id] {
+    fn report(&self, entry: &Entry) -> &SourceResult {
+        &self.reports[&(entry.id.clone(), entry.cited)]
+    }
+
+    fn source_json(&self, entry: &Entry) -> Value {
+        let mut row = json!({"advisoryId":entry.id,"source":null});
+        match self.report(entry) {
             Ok(Some(s)) => {
                 let mut source = json!({
                     "osvId":s.id,"aliases":s.aliases,"sourceUrl":s.url,
@@ -321,13 +379,18 @@ impl Sources {
                     source["upstreamIds"] = json!(m.upstream_ids);
                     source["credits"] = json!(m.credits);
                 }
+                if entry.cited == Cited::CveList {
+                    source["unavailableFields"] = json!(CVE_LIST_UNAVAILABLE);
+                }
                 if s.withdrawn_at.is_none()
                     && let Some(state) = &s.inactive
                 {
                     source["state"] = json!(state);
                 }
                 for (key, cut) in [
+                    ("aliasesTruncated", s.aliases_truncated),
                     ("detailsTruncated", s.details_truncated),
+                    ("severityTruncated", s.severity_truncated),
                     ("referencesTruncated", s.references_truncated),
                 ] {
                     if cut {
@@ -351,7 +414,7 @@ impl Sources {
     pub(super) fn append_bundled(&self, blocks: &mut Vec<String>, width: usize) {
         self.append(blocks, &self.bundled, width);
     }
-    fn append(&self, blocks: &mut Vec<String>, entries: &[(String, String)], width: usize) {
+    fn append(&self, blocks: &mut Vec<String>, entries: &[Entry], width: usize) {
         if entries.is_empty() {
             return;
         }
@@ -361,10 +424,23 @@ impl Sources {
             "",
             "  ",
         )];
-        for (i, (id, label)) in entries.iter().enumerate() {
-            let report = &self.reports[id];
+        // Once for the section: a report can have dozens of these records.
+        if entries
+            .iter()
+            .any(|e| e.cited == Cited::CveList && matches!(self.report(e), Ok(Some(_))))
+        {
+            sections.push(wrap_words(
+                "Source schema, related and upstream IDs, credits and content normalization are not available for CVE List records.",
+                width,
+                "",
+                "  ",
+            ));
+        }
+        for (i, entry) in entries.iter().enumerate() {
+            let label = &entry.label;
+            let report = self.report(entry);
             let source = report.as_ref().ok().and_then(Option::as_ref);
-            let name = source.map_or(id, |s| &s.id);
+            let name = source.map_or(&entry.id, |s| &s.id);
             let inactive = source
                 .and_then(|s| s.inactive.as_ref())
                 .map(|state| format!(" [{state}]"))
@@ -432,6 +508,9 @@ fn render(lines: &mut Vec<String>, s: &SourceReport, width: usize) {
     if !s.aliases.is_empty() {
         add(&format!("Aliases: {}", s.aliases.join(", ")));
     }
+    if s.aliases_truncated {
+        add("The advisory has more aliases.");
+    }
     if let Some(m) = &s.metadata {
         add(&format!("Source schema: {}", m.schema_version));
         for (label, ids) in [("Related", &m.related_ids), ("Upstream", &m.upstream_ids)] {
@@ -480,6 +559,9 @@ fn render(lines: &mut Vec<String>, s: &SourceReport, width: usize) {
             &format!("Source severity {}: {}{source}", score.r#type, score.score),
             "  ",
         ));
+    }
+    if s.severity_truncated {
+        lines.push("  The source record has more severity entries.".into());
     }
     if !s.references.is_empty() {
         lines.push("  References:".into());
@@ -530,9 +612,13 @@ mod tests {
             ),
             (ApiError::Timeout, None),
         ] {
-            let result =
-                source_result("fixture", false, Err(AdvisoryError::Transport(error))).unwrap();
-            let Err(error) = result else {
+            let mut results = source_results(
+                "fixture",
+                &[Cited::Osv],
+                Err(AdvisoryError::Transport(error)),
+            )
+            .unwrap();
+            let Some(Err(error)) = results.pop() else {
                 panic!("missing diagnostic");
             };
             let value = json!(error);
