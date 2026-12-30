@@ -29,19 +29,19 @@ coding-agent integration with shell access.
 
 ## Command Style
 
-- Use `npx -y githits@0.50.0 ...` for normal local onboarding commands. Explain before the first invocation that this downloads and executes the published GitHits CLI, including for detection. Proceed when the user's setup request or existing permission authorizes it; otherwise ask first. Preserve an explicitly requested version.
+- Use `npx -y githits@0.50.1 ...` for normal local onboarding commands. Explain before the first invocation that this downloads and executes the published GitHits CLI, including for detection. Proceed when the user's setup request or existing permission authorizes it; otherwise ask first. Preserve an explicitly requested version.
 - Do not use a globally installed `githits` binary for onboarding unless the user explicitly asks to test a local, dev, or pinned CLI build.
 - If the user explicitly asks for local/dev/pinned testing, preserve the command and environment they provide.
 - For explicit development testing, `GITHITS_ENV=dev` selects CLI/local MCP service defaults and a separate login namespace; use the same environment for login and verification. Unset or `prod` uses production. URL overrides remain independent; use `GITHITS_CODE_NAV_URL` instead of the removed `PKGSEER_URL`. This selector does not reconfigure hosted MCP connections or plugin endpoints.
 - Prefer `--json` for staged `init` commands because agents need stable fields.
-- Do not start `npx -y githits@0.50.0` as a background task. If `npx` fails because of network, DNS, or package-fetch errors, stop and report that GitHits CLI is unavailable.
+- Do not start `npx -y githits@0.50.1` as a background task. If `npx` fails because of network, DNS, or package-fetch errors, stop and report that GitHits CLI is unavailable.
 
 ## Execution Mode
 
 - Run onboarding commands inline in the current agent session.
 - For Codex and other agents with background/subagent capabilities, do not use subagents, background agents, background terminals, or long-running background tasks for onboarding.
 - Do not delegate `githits`, `npx`, `npm`, `codex`, `claude`, detection, login, or setup commands to subagents or background agents.
-- Do not start `npx -y githits@0.50.0 init --detect-agents --json` as a background task. Run it directly, wait for the result, and only continue after it returns.
+- Do not start `npx -y githits@0.50.1 init --detect-agents --json` as a background task. Run it directly, wait for the result, and only continue after it returns.
 - Do not run `pkill`, `ps`, process inspection, or package-source inspection as part of normal onboarding. If a command appears stuck, stop and report that official detection did not return.
 - These are short setup probes and must stay visible and sequential so the user can approve side effects and failures are easy to diagnose.
 - If official detection fails or appears stuck, do not inspect package internals, manually probe tools to infer install IDs, or ask the user to type inferred IDs. Report that official GitHits detection failed and offer to retry, switch setup scope, or stop.
@@ -82,20 +82,20 @@ skills and sign-in before reporting readiness.
 
 Add the chosen selector to detection, installation and verification. Use
 `--no-guidance` throughout for plain MCP. For example, use
-`npx -y githits@0.50.0 init --project --remote --detect-agents --json` then,
-after approval, `npx -y githits@0.50.0 init --project --remote --install-agents <approved-ids> --json`.
+`npx -y githits@0.50.1 init --project --remote --detect-agents --json` then,
+after approval, `npx -y githits@0.50.1 init --project --remote --install-agents <approved-ids> --json`.
 The remaining examples omit selectors.
 
 Project-level detection:
 
 ```bash
-npx -y githits@0.50.0 init --project --detect-agents --json
+npx -y githits@0.50.1 init --project --detect-agents --json
 ```
 
 User-level detection:
 
 ```bash
-npx -y githits@0.50.0 init --detect-agents --json
+npx -y githits@0.50.1 init --detect-agents --json
 ```
 
 Run detection inline, not in a background terminal. Wait for JSON before continuing.
@@ -186,7 +186,7 @@ all four GitHits skills. The managed instruction block directs open-source
 dependency lookups to GitHits and keeps workspace, private and modified code
 inspection local. Use `--no-guidance` for requested MCP-only setup.
 
-If removal is requested, `npx -y githits@0.50.0 uninstall` can remove all four
+If removal is requested, `npx -y githits@0.50.1 uninstall` can remove all four
 skills even after remote setup. Use `--keep-guidance` to retain skills and instructions.
 Confirm scope first. Project cleanup and `--yes` cover the entire chosen scope.
 
@@ -200,13 +200,13 @@ not that block. Remote-only integrations do not run this local refresh.
 Project-level install:
 
 ```bash
-npx -y githits@0.50.0 init --project --install-agents <comma-separated-approved-ids> --json
+npx -y githits@0.50.1 init --project --install-agents <comma-separated-approved-ids> --json
 ```
 
 User-level install:
 
 ```bash
-npx -y githits@0.50.0 init --install-agents <comma-separated-approved-ids> --json
+npx -y githits@0.50.1 init --install-agents <comma-separated-approved-ids> --json
 ```
 
 Treat `success` and `already_configured` outcomes as usable. Report each `failed` outcome and retain sign-in steps for working connections. Interactive setup leaves disabled entries unchecked. Ask before re-enabling or removing one, then retry only that tool with the same scope and profile. Ask before repairing malformed entries. Keep configuration contents private. For project-level setup, remind the user that project-local MCP files may be committed.
@@ -248,7 +248,7 @@ Handle these staged results before checking local auth.
   reported setting privately, then use the check below.
 - If `required` returns `login --force`, the refreshed session could not be
   saved. An authenticated status can be stale. Once credential storage is writable,
-  ask for approval to run `npx -y githits@0.50.0 login --force`.
+  ask for approval to run `npx -y githits@0.50.1 login --force`.
   Keep `--force` on every retry, including after a timeout. For a headless
   session or a failed browser launch, use `login --force --no-browser` with
   the same CLI. Apply the URL checks below, then verify in step 7.
@@ -257,7 +257,7 @@ For ordinary local sign-in, including `required` or `not_checked` with a
 standard login command, check auth state:
 
 ```bash
-npx -y githits@0.50.0 auth status
+npx -y githits@0.50.1 auth status
 ```
 
 Treat `Authenticated.`, `Authenticated (token refreshed).` and `Authenticated via environment variable.` as already signed in and skip launching login. Treat `Not authenticated.` and `Token expired.` as requiring login.
@@ -267,7 +267,7 @@ Explain: `I can start GitHits sign-in now. It may open a browser tab where you a
 Then run:
 
 ```bash
-npx -y githits@0.50.0 login
+npx -y githits@0.50.1 login
 ```
 
 Normal login opens the browser when possible and also prints a fallback sign-in URL.
@@ -287,7 +287,7 @@ to the approved command. Keep any approved `--force` flag. For ordinary
 sign-in, run the following command.
 
 ```bash
-npx -y githits@0.50.0 login --no-browser
+npx -y githits@0.50.1 login --no-browser
 ```
 
 With `--no-browser`, validate and surface the printed sign-in URL clearly using

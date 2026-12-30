@@ -5,6 +5,30 @@ changes use independent files under [`changes/`](changes/README.md) and are
 consolidated here only during release preparation. Dated, versioned sections
 are historical records and change only to correct blatant factual errors.
 
+## [githits 0.50.1] - 2026-12-30
+
+### Fixed
+
+- **Conflicting advisory sources explained** - When independent sources disagree about whether a release is affected, vulnerability reports and upgrade reviews now say so and advise checking the sources before choosing a fix. Previously the text left this reason out.
+- **Two more incomplete-check reasons explained** - Vulnerability reports, batches, `pkg info` and verbose upgrade reviews now say when a reviewed advisory could not be verified against the maintainer's repository and revision, and when an advisory's prerelease fix version could not be matched to a published version, so that fix is not recommended yet. Previously these reasons were left out of the text.
+- **Source reports no longer all labelled OSV** - With `--details` (MCP `details: true`), the source section of a vulnerability report is now headed "Current advisory reports". Each record's schema line reads "Source schema", and a missing record reads "Current source record unavailable". The option's help, the MCP tool descriptions and the package skill no longer say the reports come from OSV. Source records can also come from the CVE List, so the OSV label was wrong for some entries.
+- **Hint for full advisory texts** - Vulnerability reports no longer say that `--details` (`details=true` in MCP) leaves out bundled components. That option prints their advisory texts too.
+- **Bundled files listed once in verbose reports** - Verbose `pkg vulns` and `pkg_vulns` text no longer repeats the files of a bundled library when a second group of its advisories, such as those that need an optional feature, matches the same files through other publishers. That group now says `(listed above; matched from CVE List, OSV)`. Groups that match different files still list their own.
+- **Faster verbose vulnerability reports** - Verbose reports for packages with many bundled findings finish much faster. `githits pkg vulns pypi:opencv-python@5.1.0.95 --verbose` took about 7 minutes and now takes under one. The report itself is unchanged.
+- **Long reports survive a sign-in renewal** - When your sign-in expires while a long vulnerability report or changelog is loading, only the refused request is repeated. Previously the whole report started again, and it failed if the sign-in expired a second time. Checks of several packages at once now renew the sign-in too, instead of marking their longer advisory lists incomplete.
+
+## [@githits/mcp 0.50.1] - 2026-12-30
+
+### Fixed
+
+- **Conflicting advisory sources explained** - When independent sources disagree about whether a release is affected, vulnerability reports and upgrade reviews now say so and advise checking the sources before choosing a fix. Previously the text left this reason out.
+- **Two more incomplete-check reasons explained** - Vulnerability reports, batches, `pkg info` and verbose upgrade reviews now say when a reviewed advisory could not be verified against the maintainer's repository and revision, and when an advisory's prerelease fix version could not be matched to a published version, so that fix is not recommended yet. Previously these reasons were left out of the text.
+- **Source reports no longer all labelled OSV** - With `--details` (MCP `details: true`), the source section of a vulnerability report is now headed "Current advisory reports". Each record's schema line reads "Source schema", and a missing record reads "Current source record unavailable". The option's help, the MCP tool descriptions and the package skill no longer say the reports come from OSV. Source records can also come from the CVE List, so the OSV label was wrong for some entries.
+- **Hint for full advisory texts** - Vulnerability reports no longer say that `--details` (`details=true` in MCP) leaves out bundled components. That option prints their advisory texts too.
+- **Bundled files listed once in verbose reports** - Verbose `pkg vulns` and `pkg_vulns` text no longer repeats the files of a bundled library when a second group of its advisories, such as those that need an optional feature, matches the same files through other publishers. That group now says `(listed above; matched from CVE List, OSV)`. Groups that match different files still list their own.
+- **Faster verbose vulnerability reports** - Verbose reports for packages with many bundled findings finish much faster. `githits pkg vulns pypi:opencv-python@5.1.0.95 --verbose` took about 7 minutes and now takes under one. The report itself is unchanged.
+- **Long reports survive a sign-in renewal** - When your sign-in expires while a long vulnerability report or changelog is loading, only the refused request is repeated. Previously the whole report started again, and it failed if the sign-in expired a second time. Checks of several packages at once now renew the sign-in too, instead of marking their longer advisory lists incomplete.
+
 ## [githits 0.50.0] - 2026-12-29
 
 ### Added
