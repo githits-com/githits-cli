@@ -466,8 +466,9 @@ dependency's display list on that same row. Direct IDs may be null. Preserve
 that distinction instead of attributing a publication to an alias. JSON retains
 every returned publication in verbose mode. See the [compact JSON contract](pkg-upgrade-review.md#compact-json-for-triage).
 
-The native review lacks per-advisory assessment status and reasons.
-The projection keeps public release entries with their known bodies. Keyword
+The public API gives a comparison row (added, fixed or unchanged) no assessment.
+Verbose text takes the status and reasons from the same advisory of the release
+that the row is about. The projection keeps public release entries with their known bodies. Keyword
 matches do not stand in for statements or the sampled release set. All 13
 package registries support upgrade reviews, including Pub with the default
 transitive security selection. Shared report validation preserves numeric

@@ -101,7 +101,11 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
     npm["security"]["introduced"] = json!([advisory]);
     let assessed = &mut npm["security"]["target"]["advisories"][0];
     assessed["assessment_status"] = json!("unknown");
-    assessed["assessment_reasons"] = json!(["reviewed_fix_disagreement", "future_reason"]);
+    assessed["assessment_reasons"] = json!([
+        "reviewed_fix_disagreement",
+        "future_reason",
+        "invalid_range"
+    ]);
     npm["security"]["fixed"] = json!([{"id":"FIXED-1","aliases":[],"fixed_in":["2.0.0"]}]);
     npm["security"]["current"] = json!({
         "version":"1.0.0","published_at":null,"deprecated":false,"deprecation_reason":null,
@@ -231,7 +235,11 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
         assessed("target", 0),
         (
             json!("UNKNOWN"),
-            json!(["REVIEWED_FIX_DISAGREEMENT", "FUTURE_REASON"])
+            json!([
+                "REVIEWED_FIX_DISAGREEMENT",
+                "FUTURE_REASON",
+                "INVALID_RANGE"
+            ])
         )
     );
     // A confirmed advisory without open checks says neither.
@@ -349,6 +357,13 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
                 "{words}"
             );
             assert!(!words.contains("future_reason"));
+            // What is open about an advisory comes before its title.
+            assert!(
+                words.contains(&format!(
+                    "assessment incomplete | 2.0.0: {sentence} | Advisory range could not be evaluated"
+                )),
+                "{words}"
+            );
             assert!(
                 words.contains("direct matches:") && words.contains("transitive matches:"),
                 "{words}"
@@ -1701,5 +1716,75 @@ impl UpgradeReviewApi for AnyRequest {
         _: UpgradeReviewRequest<'_>,
     ) -> Result<UpgradeReviewBatch, githits_tools::ApiError> {
         Ok(serde_json::from_value(self.0.clone()).unwrap())
+    }
+}
+
+/// A notice can already say what a reason explains.
+#[tokio::test]
+async fn verbose_text_states_each_reason_of_an_advisory_once() {
+    let disagreement = "GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.";
+    let conflict = "Independent sources disagree about whether this release is affected. Check the sources before choosing a fix";
+    for (reasons, prose) in [
+        (json!(["source_conflict"]), format!("2.0.0: {conflict}.")),
+        (
+            json!(["source_conflict", "invalid_range"]),
+            format!("2.0.0: {conflict}. | Advisory range could not be evaluated"),
+        ),
+        (
+            json!(["reviewed_fix_disagreement", "source_conflict"]),
+            format!("2.0.0: {disagreement} {conflict}."),
+        ),
+    ] {
+        let row = json!({"id":"OPEN-1","aliases":[],"summary":"Title","fixed_in":["3.0.0"]});
+        let mut own = row.clone();
+        own["assessment_status"] = json!("affected");
+        own["assessment_reasons"] = reasons;
+        let mut response = review("npm", "example", "1.0.0", "2.0.0");
+        response["security"]["introduced"] = json!([row]);
+        response["security"]["target"] = json!({
+            "version":"2.0.0","assessment_status":"affected","affected_count":1,"unknown_count":0,
+            "non_affecting_count":0,"all_count":1,"advisories":[own]
+        });
+        let api = Fixture {
+            calls: AtomicUsize::new(0),
+            response: json!({"total":1,"reviews":[response]}),
+            expected_pairs: vec![("npm", "example", "1.0.0", "2.0.0")],
+            expected_fields: &[
+                DirectSecurityAllPublications,
+                Lifecycle,
+                DirectDependencies,
+                TransitiveDependencies,
+                Compatibility,
+                ResolvedVersions,
+                DirectSecurityAssessment,
+                Changelog,
+                StatementClassification,
+                RiskCoverage,
+                MigrationGuides,
+            ],
+            expected_changes: "focused",
+            expected_severity: None,
+        };
+        let text = input(json!({"registry":"npm","package_name":"example",
+            "current_version":"1.0.0","target_version":"2.0.0","verbose":true,"skip_transitive_security":true}))
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap()
+        .text(UpgradeReviewTextOptions {
+            syntax: UpgradeReviewSyntax::Cli,
+            width: 80,
+            color: false,
+            verbose: true,
+        });
+        let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            words.contains(&format!("OPEN-1: {prose} | Title | fixed in 3.0.0")),
+            "{text}"
+        );
+        for sentence in [disagreement, conflict] {
+            assert!(words.matches(sentence).count() <= 1, "{text}");
+        }
     }
 }
