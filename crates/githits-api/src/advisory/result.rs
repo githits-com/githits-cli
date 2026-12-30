@@ -108,3 +108,34 @@ pub struct VersionChange {
     #[serde(deserialize_with = "Deserialize::deserialize")]
     pub status: Option<String>,
 }
+
+/// Ordered package-scoped originals, additive for pre-claim REST servers.
+#[derive(Debug, Deserialize)]
+pub struct PublisherClaims {
+    pub entries: Vec<PublisherClaim>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PublisherClaim {
+    pub original_id: String,
+    pub source_publisher: String,
+    pub url: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub affected: Option<PublisherClaimAffected>,
+}
+
+/// The selected claim detail preserves original spelling and nullable raw fields.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct PublisherClaimAffected {
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub provider: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub package_name: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub product: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub default_status: Option<String>,
+    pub version_rules: Vec<VersionRule>,
+}

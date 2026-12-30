@@ -1,6 +1,5 @@
 import { literalMarkdownLines, publisherName } from "@githits/mcp/internal";
 import type {
-  VulnsPublication,
   VulnsPublicationAffected,
   VulnsReport,
 } from "./vulns-response.js";
@@ -19,9 +18,6 @@ export function renderSourceText(
   lines.push(...literalMarkdownLines(shown));
   if (shown.length < normalized.length)
     add("  Text preview; use --verbose --json for the complete returned text.");
-}
-function publisher(p: VulnsPublication): string {
-  return publisherName(p.sourcePublisher);
 }
 function name(a: VulnsPublicationAffected): string {
   const pkg = a.package;
@@ -50,7 +46,7 @@ export function renderPublicationLinks(
     );
   for (const p of a.publications.entries) {
     add(
-      `${publisher(p)}${p.originalId !== a.id ? ` ${p.originalId}` : ""}${p.state !== "ACTIVE" ? ` [${p.state}]` : ""}: ${p.url}`,
+      `${publisherName(p.sourcePublisher)}${p.originalId !== a.id ? ` ${p.originalId}` : ""}${p.state !== "ACTIVE" ? ` [${p.state}]` : ""}: ${p.url}`,
     );
     if (!verbose && p.sourcePublisher === "GITHUB_PROJECT" && p.affected) {
       for (const entry of p.affected.slice(0, preview))
@@ -75,7 +71,7 @@ export function renderPublicationDetails(
 ): void {
   const a = report.advisoryResult?.advisory;
   if (!a) return;
-  if (a.explanation) {
+  if (a.explanation && a.explanation !== report.advisory?.explanation) {
     add();
     add("Advisory text:");
     renderSourceText(a.explanation, add, lines);
@@ -86,7 +82,7 @@ export function renderPublicationDetails(
     (a.explanation || representative?.detailsRef !== "advisory")
   )
     add(
-      `Description truncated; open ${representative ? `${publisher(representative)} ${representative.originalId}` : "the source publication"} above.`,
+      `Description truncated; open ${representative ? `${publisherName(representative.sourcePublisher)} ${representative.originalId}` : "the source publication"} above.`,
     );
   if (a.publishedAt) add(`Published: ${a.publishedAt}`);
   if (a.modifiedAt && a.modifiedAt !== a.publishedAt)
@@ -105,7 +101,7 @@ export function renderPublicationDetails(
     )
       continue;
     add();
-    add(`${publisher(p)} ${p.originalId}:`);
+    add(`${publisherName(p.sourcePublisher)} ${p.originalId}:`);
     if (p.summary) add(`  ${p.summary}`);
     if (p.withdrawnAt) add(`  Withdrawn: ${p.withdrawnAt}`);
     for (const severity of (p.severity ?? []).slice(0, preview))

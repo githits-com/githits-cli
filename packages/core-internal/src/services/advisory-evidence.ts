@@ -5,6 +5,8 @@ import {
   postPkgseerGraphql,
 } from "../shared/pkgseer-graphql.js";
 
+import { PUBLISHER_CLAIMS_FIELDS } from "./advisory-publisher-claims.js";
+
 export const CORPUS_FIELDS =
   "corpusChecks { corpus state acquisitionStatus lastSuccessAt lastFullSuccessAt }";
 export const PROJECT_FIELDS =
@@ -49,7 +51,12 @@ export async function postAdvisoryQuery(
   if (response.status !== 200 && response.status !== 400) return response;
   const result = validationFailure.safeParse(response.parsedBody);
   if (!result.success) return response;
-  for (const fields of [CORPUS_FIELDS, COMPACT_CORPUS_FIELDS, PROJECT_FIELDS]) {
+  for (const fields of [
+    CORPUS_FIELDS,
+    COMPACT_CORPUS_FIELDS,
+    PROJECT_FIELDS,
+    PUBLISHER_CLAIMS_FIELDS,
+  ]) {
     const field = fields.split(" ")[0];
     if (
       request.query.includes(fields) &&

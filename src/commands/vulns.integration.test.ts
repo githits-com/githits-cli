@@ -7,6 +7,32 @@ import { createIsolatedSmokeEnvironment } from "../../scripts/smoke-environment.
 
 /** Exercise the published CLI path against a local contract fixture, never a live credential. */
 describe("vulns CLI contract smoke", () => {
+  const claims = {
+    entries: [
+      {
+        originalId: "CVE-example",
+        sourcePublisher: "CVE_LIST",
+        url: "https://example.test/original",
+        affected: {
+          provider: "CNA",
+          packageName: null,
+          product: "minimatch",
+          defaultStatus: "unaffected",
+          versionRules: [
+            {
+              version: "1.0.0",
+              versionType: "custom",
+              status: "affected",
+              lessThan: "2.0.0",
+              lessThanOrEqual: null,
+              changes: [{ at: "1.5.0", status: "unaffected" }],
+            },
+          ],
+        },
+      },
+    ],
+    truncated: false,
+  };
   it.each([false, true])(
     "wires compact/verbose JSON, continuation and partial exit end to end (verbose=%s)",
     async (verbose) => {
@@ -22,6 +48,7 @@ describe("vulns CLI contract smoke", () => {
           requests.push(body);
           const lookup = structuredClone(defaultAdvisoryLookup);
           lookup.advisoryResult = canonicalAdvisoryLookup().advisoryResult;
+          lookup.affectedPackages!.entries[0]!.publisherClaims = claims;
           if (body.variables.after === null)
             lookup.affectedPackages!.pageInfo = {
               totalCount: 2,
@@ -85,6 +112,7 @@ describe("vulns CLI contract smoke", () => {
         });
         expect(result.advisory.id).toBe("OSV-example");
         expect(result.sources[0].id).toBe("GHSA-example");
+        expect(result.packages[0].publisherClaims).toEqual(claims);
         expect(result.diagnostics[0].code).toBe("VALIDATION_ERROR");
         expect(requests.map((x) => x.variables)).toEqual([
           { ids: ["CVE-example"], first: 5, after: null },
@@ -104,6 +132,12 @@ describe("vulns CLI contract smoke", () => {
         );
         expect(Boolean(result.advisory.explanation)).toBe(verbose);
         expect(requests[1]?.query).not.toContain("advisory {");
+        for (const request of requests) {
+          expect(request.query).toContain("publisherClaims { entries");
+          expect(request.query).toContain(
+            "lessThan lessThanOrEqual changes { at status }",
+          );
+        }
       } finally {
         server.stop(true);
         isolated.cleanup();

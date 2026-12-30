@@ -155,13 +155,23 @@ fn status(s: &str) -> &str {
     }
 }
 
+fn publisher(value: &str) -> &str {
+    match value {
+        "osv" => "OSV",
+        "cve_list" => "CVE_LIST",
+        "github_project" => "GITHUB_PROJECT",
+        "vcpkg" => "VCPKG",
+        other => other,
+    }
+}
+
 fn canonical(c: &AdvisoryResult, verbose: bool) -> Value {
     let mut out = json!({"status":status(&c.status)});
     let Some(a) = &c.advisory else {
         return out;
     };
     let entries: Vec<_> = a.advisory_publications.entries.iter().map(|p| {
-        let publisher = match p.source_publisher.as_str() { "osv" => "OSV", "cve_list" => "CVE_LIST", "github_project" => "GITHUB_PROJECT", "vcpkg" => "VCPKG", other => other };
+        let publisher = publisher(&p.source_publisher);
         let state = match p.state.as_str() { "active" => "ACTIVE", "withdrawn" => "WITHDRAWN", "rejected" => "REJECTED", "removed" => "REMOVED", other => other };
         let mut item = json!({"originalId":p.original_id,"sourcePublisher":publisher,"url":p.url,"state":state,"representative":p.representative});
         if verbose {
@@ -293,6 +303,15 @@ fn package(
     let p = &group.package;
     let registry = p.registry.as_deref().and_then(|r| parse_registry(r).ok());
     let mut package = json!({});
+    if let Some(claims) = &group.publisher_claims {
+        package["publisherClaims"] = json!({
+            "entries": claims.entries.iter().map(|c| json!({
+                "originalId": c.original_id, "sourcePublisher": publisher(&c.source_publisher),
+                "url": c.url, "affected": c.affected,
+            })).collect::<Vec<_>>(),
+            "truncated": claims.truncated,
+        });
+    }
     if let Some(reg) = registry {
         package["target"] = json!(format!("{reg}:{}", p.name));
         optional(&mut package, "url", package_url(reg, &p.name).as_deref());

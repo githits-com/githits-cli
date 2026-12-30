@@ -107,6 +107,7 @@ export interface VulnsPackage {
     | "module_or_toolchain"
     | "unsupported_registry"
     | "unverified_provider";
+  publisherClaims?: LookupPackage["publisherClaims"];
   evidence: VulnsEvidence[];
 }
 export interface VulnsDiagnostic {
@@ -368,6 +369,9 @@ function buildReport(result: VulnsResult, verbose: boolean): VulnsReport {
             : registry === "swift" && !url
               ? { assessment: "unverified_provider" as const }
               : {}),
+        ...(group.publisherClaims !== undefined
+          ? { publisherClaims: group.publisherClaims }
+          : {}),
         evidence: [],
       };
       const rawKeys = new Map<VulnsEvidence, string>();

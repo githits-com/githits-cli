@@ -1,0 +1,129 @@
+{
+  "claimOnly": {
+    "advisories": [],
+    "package": {
+      "ecosystem": "PyPI",
+      "name": "chessimg2pos",
+      "registry": "pypi"
+    },
+    "publisher_claims": {
+      "entries": [
+        {
+          "affected": {
+            "default_status": "unaffected",
+            "package_name": null,
+            "provider": "VulnCheck",
+            "version_rules": [
+              {
+                "changes": [],
+                "less_than": "0.2.1",
+                "less_than_or_equal": null,
+                "status": "affected",
+                "version": "0.2.0",
+                "version_type": "semver"
+              }
+            ],
+            "product": "chessimg2pos"
+          },
+          "original_id": "CVE-2026-146661",
+          "source_publisher": "cve_list",
+          "url": "https://www.cve.org/CVERecord?id=CVE-2026-146661"
+        }
+      ],
+      "truncated": false
+    },
+    "source_evidence": null
+  },
+  "complex": {
+    "advisories": [],
+    "package": {
+      "ecosystem": "PyPI",
+      "name": "chessimg2pos",
+      "registry": "pypi"
+    },
+    "publisher_claims": {
+      "entries": [
+        {
+          "affected": {
+            "default_status": "unaffected",
+            "package_name": null,
+            "provider": "VulnCheck",
+            "version_rules": [
+              {
+                "changes": [],
+                "less_than": "0.2.1",
+                "less_than_or_equal": null,
+                "status": "affected",
+                "version": "0.2.0",
+                "version_type": "semver"
+              },
+              {
+                "version": "release-a",
+                "version_type": "vendor-order",
+                "status": "unknown",
+                "less_than": null,
+                "less_than_or_equal": "release-z",
+                "changes": [
+                  {
+                    "at": "release-c",
+                    "status": "unaffected"
+                  },
+                  {
+                    "at": null,
+                    "status": null
+                  },
+                  {
+                    "at": "release-d",
+                    "status": "affected"
+                  }
+                ]
+              },
+              {
+                "version": null,
+                "version_type": null,
+                "status": null,
+                "less_than": null,
+                "less_than_or_equal": null,
+                "changes": []
+              }
+            ],
+            "product": "Chess IMG Product"
+          },
+          "original_id": "CVE-2026-146661",
+          "source_publisher": "cve_list",
+          "url": "https://www.cve.org/CVERecord?id=CVE-2026-146661"
+        },
+        {
+          "original_id": "CVE-2026-146661",
+          "source_publisher": "future_publisher",
+          "url": "https://example.test/second",
+          "affected": null
+        }
+      ],
+      "truncated": true
+    },
+    "source_evidence": null
+  },
+  "empty": {
+    "advisories": [],
+    "package": {
+      "ecosystem": "PyPI",
+      "name": "chessimg2pos",
+      "registry": "pypi"
+    },
+    "publisher_claims": {
+      "entries": [],
+      "truncated": false
+    },
+    "source_evidence": null
+  },
+  "preClaim": {
+    "advisories": [],
+    "package": {
+      "ecosystem": "PyPI",
+      "name": "chessimg2pos",
+      "registry": "pypi"
+    },
+    "source_evidence": null
+  }
+}
