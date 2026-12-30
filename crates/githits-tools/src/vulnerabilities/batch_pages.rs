@@ -4,12 +4,13 @@
 //! the rest.
 use super::project::compare_for_text;
 use githits_api::{
-    VulnerabilityAdvisory, VulnerabilityApi, VulnerabilityAssessment, VulnerabilityBatchAdvisory,
-    VulnerabilityGroup, VulnerabilityPageInfo, VulnerabilityRequest, VulnerabilityScope,
-    VulnerabilityTarget,
+    ApiError, VulnerabilityAdvisory, VulnerabilityApi, VulnerabilityAssessment,
+    VulnerabilityBatchAdvisory, VulnerabilityGroup, VulnerabilityPageInfo, VulnerabilityRequest,
+    VulnerabilityScope, VulnerabilityTarget,
 };
 
 /// An advisory list. A page that fails leaves out details, never a finding.
+/// Only a refused sign-in fails the batch.
 pub(super) struct List<T> {
     pub entries: Vec<T>,
     pub complete: bool,
@@ -38,7 +39,7 @@ impl Pages {
         target: &VulnerabilityTarget,
         assessment: &mut VulnerabilityAssessment,
         own_only: Option<bool>,
-    ) -> Self {
+    ) -> Result<Self, ApiError> {
         let version = assessment.version.as_deref();
         let request = |fields, scope, own_only| VulnerabilityRequest {
             registry: target.registry,
@@ -78,35 +79,47 @@ impl Pages {
             |row| &row.osv_id,
             |row| row,
         );
-        let (affected, mut related) = futures_util::future::join(affected, related).await;
+        let (affected, mut related) = futures_util::future::try_join(affected, related).await?;
         related.entries.sort_by(compare_for_text);
-        Self { affected, related }
+        Ok(Self { affected, related })
     }
 }
 
 /// `first` with the pages after it. Every page has to add new rows up to the
-/// first page's total, which bounds the requests.
+/// first page's total, which bounds the requests. The host renews a refused
+/// sign-in once per request, so a refusal seen here is final.
 async fn rest<T>(
     api: &impl VulnerabilityApi,
     request: VulnerabilityRequest<'_>,
     first: Option<(Vec<T>, VulnerabilityPageInfo)>,
     id: fn(&T) -> &String,
     convert: fn(VulnerabilityAdvisory) -> T,
-) -> List<T> {
+) -> Result<List<T>, ApiError> {
     let Some((mut entries, mut info)) = first else {
-        return List {
+        return Ok(List {
             entries: Vec::new(),
             complete: false,
-        };
+        });
     };
     let total = info.total_count;
     while info.has_next_page && (entries.len() as u64) < total {
-        let next = api
+        let response = api
             .package_vulnerabilities(VulnerabilityRequest {
                 after: info.end_cursor.as_deref(),
                 ..request
             })
-            .await
+            .await;
+        if let Err(
+            error @ (ApiError::Unauthenticated
+            | ApiError::MissingCredential
+            | ApiError::InvalidCredential
+            | ApiError::MissingSignInDetails { .. }
+            | ApiError::TermsAcceptanceRequired(_)),
+        ) = response
+        {
+            return Err(error);
+        }
+        let next = response
             .ok()
             .filter(|report| report.package.version.as_deref() == request.version)
             .and_then(|report| {
@@ -131,8 +144,8 @@ async fn rest<T>(
         }
         info = page.page_info;
     }
-    List {
+    Ok(List {
         complete: !info.has_next_page && entries.len() as u64 == total,
         entries,
-    }
+    })
 }

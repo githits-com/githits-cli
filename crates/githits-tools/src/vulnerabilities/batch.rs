@@ -174,9 +174,11 @@ impl<'a> VulnerabilityBatchQuery<'a> {
             Ok(assessment) if format == Format::Text => {
                 Pages::load(api, target, assessment, own_only).await
             }
-            _ => Pages::default(),
+            _ => Ok(Pages::default()),
         });
-        let pages = futures_util::future::join_all(pages).await;
+        let pages = futures_util::future::try_join_all(pages)
+            .await
+            .map_err(ToolError::from_batch_api)?;
         Ok(VulnerabilityBatchOutcome {
             items: self
                 .specs
@@ -1044,6 +1046,9 @@ mod tests {
             };
             assert_eq!(request.include_bundled_only_findings, own_only);
             assert_eq!(request.after, Some("more"));
+            if self.0["refused"] == json!(list) {
+                return Err(ApiError::Unauthenticated);
+            }
             let page = self.0["next"]
                 .get(list)
                 .ok_or(ApiError::MalformedResponse)?;
@@ -1685,6 +1690,21 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// Another failure of a further page only marks its list, see above.
+    #[tokio::test]
+    async fn a_refused_sign_in_on_a_further_page_fails_the_batch() {
+        for list in ["advisories", "related"] {
+            let mut row = affected_release();
+            row[list] = listing(&[], 1);
+            let api = Fixture(json!({"results": [affected_release(), row], "refused": list}));
+            let specs = ["npm:demo@1.0".to_owned(), "npm:demo@1.0".to_owned()];
+            let query = VulnerabilityBatchQuery::prepare(&specs).unwrap();
+            let error = query.run(&api, Format::Text, false).await.err().unwrap();
+            let expected = ToolError::from_batch_api(ApiError::Unauthenticated);
+            assert_eq!(error.json(), expected.json(), "{list}");
         }
     }
 
