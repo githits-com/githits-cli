@@ -208,6 +208,12 @@ function failure(
   };
 }
 
+/** A lookup's reason for a missing report. */
+const reason = (code: string, retryable: boolean) => ({
+  code,
+  message: "Private provider message must not be displayed",
+  retryable,
+});
 const REPORT_FIELDS =
   "osvId aliases summary details sourceUrl publishedAt modifiedAt withdrawnAt schemaVersion relatedIds upstreamIds credits { name contact type } severity { type score source } references { type url } contentSafety { filtered modifications }";
 const normal = (query: string | undefined) =>
@@ -246,7 +252,7 @@ describe("source reports of package findings", () => {
       lookups().map(({ query, variables }) => [normal(query), variables]),
     ).toEqual([
       [
-        `query VulnerabilitySourceReports($ids: [String!]!) { vulnerabilityLookup(ids: $ids) { advisory { ${REPORT_FIELDS} } unknownDetails { code retryable } } }`,
+        `query VulnerabilitySourceReports($ids: [String!]!) { vulnerabilityLookup(ids: $ids) { advisory { ${REPORT_FIELDS} } unknownDetails { code message retryable } } }`,
         { ids: ["OSV-1"] },
       ],
       [
@@ -306,6 +312,30 @@ describe("source reports of package findings", () => {
       expect(report.sourceDetails?.[0]?.source?.osvId).toBe("CVE-2026-1");
     },
   );
+
+  // The links can miss the publisher that a finding represents. These cases are
+  // wrong until the report names it; they fail here as soon as they are right.
+  it.failing.each<[string, Publisher[], Lookup | "row"]>([
+    ["a project without its link", [], "row"],
+    ["a port without its link", [], "row"],
+    ["the CVE List without its link", [], "cveListDetails"],
+    ["a project of which only the OSV link is left", ["OSV"], "row"],
+    ["OSV of which only the CVE List link is left", ["CVE_LIST"], "advisory"],
+    [
+      "the CVE List of which only the OSV link is left",
+      ["OSV"],
+      "cveListDetails",
+    ],
+  ])("reads the report of %s from its source", async (_, links, origin) => {
+    const { run, lookups } = setup(reportBody([row("CVE-2026-1", links)]));
+    await run();
+    const [lookup] = lookups();
+    expect(
+      lookup?.query.includes("vulnerabilityLookup(")
+        ? lookupField(lookup)
+        : "row",
+    ).toBe(origin);
+  });
 
   it("reads five distinct IDs per request and five requests at once, in finding order", async () => {
     const direct = Array.from({ length: 32 }, (_, i) => row(`OSV-${i}`));
@@ -384,7 +414,7 @@ describe("source reports of package findings", () => {
       "no record",
       {
         advisory: null,
-        unknownDetails: [{ code: "NOT_FOUND", retryable: false }],
+        unknownDetails: [reason("NOT_FOUND", false)],
       },
       unavailable("NOT_FOUND", false),
     ],
@@ -392,7 +422,7 @@ describe("source reports of package findings", () => {
       "a timeout",
       {
         advisory: null,
-        unknownDetails: [{ code: "TIMEOUT", retryable: true }],
+        unknownDetails: [reason("TIMEOUT", true)],
       },
       unavailable("TIMEOUT", true),
     ],
@@ -406,9 +436,7 @@ describe("source reports of package findings", () => {
       "several aliases",
       {
         advisory: null,
-        unknownDetails: [
-          { code: "AMBIGUOUS_VULNERABILITY_ID", retryable: false },
-        ],
+        unknownDetails: [reason("AMBIGUOUS_VULNERABILITY_ID", false)],
       },
       unavailable("NOT_FOUND", false),
     ],
@@ -432,6 +460,50 @@ describe("source reports of package findings", () => {
       ]);
     },
   );
+
+  it("fails the request while OSV still prepares a report, as before", async () => {
+    const { run } = setup(
+      reportBody([row("CVE-1"), row("CVE-2")]),
+      sourcesAnswer({
+        data: {
+          vulnerabilityLookup: [
+            {
+              advisory: null,
+              unknownDetails: [reason("ADVISORY_PREPARING", true)],
+            },
+            {
+              advisory: null,
+              unknownDetails: [reason("NOT_FOUND", false)],
+            },
+          ],
+        },
+      }),
+    );
+    // The same error as one that GraphQL reports for the finding itself.
+    const direct = setup(
+      reportBody([row("GHSA-1", ["GITHUB_PROJECT"])]),
+      sourcesAnswer({
+        ...rowBody(null),
+        errors: [
+          failure(
+            [
+              "packageVulnerabilities",
+              "security",
+              "row0",
+              "entries",
+              0,
+              "sourceDetails",
+            ],
+            "ADVISORY_PREPARING",
+          ),
+        ],
+      }),
+    );
+    const expected = await direct.run().catch((error: unknown) => error);
+    const actual = await run().catch((error: unknown) => error);
+    expect(actual).toBeInstanceOf(Error);
+    expect(actual).toEqual(expected);
+  });
 
   it("explains missing, oversized and unreadable CVE List reports", async () => {
     const ids = ["CVE-1", "CVE-2", "CVE-3", "CVE-4"];
