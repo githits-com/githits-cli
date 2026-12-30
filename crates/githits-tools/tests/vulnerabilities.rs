@@ -2631,9 +2631,95 @@ async fn verbose_guidance_distinguishes_unchecked_ids_and_pending_packages() {
     let release = |ids: Vec<&str>| json!({"component":"SQLite","advisory_ids":ids,"fixed_release":"3.10","newest_release":"3.11","checked_at":"2026-12-15T00:00:00Z"});
     regular["vulnerabilities"]["upgrade_guidance"]["upstream_releases"] =
         json!([release(vec!["A"]), release(vec!["B", "C"])]);
-    let text = render(regular).await;
+    let text = render(regular.clone()).await;
     assert!(text.contains("Fixed in 3.10: A, B, C"));
     assert!(text.contains("Incomplete check: A. Tags unavailable. Retry."));
+    // The hint follows the releases, before a check about no listed component.
+    regular["vulnerabilities"]["upgrade_guidance"]["coverage_gaps"][0]["advisory_id"] =
+        json!("OTHER");
+    let text = render(regular.clone()).await;
+    let hint = text.find("    An upstream fix helps only once").unwrap();
+    assert!(
+        text.find("Fixed in 3.10: A, B, C").unwrap() < hint,
+        "{text}"
+    );
+    assert!(
+        hint < text.find("Incomplete check: OTHER.").unwrap(),
+        "{text}"
+    );
+    // The opening already says that there is no newer release.
+    regular["vulnerabilities"]["upgrade_guidance"]["status"] = json!("no_newer_stable_release");
+    let text = render(regular).await;
+    assert!(text.contains("Fixed in 3.10: A, B, C"), "{text}");
+    assert!(!text.contains("An upstream fix helps only once"), "{text}");
+}
+
+#[tokio::test]
+async fn upstream_fix_hint_stays_for_a_library_that_no_upgrade_was_compared_with() {
+    let mut regular = page(&[], 0, None, false);
+    summary(&mut regular, 0, &["CVE-liba", "CVE-libb"]);
+    let report = &mut regular["vulnerabilities"];
+    report["upgrade_paths"] = json!([]);
+    let first = report["bundled"]["groups"][0].clone();
+    let group = |component: &str, platform: &str, profile: &str, score: f64| {
+        let ids = [format!("CVE-{component}")];
+        let mut own = first.clone();
+        own["component"] = json!(component);
+        own["platform"] = json!(platform);
+        own["advisory_count"] = json!(1);
+        own["advisory_ids"] = json!(ids);
+        own["component_severity"] = json!({"highest_score":score,"scores":[
+            {"band":"medium","score":score,"score_type":"CVSS_V3","advisory_ids":ids}
+        ]});
+        own["replacement_check"] = json!({
+            "verified_versions":[],"verified_profiles":[],"unverified_profiles":[profile],"message":null
+        });
+        own
+    };
+    // Only x86-64 was compared, so liba has no upgrade row.
+    report["summary"]["bundled_group_count"] = json!(2);
+    report["bundled"]["groups"] = json!([
+        group("liba", "manylinux_2_28_aarch64", "linux-arm64", 6.0),
+        group("libb", "manylinux_2_28_x86_64", "linux-x64", 5.0),
+    ]);
+    let release = |component: &str| {
+        json!({
+            "component":component,"advisory_ids":[format!("CVE-{component}")],"fixed_release":"1.2",
+            "newest_release":"1.3","checked_at":"2026-12-15T00:00:00Z"
+        })
+    };
+    report["upgrade_guidance"] = json!({
+        "status":"no_verified_replacement","coverage_gaps":[],
+        "upstream_releases":[release("liba"), release("libb")],
+        "candidates":[{
+            "status":"partial","version":"9.0","package_check":"non_affecting","coverage_gaps":[],
+            "components":[{
+                "component":"libb","installed_versions":["1"],"candidate_versions":["1.2"],
+                "cleared_advisory_count":1,"remaining_advisory_ids":[],"unresolved_advisory_ids":[],
+                "introduced_advisory_ids":["CVE-new"],"unresolved_candidate_advisory_ids":[]
+            }]
+        }]
+    });
+    let outcome = input("pypi:fixture@2.0.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&Fixture::new([Ok(regular)]))
+        .await
+        .unwrap();
+    let text = outcome.text(githits_tools::VulnerabilityTextOptions {
+        syntax: githits_tools::VulnerabilitySyntax::Cli,
+        verbose: true,
+        color: false,
+        width: 200,
+    });
+    let hint = "    An upstream fix helps only once this package ships a build that includes it.";
+    let lines: Vec<_> = text.lines().collect();
+    let hints: Vec<_> = (0..lines.len()).filter(|at| lines[*at] == hint).collect();
+    let [at] = hints[..] else { panic!("{text}") };
+    assert_eq!(lines[at - 1], "    Fixed in 1.2: CVE-liba", "{text}");
+    assert!(lines[at + 1].starts_with("  libb "), "{text}");
+    let upgrades = lines.iter().filter(|line| line.starts_with("    Upgrade"));
+    assert_eq!(upgrades.count(), 1, "{text}");
 }
 
 #[tokio::test]

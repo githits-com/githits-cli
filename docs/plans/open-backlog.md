@@ -224,3 +224,27 @@ Repeat those checks with the published CLI and hosted MCP. Verify both
 spellings for package metadata and for list, read and grep, which forward
 the original target. Confirm matching package identity, source evidence
 and recovery actions before marking support complete.
+
+## Bundled files that a distribution build above already lists
+
+Verbose `pkg vulns` can print a bundled file twice in one case. Two affected
+groups of the same component version and wheel match different files, and the
+distribution build printed with the first group also has the second group's file.
+The file is then under that build and again as the second group's own `File:` row.
+Both clients do this.
+
+Not seen in practice. On 2026-12-29, verbose reports of 82 releases of 56
+packages that bundle native libraries were read from production with 0.50.0. In
+33 reports a bundled component was affected. In 9 of them an affected group had a
+distribution build, and none had this case. It is possible because some builds
+have more files than their group matches, such as the OpenSSL build in memray.
+
+Proposed fix, for both clients in one change: a build printed inside a group
+lists only the files that group matches. A later group prints its file once and
+names the build, for example `File: b.so (build 1-51 above)`. Files of the build
+that no affected group matches stay visible in the component coverage section.
+Do this when a real report shows the case.
+
+A partial overlap is separate and intended. In `pypi:opencv-python` one FFmpeg
+group matches libavcodec and the next matches libavcodec and three more files.
+The second group lists all four, because its rows say which files it matches.

@@ -3312,7 +3312,7 @@ function formatBundledArtifacts(
   });
   // Wheels with the same result share a block. A check, origin or file that
   // only some of them have names those.
-  const files = new Set<string>();
+  const printed: PrintedFiles = new Map();
   const listedOrigins = new Set<string>();
   const same = groupBy(blocks, ({ group, summary, advisories }) => [
     group.component,
@@ -3338,22 +3338,24 @@ function formatBundledArtifacts(
         ...wheel.unmatched,
         ...wheel.shared,
       ]);
-      const keys = fileRows.flatMap((rows, at) =>
-        rows.map(({ line, notes }) =>
-          JSON.stringify([
-            group.component,
-            group.componentVersion,
-            wheels[at]?.group.artifactPath,
-            platforms[at],
-            line,
-            notes,
-          ]),
+      const above = listedAbove(
+        fileRows.flatMap((rows, at) =>
+          rows.map(({ line, notes }) => ({
+            key: JSON.stringify([
+              group.component,
+              group.componentVersion,
+              wheels[at]?.group.artifactPath,
+              platforms[at],
+              line,
+            ]),
+            notes: notes.join("; "),
+          })),
         ),
+        printed,
       );
-      const repeated = keys.length > 0 && keys.every((key) => files.has(key));
-      for (const key of keys) files.add(key);
+      const repeated = above !== undefined;
       const [counts, basis] = summary;
-      const header = `  ${sanitizeProse(group.component)} ${sanitizeIdentity(group.componentVersion)} (${platforms.join(", ")}) | ${counts}${repeated ? " (listed above)" : ""} | ${basis}`;
+      const header = `  ${sanitizeProse(group.component)} ${sanitizeIdentity(group.componentVersion)} (${platforms.join(", ")}) | ${counts}${above ?? ""} | ${basis}`;
       // A file that an origin lists has its match there.
       const notes = new Map(
         fileRows.flatMap((rows, at) =>
@@ -3427,6 +3429,33 @@ interface FileRow {
   line: string;
   path?: string;
   notes: string[];
+}
+
+/** The notes on each row printed for a file of a wheel. */
+type PrintedFiles = Map<string, Set<string>>;
+
+/**
+ * Points to the rows above when they have all of a group's files. Notes that
+ * differ from those rows move into the pointer, if all of the files have the
+ * same. Otherwise the files get their own rows, recorded in `printed`.
+ */
+function listedAbove(
+  files: readonly { key: string; notes: string }[],
+  printed: PrintedFiles,
+): string | undefined {
+  const [first] = files;
+  if (first && files.every(({ key }) => printed.has(key))) {
+    const known = files.every(({ key, notes }) => {
+      const rows = printed.get(key);
+      return rows?.size === 1 && rows.has(notes);
+    });
+    if (known) return " (listed above)";
+    if (first.notes && files.every(({ notes }) => notes === first.notes))
+      return ` (listed above; ${first.notes})`;
+  }
+  for (const { key, notes } of files)
+    printed.set(key, (printed.get(key) ?? new Set()).add(notes));
+  return undefined;
 }
 
 const matchedFrom = (publishers: string): string =>

@@ -182,7 +182,7 @@ impl<'a> Rows<'a> {
             )
         });
         let mut lines = Vec::new();
-        let mut files = Vec::new();
+        let mut files = HashMap::new();
         let mut origins = Vec::new();
         for (_, wheels) in same {
             let platforms = distinct(wheels.iter().map(|block| &block.group.platform));
@@ -201,7 +201,7 @@ impl<'a> Rows<'a> {
         &mut self,
         lines: &mut Vec<String>,
         wheels: Vec<Block<'a>>,
-        listed_files: &mut Vec<(&'a String, &'a str, &'a str, Row<'a>)>,
+        printed: &mut PrintedFiles<'a>,
         listed_origins: &mut Vec<(&'a String, &'a str, &'a [Origin])>,
     ) {
         let Findings {
@@ -214,17 +214,18 @@ impl<'a> Rows<'a> {
             .map(|block| block.group.platform.as_str())
             .collect();
         let names: Vec<_> = platforms.iter().map(|name| platform_name(name)).collect();
-        let keys: Vec<_> = wheels
-            .iter()
-            .flat_map(|block| {
-                let (platform, artifact) = wheel(block.group);
-                let version = &block.group.component_version;
-                let rows = block.files.iter().cloned();
-                rows.map(move |row| (version, platform, artifact, row))
+        let files = wheels.iter().flat_map(|block| {
+            let (platform, artifact) = wheel(block.group);
+            let version = block.group.component_version.as_str();
+            block.files.iter().filter_map(move |row| match row {
+                Row::File { path, notes } => {
+                    Some(((version, platform, artifact, *path), notes.join("; ")))
+                }
+                Row::Fix(_) => None,
             })
-            .collect();
-        let repeated = !keys.is_empty() && keys.iter().all(|key| listed_files.contains(key));
-        listed_files.extend(keys);
+        });
+        let above = listed_above(files.collect(), printed);
+        let repeated = above.is_some();
 
         let artifact = |block: &Block<'_>| {
             self.several
@@ -238,11 +239,7 @@ impl<'a> Rows<'a> {
                 sanitize(&group.component_version),
                 names.join(", ")
             ),
-            format!(
-                "{}{}",
-                first.counts,
-                if repeated { " (listed above)" } else { "" }
-            ),
+            format!("{}{}", first.counts, above.unwrap_or_default()),
         ];
         if !first.basis.is_empty() {
             header.push(first.basis.clone());
@@ -462,6 +459,38 @@ impl<'a> Rows<'a> {
             .collect();
         (entry, Files(files))
     }
+}
+
+/// A file of a wheel: component version, platform, artifact and path.
+type FileKey<'a> = (&'a str, &'a str, &'a str, &'a str);
+
+/// The notes on each row printed for a file.
+type PrintedFiles<'a> = HashMap<FileKey<'a>, HashSet<String>>;
+
+/// Points to the rows above when they have all of a group's files. Notes that
+/// differ from those rows move into the pointer, if all of the files have the
+/// same. Otherwise the files get their own rows, recorded in `printed`.
+fn listed_above<'a>(
+    files: Vec<(FileKey<'a>, String)>,
+    printed: &mut PrintedFiles<'a>,
+) -> Option<String> {
+    let (_, first) = files.first()?;
+    if files.iter().all(|(key, _)| printed.contains_key(key)) {
+        let known = files.iter().all(|(key, notes)| {
+            let rows = &printed[key];
+            rows.len() == 1 && rows.contains(notes)
+        });
+        if known {
+            return Some(" (listed above)".into());
+        }
+        if !first.is_empty() && files.iter().all(|(_, notes)| notes == first) {
+            return Some(format!(" (listed above; {})", sanitize(first)));
+        }
+    }
+    for (key, notes) in files {
+        printed.entry(key).or_default().insert(notes);
+    }
+    None
 }
 
 fn wheel(group: &Group) -> (&str, &str) {
@@ -880,6 +909,103 @@ mod tests {
         assert_eq!(headers.len(), 2, "{text:?}");
         assert!(headers[0].ends_with("| artifact /manylinux_2_28_x86_64.whl"));
         assert!(headers[1].ends_with("| artifact /other.whl"));
+    }
+
+    /// Each case gives the matches of every group, by source, and what the last
+    /// group shows.
+    #[test]
+    fn a_group_points_to_files_that_an_earlier_one_listed() {
+        type Matches = &'static [(&'static str, &'static [usize])];
+        const OSV: Matches = &[("osv", &[0, 1])];
+        const BOTH: Matches = &[("osv", &[0, 1]), ("cve_list", &[0, 1])];
+        const BY_FILE: Matches = &[("osv", &[0, 1]), ("cve_list", &[0])];
+        const ONE_FILE: Matches = &[("osv", &[0])];
+        let cases: [(&[Matches], &str, &[&str]); 8] = [
+            (&[OSV, OSV], " (listed above)", &[]),
+            (
+                &[OSV, BOTH],
+                " (listed above; matched from CVE List, OSV)",
+                &[],
+            ),
+            (
+                &[OSV, BY_FILE],
+                "",
+                &[
+                    "    File: a.so (matched from CVE List, OSV)",
+                    "    File: b.so (matched from OSV)",
+                ],
+            ),
+            (&[OSV, &[]], "", &["    File: a.so", "    File: b.so"]),
+            // One file has a match and the other has none.
+            (
+                &[OSV, ONE_FILE],
+                "",
+                &["    File: b.so", "      File: a.so (matched from OSV)"],
+            ),
+            // A pointer prints no row, so later groups compare with the first.
+            (
+                &[OSV, BOTH, BOTH],
+                " (listed above; matched from CVE List, OSV)",
+                &[],
+            ),
+            (&[OSV, BOTH, OSV], " (listed above)", &[]),
+            // The rows above differ from each other, so the pointer says which.
+            (
+                &[OSV, BY_FILE, OSV],
+                " (listed above; matched from OSV)",
+                &[],
+            ),
+        ];
+        for (all, pointer, rows) in cases {
+            let ids = ["A", "B", "C"];
+            let groups: Vec<_> = (0..all.len())
+                .map(|at| {
+                    let mut own = group("1", X64, &["a.so", "b.so"], &[ids[at]]);
+                    let flags = ["optional_feature_applicability", "build_options"];
+                    own["uncertainty_flags"] = json!(flags[..at]);
+                    own
+                })
+                .collect();
+            let matches: Vec<_> = all
+                .iter()
+                .enumerate()
+                .map(|(at, own)| {
+                    let own: Vec<_> = own
+                        .iter()
+                        .map(|(source, files)| found(at, source, files))
+                        .collect();
+                    matched(ids[at], &own)
+                })
+                .collect();
+            let text = lines(&groups, &matches);
+            let headers: Vec<_> = (0..text.len())
+                .filter(|at| text[*at].starts_with("  ssl"))
+                .collect();
+            assert_eq!(headers.len(), all.len(), "{text:?}");
+            let last = &text[headers[all.len() - 1]..];
+            assert!(
+                last[0].contains(&format!("2 matching files{pointer} |")),
+                "{text:?}"
+            );
+            let own: Vec<_> = last.iter().filter(|line| line.contains("File:")).collect();
+            assert_eq!(own, rows, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn files_with_and_without_notes_are_not_reduced_to_a_pointer() {
+        let file = |path, notes: &str| (("1", X64, "/a.whl", path), notes.to_owned());
+        let osv = "matched from OSV";
+        for (a, b) in [(osv, ""), ("", osv)] {
+            let mut printed = PrintedFiles::new();
+            let first = vec![
+                file("a.so", "matched from CVE List"),
+                file("b.so", "matched from CVE List"),
+            ];
+            assert_eq!(listed_above(first, &mut printed), None);
+            let mixed = vec![file("a.so", a), file("b.so", b)];
+            assert_eq!(listed_above(mixed, &mut printed), None);
+        }
     }
 
     #[test]

@@ -995,17 +995,26 @@ impl VulnerabilityOutcome {
             width: options.width,
         });
         lines.extend(rows.artifacts());
+        let mut last_release = None;
         for (component, _) in bundled::by_component(installed) {
             lines.extend(rows.component(component, links));
             if let Some(guidance) = &self.guidance {
-                lines.extend(bundled::release_details(
+                let details = bundled::release_details(
                     guidance,
                     component,
                     &self.package.name,
                     &self.bundled,
                     installed,
-                ));
+                );
+                lines.extend(details.lines);
+                if details.needs_fix_hint {
+                    last_release = Some(lines.len());
+                }
             }
+        }
+        // The hint is about the releases above it, not about later checks.
+        if let Some(end) = last_release {
+            lines.insert(end, bundled::UPSTREAM_FIX_HINT.into());
         }
         if let Some(guidance) = &self.guidance {
             lines.extend(bundled::guidance_notes(guidance, &self.bundled));

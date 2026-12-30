@@ -620,6 +620,103 @@ describe("platform rows (real dev records)", () => {
     },
   );
 
+  it("keeps the upstream fix hint for a library that no upgrade was compared with", async () => {
+    const value = await report("lxml@6.2.1", [], (s) => {
+      const [first] = s.bundledAdvisoryGroups ?? [];
+      if (!first) throw new Error("Not in the fixture");
+      const group = (
+        component: string,
+        platform: string,
+        profile: string,
+        score: number,
+      ) => ({
+        ...first,
+        component,
+        platform,
+        artifactPath: `/${platform}.whl`,
+        matchBasis: "LINKED_CODE",
+        uncertaintyFlags: [],
+        upstreamCommit: null,
+        memberPaths: [`${component}.so`],
+        componentSeveritySummary: {
+          highestScore: score,
+          critical: 0,
+          high: 0,
+          medium: 1,
+          low: 0,
+          unscored: 0,
+        },
+        advisoryCount: 1,
+        componentAdvisories: [
+          {
+            advisoryId: `CVE-${component}`,
+            severityScore: score,
+            severityBand: "MEDIUM",
+          },
+        ],
+        replacementCheck: {
+          verifiedVersions: [],
+          verifiedProfiles: [],
+          unverifiedProfiles: [profile],
+          message: null,
+        },
+      });
+      const release = (component: string) => ({
+        component,
+        advisoryIds: [`CVE-${component}`],
+        fixedRelease: "1.2",
+        newestRelease: "1.3",
+        checkedAt: "2026-12-15T00:00:00Z",
+      });
+      s.componentCoverage = [];
+      s.coverageGaps = [];
+      // Only x86-64 was compared, so liba has no upgrade row.
+      s.bundledAdvisoryGroups = [
+        group("liba", ARM, "linux-arm64", 6),
+        group("libb", X86, "linux-x64", 5),
+      ] as never;
+      s.bundledUpgradeGuidance = {
+        status: "NO_VERIFIED_REPLACEMENT",
+        coverageGaps: [],
+        upstreamReleases: [release("liba"), release("libb")],
+        candidates: [
+          {
+            version: "9.0",
+            status: "PARTIAL",
+            packageCheck: "NON_AFFECTING",
+            coverageGaps: [],
+            components: [
+              {
+                component: "libb",
+                installedVersions: ["1"],
+                candidateVersions: ["1.2"],
+                clearedAdvisoryCount: 1,
+                remainingAdvisoryIds: [],
+                unresolvedAdvisoryIds: [],
+                introducedAdvisoryIds: ["CVE-new"],
+                unresolvedCandidateAdvisoryIds: [],
+              },
+            ],
+          },
+        ],
+      } as never;
+    });
+    const lines = formatPackageVulnerabilitiesTerminal(value, {
+      surface: "cli",
+      verbose: true,
+      terminalWidth: 200,
+    }).split("\n");
+    const hint =
+      "    An upstream fix helps only once this package ships a build that includes it.";
+    expect(lines.filter((line) => line === hint)).toHaveLength(1);
+    const at = lines.indexOf(hint);
+    expect(lines[at - 1]).toBe("    Fixed in 1.2: CVE-liba");
+    expect(lines[at + 1]).toStartWith("  libb ");
+    expect(lines.filter((line) => line.startsWith("    Upgrade"))).toHaveLength(
+      1,
+    );
+  });
+
   describe("with a comparison per platform", () => {
     const perPlatform: Change = (s) => {
       const guidance = s.bundledUpgradeGuidance;
