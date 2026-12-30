@@ -1693,9 +1693,19 @@ mod tests {
             &self,
             _targets: &[VulnerabilityTarget],
             fields: &[VulnerabilityGroup],
+            _include_bundled_only_findings: Option<bool>,
         ) -> Result<Vec<VulnerabilityResult>, ApiError> {
             self.0.lock().unwrap().push(fields.to_vec());
             Err(ApiError::Timeout)
+        }
+    }
+
+    impl VulnerabilityApi for Selections {
+        async fn package_vulnerabilities(
+            &self,
+            _request: githits_api::VulnerabilityRequest<'_>,
+        ) -> Result<githits_api::VulnerabilityReport, ApiError> {
+            unreachable!("a failed batch has no pages to complete")
         }
     }
 
