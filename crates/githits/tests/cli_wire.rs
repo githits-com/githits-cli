@@ -5849,13 +5849,15 @@ mod vulnerability_batch {
 
     fn result(index: usize, status: &str, version: Option<&str>) -> Value {
         let complete = matches!(status, "affected" | "non_affecting");
+        let empty = json!({"entries":[],"page_info":{"total_count":0,"has_next_page":false,"end_cursor":null}});
         let mut assessment = json!({
             "version":version,"assessment_status":status,"assessment_complete":complete,
             "assessment_reasons":[],"coverage_gaps":[],
             "affected_vulnerability_count":u8::from(status=="affected"),
             "unknown_vulnerability_count":u8::from(status=="unknown"),
             "non_affecting_vulnerability_count":0,"upgrade_paths":[],"upgrade_path_details":[],"findings":[],
-            "bundled":{"platform_groups":[]},"upgrade_guidance":null
+            "bundled":{"platform_groups":[]},"upgrade_guidance":null,
+            "advisories":empty,"related":empty
         });
         if matches!(status, "affected" | "unknown") {
             assessment["findings"] = json!([{
@@ -6074,9 +6076,10 @@ mod vulnerability_batch {
                         "    fixed in 4.0.6, 4.0.7, 2.5.5 (source-reported)\n"
                     };
                     // Verbose headlines cite the shared sources section; compact names the primary.
-                    let refs = if verbose { " [1,2,3]" } else { "" };
+                    // Verbose text has a row for the aliases.
+                    let refs = if verbose { " [1,2,3]" } else { "  CVE-example" };
                     assert!(
-                        text.contains(&format!("  high  GHSA-example{refs}  CVE-example\n    Request parsing error\n    GitHub's reviewed advisory lists this version as fixed, but the project's\n    own advisory still lists it as affected.\n{fixes}")),
+                        text.contains(&format!("  high  GHSA-example{refs}\n    Request parsing error\n    GitHub's reviewed advisory lists this version as fixed, but the project's\n    own advisory still lists it as affected.\n{fixes}")),
                         "{text}"
                     );
                     let none = if verbose {
@@ -6316,12 +6319,16 @@ mod vulnerability_batch {
     fn batch_requests_only_the_evidence_its_layout_shows() {
         let base = "vulnerabilities.upgrade_paths.details,vulnerabilities.upgrade_guidance,vulnerabilities.bundled";
         let profiles = format!("{base},vulnerabilities.upgrade_guidance.profiles");
-        let compact = format!("{profiles},vulnerabilities.components,vulnerabilities.analysis");
-        let compact_npm = format!("{base},vulnerabilities.components,vulnerabilities.analysis");
+        let lists = "vulnerabilities.advisories,vulnerabilities.related";
+        let compact =
+            format!("{profiles},vulnerabilities.components,vulnerabilities.analysis,{lists}");
+        let compact_npm =
+            format!("{base},vulnerabilities.components,vulnerabilities.analysis,{lists}");
         let coverage = "vulnerabilities.upgrade_guidance.coverage,vulnerabilities.components,vulnerabilities.components.details";
         let without_profiles = format!("{base},{coverage},vulnerabilities.analysis");
-        let verbose = format!("{profiles},{coverage},vulnerabilities.analysis");
-        let full = format!("{verbose}.claims");
+        let verbose_npm = format!("{without_profiles},{lists}");
+        let full = format!("{profiles},{coverage},vulnerabilities.analysis.claims");
+        let verbose = format!("{profiles},{coverage},vulnerabilities.analysis,{lists}");
         for (spec, flags, expected) in [
             ("pypi:requests@2.0.0", &[][..], compact.as_str()),
             ("pypi:requests@2.0.0", &["--verbose"], &verbose),
@@ -6343,6 +6350,13 @@ mod vulnerability_batch {
             let body: Value =
                 serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
             assert_eq!(body["fields"], expected, "{spec} {flags:?}");
+            // Compact text shows no title of a bundled advisory.
+            let own_only = flags.is_empty().then_some(false);
+            assert_eq!(
+                body.get("include_bundled_only_findings"),
+                own_only.map(Value::from).as_ref(),
+                "{spec} {flags:?}"
+            );
         }
         for (spec, format, verbose, expected) in [
             ("pypi:requests@2.0.0", "text", false, compact.as_str()),
@@ -6350,7 +6364,7 @@ mod vulnerability_batch {
             ("pypi:requests@2.0.0", "json", false, &without_profiles),
             ("pypi:requests@2.0.0", "json", true, &full),
             ("npm:demo@2.0.0", "text", false, &compact_npm),
-            ("npm:demo@2.0.0", "text", true, &without_profiles),
+            ("npm:demo@2.0.0", "text", true, &verbose_npm),
         ] {
             let body = json!({"results":[
                 result(0,"non_affecting",Some("4.0.6")),result(1,"non_affecting",Some("2.0.0"))
@@ -6444,19 +6458,29 @@ mod vulnerability_batch {
                     json!({"registry":registry,"name":name,"version":version})
                 })
                 .collect();
+            let (extra, lists) = if json {
+                (
+                    ",vulnerabilities.upgrade_guidance.coverage,vulnerabilities.components,vulnerabilities.components.details",
+                    "",
+                )
+            } else {
+                (
+                    ",vulnerabilities.upgrade_guidance.profiles,vulnerabilities.components",
+                    ",vulnerabilities.advisories,vulnerabilities.related",
+                )
+            };
+            let mut expected = json!({
+                "targets":targets,
+                "fields":format!(
+                    "vulnerabilities.upgrade_paths.details,vulnerabilities.upgrade_guidance,vulnerabilities.bundled{extra},vulnerabilities.analysis{lists}"
+                )
+            });
+            if !json {
+                expected["include_bundled_only_findings"] = json!(false);
+            }
             assert_eq!(
                 serde_json::from_str::<Value>(request.split_once("\r\n\r\n").unwrap().1).unwrap(),
-                json!({
-                    "targets":targets,
-                    "fields":format!(
-                        "vulnerabilities.upgrade_paths.details,vulnerabilities.upgrade_guidance,vulnerabilities.bundled{},vulnerabilities.analysis",
-                        if json {
-                            ",vulnerabilities.upgrade_guidance.coverage,vulnerabilities.components,vulnerabilities.components.details"
-                        } else {
-                            ",vulnerabilities.upgrade_guidance.profiles,vulnerabilities.components"
-                        }
-                    )
-                })
+                expected
             );
             if json {
                 let report: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -6786,8 +6810,8 @@ mod vulnerability_batch {
         // without one keeps its own source URL.
         assert_eq!(text.matches("https://example.org/source").count(), 2);
         assert_eq!(text.matches("https://example.org/advisory").count(), 1);
-        assert_eq!(text.matches("GHSA-example [1]  CVE-example").count(), 1);
-        assert_eq!(text.matches("GHSA-example [2]  CVE-example").count(), 28);
+        assert_eq!(text.matches("GHSA-example [1]\n").count(), 1);
+        assert_eq!(text.matches("GHSA-example [2]\n").count(), 28);
         assert!(text.contains("    aliases      CVE-example"), "{text}");
     }
 

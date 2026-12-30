@@ -1,5 +1,6 @@
 mod analysis;
 mod batch;
+mod batch_pages;
 mod coverage;
 mod coverage_json;
 mod coverage_text;

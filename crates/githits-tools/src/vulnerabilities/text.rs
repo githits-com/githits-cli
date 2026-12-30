@@ -22,6 +22,7 @@ use githits_api::{
     VulnerabilityComponentCoverage, VulnerabilityCoverageGap, VulnerabilityDistributionOrigin,
     VulnerabilityUpgradeReason,
 };
+pub(super) use matches::Titles;
 use std::cell::Cell;
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashSet};
@@ -397,6 +398,7 @@ impl VulnerabilityOutcome {
                     self.guidance.as_ref(),
                     verified,
                     false,
+                    None,
                 );
                 wrap_lines(&affected, options.width)
             });
@@ -434,22 +436,13 @@ impl VulnerabilityOutcome {
         if let Some(related) = &self.related
             && related.total_count > 0
         {
-            let mut section = vec![wrap_prose(
-                "Related vulnerabilities (package applicability unproved)",
-                options.width,
-            )];
-            section.extend(shared_reasons(&open.related, options.width));
-            if !related.entries.is_empty() {
-                section.push(advisory_list(
-                    &mut links,
-                    &related.entries,
-                    options,
-                    AdvisoryStyle::Related,
-                    &open.related.reasons,
-                    &[],
-                    shared_evidence.as_ref(),
-                ));
-            }
+            let mut section = related_section(
+                &mut links,
+                &related.entries,
+                &open.related,
+                options,
+                shared_evidence.as_ref(),
+            );
             self.sources.append_related(&mut section, options.width);
             blocks.push(section.join("\n"));
         }
@@ -1493,7 +1486,8 @@ fn advisory_text(
         && !(layout.row && assessment == "affects this version")
     {
         metadata.push(format!("[{}]", sanitize(assessment)));
-    } else if concise && !row.aliases.is_empty() {
+    } else if concise && !options.verbose && !row.aliases.is_empty() {
+        // Verbose text has a row for them.
         let mut aliases = list(&row.aliases[..row.aliases.len().min(2)]);
         if row.aliases.len() > 2 {
             let more = row.aliases.len() - 2;
@@ -1804,7 +1798,7 @@ fn evidence_context(e: &githits_api::VulnerabilityOriginalCheck) -> Vec<String> 
 /// once above its first list that has it, with their usual evaluation time. Rows
 /// that share it point back to it and name only another time; other contexts stay
 /// on their rows, and rows without one carry no pointer.
-struct SharedEvidence {
+pub(super) struct SharedEvidence {
     context: Vec<String>,
     evaluated: Option<String>,
     printed: Cell<bool>,
@@ -2128,6 +2122,35 @@ pub(super) fn wrap_lines(lines: &[String], width: usize) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Advisories that are not proven to apply to the package, for single reports
+/// and batches.
+pub(super) fn related_section(
+    links: &mut Links,
+    rows: &[VulnerabilityAdvisory],
+    checks: &Listed,
+    options: VulnerabilityTextOptions,
+    evidence: Option<&SharedEvidence>,
+) -> Vec<String> {
+    let mut section = vec![wrap_prose(
+        "Related vulnerabilities (package applicability unproved)",
+        options.width,
+    )];
+    section.extend(shared_reasons(checks, options.width));
+    if !rows.is_empty() {
+        let style = AdvisoryStyle::Related;
+        section.push(advisory_list(
+            links,
+            rows,
+            options,
+            style,
+            &checks.reasons,
+            &[],
+            evidence,
+        ));
+    }
+    section
 }
 
 /// The reasons that several related advisories share, above their list.
