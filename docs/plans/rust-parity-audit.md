@@ -136,9 +136,9 @@ GraphQL names are the fields the TypeScript client selects.
 | Title of each bundled advisory in verbose batches | Batch `bundledAdvisoryGroups` advisory titles | `summary` on `advisories` of `BatchVulnerabilityAssessment`, unless `include_bundled_only_findings` is false | Adopted |
 | Whether each upgrade review advisory was fully assessed | `assessmentStatus` and `assessmentReasons` | The same fields in snake case on the current and target advisories of an upgrade review | Adopted |
 | All affected version ranges of a vulnerable dependency in `--transitive` JSON. Native gives only the ranges that match the resolved version. Text is the same. | `affectedRanges` on transitive occurrences | None. Dependency findings have `matched_affected_version_ranges`. | Not decided |
-| Fewer details reports per day. Source reports are read one ID per request, so native memray details costs 169 to 171 units against 56. See [timings](#timings). | `sourceDetails` on each page of advisories | None. `GET /v1/vulnerabilities/{id}` takes one ID. | Not decided |
+| Fewer details reports per day. Source reports are read one ID per request, so native memray details costs 166 to 168 units against 56. See [timings](#timings). | `sourceDetails` on each page of advisories | None. `GET /v1/vulnerabilities/{id}` takes one ID. | Not decided |
 | `example --explain` | `includeExplanation` on the REST request | An explanation option on `ExampleRequest`. Native returns `UNSUPPORTED_OPTION` before generation. | Not decided |
-| Credits, schema version and content normalization of a CVE List report in `--details`, and its references beyond the first 20. In memray 55 of 64 such reports have credits, and 6 of the 63 bundled ones have more references. | `sourceDetails` on each advisory | `advisory_result` of `GET /v1/vulnerabilities/{id}` has neither credits nor a schema version, and marks a cut reference list. | Not decided |
+| Credits, schema version and content normalization of a CVE List report in `--details`, and its references beyond the first 20. Native output says that they are missing. In memray 55 of 64 such reports have credits, and 6 of the 63 bundled ones have more references. | `sourceDetails` on each advisory | `advisory_result` of `GET /v1/vulnerabilities/{id}` has neither credits nor a schema version, and marks a cut reference list. | Not decided |
 
 ## Accepted changes
 
@@ -201,7 +201,7 @@ Values are TypeScript / native in seconds, for the production service.
 | memray | 3.4 / 3.7 | 3.4 / 3.4 | 2.9 / 3.2 | 3.0 / 3.4 | 66 (1) / 92 (1) | 83 (1) / 97 (1) |
 | memray verbose | 16.1 / 17.0 | 18.9 / 16.6 | 15.4 / 16.1 | 17.0 / 14.6 | 730 (6) / 363 (5) | 792 (6) / 470 (7) |
 | memray details | 163.1 / 20.7 | 158.7 / 27.8 | 171.2 / 19.6 | 144.5 / 29.1 | 611 (56) / 3337 (167) | 1198 (56) / 3621 (171) |
-| memray details, native with the fix | 29.1 | 29.5 | 28.0 | 26.9 | 3428 (169) | 3621 (171) |
+| memray details, native with the fix | 22.7 | 21.9 | 20.9 | 21.2 | 3373 (166) | 3565 (168) |
 | opencv-python | 5.1 / 4.0 | 4.1 / 4.3 | 4.1 / 4.2 | 3.9 / 4.0 | 60 (1) / 55 (1) | 76 (1) / 82 (1) |
 | opencv-python verbose | 22.1 / 19.4 | 21.7 / 21.9 | 23.1 / 19.5 | 25.3 / 22.7 | 1406 (6) / 360 (5) | 1413 (6) / 449 (7) |
 | cryptography | 2.2 / 2.1 | 2.5 / 2.2 | 2.0 / 2.2 | 2.0 / 2.2 | 48 (1) / 105 (1) | 78 (1) / 113 (1) |
@@ -226,15 +226,15 @@ vulnerability batches and cryptography reports transfer up to about twice the
 TypeScript bytes on native.
 
 Details reports read the source report of every advisory once. Native is still
-five to nine times as fast there, with more requests and bytes. The fix adds
-two requests of about 3 seconds each to compact text, because the rows that name
-the source of a bundled finding come in smaller pages. Every source report also
+five to nine times as fast there, with more requests and bytes. The row
+with the fix also has the larger pages of bundled findings from
+[#1004](https://github.com/githits-com/githits-cli/pull/1004). Every source report also
 carries affected versions, ranges and package groups that native does not print,
 and the public API has no option to leave them out.
 
-Two native memray details reports in one minute use 338 to 342 of the 360
+Two native memray details reports in one minute use 332 to 336 of the 360
 requests that a user has per minute, so little else fits beside them. One report
-costs 169 to 171 units against 56 on TypeScript. An ordinary account has 1,000
+costs 166 to 168 units against 56 on TypeScript. An ordinary account has 1,000
 units per UTC day, so 5 such reports fit natively against 17. The daily
 allowance is from the backend code, not measured. This audit sent about 2,500
 requests without reaching a limit.
