@@ -1745,6 +1745,10 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                     assert_eq!(selects("vulnerabilities.bundled.details"), verbose);
                     assert_eq!(selects("vulnerabilities.evidence.references"), verbose);
                     assert_eq!(selects("vulnerabilities.evidence"), !verbose);
+                    // Only full JSON lists the claims that no conflict names.
+                    let claims = verbose && as_json;
+                    assert_eq!(selects("vulnerabilities.analysis.claims"), claims);
+                    assert_eq!(selects("vulnerabilities.analysis"), !claims);
                     assert!(request.contains("include_bundled_only_findings=false"));
                     respond(&mut client, "200 OK", &first);
                     // JSON adds the dates and aliases of the records.
@@ -6312,16 +6316,17 @@ mod vulnerability_batch {
     fn batch_requests_only_the_evidence_its_layout_shows() {
         let base = "vulnerabilities.upgrade_paths.details,vulnerabilities.upgrade_guidance,vulnerabilities.bundled";
         let profiles = format!("{base},vulnerabilities.upgrade_guidance.profiles");
-        let compact = format!("{profiles},vulnerabilities.components");
-        let compact_npm = format!("{base},vulnerabilities.components");
+        let compact = format!("{profiles},vulnerabilities.components,vulnerabilities.analysis");
+        let compact_npm = format!("{base},vulnerabilities.components,vulnerabilities.analysis");
         let coverage = "vulnerabilities.upgrade_guidance.coverage,vulnerabilities.components,vulnerabilities.components.details";
-        let without_profiles = format!("{base},{coverage}");
-        let everything = format!("{profiles},{coverage}");
+        let without_profiles = format!("{base},{coverage},vulnerabilities.analysis");
+        let verbose = format!("{profiles},{coverage},vulnerabilities.analysis");
+        let full = format!("{verbose}.claims");
         for (spec, flags, expected) in [
             ("pypi:requests@2.0.0", &[][..], compact.as_str()),
-            ("pypi:requests@2.0.0", &["--verbose"], &everything),
+            ("pypi:requests@2.0.0", &["--verbose"], &verbose),
             ("pypi:requests@2.0.0", &["--json"], &without_profiles),
-            ("pypi:requests@2.0.0", &["--json", "--verbose"], &everything),
+            ("pypi:requests@2.0.0", &["--json", "--verbose"], &full),
             ("npm:demo@2.0.0", &[], &compact_npm),
         ] {
             let body = json!({"results":[
@@ -6341,9 +6346,9 @@ mod vulnerability_batch {
         }
         for (spec, format, verbose, expected) in [
             ("pypi:requests@2.0.0", "text", false, compact.as_str()),
-            ("pypi:requests@2.0.0", "text", true, &everything),
+            ("pypi:requests@2.0.0", "text", true, &verbose),
             ("pypi:requests@2.0.0", "json", false, &without_profiles),
-            ("pypi:requests@2.0.0", "json", true, &everything),
+            ("pypi:requests@2.0.0", "json", true, &full),
             ("npm:demo@2.0.0", "text", false, &compact_npm),
             ("npm:demo@2.0.0", "text", true, &without_profiles),
         ] {
@@ -6444,7 +6449,7 @@ mod vulnerability_batch {
                 json!({
                     "targets":targets,
                     "fields":format!(
-                        "vulnerabilities.upgrade_paths.details,vulnerabilities.upgrade_guidance,vulnerabilities.bundled{}",
+                        "vulnerabilities.upgrade_paths.details,vulnerabilities.upgrade_guidance,vulnerabilities.bundled{},vulnerabilities.analysis",
                         if json {
                             ",vulnerabilities.upgrade_guidance.coverage,vulnerabilities.components,vulnerabilities.components.details"
                         } else {

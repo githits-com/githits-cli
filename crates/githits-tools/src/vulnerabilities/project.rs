@@ -4,7 +4,8 @@ use crate::format::{date, json_score};
 use crate::publications::{primary, publication_json, publisher};
 use githits_api::{
     VulnerabilityBundledComponentScoreGroup, VulnerabilityBundledComponentSeverity,
-    VulnerabilityBundledGroup, VulnerabilityUpgradeGuidance, VulnerabilityUpgradePathDetail,
+    VulnerabilityBundledGroup, VulnerabilityFindingAnalysis, VulnerabilityUpgradeGuidance,
+    VulnerabilityUpgradePathDetail,
 };
 use serde_json::{Value, json};
 use std::cmp::{Ordering, Reverse};
@@ -149,6 +150,9 @@ impl VulnerabilityOutcome {
         if let Some(count) = self.undecided_outside_components {
             summary["undecidedOutsideComponentsCount"] = json!(count);
         }
+        if let Some(count) = self.disputed_exclusions() {
+            summary["nonAffectingDisagreementCount"] = json!(count);
+        }
         if !self.bundled.is_empty() {
             summary["regularAffectedVulnerabilityCount"] =
                 json!(counts.regular_affected_vulnerability_count);
@@ -197,10 +201,18 @@ impl VulnerabilityOutcome {
         {
             result["requestedVersion"] = json!(requested);
         }
+        let scope = self.query.scope;
+        let advisory_scope = if self.query.disputed {
+            Some(json!("disputed"))
+        } else {
+            scope
+                .filter(|scope| *scope != VulnerabilityScope::Affected)
+                .map(|scope| json!(scope))
+        };
         let filter = omit_nulls(json!({
             "minSeverity":self.query.min_severity,
             "includeWithdrawn":self.query.include_withdrawn.filter(|value| *value),
-            "advisoryScope":self.query.scope.filter(|scope| *scope != VulnerabilityScope::Affected),
+            "advisoryScope":advisory_scope,
         }));
         if !filter.as_object().unwrap().is_empty() {
             result["filter"] = filter;
@@ -241,10 +253,12 @@ impl VulnerabilityOutcome {
                     projected["advisories"] = Value::Array(group.advisory_ids.iter().map(|id| {
                         let mut advisory = if let Some(row) = self.bundled_advisories.get(id) {
                             let (published, modified, withdrawn) = advisory_dates(row);
-                            omit_nulls(json!({
+                            let mut advisory = omit_nulls(json!({
                                 "advisoryPublications":publications(row), "id":id,"aliases":some_items(&row.aliases),"summary":advisory_summary(row),
                                 "publishedAt":published,"modifiedAt":modified,"withdrawnAt":withdrawn,
-                            }))
+                            }));
+                            add_analysis(&mut advisory, row.analysis.as_ref(), false);
+                            advisory
                         } else { json!({"id":id}) };
                         self.add_matches(&mut advisory, id, index);
                         if let Some(severity) = scores.get(id.as_str()) {
@@ -282,6 +296,9 @@ impl VulnerabilityOutcome {
             result["upgradePathsStatus"] = json!("candidates_only");
             result["upgradePaths"] = json!(self.upgrade_paths);
             result["upgradePathDetails"] = path_details_json(&self.upgrade_path_details);
+        }
+        if let Some(error) = &self.analysis_error {
+            result["analysisError"] = super::analysis::error_json(error);
         }
         self.sources.project(&mut result);
         result
@@ -410,6 +427,17 @@ pub(super) fn bundled_severity_counts(group: &VulnerabilityBundledGroup) -> Vec<
         .collect()
 }
 
+/// Why the finding has its conclusion.
+pub(super) fn add_analysis(
+    finding: &mut Value,
+    analysis: Option<&VulnerabilityFindingAnalysis>,
+    compact: bool,
+) {
+    if let Some(analysis) = analysis {
+        finding["analysis"] = super::analysis::json(analysis, compact);
+    }
+}
+
 fn publications(row: &VulnerabilityAdvisory) -> Option<Vec<Value>> {
     some_items(&row.advisory_publications).map(|ps| {
         ps.iter()
@@ -444,6 +472,7 @@ fn advisory(row: &VulnerabilityAdvisory, compact: bool) -> Value {
         "withdrawnAt":withdrawn,
         "isMalicious":row.is_malicious.filter(|value| *value),
     }));
+    add_analysis(&mut result, row.analysis.as_ref(), compact);
     if compact {
         if let Some(p) = primary(&row.osv_id, &row.advisory_publications) {
             result["advisoryUrl"] = json!(p.advisory_url);

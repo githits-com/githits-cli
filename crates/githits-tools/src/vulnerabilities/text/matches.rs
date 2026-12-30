@@ -1,6 +1,7 @@
 //! Affected bundled components in verbose text: each component version with its
 //! advisories, the files they match and where those came from. Wheels with the
 //! same result share a row, and what the section has said once is not repeated.
+use super::super::analysis::Explained;
 use super::super::coverage::{component_check_lines, guidance_about};
 use super::super::origins::{FileNotes, affected_origins, merged_lines};
 use super::super::platforms::id_line;
@@ -31,6 +32,7 @@ pub(super) struct Findings<'a> {
     pub gaps: &'a [Gap],
     /// Checks about an affected component that name no advisory.
     pub checks: &'a [&'a Gap],
+    pub width: usize,
 }
 
 /// A row of a wheel's file list.
@@ -415,6 +417,14 @@ impl<'a> Rows<'a> {
                     .map(|reason| format!("      Check incomplete: {reason}")),
             );
         }
+        if let Some(row) = row {
+            let explained = Explained {
+                analysis: row.analysis.as_ref(),
+                publications: row.advisory_publications.as_deref().unwrap_or_default(),
+            };
+            let prefix = |label: &str| format!("      {label:<8} ");
+            lines.extend(explained.lines(true, prefix, self.findings.width));
+        }
         let mut files = Vec::<(&str, Vec<(u64, &str)>)>::new();
         let mut fixes = Vec::new();
         for found in own {
@@ -780,6 +790,7 @@ mod tests {
             coverage: &parse(coverage),
             gaps: &parse(gaps),
             checks: &[],
+            width: 80,
         })
         .component("ssl", &mut Links::default())
     }

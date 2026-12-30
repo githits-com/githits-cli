@@ -23,6 +23,7 @@ fn request() -> VulnerabilityRequest<'static> {
         min_severity: None,
         include_withdrawn: None,
         include_bundled_only_findings: None,
+        disputed_only: None,
         limit: None,
         transitive_advisory_limit: None,
         after: None,

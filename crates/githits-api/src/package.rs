@@ -332,7 +332,8 @@ pub struct LicenseReference {
     pub url: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+/// A selected part of a package or vulnerability report that could not be read.
+#[derive(Clone, Debug, Deserialize)]
 pub struct PackageFacetError {
     pub facet: String,
     pub code: String,

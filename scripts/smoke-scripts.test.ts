@@ -79,6 +79,33 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
+it("compares matching symbol counts with the names TypeScript lists", () => {
+  const report = (file: object, replacement: object) => ({
+    bundledAdvisoryGroups: [
+      { advisories: [{ matches: [{ members: [file], replacement }] }] },
+    ],
+  });
+  const expected = report(
+    { path: "a.so", symbols: ["one", "two"] },
+    { version: "2", path: "/a.tgz", sha512: "ab" },
+  );
+  const native = (matchedSymbolCount: number, version: string) =>
+    report({ path: "a.so", matchedSymbolCount }, { version });
+  const at = "bundledAdvisoryGroups.0.advisories.0.matches.0";
+  const known = [`${at}.replacement.path`, `${at}.replacement.sha512`];
+  expect(compareVulnerabilityJson(native(2, "2"), expected)).toEqual({
+    known,
+    unexpected: [],
+  });
+  expect(compareVulnerabilityJson(native(3, "4"), expected)).toEqual({
+    known,
+    unexpected: [
+      `${at}.members.0.matchedSymbolCount`,
+      `${at}.replacement.version`,
+    ],
+  });
+});
+
 it("reports upgrade review gaps without deleting supported JSON fields", () => {
   expect(parseCliSmokeArgs(["--case", "pkg_upgrade_review"]).caseName).toBe(
     "pkg_upgrade_review",
@@ -470,7 +497,21 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
   ].join("\n");
   const nativeFiles = "  SQLite\n    File: a.so\n    CVE-1";
   const matches = "  SQLite\n    CVE-1\n      File: a.so (1 matching symbol)";
-  expect(compareVulnerabilityText(nativeFiles, matches).unexpected).toEqual([]);
+  expect(compareVulnerabilityText(nativeFiles, matches).unexpected).toEqual([
+    "terminal text",
+  ]);
+  const checks =
+    "\n\n  Upgrade to demo 2.0\n    1 new advisory\n      IDs: CVE-2";
+  expect(compareVulnerabilityText(matches + checks, matches)).toEqual({
+    known: ["checks of an upgrade as a whole"],
+    unexpected: [],
+  });
+  expect(
+    compareVulnerabilityText(
+      matches + checks,
+      matches + checks.replace("CVE-2", "CVE-3"),
+    ).unexpected,
+  ).toEqual(["terminal text"]);
   expect(
     compareVulnerabilityText(nativeFiles.replace("a.so", "b.so"), matches)
       .unexpected,
