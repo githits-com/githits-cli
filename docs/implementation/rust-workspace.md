@@ -375,7 +375,8 @@ keeps publisher fixes in `fixedIn` and maps `higher_fixed_versions` to
 Checked fixes require an affected row and a nearest fix in that list.
 Inconsistent evidence fails the request. Text shows the nearest confirmed
 higher fix when available. Verbose text lists the remaining checked higher
-versions separately, preserving order.
+versions separately, preserving order. Verbose rows that do not affect the
+resolved version show the publisher fixes as `advisory fixes`.
 The API does not expose graph calculation time, per-package excluded counts,
 full historical advisory ranges or dates.
 The native projection shares the direct scope, fix evidence and candidate status.
