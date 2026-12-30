@@ -5855,7 +5855,7 @@ mod vulnerability_batch {
         })
     }
 
-    fn result(index: usize, status: &str, version: Option<&str>) -> Value {
+    pub(super) fn result(index: usize, status: &str, version: Option<&str>) -> Value {
         let complete = matches!(status, "affected" | "non_affecting");
         let empty = json!({"entries":[],"page_info":{"total_count":0,"has_next_page":false,"end_cursor":null}});
         let mut assessment = json!({
@@ -7620,3 +7620,258 @@ fn pkg_info_rejects_misaligned_batch_results() {
 
 #[path = "cli_wire/shared_refresh.rs"]
 mod shared_refresh;
+
+/// The exact fields of every vulnerability request, through the executable. The
+/// field groups set the page size, so an unused one makes a large report slow.
+mod vulnerability_requests {
+    use super::*;
+    use serde_json::json;
+
+    /// Runs the CLI against `answer` and returns its output with the request
+    /// lines, sorted because some requests run at the same time.
+    fn run(
+        args: &[&str],
+        answer: impl Fn(&str) -> (&'static str, Value) + Send + 'static,
+    ) -> (std::process::Output, Vec<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let mut requests = Vec::new();
+            loop {
+                let mut client = accept_fixture_client(&listener);
+                let request = read_request(&mut client).replace("%2C", ",");
+                if request.starts_with("GET /fixture-finished ") {
+                    requests.sort();
+                    return requests;
+                }
+                let (status, body) = answer(&request);
+                respond(&mut client, status, &body.to_string());
+                requests.push(request);
+            }
+        });
+        let output = without_npm_update_check()
+            .args(["pkg", "vulns"])
+            .args(args)
+            .env("GITHITS_ENV", "prod")
+            .env("GITHITS_PUBLIC_API_URL", format!("http://{address}"))
+            .env("GITHITS_API_TOKEN", "local-cli-wire-fixture")
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap();
+        TcpStream::connect(address)
+            .unwrap()
+            .write_all(b"GET /fixture-finished HTTP/1.1\r\n\r\n")
+            .unwrap();
+        (output, server.join().unwrap())
+    }
+
+    /// `after | include_bundled_only_findings | fields` of a report request, with
+    /// `-` for an absent value and `vulnerabilities.` left out of each field.
+    fn selection(request: &str) -> String {
+        let (_, query) = request.split_once('?').unwrap();
+        let query = query.split(' ').next().unwrap();
+        let value = |name: &str| {
+            query
+                .split('&')
+                .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
+                .unwrap_or("-")
+        };
+        format!(
+            "{} | {} | {}",
+            value("after"),
+            value("include_bundled_only_findings"),
+            value("fields").replace("vulnerabilities.", "")
+        )
+    }
+
+    fn sorted(rows: &[String]) -> Vec<String> {
+        let mut rows = rows.to_vec();
+        rows.sort();
+        rows
+    }
+
+    fn row(id: &str) -> Value {
+        json!({
+            "osv_id":id,"duplicate_ids":[],"affects_inspected_version":true,
+            "assessment_status":"affected","assessment_reasons":[],"matched_affected_version_ranges":[]
+        })
+    }
+
+    /// The first or, with no `next`, the last page of two rows.
+    fn page(id: &str, next: Option<&str>) -> Value {
+        json!({"entries":[row(id)],
+            "page_info":{"total_count":2,"has_next_page":next.is_some(),"end_cursor":next}})
+    }
+
+    fn answer(request: &str) -> (&'static str, Value) {
+        if request.starts_with("GET /v1/vulnerabilities/") {
+            return (
+                "404 Not Found",
+                json!({"code":"NOT_FOUND","detail":"missing"}),
+            );
+        }
+        let own_only =
+            |value: &str| request.contains(&format!("include_bundled_only_findings={value}"));
+        let matched = |id: &str, next: Option<&str>| {
+            json!({
+                "groups":[{
+                    "component":"OpenSSL","component_version":"3.0.1","platform":"linux-x64",
+                    "artifact_path":"fixture.tgz","member_paths":["lib/ssl.so"],
+                    "advisory_count":2,"advisory_ids":["BUNDLED-1","BUNDLED-2"],
+                    "component_severity":{"highest_score":null,"scores":[{"band":"unscored",
+                        "score":null,"score_type":null,"advisory_ids":["BUNDLED-1","BUNDLED-2"]}]}
+                }],
+                "advisories":{"entries":[{
+                    "osv_id":id,
+                    "advisory_publications":[{"advisory_id":id,"source":"osv",
+                        "advisory_url":format!("https://example.test/{id}")}],
+                    "matches":{"entries":[{"group_index":0,"advisory_id":id,"source":"osv",
+                        "members":[{"member_index":0}],"complete":true}]}
+                }],"next_cursor":next}
+            })
+        };
+        let parts = if request.contains("after=own-next") {
+            json!({"advisories":page("OWN-2", None)})
+        } else if request.contains("after=related-next") {
+            json!({"related":page("RELATED-2", None)})
+        } else if request.contains("after=matches-next") {
+            json!({"bundled":matched("BUNDLED-2", None)})
+        } else if request.contains("after=records-next") {
+            json!({"advisories":page("BUNDLED-2", None)})
+        } else if own_only("true") {
+            json!({"advisories":page("BUNDLED-1", Some("records-next"))})
+        } else {
+            json!({
+                "summary":{
+                    "affected_vulnerability_count":4,"regular_affected_vulnerability_count":2,
+                    "bundled_group_count":1,"bundled_advisory_count":2,
+                    "non_affecting_vulnerability_count":0,"all_vulnerability_count":4,
+                    "unknown_vulnerability_count":0,"current_version_affected":true,
+                    "assessment_status":"affected","assessment_reasons":[]
+                },
+                "advisories":page("OWN-1", Some("own-next")),
+                "related":page("RELATED-1", Some("related-next")),
+                "bundled":matched("BUNDLED-1", Some("matches-next"))
+            })
+        };
+        let mut filters = json!({"advisory_scope":"affected","include_withdrawn":false});
+        for value in ["true", "false"] {
+            if own_only(value) {
+                filters["include_bundled_only_findings"] = json!(value == "true");
+            }
+        }
+        let package = json!({"registry":"npm","name":"fixture","version":"2.0.0"});
+        (
+            "200 OK",
+            json!({"package":package,"filters":filters,"vulnerabilities":parts}),
+        )
+    }
+
+    #[test]
+    fn single_reports_request_only_what_their_layout_shows() {
+        let base = "coverage,source_checks,advisories,upgrade_paths,upgrade_paths.details,bundled,related,lifecycle,upgrade_guidance";
+        let checks = "upgrade_guidance.coverage,components,components.details";
+        let compact = |checks: &str| {
+            vec![
+                format!("- | false | {base},{checks},evidence,analysis,non_affecting_examples"),
+                "own-next | false | advisories,evidence,coverage,analysis".to_owned(),
+                "related-next | - | related,evidence".to_owned(),
+            ]
+        };
+        let full = |analysis: &str, matches: &str| {
+            vec![
+                format!(
+                    "- | false | {base},{checks},bundled.details,evidence.references,{analysis},non_affecting_examples"
+                ),
+                format!("own-next | false | advisories,evidence.references,coverage,{analysis}"),
+                "related-next | - | related,evidence.references".to_owned(),
+                format!("matches-next | - | bundled.details,{matches}"),
+            ]
+        };
+        let records =
+            |fields: &str| ["-", "records-next"].map(|after| format!("{after} | true | {fields}"));
+        let mut details_text = compact("components");
+        details_text.extend(records("advisories"));
+        let mut full_json = full("analysis.claims", "evidence.references");
+        full_json.extend(records("advisories,analysis.claims"));
+        for (flags, expected) in [
+            (&[][..], compact("components")),
+            (&["--json"], compact(checks)),
+            (&["--verbose"], full("analysis", "analysis")),
+            (&["--details"], details_text),
+            (&["--verbose", "--json"], full_json.clone()),
+            (&["--details", "--json"], full_json),
+        ] {
+            let mut args = vec!["npm:fixture@2.0.0"];
+            args.extend(flags);
+            let (output, requests) = run(&args, answer);
+            let errors = String::from_utf8_lossy(&output.stderr);
+            let reports: Vec<_> = requests
+                .iter()
+                .filter(|request| {
+                    request.starts_with("GET /v1/packages/npm/fixture/vulnerabilities?")
+                })
+                .map(|request| selection(request))
+                .collect();
+            assert_eq!(sorted(&reports), sorted(&expected), "{flags:?}: {errors}");
+            // The other requests are the source reports of `--details`.
+            let details = flags.contains(&"--details");
+            assert_eq!(
+                requests.len() - reports.len(),
+                if details { 6 } else { 0 },
+                "{flags:?}"
+            );
+            if flags.len() == 2 {
+                let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+                let rows = report["bundledAdvisoryGroups"][0]["advisories"]
+                    .as_array()
+                    .unwrap();
+                assert_eq!(rows.len(), 2);
+                for row in rows {
+                    let link = format!("https://example.test/{}", row["id"].as_str().unwrap());
+                    assert_eq!(row["advisoryPublications"][0]["url"], link);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn batch_text_continues_each_list_with_its_own_field() {
+        for (flags, own_only) in [(&[][..], "false"), (&["--verbose"], "-"), (&["--json"], "")] {
+            let mut args = vec!["npm:fixture@2.0.0", "npm:other@1.0.0"];
+            args.extend(flags);
+            let (output, requests) = run(&args, |request| {
+                if request.starts_with("GET ") {
+                    return answer(request);
+                }
+                let mut first = vulnerability_batch::result(0, "affected", Some("2.0.0"));
+                let list = |id: &str, next: &str| page(id, Some(next));
+                first["assessment"]["advisories"] = list("OWN-1", "own-next");
+                first["assessment"]["related"] = list("RELATED-1", "related-next");
+                let second = vulnerability_batch::result(1, "non_affecting", Some("1.0.0"));
+                ("200 OK", json!({"results":[first, second]}))
+            });
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let pages: Vec<_> = requests
+                .iter()
+                .filter(|request| request.starts_with("GET "))
+                .map(|request| selection(request))
+                .collect();
+            // JSON does not print these lists.
+            let expected = if own_only.is_empty() {
+                Vec::new()
+            } else {
+                vec![
+                    format!("own-next | {own_only} | advisories"),
+                    "related-next | - | related".to_owned(),
+                ]
+            };
+            assert_eq!(sorted(&pages), expected, "{flags:?}");
+            assert_eq!(requests.len(), pages.len() + 1, "{flags:?}");
+        }
+    }
+}
