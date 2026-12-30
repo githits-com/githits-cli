@@ -668,7 +668,7 @@
             "type": "boolean"
           },
           "verbose": {
-            "description": "Expand bundled evidence and coverage gaps in text or JSON; in text, also show full finding and transitive evidence. Use details=true for full OSV source reports.",
+            "description": "Expand bundled evidence and coverage gaps in text or JSON; in text, also show full finding and transitive evidence. Use details=true for full source reports.",
             "type": "boolean"
           },
           "format": {

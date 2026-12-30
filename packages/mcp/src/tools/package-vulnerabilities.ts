@@ -86,7 +86,7 @@ const schema: ZodRawShape = {
     .boolean()
     .optional()
     .describe(
-      "Expand bundled evidence and coverage gaps in text or JSON; in text, also show full finding and transitive evidence. Use details=true for full OSV source reports.",
+      "Expand bundled evidence and coverage gaps in text or JSON; in text, also show full finding and transitive evidence. Use details=true for full source reports.",
     ),
   format: z
     .enum(["text", "json"])

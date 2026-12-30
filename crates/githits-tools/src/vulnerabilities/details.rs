@@ -300,7 +300,7 @@ fn render(lines: &mut Vec<String>, s: &SourceAdvisory, width: usize) {
         add(&format!("Aliases: {}", s.aliases.join(", ")));
     }
     if let Some(m) = &s.source_metadata {
-        add(&format!("OSV schema: {}", m.schema_version));
+        add(&format!("Source schema: {}", m.schema_version));
         for (label, ids) in [("Related", &m.related_ids), ("Upstream", &m.upstream_ids)] {
             if !ids.is_empty() {
                 add(&format!("{label} IDs: {}", ids.join(", ")));

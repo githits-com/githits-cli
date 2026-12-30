@@ -65,7 +65,7 @@ describe("full package source evidence", () => {
       expect(output).toContain("[WITHDRAWN]");
       expect(output).toContain(source.modifiedAt);
       expect(output).toContain(source.withdrawnAt!);
-      expect(output).toContain("OSV schema: 1.9.0");
+      expect(output).toContain("Source schema: 1.9.0");
       expect(output).toContain("Related IDs: RELATED-ID");
       expect(output).toContain("Upstream IDs: UPSTREAM-ID");
       expect(output).toContain("Researcher [FUTURE_ROLE]");
