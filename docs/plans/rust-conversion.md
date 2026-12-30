@@ -5,11 +5,12 @@
 **Keep npm on TypeScript for now.** Rust implements all 14 tools plus
 `quick_start`, the retained CLI commands and the local stdio host. The
 [macOS parity audit](rust-parity-audit.md) compared release builds of both
-clients from main on the development services. Text matches in nearly every
-case, package reports included. The public API fields that native reads are not
-in production yet, and cutover waits for them. Then repeat the audit there. The
-audit's [gap table](rust-parity-audit.md#public-api-gaps) lists the four rows
-that still have no field.
+clients from main on the production services. Text matches in nearly every case,
+package reports included, and the public API fields that native reads are
+deployed. The one native defect it found is fixed in
+[#1005](https://github.com/githits-com/githits-cli/pull/1005). Cutover now waits for signing and candidate qualification. The
+audit's [gap table](rust-parity-audit.md#public-api-gaps) lists the five rows
+that still have no field, none of them decided.
 
 ### Recommended order of work
 
@@ -18,17 +19,12 @@ that still have no field.
    public API lacks a field, add the field first. TypeScript-only PRs carry
    bug fixes only. Without this rule each release reopens the gap: 0.50.0
    changed text that matched in the previous audit.
-2. **Public API in production.** Deploy the fields under
-   [Package reports](#package-reports). All are additive to v1, and native
-   reads them on the development service.
-3. **Production audit.** Repeat the [audit](rust-parity-audit.md) against
-   production, and fix what it finds.
-4. **Signing.** Set up macOS signing and notarization and Windows Authenticode,
+2. **Signing.** Set up macOS signing and notarization and Windows Authenticode,
    and measure keychain prompts under the signed identity.
-5. **Candidate qualification on five targets.** Run the
+3. **Candidate qualification on five targets.** Run the
    [candidate checks](#candidate-acceptance) on one packaged revision. Keep
    the TypeScript client available for comparison and rollback.
-6. **Cutover in one major release.** Switch the npm entry point once, with no
+4. **Cutover in one major release.** Switch the npm entry point once, with no
    mixed or phased period.
 
 ## Problem and expected outcome
@@ -159,12 +155,13 @@ shared JSON contract.
 names each field and its state. All additions are opt-in through `fields`
 selectors.
 
-All of them are merged but not yet in production. `pkg vulns`, `pkg info` and
+All of them are in production. `pkg vulns`, `pkg info` and
 `pkg upgrade-review` read every one.
 
-The table's other four rows have no field yet: bundled files of excluded
+The table's other five rows have no field yet: bundled files of excluded
 advisories, all ranges of a vulnerable dependency, source reports for several
-advisories in one request, and `example --explain`.
+advisories in one request, credits and full reference lists of CVE List
+reports, and `example --explain`.
 
 **Cut at the switch.** Cutover drops verbose data that no reader needs. Do not
 add public API fields for the audit's
