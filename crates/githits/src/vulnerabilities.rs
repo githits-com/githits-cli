@@ -28,7 +28,7 @@ pub(crate) struct VulnerabilityArgs {
     /// Filter by minimum severity (low, medium, high, or critical).
     #[arg(short, long)]
     severity: Option<String>,
-    /// Select affected, non_affecting, unknown, or all advisories.
+    /// Advisory rows to return: affected, non_affecting, disputed, unknown, all (default: affected).
     #[arg(long)]
     scope: Option<String>,
     /// Include withdrawn advisories.
@@ -108,7 +108,7 @@ impl VulnerabilityArgs {
                         Ok(render(&report, format, options))
                     }
                     Query::Batch(query) => {
-                        let report = query.run(&api).await?;
+                        let report = query.run(&api, format, options.verbose).await?;
                         failed = report.failed() > 0;
                         // Retrying the whole batch would charge successful positions again.
                         let retry = |target: &str| {
@@ -186,7 +186,7 @@ pub(crate) async fn execute(
         let environment = Environment::from_env()?;
         let credential = environment.credential().await?;
         let report = query
-            .run(&client(environment, credential)?)
+            .run(&client(environment, credential)?, format, options.verbose)
             .await?
             .for_mcp();
         let retry = |target: &str| {
@@ -217,7 +217,7 @@ pub(crate) async fn execute(
         ));
     }
     let transitive = input.include_transitive == Some(true);
-    let query = input.prepare_for(VulnerabilitySyntax::Mcp)?;
+    let query = input.prepare()?;
     let environment = Environment::from_env()?;
     let credential = environment.credential().await?;
     if transitive && let Some(progress) = progress {

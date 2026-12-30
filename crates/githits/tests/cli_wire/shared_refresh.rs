@@ -205,6 +205,88 @@ fn cli_reuses_unsaved_rotation_for_queued_and_late_rejections() {
     }
 }
 
+/// A report keeps the pages it has read when a later page is rejected, and a
+/// second rejection further on renews the sign-in again.
+#[test]
+fn a_rejected_report_page_repeats_alone() {
+    let fixture = Fixture::new();
+    let child = fixture
+        .command()
+        .args(["pkg", "vulns", "npm:fixture", "--json"])
+        .spawn()
+        .unwrap();
+    let page = |after: Option<&str>, token: &str| {
+        let mut socket = accept_fixture_client(&fixture.listener);
+        let request = read_request(&mut socket);
+        let target = request.lines().next().unwrap();
+        assert!(target.starts_with("GET /v1/packages/"), "{target}");
+        match after {
+            Some(cursor) => assert!(target.contains(&format!("after={cursor}")), "{target}"),
+            None => assert!(!target.contains("after="), "{target}"),
+        }
+        assert!(request_header(&request, "authorization") == Some(&format!("Bearer {token}")));
+        socket
+    };
+    let body = |id: &str, next: Option<&str>| {
+        json!({
+            "package":{"registry":"npm","name":"fixture","version":"1"},
+            "filters":{"advisory_scope":"affected","include_withdrawn":false,"include_bundled_only_findings":false},
+            "vulnerabilities":{
+                "summary":{"affected_vulnerability_count":3,"regular_affected_vulnerability_count":3,
+                    "bundled_group_count":0,"bundled_advisory_count":0,"non_affecting_vulnerability_count":0,
+                    "all_vulnerability_count":3,"unknown_vulnerability_count":0,"assessment_status":"affected",
+                    "assessment_reasons":[],"current_version_affected":true},
+                "bundled":{"groups":[]},
+                "advisories":{
+                    "entries":[{"osv_id":id,"duplicate_ids":[],"affects_inspected_version":true,
+                        "assessment_status":"affected","assessment_reasons":[],"matched_affected_version_ranges":[]}],
+                    "page_info":{"total_count":3,"has_next_page":next.is_some(),"end_cursor":next}
+                }
+            }
+        })
+        .to_string()
+    };
+    let renew = |access: &str| {
+        let tokens = json!({"access_token":access,"refresh_token":format!("{access}-refresh"),"expires_in":3600});
+        respond(&mut fixture.exchange(), "200 OK", &tokens.to_string());
+    };
+
+    respond(
+        &mut page(None, "fake-oauth-access"),
+        "200 OK",
+        &body("GHSA-1", Some("two")),
+    );
+    respond(
+        &mut page(Some("two"), "fake-oauth-access"),
+        "401 Unauthorized",
+        REJECTION,
+    );
+    renew("fake-second");
+    respond(
+        &mut page(Some("two"), "fake-second"),
+        "200 OK",
+        &body("GHSA-2", Some("three")),
+    );
+    respond(
+        &mut page(Some("three"), "fake-second"),
+        "401 Unauthorized",
+        REJECTION,
+    );
+    renew("fake-third");
+    respond(
+        &mut page(Some("three"), "fake-third"),
+        "200 OK",
+        &body("GHSA-3", None),
+    );
+
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let ids = ["GHSA-1", "GHSA-2", "GHSA-3"];
+    let text = report.to_string();
+    assert!(ids.iter().all(|id| text.contains(id)), "{text}");
+}
+
 #[test]
 fn stdio_shares_throttle_with_a_late_rejection() {
     let fixture = Fixture::new();

@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use UpgradeReviewGroup::{
     Changelog, ChangelogBody, Compatibility, DependencyIssues, DirectDependencies,
-    DirectSecurityAllPublications, DirectSecurityPublications, Lifecycle, MigrationGuides,
-    RiskCoverage, StatementClassification, StatementCoverage, StatementFullText,
-    TransitiveDependencies, TransitiveSecurity, TransitiveSecurityPublications,
+    DirectSecurityAllPublications, DirectSecurityAssessment, DirectSecurityPublications, Lifecycle,
+    MigrationGuides, ResolvedVersions, RiskCoverage, StatementClassification, StatementCoverage,
+    StatementFullText, TransitiveDependencies, TransitiveSecurity, TransitiveSecurityPublications,
 };
 
 struct Fixture {
@@ -79,7 +79,6 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
     let mut npm = review("npm", "@fixture/example", "1.0.0", "2.0.0");
     npm["latest_version"] = json!("3.0.0");
     let advisory = json!({
-        "assessment_reasons":["reviewed_fix_disagreement","future_reason"],
         "id":"FIXTURE-1","aliases":["ALIAS-1"],"summary":"Example advisory","severity":7.5,
         "severity_label":"high","fixed_in":[],"is_malicious":false,
         "advisory_publications":[
@@ -100,13 +99,18 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
         "non_affecting_count":0,"all_count":1,"advisories":[advisory]
     });
     npm["security"]["introduced"] = json!([advisory]);
-    npm["security"]["introduced"][0]["assessment_reasons"] = json!([]);
+    let assessed = &mut npm["security"]["target"]["advisories"][0];
+    assessed["assessment_status"] = json!("unknown");
+    assessed["assessment_reasons"] = json!(["reviewed_fix_disagreement", "future_reason"]);
     npm["security"]["fixed"] = json!([{"id":"FIXED-1","aliases":[],"fixed_in":["2.0.0"]}]);
     npm["security"]["current"] = json!({
         "version":"1.0.0","published_at":null,"deprecated":false,"deprecation_reason":null,
         "assessment_status":"unknown","affected_count":1,"unknown_count":1,
         "non_affecting_count":0,"all_count":2,"advisories":[
-            {"id":"FIXED-1","aliases":[],"fixed_in":["2.0.0"],"assessment_reasons":["reviewed_fix_disagreement"]}
+            {"id":"FIXED-1","aliases":[],"fixed_in":["2.0.0"],
+                "assessment_status":"affected","assessment_reasons":["reviewed_fix_disagreement"]},
+            {"id":"FIXED-2","aliases":[],"fixed_in":[],
+                "assessment_status":"affected","assessment_reasons":[]}
         ]
     });
     npm["security"]["transitive"] = json!({
@@ -169,6 +173,8 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
             DirectDependencies,
             TransitiveDependencies,
             Compatibility,
+            ResolvedVersions,
+            DirectSecurityAssessment,
             ChangelogBody,
             StatementClassification,
             StatementFullText,
@@ -214,6 +220,26 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
             "advisoryId":"FIXTURE-1","originalId":"ORIGINAL","sourcePublisher":"OSV","url":"https://example.org/advisory/1"
         })
     );
+    let assessed = |side: &str, index: usize| {
+        let row = &supported["security"][side]["advisories"][index];
+        (
+            row["assessmentStatus"].clone(),
+            row["assessmentReasons"].clone(),
+        )
+    };
+    assert_eq!(
+        assessed("target", 0),
+        (
+            json!("UNKNOWN"),
+            json!(["REVIEWED_FIX_DISAGREEMENT", "FUTURE_REASON"])
+        )
+    );
+    // A confirmed advisory without open checks says neither.
+    assert_eq!(
+        assessed("current", 0),
+        (Value::Null, json!(["REVIEWED_FIX_DISAGREEMENT"]))
+    );
+    assert_eq!(assessed("current", 1), (Value::Null, Value::Null));
     let links =
         &supported["security"]["transitive"]["introducedPackageDetails"][0]["advisoryPublications"];
     assert_eq!(
@@ -482,6 +508,8 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
             Lifecycle,
             DirectDependencies,
             Compatibility,
+            ResolvedVersions,
+            DirectSecurityAssessment,
             StatementCoverage,
             RiskCoverage,
             MigrationGuides,
@@ -621,6 +649,8 @@ async fn compact_rack_batch_links_only_confirmed_target_advisories() {
             Lifecycle,
             DirectDependencies,
             Compatibility,
+            ResolvedVersions,
+            DirectSecurityAssessment,
             StatementCoverage,
             RiskCoverage,
             MigrationGuides,
@@ -671,7 +701,7 @@ async fn compact_rack_batch_links_only_confirmed_target_advisories() {
                 .split_whitespace()
                 .collect::<Vec<_>>()
                 .join(" "),
-            format!("[1] {ID} (GITHUB_PROJECT), SECOND-ORIGINAL (custom) - {URL}"),
+            format!("[1] {ID} (GitHub), SECOND-ORIGINAL (custom) - {URL}"),
         );
     }
 
@@ -684,6 +714,8 @@ async fn compact_rack_batch_links_only_confirmed_target_advisories() {
             DirectDependencies,
             TransitiveDependencies,
             Compatibility,
+            ResolvedVersions,
+            DirectSecurityAssessment,
             Changelog,
             StatementClassification,
             RiskCoverage,
@@ -712,6 +744,8 @@ async fn pub_uses_the_standard_upgrade_review_selection() {
             Lifecycle,
             DirectDependencies,
             Compatibility,
+            ResolvedVersions,
+            DirectSecurityAssessment,
             Changelog,
             StatementClassification,
             RiskCoverage,
@@ -760,6 +794,8 @@ async fn text_mode_omits_bodies_and_respects_optional_groups() {
             Lifecycle,
             DirectDependencies,
             Compatibility,
+            ResolvedVersions,
+            DirectSecurityAssessment,
             Changelog,
             StatementClassification,
             RiskCoverage,
@@ -826,6 +862,8 @@ async fn verbose_review_explains_filtered_generated_statements() {
             DirectDependencies,
             TransitiveDependencies,
             Compatibility,
+            ResolvedVersions,
+            DirectSecurityAssessment,
             Changelog,
             StatementClassification,
             RiskCoverage,
@@ -880,6 +918,8 @@ async fn verifies_selected_items_and_excerpts_only_non_action_quotes() {
             Lifecycle,
             DirectDependencies,
             Compatibility,
+            ResolvedVersions,
+            DirectSecurityAssessment,
             Changelog,
             StatementClassification,
             RiskCoverage,
@@ -917,6 +957,31 @@ async fn verifies_selected_items_and_excerpts_only_non_action_quotes() {
             .join(" ")
             .contains("Storage Connections Upgrade first")
     );
+    // The TypeScript rendering of a statement that contains a list and code.
+    let mut fenced = row.clone();
+    let items = &mut fenced["changelog_statements"]["items"];
+    items[1]["context"]["text"] = json!("Routes changed:\n");
+    items[1]["text"] = json!(
+        "\n* Wildcards need a name\n  ```js\n  app.get('/*splat', handler)\n    next()\n  ```"
+    );
+    let fenced = input(request.clone())
+        .prepare()
+        .unwrap()
+        .run(&fixture(&fenced))
+        .await
+        .unwrap()
+        .text(options);
+    assert!(
+        fenced.contains(concat!(
+            "Storage Connections Routes changed:\n",
+            "  * Wildcards need a name\n",
+            "    ```js\n",
+            "    app.get('/*splat', handler)\n",
+            "      next()\n",
+            "    ```...\n",
+        )),
+        "{fenced}"
+    );
     for syntax in [UpgradeReviewSyntax::Cli, UpgradeReviewSyntax::Mcp] {
         let nested = report.text(UpgradeReviewTextOptions {
             syntax,
@@ -933,7 +998,7 @@ async fn verifies_selected_items_and_excerpts_only_non_action_quotes() {
 
     assert_eq!(text.matches(&quote).count(), 1);
     assert!(text.contains(&format!("{}...", "界".repeat(240))));
-    assert!(text.contains("Excerpt; use verbose"));
+    assert!(text.contains("Excerpt. Use verbose for the full bounded quote."));
     assert!(text.contains("--verbose --json"));
     assert_eq!(
         report
@@ -1044,6 +1109,8 @@ async fn rejects_an_inconsistent_batch_count() {
             Lifecycle,
             DirectDependencies,
             Compatibility,
+            ResolvedVersions,
+            DirectSecurityAssessment,
             Changelog,
             StatementClassification,
             RiskCoverage,
@@ -1157,6 +1224,8 @@ async fn upgrade_support_ignores_terminal_controls_during_layout() {
             Lifecycle,
             DirectDependencies,
             Compatibility,
+            ResolvedVersions,
+            DirectSecurityAssessment,
             Changelog,
             StatementClassification,
             RiskCoverage,
@@ -1210,6 +1279,8 @@ async fn bundled_software_uses_direct_security_and_keeps_unknowns() {
                     DirectDependencies,
                     TransitiveDependencies,
                     Compatibility,
+                    ResolvedVersions,
+                    DirectSecurityAssessment,
                     Changelog,
                     StatementClassification,
                     RiskCoverage,
@@ -1221,6 +1292,8 @@ async fn bundled_software_uses_direct_security_and_keeps_unknowns() {
                     Lifecycle,
                     DirectDependencies,
                     Compatibility,
+                    ResolvedVersions,
+                    DirectSecurityAssessment,
                     StatementCoverage,
                     RiskCoverage,
                     MigrationGuides,
@@ -1293,6 +1366,8 @@ async fn filtered_upgrade_qualifies_direct_and_dependency_counts() {
                     DirectDependencies,
                     TransitiveDependencies,
                     Compatibility,
+                    ResolvedVersions,
+                    DirectSecurityAssessment,
                     Changelog,
                     StatementClassification,
                     RiskCoverage,
@@ -1305,6 +1380,8 @@ async fn filtered_upgrade_qualifies_direct_and_dependency_counts() {
                     Lifecycle,
                     DirectDependencies,
                     Compatibility,
+                    ResolvedVersions,
+                    DirectSecurityAssessment,
                     Changelog,
                     StatementClassification,
                     RiskCoverage,
@@ -1371,6 +1448,8 @@ async fn accepts_the_code_diff_style_target_form() {
             Lifecycle,
             DirectDependencies,
             Compatibility,
+            ResolvedVersions,
+            DirectSecurityAssessment,
             Changelog,
             StatementClassification,
             RiskCoverage,
@@ -1401,6 +1480,8 @@ async fn accepts_the_pkg_changelog_style_range_target() {
             Lifecycle,
             DirectDependencies,
             Compatibility,
+            ResolvedVersions,
+            DirectSecurityAssessment,
             Changelog,
             StatementClassification,
             RiskCoverage,
@@ -1460,19 +1541,18 @@ fn rejects_invalid_target_forms_with_the_shared_messages() {
     }
 }
 
-fn inspected(version: &str) -> Value {
-    json!({"version":version,"assessment_status":"not_affected","affected_count":0,
-        "unknown_count":0,"non_affecting_count":0,"all_count":0,"advisories":[]})
+fn resolved_row(from: &str, to: &str, current: Value, target: Value) -> Value {
+    let mut row = review("npm", "sample", from, to);
+    row["current_resolved_version"] = current;
+    row["target_resolved_version"] = target;
+    row
 }
 
 #[tokio::test]
 async fn names_resolved_releases_and_explains_unreviewed_entries() {
-    let mut resolved = review("npm", "sample", "4.x", "latest");
-    resolved["security"]["current"] = inspected("4.22.3");
-    resolved["security"]["target"] = inspected("5.3.0");
-    let mut exact = review("npm", "exact", "4.22.3", "5.3.0");
-    exact["security"]["current"] = inspected("4.22.3");
-    exact["security"]["target"] = inspected("5.3.0");
+    let resolved = resolved_row("4.x", "latest", json!("4.22.3"), json!("5.3.0"));
+    let mut exact = resolved_row("4.22.3", "5.3.0", json!("4.22.3"), json!("5.3.0"));
+    exact["name"] = json!("exact");
     let mut failed = review("npm", "missing", "1.0.0", "77");
     failed["version_delta"] = json!("unknown");
     failed["unknown_details"] = json!([
@@ -1552,33 +1632,40 @@ async fn partial_evidence_is_never_labelled_unreviewed() {
 }
 
 #[tokio::test]
-async fn names_inspected_releases_for_both_sides_or_neither() {
-    let both = {
-        let mut row = review("npm", "sample", "1.x", "latest");
-        row["security"]["current"] = inspected("1.9.0");
-        row["security"]["target"] = inspected("2.3.0");
-        row
-    };
-    for missing in ["current", "target"] {
-        let mut row = both.clone();
-        row["security"][missing] = Value::Null;
+async fn names_each_resolved_release_and_the_request_for_the_other() {
+    for (current, target, heading) in [
+        (
+            json!("1.9.0"),
+            Value::Null,
+            "npm:sample 1.9.0 (requested 1.x) -> latest (major)\n",
+        ),
+        (
+            Value::Null,
+            json!("2.3.0"),
+            "npm:sample 1.x -> 2.3.0 (requested latest) (major)\n",
+        ),
+        (
+            Value::Null,
+            Value::Null,
+            "npm:sample 1.x -> latest (major)\n",
+        ),
+    ] {
+        let row = resolved_row("1.x", "latest", current.clone(), target.clone());
         for verbose in [false, true] {
             let outcome = run_rows(vec![row.clone()], verbose).await;
             let text = outcome.text(text_options(verbose));
-            assert!(
-                text.contains("npm:sample 1.x -> latest (major)\n"),
-                "{text}"
-            );
+            assert!(text.contains(heading), "{text}");
             let json = &outcome.json()["reviews"][0];
             assert_eq!(json["currentVersion"], "1.x");
             assert_eq!(json["targetVersion"], "latest");
-            assert!(json.get("currentResolvedVersion").is_none());
-            assert!(json.get("targetResolvedVersion").is_none());
+            for (key, value) in [
+                ("currentResolvedVersion", &current),
+                ("targetResolvedVersion", &target),
+            ] {
+                assert_eq!(json.get(key), (!value.is_null()).then_some(value));
+            }
         }
     }
-    let json = run_rows(vec![both], false).await.json();
-    assert_eq!(json["reviews"][0]["currentResolvedVersion"], "1.9.0");
-    assert_eq!(json["reviews"][0]["targetResolvedVersion"], "2.3.0");
 }
 
 fn text_options(verbose: bool) -> UpgradeReviewTextOptions {

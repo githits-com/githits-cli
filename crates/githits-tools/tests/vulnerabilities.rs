@@ -14,6 +14,7 @@ struct Call {
     scope: Option<VulnerabilityScope>,
     min_severity: Option<VulnerabilitySeverity>,
     bundled_only: Option<bool>,
+    disputed_only: Option<bool>,
     fields: Vec<VulnerabilityGroup>,
     transitive_limit: Option<u16>,
     after: Option<String>,
@@ -61,6 +62,7 @@ impl VulnerabilityApi for Fixture {
             scope: request.scope,
             min_severity: request.min_severity,
             bundled_only: request.include_bundled_only_findings,
+            disputed_only: request.disputed_only,
             fields: request.fields.to_vec(),
             transitive_limit: request.transitive_advisory_limit,
             after: request.after.map(str::to_owned),
@@ -132,7 +134,13 @@ fn summary(value: &mut Value, regular: u64, bundled: &[&str]) {
             },
         })]
     };
-    rows["bundled"] = json!({"groups":groups});
+    let matches = bundled.iter().map(|id| {
+        json!({"osv_id":id,"summary":"Finding summary","advisory_publications":[],"matches":{"entries":[{
+            "group_index":0,"advisory_id":"original","source":"osv","members":[{"member_index":0}],
+            "verified_replacement_version":null,"complete":true
+        }]}})
+    });
+    rows["bundled"] = json!({"groups":groups,"advisories":{"entries":matches.collect::<Vec<_>>(),"next_cursor":null}});
     rows["upgrade_paths"] = json!(["2.10.0", "2.1.0", "2.1.0-rc1", "2.1.0"]);
 }
 
@@ -249,17 +257,20 @@ async fn separates_regular_and_bundled_rows_and_joins_only_group_ids() {
     assert_eq!(group.get("upstreamCommit"), Some(&Value::Null));
     assert_eq!(group["advisoryCount"], 2);
     assert_eq!(group["memberPaths"], json!(["package/bin/fixture"]));
+    let matches = json!([{
+        "sourceId":"original","sourcePublisher":"OSV","members":[{"path":"package/bin/fixture"}]
+    }]);
     assert_eq!(
         group["advisories"],
         json!([
-            {"id":"bundled","summary":"Finding summary","publishedAt":"2025-02-28","aliases":["legacy-alias"],"severityScore":null,"severityType":null,"severityBand":"UNSCORED"},
-            {"id":"shared","summary":"Finding summary","publishedAt":"2025-02-28","aliases":["legacy-alias"],"severityScore":null,"severityType":null,"severityBand":"UNSCORED"}
+            {"id":"bundled","summary":"Finding summary","publishedAt":"2025-02-28","aliases":["legacy-alias"],"severityScore":null,"severityType":null,"severityBand":"UNSCORED","matches":matches},
+            {"id":"shared","summary":"Finding summary","publishedAt":"2025-02-28","aliases":["legacy-alias"],"severityScore":null,"severityType":null,"severityBand":"UNSCORED","matches":matches}
         ])
     );
     assert!(group.get("artifactDigest").is_none());
     assert_eq!(
         report["upgradePaths"],
-        json!(["2.1.0-rc1", "2.1.0", "2.10.0"])
+        json!(["2.10.0", "2.1.0", "2.1.0-rc1", "2.1.0"])
     );
     {
         let calls = api.calls.lock().unwrap();
@@ -270,19 +281,34 @@ async fn separates_regular_and_bundled_rows_and_joins_only_group_ids() {
                 VulnerabilityGroup::SourceChecks,
                 Advisories,
                 UpgradePaths,
+                VulnerabilityGroup::UpgradePathDetails,
                 Bundled,
                 Related,
                 Lifecycle,
                 VulnerabilityGroup::UpgradeGuidance,
-                VulnerabilityGroup::Evidence
+                VulnerabilityGroup::UpgradeCoverage,
+                VulnerabilityGroup::Components,
+                VulnerabilityGroup::ComponentDetails,
+                VulnerabilityGroup::BundledDetails,
+                VulnerabilityGroup::EvidenceReferences,
+                VulnerabilityGroup::AnalysisClaims,
+                VulnerabilityGroup::NonAffectingExamples
             ]
         );
         assert_eq!(calls[0].bundled_only, Some(false));
-        assert_eq!(calls[1].fields, [Advisories, VulnerabilityGroup::Evidence]);
+        assert_eq!(
+            calls[1].fields,
+            [
+                Advisories,
+                VulnerabilityGroup::Evidence,
+                VulnerabilityGroup::AnalysisClaims
+            ]
+        );
         assert_eq!(calls[1].bundled_only, Some(true));
         assert_eq!(calls[1].version.as_deref(), Some("2.0.0"));
     }
-    let api = Fixture::new([Ok(regular.clone()), Ok(combined)]);
+    // The first response has all that text prints.
+    let api = Fixture::new([Ok(regular.clone())]);
     let mut text = input("npm:fixture@2", Format::Text);
     text.verbose = Some(true);
     let text = text.prepare().unwrap().run(&api).await.unwrap().text(
@@ -295,7 +321,7 @@ async fn separates_regular_and_bundled_rows_and_joins_only_group_ids() {
     );
     // Bundled advisory titles take their own row, like direct findings.
     assert!(
-        text.contains("    bundled | unscored\n      Finding summary\n"),
+        text.contains("    bundled | unrated\n      Finding summary\n"),
         "{text}"
     );
 
@@ -373,21 +399,35 @@ async fn json_keeps_coverage_and_paginates_related_independently() {
             !verbose
         );
         let calls = api.calls.lock().unwrap();
-        assert_eq!(
-            calls[0].fields,
-            [
-                Coverage,
-                VulnerabilityGroup::SourceChecks,
-                Advisories,
-                UpgradePaths,
-                Bundled,
-                Related,
-                Lifecycle,
-                VulnerabilityGroup::UpgradeGuidance,
-                VulnerabilityGroup::Evidence
-            ]
-        );
-        assert_eq!(calls[1].fields, [Related, VulnerabilityGroup::Evidence]);
+        let mut fields = vec![
+            Coverage,
+            VulnerabilityGroup::SourceChecks,
+            Advisories,
+            UpgradePaths,
+            VulnerabilityGroup::UpgradePathDetails,
+            Bundled,
+            Related,
+            Lifecycle,
+            VulnerabilityGroup::UpgradeGuidance,
+            VulnerabilityGroup::UpgradeCoverage,
+            VulnerabilityGroup::Components,
+            VulnerabilityGroup::ComponentDetails,
+        ];
+        let evidence = if verbose {
+            fields.push(VulnerabilityGroup::BundledDetails);
+            VulnerabilityGroup::EvidenceReferences
+        } else {
+            VulnerabilityGroup::Evidence
+        };
+        fields.push(evidence);
+        fields.push(if verbose {
+            VulnerabilityGroup::AnalysisClaims
+        } else {
+            VulnerabilityGroup::Analysis
+        });
+        fields.push(VulnerabilityGroup::NonAffectingExamples);
+        assert_eq!(calls[0].fields, fields);
+        assert_eq!(calls[1].fields, [Related, evidence]);
         assert_eq!(calls[1].version.as_deref(), Some("2.0.0"));
         assert_eq!(calls[1].after.as_deref(), Some("related-next"));
         assert_eq!(calls[1].scope, None);
@@ -423,8 +463,14 @@ async fn continues_regular_pages_with_resolved_identity_and_filters() {
             version: Some("2.0.0".into()),
             scope: Some(VulnerabilityScope::All),
             min_severity: Some(VulnerabilitySeverity::High),
+            disputed_only: None,
             bundled_only: Some(false),
-            fields: vec![Advisories, VulnerabilityGroup::Evidence, Coverage],
+            fields: vec![
+                Advisories,
+                VulnerabilityGroup::Evidence,
+                Coverage,
+                VulnerabilityGroup::Analysis,
+            ],
             transitive_limit: None,
             after: Some("opaque/cursor".into()),
         }
@@ -587,20 +633,27 @@ async fn empty_bundle_projection_keeps_the_regular_report_across_registries() {
         let calls = api.calls.lock().unwrap();
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].version.as_deref(), Some(version));
-        assert_eq!(
-            calls[0].fields,
-            [
-                Coverage,
-                VulnerabilityGroup::SourceChecks,
-                Advisories,
-                UpgradePaths,
-                Bundled,
-                Related,
-                Lifecycle,
-                VulnerabilityGroup::UpgradeGuidance,
-                VulnerabilityGroup::Evidence
-            ]
-        );
+        let mut fields = vec![
+            Coverage,
+            VulnerabilityGroup::SourceChecks,
+            Advisories,
+            UpgradePaths,
+            VulnerabilityGroup::UpgradePathDetails,
+            Bundled,
+            Related,
+            Lifecycle,
+            VulnerabilityGroup::UpgradeGuidance,
+            VulnerabilityGroup::UpgradeCoverage,
+            VulnerabilityGroup::Components,
+            VulnerabilityGroup::ComponentDetails,
+            VulnerabilityGroup::Evidence,
+            VulnerabilityGroup::Analysis,
+        ];
+        if registry == "vcpkg" {
+            fields.push(VulnerabilityGroup::UpstreamAdvisories);
+        }
+        fields.push(VulnerabilityGroup::NonAffectingExamples);
+        assert_eq!(calls[0].fields, fields);
         assert_eq!(calls[0].bundled_only, Some(false));
     }
 }
@@ -615,6 +668,198 @@ async fn bundled_details_validate_terminal_count_before_accepting_all_group_ids(
     args.details = Some(true);
     let error = args.prepare().unwrap().run(&api).await.err().unwrap();
     assert_eq!(error.code, "PROTOCOL_ERROR");
+}
+
+/// Matches come in pages of their own. An advisory that the package lists too has
+/// its title and links there.
+#[tokio::test]
+async fn bundled_matches_continue_with_only_their_own_selector() {
+    let mut listed = row("shared");
+    listed["summary"] = json!("Listed title");
+    let mut first = page(&[listed], 1, None, false);
+    summary(&mut first, 1, &["bundled", "shared"]);
+    first["filters"]["min_severity"] = json!("low");
+    let matches = first["vulnerabilities"]["bundled"]["advisories"].take();
+    let split = |index: usize, cursor: Option<&str>| json!({"entries":[matches["entries"][index]],"next_cursor":cursor});
+    first["vulnerabilities"]["bundled"]["advisories"] = split(0, Some("matches-next"));
+    let mut second = first.clone();
+    let filters = second["filters"].as_object_mut().unwrap();
+    filters.remove("include_bundled_only_findings");
+    let mut bundled = second["vulnerabilities"]["bundled"].take();
+    bundled["advisories"] = split(1, None);
+    let shared = bundled["advisories"]["entries"][0].as_object_mut().unwrap();
+    shared.remove("summary");
+    shared.remove("advisory_publications");
+    second["vulnerabilities"] = json!({"bundled":bundled});
+
+    // Full JSON also asks for the references of later matches.
+    {
+        let mut more = second.clone();
+        let entries = &mut more["vulnerabilities"]["bundled"]["advisories"]["entries"];
+        entries[0]["matches"]["entries"][0]["supporting_references"] =
+            json!(["https://e.test/fix"]);
+        let mut records = page(&[row("bundled"), row("shared")], 2, None, false);
+        records["filters"]["include_bundled_only_findings"] = json!(true);
+        records["filters"]["min_severity"] = json!("low");
+        let api = Fixture::new([Ok(first.clone()), Ok(more), Ok(records)]);
+        let mut args = input("npm:fixture@2", Format::Json);
+        args.verbose = Some(true);
+        args.min_severity = Some("low".into());
+        let report = args.prepare().unwrap().run(&api).await.unwrap().json();
+        let own = report["bundledAdvisoryGroups"][0]["advisories"]
+            .as_array()
+            .unwrap();
+        let shared = own.iter().find(|row| row["id"] == "shared").unwrap();
+        assert_eq!(
+            shared["matches"][0]["supportingReferences"],
+            json!(["https://e.test/fix"])
+        );
+        let calls = api.calls.lock().unwrap();
+        let next = calls.iter().find(|call| call.after.is_some()).unwrap();
+        assert_eq!(
+            next.fields,
+            [
+                VulnerabilityGroup::BundledDetails,
+                VulnerabilityGroup::EvidenceReferences
+            ]
+        );
+    }
+
+    let run = async |second: Value| {
+        let api = Fixture::new([Ok(first.clone()), Ok(second)]);
+        let mut args = input("npm:fixture@2", Format::Text);
+        args.verbose = Some(true);
+        args.min_severity = Some("low".into());
+        let result = args.prepare().unwrap().run(&api).await;
+        (result, api)
+    };
+    let (report, api) = run(second.clone()).await;
+    {
+        let calls = api.calls.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(
+            calls[1].fields,
+            [
+                VulnerabilityGroup::BundledDetails,
+                VulnerabilityGroup::Analysis
+            ]
+        );
+        assert_eq!(calls[1].after.as_deref(), Some("matches-next"));
+        assert_eq!(calls[1].version.as_deref(), Some("2.0.0"));
+        assert_eq!(calls[1].min_severity, calls[0].min_severity);
+        // The API rejects the filters of the package list here.
+        assert_eq!((calls[1].scope, calls[1].bundled_only), (None, None));
+    }
+    let text = report
+        .unwrap()
+        .text(githits_tools::VulnerabilityTextOptions {
+            syntax: githits_tools::VulnerabilitySyntax::Cli,
+            verbose: true,
+            color: false,
+            width: 80,
+        });
+    assert!(
+        text.contains("    bundled | unrated\n      Finding summary\n"),
+        "{text}"
+    );
+    assert_eq!(text.matches("Listed title").count(), 1, "{text}");
+
+    let mut short = second.clone();
+    short["vulnerabilities"]["bundled"]["advisories"] = split(0, None);
+    short["vulnerabilities"]["bundled"]["advisories"]["entries"] = json!([]);
+    let error = run(short).await.0.err().unwrap();
+    assert!(
+        error.retryable,
+        "an advisory without matches is a changed report"
+    );
+    let mut other = second.clone();
+    other["vulnerabilities"]["bundled"]["groups"][0]["component_version"] = json!("1.23.0");
+    let error = run(other).await.0.err().unwrap();
+    assert!(
+        error.retryable,
+        "matches point into the groups of their response"
+    );
+    second["vulnerabilities"]["bundled"]["advisories"]["entries"][0]["matches"]["entries"][0]["members"] =
+        json!([{"member_index":7}]);
+    let error = run(second).await.0.err().unwrap();
+    assert_eq!(error.code, "PROTOCOL_ERROR");
+}
+
+/// The scopes that hide affected components do not ask what these match.
+#[tokio::test]
+async fn hidden_components_are_not_matched_to_files() {
+    for scope in ["unknown", "non_affecting"] {
+        let mut report = page(&[], 0, None, false);
+        summary(&mut report, 0, &["bundled"]);
+        report["filters"]["advisory_scope"] = json!(scope);
+        let api = Fixture::new([Ok(report)]);
+        let mut args = input("npm:fixture@2", Format::Text);
+        args.verbose = Some(true);
+        args.advisory_scope = Some(scope.into());
+        args.prepare().unwrap().run(&api).await.unwrap();
+        let calls = api.calls.lock().unwrap();
+        assert!(
+            !calls[0]
+                .fields
+                .contains(&VulnerabilityGroup::BundledDetails)
+        );
+        assert!(
+            calls[0]
+                .fields
+                .contains(&VulnerabilityGroup::EvidenceReferences)
+        );
+    }
+}
+
+/// References of a source record are in verbose text and JSON, and an open match
+/// marks its advisory.
+#[tokio::test]
+async fn verbose_reports_give_supporting_references_and_open_matches() {
+    let reference =
+        "https://example.test/a/very/long/path/that/is/not/to/be/broken/over/lines/record";
+    let mut finding = row("CVE-listed");
+    finding["evidence"] = json!({"truncated":false,"entries":[{
+        "kind":"package_version","relationship":"package","advisory_id":"CVE-listed","source":"osv",
+        "assessment_status":"affected","complete":true,"reasons":[],
+        "supporting_references":[reference]
+    }]});
+    let mut first = page(&[finding], 1, None, false);
+    summary(&mut first, 1, &["bundled"]);
+    let found = &mut first["vulnerabilities"]["bundled"]["advisories"]["entries"][0]["matches"]["entries"]
+        [0];
+    found["complete"] = json!(false);
+    found["supporting_references"] = json!([reference]);
+    let combined = page(&[row("bundled")], 1, None, true);
+    let mut args = input("npm:fixture@2", Format::Json);
+    args.verbose = Some(true);
+    let api = Fixture::new([Ok(first.clone()), Ok(combined)]);
+    let data = args.prepare().unwrap().run(&api).await.unwrap().json();
+    assert_eq!(
+        data["advisories"][0]["evidence"][0]["supportingReferences"],
+        json!([reference])
+    );
+    let bundled = &data["bundledAdvisoryGroups"][0]["advisories"][0];
+    assert_eq!(bundled["assessmentComplete"], false);
+    assert_eq!(
+        bundled["matches"][0]["supportingReferences"],
+        json!([reference])
+    );
+
+    let mut args = input("npm:fixture@2", Format::Text);
+    args.verbose = Some(true);
+    let api = Fixture::new([Ok(first)]);
+    let report = args.prepare().unwrap().run(&api).await.unwrap();
+    let text = report.text(githits_tools::VulnerabilityTextOptions {
+        syntax: githits_tools::VulnerabilitySyntax::Cli,
+        verbose: true,
+        color: false,
+        width: 60,
+    });
+    assert!(
+        text.contains(&format!("      Reference: {reference}\n")),
+        "{text}"
+    );
+    assert!(text.contains("      Check incomplete.\n"), "{text}");
 }
 
 #[tokio::test]
@@ -683,16 +928,19 @@ async fn normalizes_scope_and_blank_severity_without_requesting_unselected_evide
     let mut input = input("npm:fixture@2", Format::Text);
     input.advisory_scope = Some(" NON-AFFECTING ".into());
     input.min_severity = Some(" ".into());
+    input.verbose = Some(true);
     let outcome = input.prepare().unwrap().run(&api).await.unwrap().json();
     assert_eq!(outcome["filter"], json!({"advisoryScope":"non_affecting"}));
     let calls = api.calls.lock().unwrap();
     assert_eq!(calls[0].min_severity, None);
     assert_eq!(calls[0].scope, Some(VulnerabilityScope::NonAffecting));
-    assert!(
-        !calls[0]
-            .fields
-            .contains(&VulnerabilityGroup::UpgradeGuidance)
-    );
+    // Not even verbose text has upgrades to explain in this scope.
+    for upgrades in [
+        VulnerabilityGroup::UpgradeGuidance,
+        VulnerabilityGroup::UpgradeCoverage,
+    ] {
+        assert!(!calls[0].fields.contains(&upgrades));
+    }
 }
 
 #[test]
@@ -723,48 +971,13 @@ fn rejects_unknown_filters_and_unsupported_transitive_analysis() {
             .message
             .contains("Unsupported advisory scope")
     );
-    // The disputed scope names the clients that support it, quoting the
-    // target for the shell and, for MCP, as a JSON string.
-    for (target, shell, json) in [
-        (
-            "npm:uuid@11.1.1",
-            "'npm:uuid@11.1.1'",
-            "\"npm:uuid@11.1.1\"",
-        ),
-        (
-            "npm:it's@1.0.0",
-            "'npm:it'\"'\"'s@1.0.0'",
-            "\"npm:it's@1.0.0\"",
-        ),
-    ] {
-        let cli = format!("npx githits pkg vulns {shell} --scope disputed");
-        for (syntax, expected) in [
-            (
-                githits_tools::VulnerabilitySyntax::Cli,
-                format!(
-                    "This client does not support --scope disputed yet. To list non-affecting advisories a package source disputes, run the npm CLI: {cli}, or use the hosted GitHits MCP server (https://mcp.githits.com)."
-                ),
-            ),
-            (
-                githits_tools::VulnerabilitySyntax::Mcp,
-                format!(
-                    "This client does not support advisory_scope=\"disputed\" yet. To list non-affecting advisories a package source disputes, call pkg_vulns target={json} advisory_scope=\"disputed\" on the hosted GitHits MCP server (https://mcp.githits.com), or run the npm CLI: {cli}"
-                ),
-            ),
-        ] {
-            let error = VulnerabilityInput {
-                target: target.into(),
-                advisory_scope: Some("Disputed".into()),
-                ..input("npm:fixture", Format::Text)
-            }
-            .prepare_for(syntax)
-            .err()
-            .unwrap();
-            assert_eq!(error.code, "INVALID_ARGUMENT");
-            assert!(!error.retryable);
-            assert_eq!(error.message, expected);
-        }
-    }
+    let mut base = input("npm:fixture", Format::Text);
+    base.advisory_scope = Some("disputed".into());
+    base.include_transitive = Some(true);
+    assert_eq!(
+        base.prepare().err().unwrap().message,
+        "The disputed scope lists direct package advisories. Request it without transitive analysis."
+    );
     let mut base = input("vcpkg:openssl", Format::Text);
     base.include_transitive = Some(true);
     assert!(
@@ -800,10 +1013,11 @@ async fn compact_text_separates_bundled_advisories_from_regular_findings() {
         report.text(options),
         concat!(
             "fixture @ 2.0.0 | npm\n",
-            "0 regular package advisories affect this version (direct package)\n\n",
-            "Potentially affected bundled components (Linux x64)\n",
-            "  Go standard library 1.22.10: 1 advisory, 1 unscored\n",
-            "    IDs: bundled\n",
+            "1 advisory affects bundled components (1 unrated); none are known to affect the\n",
+            "package itself.\n\n",
+            "Affected bundled components (Linux x64)\n",
+            "  Go standard library 1.22.10: 1 advisory, 1 unrated\n",
+            "    IDs: bundled\n\n",
             "Use --verbose for files and evidence.\n",
         )
     );
@@ -989,7 +1203,7 @@ async fn compact_text_ranks_bundled_advisories_by_score_then_identity() {
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
-            .contains("6 advisories, 1 critical, 3 high, 1 low, 1 unscored (highest 9.8)")
+            .contains("6 advisories, 1 critical, 3 high, 1 low, 1 unrated (highest 9.8)")
     );
     let json = report.json();
     let group = &json["bundledAdvisoryGroups"][0];
@@ -1035,7 +1249,7 @@ async fn compact_text_lists_every_finding_as_a_row_on_both_surfaces() {
         width: 80,
     };
     let mcp = report12.text(options);
-    assert!(mcp.contains("12 vulnerabilities affect this version"));
+    assert!(mcp.contains("12 advisories affect this version (12 high)."));
     // Each row: headline with its fix, or without one the matched range and
     // the missing fix, then the title; other ranges stay in verbose output.
     assert!(mcp.contains(
@@ -1159,7 +1373,7 @@ async fn report_orders_active_malware_severity_dates_and_withdrawal() {
     );
     assert_eq!(
         report["upgradePaths"],
-        json!(["2.1.0-rc1", "v2.1.0", "2.1", "2.10.0"])
+        json!(["v2.1.0", "2.10.0", "2.1", "2.1.0-rc1", "v2.1.0"])
     );
 }
 
@@ -1204,7 +1418,7 @@ async fn text_keeps_reported_assessment_reasons_without_inferring_completeness()
         .await
         .unwrap()
         .text(options);
-    assert!(text.contains("No known direct vulnerabilities found."));
+    assert!(text.contains("No known advisories affect this version."));
     assert!(text.contains("Related findings are not established as affecting this package."));
 
     let mut query = input("npm:fixture@2.0.0", Format::Text);
@@ -1216,8 +1430,8 @@ async fn text_keeps_reported_assessment_reasons_without_inferring_completeness()
         .await
         .unwrap()
         .text(options);
-    assert!(text.contains("No confirmed vulnerabilities affect this version."));
-    assert!(text.contains("1 unknown"));
+    assert!(text.contains("No advisories are confirmed to affect this version."));
+    assert!(text.contains("1 advisory undecided (1 in total). The reasons are below."));
     assert!(text.contains("[unknown]"));
     assert!(text.contains("Advisory range could not be evaluated"));
     let mut query = input("npm:fixture@2.0.0", Format::Text);
@@ -1310,7 +1524,7 @@ async fn compact_text_wraps_pypi_advisory_summaries_and_identifies_withdrawn_row
 }
 
 #[tokio::test]
-async fn support_and_advisory_gaps_precede_the_findings() {
+async fn support_precedes_the_findings_and_open_checks_follow_them() {
     use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
     let mut report = page(&[row("GHSA-example")], 1, None, false);
     summary(&mut report, 1, &[]);
@@ -1319,7 +1533,7 @@ async fn support_and_advisory_gaps_precede_the_findings() {
             "status":"conflicting","ends_on":null,"stale":false,"gaps":[],"security_evidence":[]}
     });
     report["vulnerabilities"]["summary"]["coverage_gaps"] = json!([{
-        "check":"repository","reason":"pending","message":"Pending.","next_step":"Try again.","advisory_id":"CVE-other","retry_at":null
+        "advisory_count":null,"sample_advisory_ids":null,"check":"repository","reason":"pending","message":"Pending.","next_step":"Try again.","advisory_id":"CVE-other","retry_at":null
     }]);
     let direct = input("npm:fixture@2.0.0", Format::Text);
     let mut scoped = input("npm:fixture@2.0.0", Format::Text);
@@ -1354,8 +1568,9 @@ async fn support_and_advisory_gaps_precede_the_findings() {
                 width: 80,
             });
             let gap = text.find("CVE-other").unwrap();
-            assert!(text.find(heading).unwrap() < gap);
-            assert!(gap < text.find("GHSA-example").unwrap());
+            let finding = text.find("GHSA-example").unwrap();
+            assert!(text.find(heading).unwrap() < finding);
+            assert!(finding < gap);
         }
     }
 }
@@ -1401,7 +1616,7 @@ async fn incomplete_negative_keeps_one_recovery_action_and_a_qualified_verdict()
     status["assessment_status"] = json!("non_affecting");
     status["assessment_complete"] = json!(false);
     status["current_version_affected"] = json!(false);
-    let gap = json!({"check":"repository","reason":"pending","message":"Pending.","next_step":"Try again.","retry_at":"2026-12-10T00:15:00Z","advisory_id":null});
+    let gap = json!({"advisory_count":null,"sample_advisory_ids":null,"check":"repository","reason":"pending","message":"Pending.","next_step":"Try again.","retry_at":"2026-12-10T00:15:00Z","advisory_id":null});
     status["coverage_gaps"] = json!([gap, gap]);
     let api = Fixture::new([Ok(clear)]);
     let report = input("npm:fixture@2.0.0", Format::Json)
@@ -1421,7 +1636,7 @@ async fn incomplete_negative_keeps_one_recovery_action_and_a_qualified_verdict()
             color: false,
             width: 80,
         });
-        assert!(text.contains("No confirmed vulnerabilities"));
+        assert!(text.contains("No advisories are confirmed to affect this version."));
         assert_eq!(text.matches("Try again").count(), 1);
     }
 }
@@ -1444,7 +1659,7 @@ async fn compact_mcp_loads_and_lists_every_related_advisory_across_pages() {
     second["vulnerabilities"]["related"] = related(5..6, None);
     let api = Fixture::new([Ok(first), Ok(second)]);
     let outcome = input("npm:fixture", Format::Text)
-        .prepare_for(Mcp)
+        .prepare()
         .unwrap()
         .run(&api)
         .await
@@ -1470,7 +1685,7 @@ async fn compact_mcp_loads_and_lists_every_related_advisory_across_pages() {
 
 #[tokio::test]
 async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_page() {
-    use VulnerabilityGroup::{Evidence, TransitiveAdvisories};
+    use VulnerabilityGroup::TransitiveAdvisories;
     use githits_tools::{
         VulnerabilitySyntax::{Cli, Mcp},
         VulnerabilityTextOptions,
@@ -1509,27 +1724,46 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
         let mut args = input("npm:fixture", format);
         args.include_transitive = Some(true);
         args.verbose = Some(verbose);
-        let outcome = args.prepare_for(syntax).unwrap().run(&api).await.unwrap();
+        let outcome = args.prepare().unwrap().run(&api).await.unwrap();
         let calls = api.calls.lock().unwrap();
-        assert_eq!(
-            calls[0].fields,
-            [
-                Coverage,
-                VulnerabilityGroup::SourceChecks,
-                Advisories,
-                UpgradePaths,
-                Bundled,
-                Related,
-                Lifecycle,
-                VulnerabilityGroup::UpgradeGuidance,
-                TransitiveAdvisories,
-                Evidence
-            ]
-        );
+        let mut fields = vec![
+            Coverage,
+            VulnerabilityGroup::SourceChecks,
+            Advisories,
+            UpgradePaths,
+            VulnerabilityGroup::UpgradePathDetails,
+            Bundled,
+            Related,
+            Lifecycle,
+            VulnerabilityGroup::UpgradeGuidance,
+        ];
+        // Text groups the open checks by component. Verbose text and JSON have
+        // their reasons, and the checks of each upgrade.
+        if format == Format::Json || verbose {
+            fields.push(VulnerabilityGroup::UpgradeCoverage);
+        }
+        fields.push(VulnerabilityGroup::Components);
+        if format == Format::Json || verbose {
+            fields.push(VulnerabilityGroup::ComponentDetails);
+        }
+        fields.push(TransitiveAdvisories);
+        let evidence = if verbose {
+            fields.push(VulnerabilityGroup::BundledDetails);
+            VulnerabilityGroup::EvidenceReferences
+        } else {
+            VulnerabilityGroup::Evidence
+        };
+        fields.push(evidence);
+        fields.push(if verbose && format == Format::Json {
+            VulnerabilityGroup::AnalysisClaims
+        } else {
+            VulnerabilityGroup::Analysis
+        });
+        assert_eq!(calls[0].fields, fields);
         // Every surface asks for every transitive row and loads every Related page.
         assert_eq!(calls[0].transitive_limit, None);
         assert_eq!(calls.len(), 2);
-        assert_eq!(calls[1].fields, [Related, VulnerabilityGroup::Evidence]);
+        assert_eq!(calls[1].fields, [Related, evidence]);
         assert_eq!(calls[1].transitive_limit, None);
         let report = outcome.json();
         assert_eq!(report["summary"]["total"], 1);
@@ -1623,7 +1857,7 @@ async fn compact_mcp_lists_every_transitive_row() {
         let mut args = input("npm:fixture", Format::Text);
         args.include_transitive = Some(true);
         args.details = Some(details);
-        let outcome = args.prepare_for(Mcp).unwrap().run(&api).await.unwrap();
+        let outcome = args.prepare().unwrap().run(&api).await.unwrap();
         // The request asks for every row; no display cap hides the sixth and seventh.
         assert_eq!(api.calls.lock().unwrap()[0].transitive_limit, None);
         if details {
@@ -1996,7 +2230,6 @@ async fn dependency_uncertainty_is_actionable_and_future_evidence_is_lossless() 
 
 #[tokio::test]
 async fn compact_related_validates_the_entire_first_page_before_truncating() {
-    use githits_tools::VulnerabilitySyntax::Mcp;
     let mut duplicates = (0..5)
         .map(|id| row(&format!("related-{id}")))
         .collect::<Vec<_>>();
@@ -2013,7 +2246,7 @@ async fn compact_related_validates_the_entire_first_page_before_truncating() {
         for format in [Format::Text, Format::Json] {
             let api = Fixture::new([Ok(first.clone())]);
             let error = input("npm:fixture", format)
-                .prepare_for(Mcp)
+                .prepare()
                 .unwrap()
                 .run(&api)
                 .await
@@ -2058,7 +2291,7 @@ async fn unknown_dependency_rows_only_promise_reasons_when_present() {
             let mut args = input("npm:fixture", Format::Text);
             args.advisory_scope = Some("unknown".into());
             args.include_transitive = Some(true);
-            let result = args.prepare_for(syntax).unwrap().run(&api).await.unwrap();
+            let result = args.prepare().unwrap().run(&api).await.unwrap();
             let text = result.text(VulnerabilityTextOptions {
                 syntax,
                 verbose: false,
@@ -2076,7 +2309,7 @@ async fn unknown_dependency_rows_only_promise_reasons_when_present() {
 }
 
 #[tokio::test]
-async fn upgrade_review_prefills_only_a_single_distinct_report_candidate() {
+async fn upgrade_review_prefills_the_first_verified_version() {
     use githits_tools::{
         VulnerabilitySyntax::{Cli, Mcp},
         VulnerabilityTextOptions,
@@ -2084,8 +2317,7 @@ async fn upgrade_review_prefills_only_a_single_distinct_report_candidate() {
 
     for (paths, cli, mcp) in [
         (json!(["3.3.10"]), "'3.3.10'", r#""3.3.10""#),
-        (json!(["3.3.10", "3.3.10"]), "'3.3.10'", r#""3.3.10""#),
-        (json!(["3.3.10", "4.0.0"]), "TARGET", r#""TARGET""#),
+        (json!(["3.3.10", "4.0.0"]), "'3.3.10'", r#""3.3.10""#),
         (json!([]), "TARGET", r#""TARGET""#),
         (json!(["2.1.0"]), "'2.1.0'", r#""2.1.0""#),
         (json!([r#"3'rc"1"#]), r#"'3'"'"'rc"1'"#, r#""3'rc\"1""#),
@@ -2142,16 +2374,14 @@ async fn compact_text_offers_full_source_reports_with_the_surface_option() {
             width: 100,
         });
         let lines: Vec<_> = text.lines().collect();
-        let hint = lines
-            .iter()
-            .position(|line| *line == format!("Details: {option}"))
-            .unwrap_or_else(|| panic!("{text}"));
+        assert_eq!(
+            *lines.last().unwrap(),
+            format!("Use {option} for full advisory texts.")
+        );
         assert!(
-            lines[hint - 1].starts_with("Candidate fix version"),
+            text.contains("affects this version (1 high).\nVersion 3.3.10 fixes it.\n"),
             "{text}"
         );
-        assert!(lines[hint + 1].contains("upgrade"), "{text}");
-        assert!(!text.contains("Full reports:"), "{text}");
     }
 }
 
@@ -2165,7 +2395,7 @@ fn guidance_report() -> Value {
         "status":"no_verified_replacement","coverage_gaps":[],
         "upstream_releases":[{"component":"SQLite","advisory_ids":["A","B","C"],"fixed_release":"3.10","newest_release":"3.11","checked_at":"2026-12-15T00:00:00Z"}],
         "candidates":[{"status":"partial","version":"2.1","package_check":"non_affecting","coverage_gaps":[],
-        "components":[{"component":"SQLite","candidate_versions":["3.10"],"cleared_advisory_count":3,"remaining_advisory_ids":["D"],"unresolved_advisory_ids":[],"introduced_advisory_ids":["E"],"unresolved_candidate_advisory_ids":[]}]}]
+        "components":[{"component":"SQLite","installed_versions":["1.0"],"candidate_versions":["3.10"],"cleared_advisory_count":3,"remaining_advisory_ids":["D"],"unresolved_advisory_ids":[],"introduced_advisory_ids":["E"],"unresolved_candidate_advisory_ids":[]}]}]
     });
     regular
 }
@@ -2213,12 +2443,16 @@ async fn package_decisions_deduplicate_across_components_and_preserve_pending_ch
         .as_array_mut()
         .unwrap();
     candidates[0]["components"].as_array_mut().unwrap().push(json!({
-        "component":"Other","candidate_versions":["2"],"cleared_advisory_count":1,"remaining_advisory_ids":["D"],
+        "component":"Other","installed_versions":["1.0"],"candidate_versions":["2"],"cleared_advisory_count":1,"remaining_advisory_ids":["D"],
         "unresolved_advisory_ids":[],"introduced_advisory_ids":["E"],"unresolved_candidate_advisory_ids":["A","F"]
     }));
     candidates.push(json!({"status":"checks_in_progress","version":"3","package_check":"unknown","components":[],"coverage_gaps":[]}));
     let text = compact_guidance(regular).await;
-    assert!(text.contains("Upgrade: fixture 2.1 fixes 2 of 4 (1 unresolved, 1 new) Upgrade: fixture 3 checks in progress"));
+    // A copy still undecided in the other component leaves the advisory open.
+    assert!(
+        text.contains("Upgrade to 2.1 fixes 2 of 4 bundled advisories and adds 1 (outcome unknown for 1 of the 4); 3 is still being checked."),
+        "{text}"
+    );
     assert!(text.contains("SQLite 1.22.10 (Linux x64): 4 advisories"));
     assert!(text.contains("Other 1.22.10 (macOS): 2 advisories"));
     assert!(text.contains("Vendor patches not checked for Other."));
@@ -2261,8 +2495,12 @@ async fn verified_conditional_incomplete_and_unknown_verdicts_stay_distinct() {
     candidate["status"] = json!("verified");
     regular["vulnerabilities"]["upgrade_paths"] = json!(["2.1"]);
     let text = compact_guidance(regular.clone()).await;
-    assert!(text.contains("Upgrade: fixture 2.1 (SQLite 3.10) fixes 4 of 4"));
-    assert!(!text.contains("Candidate fix version"));
+    assert!(
+        text.contains("Upgrade to 2.1 (SQLite 3.10) fixes all 4 bundled advisories (verified)."),
+        "{text}"
+    );
+    // The bundled sentence names the verified version once.
+    assert!(!text.contains("Version 2.1"), "{text}");
     assert!(!text.contains("Upstream:"));
     regular["vulnerabilities"]["upgrade_paths"] = json!([]);
     for (status, check, expected) in [
@@ -2278,8 +2516,8 @@ async fn verified_conditional_incomplete_and_unknown_verdicts_stay_distinct() {
             "non_affecting",
             "other checks failed or incomplete",
         ),
-        ("unverified", "unknown", "unverified"),
-        ("future", "unknown", "verdict unknown"),
+        ("unverified", "unknown", "2.1 is unverified"),
+        ("future", "unknown", "2.1 has an unknown verdict"),
     ] {
         let candidate = &mut regular["vulnerabilities"]["upgrade_guidance"]["candidates"][0];
         candidate["status"] = json!(status);
@@ -2393,9 +2631,95 @@ async fn verbose_guidance_distinguishes_unchecked_ids_and_pending_packages() {
     let release = |ids: Vec<&str>| json!({"component":"SQLite","advisory_ids":ids,"fixed_release":"3.10","newest_release":"3.11","checked_at":"2026-12-15T00:00:00Z"});
     regular["vulnerabilities"]["upgrade_guidance"]["upstream_releases"] =
         json!([release(vec!["A"]), release(vec!["B", "C"])]);
-    let text = render(regular).await;
+    let text = render(regular.clone()).await;
     assert!(text.contains("Fixed in 3.10: A, B, C"));
     assert!(text.contains("Incomplete check: A. Tags unavailable. Retry."));
+    // The hint follows the releases, before a check about no listed component.
+    regular["vulnerabilities"]["upgrade_guidance"]["coverage_gaps"][0]["advisory_id"] =
+        json!("OTHER");
+    let text = render(regular.clone()).await;
+    let hint = text.find("    An upstream fix helps only once").unwrap();
+    assert!(
+        text.find("Fixed in 3.10: A, B, C").unwrap() < hint,
+        "{text}"
+    );
+    assert!(
+        hint < text.find("Incomplete check: OTHER.").unwrap(),
+        "{text}"
+    );
+    // The opening already says that there is no newer release.
+    regular["vulnerabilities"]["upgrade_guidance"]["status"] = json!("no_newer_stable_release");
+    let text = render(regular).await;
+    assert!(text.contains("Fixed in 3.10: A, B, C"), "{text}");
+    assert!(!text.contains("An upstream fix helps only once"), "{text}");
+}
+
+#[tokio::test]
+async fn upstream_fix_hint_stays_for_a_library_that_no_upgrade_was_compared_with() {
+    let mut regular = page(&[], 0, None, false);
+    summary(&mut regular, 0, &["CVE-liba", "CVE-libb"]);
+    let report = &mut regular["vulnerabilities"];
+    report["upgrade_paths"] = json!([]);
+    let first = report["bundled"]["groups"][0].clone();
+    let group = |component: &str, platform: &str, profile: &str, score: f64| {
+        let ids = [format!("CVE-{component}")];
+        let mut own = first.clone();
+        own["component"] = json!(component);
+        own["platform"] = json!(platform);
+        own["advisory_count"] = json!(1);
+        own["advisory_ids"] = json!(ids);
+        own["component_severity"] = json!({"highest_score":score,"scores":[
+            {"band":"medium","score":score,"score_type":"CVSS_V3","advisory_ids":ids}
+        ]});
+        own["replacement_check"] = json!({
+            "verified_versions":[],"verified_profiles":[],"unverified_profiles":[profile],"message":null
+        });
+        own
+    };
+    // Only x86-64 was compared, so liba has no upgrade row.
+    report["summary"]["bundled_group_count"] = json!(2);
+    report["bundled"]["groups"] = json!([
+        group("liba", "manylinux_2_28_aarch64", "linux-arm64", 6.0),
+        group("libb", "manylinux_2_28_x86_64", "linux-x64", 5.0),
+    ]);
+    let release = |component: &str| {
+        json!({
+            "component":component,"advisory_ids":[format!("CVE-{component}")],"fixed_release":"1.2",
+            "newest_release":"1.3","checked_at":"2026-12-15T00:00:00Z"
+        })
+    };
+    report["upgrade_guidance"] = json!({
+        "status":"no_verified_replacement","coverage_gaps":[],
+        "upstream_releases":[release("liba"), release("libb")],
+        "candidates":[{
+            "status":"partial","version":"9.0","package_check":"non_affecting","coverage_gaps":[],
+            "components":[{
+                "component":"libb","installed_versions":["1"],"candidate_versions":["1.2"],
+                "cleared_advisory_count":1,"remaining_advisory_ids":[],"unresolved_advisory_ids":[],
+                "introduced_advisory_ids":["CVE-new"],"unresolved_candidate_advisory_ids":[]
+            }]
+        }]
+    });
+    let outcome = input("pypi:fixture@2.0.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&Fixture::new([Ok(regular)]))
+        .await
+        .unwrap();
+    let text = outcome.text(githits_tools::VulnerabilityTextOptions {
+        syntax: githits_tools::VulnerabilitySyntax::Cli,
+        verbose: true,
+        color: false,
+        width: 200,
+    });
+    let hint = "    An upstream fix helps only once this package ships a build that includes it.";
+    let lines: Vec<_> = text.lines().collect();
+    let hints: Vec<_> = (0..lines.len()).filter(|at| lines[*at] == hint).collect();
+    let [at] = hints[..] else { panic!("{text}") };
+    assert_eq!(lines[at - 1], "    Fixed in 1.2: CVE-liba", "{text}");
+    assert!(lines[at + 1].starts_with("  libb "), "{text}");
+    let upgrades = lines.iter().filter(|line| line.starts_with("    Upgrade"));
+    assert_eq!(upgrades.count(), 1, "{text}");
 }
 
 #[tokio::test]
@@ -2455,13 +2779,10 @@ async fn cli_offers_a_direct_report_without_publications() {
         color: false,
         width: 80,
     };
-    assert!(report.text(options).contains("Full advisory report: githits vulns --verbose --json -- 'GHSA-direct'\nFull reports: add --details for selected package advisories."));
-    let narrow = report.text(VulnerabilityTextOptions {
-        width: 60,
-        ..options
-    });
     assert!(
-        narrow.contains("Full advisory report:\ngithits vulns --verbose --json -- 'GHSA-direct'\n")
+        report
+            .text(options)
+            .contains("Use --details for full advisory texts.")
     );
     assert!(
         !report
@@ -2514,7 +2835,7 @@ async fn related_only_reports_offer_the_cli_action_and_keep_verbose_fix_commits(
             let api = Fixture::new([Ok(regular.clone())]);
             let mut args = input("vcpkg:curl@8.19.0#0", Format::Text);
             args.verbose = Some(verbose);
-            let report = args.prepare_for(syntax).unwrap().run(&api).await.unwrap();
+            let report = args.prepare().unwrap().run(&api).await.unwrap();
             let text = report.text(VulnerabilityTextOptions {
                 syntax,
                 verbose,
@@ -2522,9 +2843,9 @@ async fn related_only_reports_offer_the_cli_action_and_keep_verbose_fix_commits(
                 width: 80,
             });
             if syntax == VulnerabilitySyntax::Cli {
-                assert!(text.contains("Full advisory report: githits vulns --verbose --json -- 'CVE-related'\nFull reports: add --details for selected package and Related advisories."));
+                assert!(text.contains("Use --details for full advisory texts."));
             } else {
-                assert!(text.contains("use details=true"));
+                assert!(text.contains("Use details=true for full advisory texts."));
                 assert!(!text.contains("githits vulns"));
             }
             assert!(text.contains("Upstream fix verified in vcpkg source: 8.20.0#0"));
@@ -2569,7 +2890,7 @@ async fn package_and_related_links_prefer_originals_and_share_numbered_reference
             let api = Fixture::new([Ok(regular.clone())]);
             let mut args = input("npm:fixture@2", Format::Text);
             args.verbose = Some(verbose);
-            let report = args.prepare_for(syntax).unwrap().run(&api).await.unwrap();
+            let report = args.prepare().unwrap().run(&api).await.unwrap();
             let text = report.text(VulnerabilityTextOptions {
                 syntax,
                 verbose,
@@ -2598,7 +2919,7 @@ async fn package_and_related_links_prefer_originals_and_share_numbered_reference
                 assert_eq!(first["evidence"][0]["commitSha"], "0123456789abcdef");
                 assert_eq!(first["advisoryPublications"][0]["originalId"], "CVE-x");
             } else {
-                assert!(text.contains("GITHUB_PROJECT  https://example.test/project"));
+                assert!(text.contains("GitHub  https://example.test/project"));
                 assert_eq!(first["sourcePublisher"], "GITHUB_PROJECT");
                 assert_eq!(data["related"]["advisories"][0]["sourceId"], "CVE-x");
                 assert!(first.get("evidence").is_none());
@@ -2679,7 +3000,7 @@ async fn source_failures_are_distinct_from_missing_records_and_protocol_errors()
 async fn source_misses_and_dropped_connections_preserve_assessment_and_coverage() {
     let mut regular = page(&[row("GHSA-x")], 1, None, false);
     summary(&mut regular, 1, &[]);
-    regular["vulnerabilities"]["summary"]["coverage_gaps"] = json!([{"check":"release","reason":"unavailable","advisory_id":"GHSA-x","message":"Tags unavailable.","next_step":"Retry.","retry_at":null}]);
+    regular["vulnerabilities"]["summary"]["coverage_gaps"] = json!([{"advisory_count":null,"sample_advisory_ids":null,"check":"release","reason":"unavailable","advisory_id":"GHSA-x","message":"Tags unavailable.","next_step":"Retry.","retry_at":null}]);
     for response in [
         Ok(
             json!({"requested_id":"GHSA-x","advisory":null,"affected_packages":null,"diagnostics":[{"section":"advisory","code":"NOT_FOUND","message":"missing","retryable":false,"candidate_ids":null,"candidate_ids_truncated":null,"path":null}]}),
@@ -2821,7 +3142,7 @@ async fn source_checks_keep_empty_and_partial_independent_of_findings() {
                         "lastSuccessAt":null,"lastFullSuccessAt":null}
                 ])
             );
-            assert!(text.contains("CVE compatible import: no records,\n  refresh partial, success 2026-01-02\n  00:00Z\nOSV repository: partial"),"{text}");
+            assert!(text.contains("CVE List: no records (last update\n  incomplete); last updated 2026-01-02\n  00:00Z\nOSV repository data: only partly read"),"{text}");
         } else {
             assert_eq!(
                 summary["corpusChecks"],
@@ -2831,7 +3152,7 @@ async fn source_checks_keep_empty_and_partial_independent_of_findings() {
                 })
             );
             assert!(
-                text.contains("Empty: CVE (refresh partial) | Partial:\n  OSV repo"),
+                text.contains("Advisory sources: no records in CVE List\n  (last update incomplete); only partly\n  read: OSV repository data."),
                 "{text}"
             );
         }
@@ -2870,12 +3191,12 @@ async fn disagreement_follows_the_disputed_row_in_short_and_long_lists() {
             security["assessment_reasons"] = reasons.clone();
             security["assessment_complete"] = json!(!gap);
             if gap {
-                security["coverage_gaps"] = json!([{"check":"release","reason":"unavailable","advisory_id":"GHSA-other","message":"Tags unavailable.","next_step":"Retry.","retry_at":null}]);
+                security["coverage_gaps"] = json!([{"advisory_count":null,"sample_advisory_ids":null,"check":"release","reason":"unavailable","advisory_id":"GHSA-other","message":"Tags unavailable.","next_step":"Retry.","retry_at":null}]);
             }
             for syntax in [Cli, Mcp] {
                 let api = Fixture::new([Ok(report.clone())]);
                 let outcome = input("npm:fixture@2.0.0", Format::Text)
-                    .prepare_for(syntax)
+                    .prepare()
                     .unwrap()
                     .run(&api)
                     .await
@@ -2980,7 +3301,10 @@ async fn filtered_zero_distinguishes_affected_from_no_matches() {
                     verbose: false,
                 });
                 let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-                assert!(text.contains("Partial: OSV repo"), "{text}");
+                assert!(
+                    text.contains("only partly read: OSV repository data."),
+                    "{text}"
+                );
                 assert!(text.contains(headline), "{text}");
                 assert!(
                     text.contains("No affected dependency finding matches the severity filter."),
@@ -3021,7 +3345,7 @@ async fn disagreement_names_only_filters_excluding_affected_rows() {
                 report["filters"]["min_severity"] = json!(severity);
                 report["filters"]["include_withdrawn"] = json!(true);
                 let outcome = request
-                    .prepare_for(syntax)
+                    .prepare()
                     .unwrap()
                     .run(&Fixture::new([Ok(report.clone())]))
                     .await
@@ -3066,7 +3390,7 @@ async fn disagreement_names_only_filters_excluding_affected_rows() {
 }
 
 #[tokio::test]
-async fn long_lookup_stays_on_one_line_and_keeps_the_separator() {
+async fn lists_every_grouped_advisory() {
     use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
     let mut report = page(&[], 0, None, false);
     summary(&mut report, 0, &[]);
@@ -3076,7 +3400,7 @@ async fn long_lookup_stays_on_one_line_and_keeps_the_separator() {
     let gaps: Vec<_> = ids
         .iter()
         .map(|id| {
-            json!({"check":"shipped_components","reason":"invalid_range",
+            json!({"advisory_count":null,"sample_advisory_ids":null,"check":"shipped_components","reason":"invalid_range",
                 "message":format!("{id} — The range is invalid."),
                 "next_step":"Check the publisher's ranges.",
                 "advisory_id":id,"retry_at":null})
@@ -3099,19 +3423,23 @@ async fn long_lookup_stays_on_one_line_and_keeps_the_separator() {
     let lines: Vec<_> = text.lines().collect();
     let row = lines
         .iter()
-        .position(|line| *line == "10 unresolved advisory checks")
+        .position(|line| *line == "10 undecided advisories")
         .unwrap_or_else(|| panic!("{text}"));
-    // The command pastes as one line; a leading-dash ID keeps the `--` separator.
-    let command = format!("  Details: githits vulns -- {}", ids.join(" "));
-    assert!(command.len() > 80);
     assert_eq!(
-        lines[row + 1..row + 4],
-        [
-            "  The range is invalid. Check the publisher's ranges.",
-            command.as_str(),
-            "Use --verbose for complete evidence.",
-        ],
-        "{text}"
+        lines[row + 1],
+        "  The range is invalid. Check the publisher's ranges."
+    );
+    let listed = lines[row + 2..]
+        .iter()
+        .map(|line| line.trim())
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert_eq!(
+        listed,
+        format!(
+            "IDs: {}  Use --verbose for complete evidence.",
+            ids.join(", ")
+        )
     );
     assert!(!text.contains("not shown"));
 }
@@ -3144,7 +3472,7 @@ async fn verbose_text_prints_each_evidence_row_and_shared_repository_check_once(
     let mut args = input("npm:fixture@2.0.0", Format::Text);
     args.verbose = Some(true);
     let text = args
-        .prepare_for(VulnerabilitySyntax::Cli)
+        .prepare()
         .unwrap()
         .run(&api)
         .await
@@ -3162,16 +3490,18 @@ async fn verbose_text_prints_each_evidence_row_and_shared_repository_check_once(
         "{text}"
     );
     assert!(text.contains(
-        "Repository check referenced below:\n  Repository: https://github.com/example/mono @0123456789ab (release)\n  Checked: 2026-12-23 12:18Z; source current.\n"
+        "Repository check referenced below:\n  Repository: https://github.com/example/mono @0123456789ab (release)\n  Checked: 2026-12-23 12:18Z; source current.\n  Evaluated: 2026-12-22 14:33Z\n"
     ));
     assert_eq!(text.matches("github.com/example/mono").count(), 1, "{text}");
-    assert!(text.contains("      Evaluated: 2026-12-22 14:33Z (repository check above)"));
+    // The usual time is stated once with the check.
+    assert_eq!(text.matches("2026-12-22 14:33Z").count(), 1, "{text}");
+    assert!(text.contains("| CVE-one | affected | repository check above\n"));
     // Only rows that share the hoisted check point back to it.
     assert!(text.contains(
-        "| CVE-two | affected\n      Evaluated: 2026-12-16 19:33Z (repository check above)\n"
+        "| CVE-two | affected | repository check above\n      Evaluated: 2026-12-16 19:33Z\n"
     ));
     assert!(text.contains("| CVE-two | affected\n      Evaluated: 2026-12-16 19:33Z\n"));
-    assert!(text.contains("| CVE-four | affected\n      Repository check above.\n"));
+    assert!(text.contains("| CVE-four | affected | repository check above\n"));
     assert!(text.contains(
         "      Repository: https://github.com/example/other @0123456789ab (release)\n      Checked: 2026-12-23 12:18Z; source current.\n      Evaluated: 2026-12-16 19:33Z"
     ), "{text}");
@@ -3179,5 +3509,1051 @@ async fn verbose_text_prints_each_evidence_row_and_shared_repository_check_once(
     // The headline carries the publication date; no separate row repeats it.
     assert!(!text.contains("    published"));
     // Each original ID appears once in the sources list, with its publishers.
-    assert!(text.contains("GHSA-x (GITHUB_PROJECT, OSV) - https://example.test/GHSA-x"));
+    assert!(text.contains("GitHub, OSV: https://example.test/GHSA-x"));
+}
+
+/// Text ranks findings by score inside a severity band. JSON keeps the newest first.
+#[tokio::test]
+async fn text_orders_findings_by_score_and_json_by_date() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let finding = |id: &str, score: f64, published: &str| {
+        let mut finding = row(id);
+        finding["severity_score"] = json!(score);
+        finding["published_at"] = json!(published);
+        finding
+    };
+    let mut report = page(
+        &[
+            finding("GHSA-b", 7.5, "2026-03-03T00:00:00Z"),
+            finding("GHSA-a", 7.5, "2025-03-03T00:00:00Z"),
+            finding("GHSA-c", 8.1, "2024-03-03T00:00:00Z"),
+        ],
+        3,
+        None,
+        false,
+    );
+    summary(&mut report, 3, &[]);
+    let json = input("npm:fixture@2.0.0", Format::Json)
+        .prepare()
+        .unwrap()
+        .run(&Fixture::new([Ok(report.clone())]))
+        .await
+        .unwrap()
+        .json();
+    let ids: Vec<_> = json["advisories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["GHSA-b", "GHSA-a", "GHSA-c"]);
+    let text = input("npm:fixture@2.0.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&Fixture::new([Ok(report)]))
+        .await
+        .unwrap()
+        .text(VulnerabilityTextOptions {
+            syntax: VulnerabilitySyntax::Cli,
+            verbose: false,
+            color: false,
+            width: 80,
+        });
+    let at = |id: &str| text.find(id).unwrap();
+    assert!(
+        at("GHSA-c") < at("GHSA-a") && at("GHSA-a") < at("GHSA-b"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn details_json_keeps_an_empty_related_source_list() {
+    let mut regular = page(&[], 0, None, false);
+    summary(&mut regular, 0, &[]);
+    regular["vulnerabilities"]["related"] =
+        page(&[], 0, None, false)["vulnerabilities"]["advisories"].take();
+    for details in [true, false] {
+        let mut args = input("npm:fixture@2", Format::Json);
+        args.details = Some(details);
+        let data = args
+            .prepare()
+            .unwrap()
+            .run(&Fixture::new([Ok(regular.clone())]))
+            .await
+            .unwrap()
+            .json();
+        assert_eq!(
+            data["related"].get("sourceDetails"),
+            details.then_some(&json!([]))
+        );
+    }
+}
+
+#[tokio::test]
+async fn json_keeps_installed_versions_and_grouped_gap_counts() {
+    let mut regular = guidance_report();
+    regular["vulnerabilities"]["summary"]["coverage_gaps"] = json!([{
+        "check":"shipped_components","reason":"release_line_not_assessed","message":"Not assessed.",
+        "next_step":"Check the notice.","retry_at":null,"advisory_id":null,
+        "advisory_count":78,"sample_advisory_ids":["CVE-1","CVE-2"]
+    }]);
+    let mut args = input("npm:fixture@2.0.0", Format::Json);
+    args.verbose = Some(true);
+    let bundled = page(&[row("A"), row("B"), row("C"), row("D")], 4, None, true);
+    let data = args
+        .prepare()
+        .unwrap()
+        .run(&Fixture::new([Ok(regular), Ok(bundled)]))
+        .await
+        .unwrap()
+        .json();
+    let gap = &data["summary"]["coverageGaps"][0];
+    assert_eq!(gap["advisoryCount"], 78);
+    assert_eq!(gap["sampleAdvisoryIds"], json!(["CVE-1", "CVE-2"]));
+    assert_eq!(
+        data["bundledUpgradeGuidance"]["candidates"][0]["components"][0]["installedVersions"],
+        json!(["1.0"])
+    );
+}
+
+/// Several components can share an advisory, and each counts once at its
+/// highest severity. The sentence is the TypeScript opening for opencv-python.
+#[tokio::test]
+async fn headline_counts_each_bundled_advisory_once() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let mut regular = page(&[], 0, None, false);
+    summary(&mut regular, 0, &["A", "B"]);
+    let groups = regular["vulnerabilities"]["bundled"]["groups"]
+        .as_array_mut()
+        .unwrap();
+    let mut second = groups[0].clone();
+    second["component"] = json!("FFmpeg");
+    second["advisory_ids"] = json!(["B", "C"]);
+    second["component_severity"] = json!({"highest_score":9.8,"scores":[
+        {"band":"critical","score":9.8,"score_type":"CVSS_V3","advisory_ids":["B"]},
+        {"band":"low","score":2.0,"score_type":"CVSS_V3","advisory_ids":["C"]}
+    ]});
+    groups.push(second);
+    regular["vulnerabilities"]["summary"]["bundled_group_count"] = json!(2);
+    regular["vulnerabilities"]["summary"]["bundled_advisory_count"] = json!(3);
+    let text = input("npm:fixture@2.0.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&Fixture::new([Ok(regular)]))
+        .await
+        .unwrap()
+        .text(VulnerabilityTextOptions {
+            syntax: VulnerabilitySyntax::Cli,
+            verbose: false,
+            color: false,
+            width: 80,
+        });
+    assert!(
+        text.starts_with(concat!(
+            "fixture @ 2.0.0 | npm\n",
+            "3 advisories affect bundled components (1 critical, 1 low, 1 unrated); none are\n",
+            "known to affect the package itself.\n",
+        )),
+        "{text}"
+    );
+}
+
+/// Advisories without a rating rank as one band, however the backend names it
+/// and also when it sends no severity for one.
+#[tokio::test]
+async fn verbose_text_ranks_unrated_advisories_as_one_band() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let ids = ["Z", "M", "A", "HIGH"];
+    let mut regular = page(&[], 0, None, false);
+    summary(&mut regular, 0, &ids);
+    regular["vulnerabilities"]["upgrade_paths"] = json!([]);
+    regular["vulnerabilities"]["bundled"]["groups"][0]["component_severity"] = json!({"highest_score":7.5,"scores":[
+        {"band":"unscored","score":null,"score_type":null,"advisory_ids":["Z"]},
+        {"band":"unrated","score":null,"score_type":null,"advisory_ids":["A"]},
+        {"band":"high","score":7.5,"score_type":"CVSS_V3","advisory_ids":["HIGH"]}
+    ]});
+    let mut args = input("npm:fixture@2.0.0", Format::Text);
+    args.verbose = Some(true);
+    let report = args
+        .prepare()
+        .unwrap()
+        .run(&Fixture::new([Ok(regular)]))
+        .await
+        .unwrap();
+    let text = report.text(VulnerabilityTextOptions {
+        syntax: VulnerabilitySyntax::Cli,
+        verbose: true,
+        color: false,
+        width: 80,
+    });
+    let order: Vec<_> = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("    "))
+        .filter_map(|line| line.split([' ', '[']).next())
+        .filter(|id| ids.contains(id))
+        .collect();
+    assert_eq!(order, ["HIGH", "A", "M", "Z"], "{text}");
+}
+
+/// One component affects five of six platforms, so its row names them. One of
+/// the five has fewer advisories.
+#[tokio::test]
+async fn rows_of_many_platforms_wrap_within_the_width() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let ids: Vec<_> = (1..=9).map(|n| format!("CVE-2026-1000{n}")).collect();
+    let mut regular = page(&[], 0, None, false);
+    let all: Vec<_> = ids.iter().map(String::as_str).collect();
+    summary(&mut regular, 0, &all);
+    regular["vulnerabilities"]["upgrade_paths"] = json!([]);
+    let base = regular["vulnerabilities"]["bundled"]["groups"][0].clone();
+    let group = |component: &str, platform: &str, ids: &[&str]| {
+        let mut group = base.clone();
+        group["component"] = json!(component);
+        group["platform"] = json!(platform);
+        group["advisory_count"] = json!(ids.len());
+        group["advisory_ids"] = json!(ids);
+        group["component_severity"] = json!({"highest_score":7.5,"scores":[
+            {"band":"high","score":7.5,"score_type":"CVSS_V3","advisory_ids":ids}
+        ]});
+        group
+    };
+    let mut groups: Vec<_> = [
+        "manylinux_2_28_x86_64",
+        "manylinux_2_28_aarch64",
+        "musllinux_1_2_x86_64",
+        "macosx_11_0_arm64",
+    ]
+    .iter()
+    .map(|platform| group("OpenSSL", platform, &all))
+    .collect();
+    groups.push(group("OpenSSL", "win_arm64", &all[..7]));
+    groups.push(group("zlib", "win_amd64", &all[..1]));
+    regular["vulnerabilities"]["bundled"]["groups"] = json!(groups);
+    regular["vulnerabilities"]["summary"]["bundled_group_count"] = json!(groups.len());
+    let report = input("pypi:fixture@2.0.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&Fixture::new([Ok(regular)]))
+        .await
+        .unwrap();
+    let text = |width| {
+        report.text(VulnerabilityTextOptions {
+            syntax: VulnerabilitySyntax::Cli,
+            verbose: false,
+            color: false,
+            width,
+        })
+    };
+    let narrow = text(60);
+    assert!(
+        narrow.lines().all(|line| line.chars().count() <= 60),
+        "{narrow}"
+    );
+    assert!(
+        narrow.contains(concat!(
+            "  OpenSSL 1.22.10 (manylinux_2_28_x86_64,\n",
+            "  manylinux_2_28_aarch64, musllinux_1_2_x86_64,\n",
+            "  macosx_11_0_arm64): 9 advisories, 9 high (highest 7.5)\n",
+            "    IDs: CVE-2026-10001, CVE-2026-10002, CVE-2026-10003,\n",
+            "    CVE-2026-10004, CVE-2026-10005, CVE-2026-10006,\n",
+            "    CVE-2026-10007, CVE-2026-10008, CVE-2026-10009\n",
+            "    win_arm64: 7 of these advisories (highest 7.5), all but\n",
+            "    CVE-2026-10008, CVE-2026-10009\n",
+            "  zlib 1.22.10 (win_amd64): 1 advisory, 1 high (highest 7.5)\n",
+        )),
+        "{narrow}"
+    );
+    // Wrapping only moves words to other lines.
+    let words = |text: &str| {
+        text.split_whitespace()
+            .map(String::from)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(words(&narrow), words(&text(1000)));
+}
+
+/// Only PyPI releases ship several wheels, and compact JSON has no comparison per platform.
+#[tokio::test]
+async fn requests_upgrades_per_platform_only_where_the_layout_shows_them() {
+    for (registry, format, verbose, details, expected) in [
+        ("pypi", Format::Text, false, false, true),
+        ("pypi", Format::Text, true, false, true),
+        ("pypi", Format::Json, false, false, false),
+        ("pypi", Format::Json, true, false, true),
+        ("pypi", Format::Json, false, true, true),
+        ("npm", Format::Text, true, false, false),
+        ("npm", Format::Json, true, false, false),
+    ] {
+        let mut report = page(&[], 0, None, false);
+        summary(&mut report, 0, &[]);
+        report["package"]["registry"] = json!(registry);
+        let api = Fixture::new([Ok(report)]);
+        let mut args = input(&format!("{registry}:fixture@2.0.0"), format);
+        args.verbose = Some(verbose);
+        args.details = Some(details);
+        args.prepare().unwrap().run(&api).await.unwrap();
+        let calls = api.calls.lock().unwrap();
+        assert!(
+            calls[0]
+                .fields
+                .contains(&VulnerabilityGroup::UpgradePathDetails)
+        );
+        assert_eq!(
+            calls[0]
+                .fields
+                .contains(&VulnerabilityGroup::UpgradeProfiles),
+            expected,
+            "{registry} {format:?} verbose={verbose} details={details}"
+        );
+    }
+}
+
+/// The unknown scope answers its own question: nothing is undecided only when
+/// the backend says so.
+#[tokio::test]
+async fn unknown_scope_says_when_nothing_is_undecided() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let settled = "No advisories are undecided for this version.";
+    let filtered = "No undecided advisories match the severity filter.";
+    let clean = "No known advisories affect this version, and none are undecided.";
+    for kept in [false, true] {
+        for (affected, outside, severity, expected) in [
+            (1, json!(0), None, Some(settled)),
+            (1, json!(null), None, None),
+            (1, json!(0), Some("high"), Some(filtered)),
+            (1, json!(null), Some("high"), None),
+            (0, json!(0), None, Some(clean)),
+            (0, json!(null), None, None),
+        ] {
+            let mut report = page(&[], 0, None, false);
+            summary(&mut report, affected, &[]);
+            report["filters"]["advisory_scope"] = json!("unknown");
+            report["filters"]["min_severity"] = json!(severity);
+            let evidence = &mut report["vulnerabilities"];
+            evidence["summary"]["assessment_complete"] = json!(true);
+            if affected == 0 {
+                evidence["summary"]["assessment_status"] = json!("non_affecting");
+                evidence["summary"]["current_version_affected"] = json!(false);
+            }
+            evidence["upgrade_paths"] = json!([]);
+            evidence["component_coverage"] = json!([]);
+            evidence["undecided_outside_components_count"] = outside.clone();
+            // The backend keeps a check after its advisories are all decided.
+            if kept {
+                evidence["summary"]["coverage_gaps"] = json!([{
+                    "check":"shipped_components","reason":"invalid_range",
+                    "message":"The range is unusable.","next_step":"Check it.","retry_at":null,
+                    "advisory_id":null,"advisory_count":1,"sample_advisory_ids":["A"],
+                    "undecided_advisory_ids":[]
+                }]);
+            }
+            let mut query = input("npm:fixture@2.0.0", Format::Text);
+            query.advisory_scope = Some("unknown".into());
+            query.min_severity = severity.map(Into::into);
+            let text = query
+                .prepare()
+                .unwrap()
+                .run(&Fixture::new([Ok(report)]))
+                .await
+                .unwrap()
+                .text(VulnerabilityTextOptions {
+                    syntax: VulnerabilitySyntax::Cli,
+                    verbose: false,
+                    color: false,
+                    width: 300,
+                });
+            for answer in [settled, filtered, clean] {
+                assert_eq!(
+                    text.contains(answer),
+                    expected == Some(answer),
+                    "{affected} {outside} {severity:?}: {answer}\n{text}"
+                );
+            }
+        }
+    }
+}
+
+/// The undecided list names the bundled components that alone leave a finding
+/// open, after the package's own, and prints no general reason under them.
+#[tokio::test]
+async fn undecided_scope_says_what_is_only_about_bundled_components() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let ids = ["A", "B", "C"];
+    let undecided = ids.map(|id| {
+        let mut finding = row(id);
+        finding["assessment_status"] = json!("unknown");
+        finding["assessment_complete"] = json!(false);
+        finding
+    });
+    let mut report = page(&undecided, 3, None, false);
+    summary(&mut report, 1, &[]);
+    report["filters"]["advisory_scope"] = json!("unknown");
+    let evidence = &mut report["vulnerabilities"];
+    evidence["upgrade_paths"] = json!([]);
+    evidence["summary"]["unknown_vulnerability_count"] = json!(3);
+    evidence["undecided_outside_components_count"] = json!(1);
+    evidence["component_coverage"] = json!([{
+        "component":"krb5","component_version":"1.21","platform":"linux-x64",
+        "unresolved_advisory_count":2,"continuing_advisory_count":0,
+        "member_count":1,"unchecked_vendor_patch_member_count":0,
+        "advisory_ids":["A","C"],"version_matched_advisory_ids":[],
+        "version_matched_severity":{
+            "highest_score":null,"critical":0,"high":0,"medium":0,"low":0,"unscored":0
+        },
+        "distribution_origins":[]
+    }]);
+    for verbose in [false, true] {
+        let mut query = input("npm:fixture@2.0.0", Format::Text);
+        query.advisory_scope = Some("unknown".into());
+        query.verbose = Some(verbose);
+        let text = query
+            .prepare()
+            .unwrap()
+            .run(&Fixture::new([Ok(report.clone())]))
+            .await
+            .unwrap()
+            .text(VulnerabilityTextOptions {
+                syntax: VulnerabilitySyntax::Cli,
+                verbose,
+                color: false,
+                width: 300,
+            });
+        assert!(
+            text.contains("Showing 3 undecided advisories, 2 of them only for bundled components."),
+            "{text}"
+        );
+        let heading = text
+            .find("Undecided for bundled krb5 1.21 (Linux x64):")
+            .unwrap_or_else(|| panic!("{text}"));
+        let at = |id: &str| {
+            text.find(&format!("  {id}  "))
+                .unwrap_or_else(|| panic!("{text}"))
+        };
+        assert!(
+            at("B") < heading && heading < at("A") && heading < at("C"),
+            "{text}"
+        );
+        assert_eq!(
+            text.matches("Some advisory results could not be determined")
+                .count(),
+            1,
+            "{text}"
+        );
+    }
+}
+
+/// A release where one bundled advisory possibly applies and others are open.
+#[tokio::test]
+async fn compact_text_separates_possibly_affected_from_undecided_components() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let mut report = page(&[], 0, None, false);
+    summary(&mut report, 0, &[]);
+    let evidence = &mut report["vulnerabilities"];
+    evidence["summary"]["assessment_status"] = json!("unknown");
+    evidence["summary"]["current_version_affected"] = json!(null);
+    evidence["upgrade_paths"] = json!([]);
+    evidence["component_coverage"] = json!([{
+        "component":"krb5","component_version":"1.21","platform":"linux-x64",
+        "unresolved_advisory_count":3,"continuing_advisory_count":0,
+        "member_count":1,"unchecked_vendor_patch_member_count":0,
+        "advisory_ids":["A","B","C"],"version_matched_advisory_ids":["A"],
+        "version_matched_severity":{
+            "highest_score":7.5,"critical":0,"high":1,"medium":0,"low":0,"unscored":0
+        },
+        "distribution_origins":[]
+    }]);
+    evidence["undecided_outside_components_count"] = json!(2);
+    let options = VulnerabilityTextOptions {
+        syntax: VulnerabilitySyntax::Mcp,
+        verbose: false,
+        color: false,
+        width: 300,
+    };
+    for scope in [None, Some("unknown")] {
+        let mut query = input("npm:fixture@2.0.0", Format::Text);
+        query.advisory_scope = scope.map(Into::into);
+        let mut response = report.clone();
+        response["filters"]["advisory_scope"] = json!(scope.unwrap_or("affected"));
+        let api = Fixture::new([Ok(response)]);
+        let text = query
+            .prepare()
+            .unwrap()
+            .run(&api)
+            .await
+            .unwrap()
+            .text(options);
+        let shown = scope.is_none();
+        // Only a scope that shows bundled components has a section for them;
+        // otherwise the advisory stays in the undecided count.
+        assert_eq!(
+            text.contains("Possibly affected bundled components (Linux x64)"),
+            shown,
+            "{text}"
+        );
+        assert_eq!(
+            text.contains("krb5 1.21: 1 advisory, 1 high (highest 7.5)"),
+            shown,
+            "{text}"
+        );
+        let undecided = if shown { "2 other" } else { "3" };
+        assert!(
+            text.contains(&format!("whether {undecided} bundled advisories apply")),
+            "{text}"
+        );
+        assert!(!text.contains("No known advisories"), "{text}");
+    }
+}
+
+/// One finding whose sources disagree, as the disputed scope returns it.
+fn disputed_page() -> Value {
+    let mut finding = row("GHSA-1");
+    finding["affects_inspected_version"] = json!(false);
+    finding["assessment_status"] = json!("non_affecting");
+    finding["matched_affected_version_ranges"] = json!([]);
+    let claim = |id: &str, publisher: &str, implies: &str| {
+        json!({
+            "id":id,"source_publisher":publisher,"source_id":"GHSA-1",
+            "source_url":"https://e.test/GHSA-1","origin":"published","kind":"affected_versions",
+            "statement":format!("Statement of {id}."),"implies":implies
+        })
+    };
+    finding["analysis"] = json!({
+        "conclusion":"not_affected","reason_code":"explicit_version_claim",
+        "reason":"The project excludes 2.0.0.","open_checks":[],
+        "claims":[claim("a","osv","affected"),claim("b","github_project","non_affecting")],
+        "conflicts":[{
+            "kind":"version_ranges_disagree","claim_ids":["a","b"],
+            "decided_by_claim_id":"b","reason":"GitHits follows the project."
+        }]
+    });
+    let mut page = page(&[finding], 1, None, false);
+    summary(&mut page, 0, &[]);
+    page["filters"]["advisory_scope"] = json!("non_affecting");
+    page["filters"]["disputed_only"] = json!(true);
+    let summary = &mut page["vulnerabilities"]["summary"];
+    summary["non_affecting_vulnerability_count"] = json!(3);
+    summary["non_affecting_disagreement_count"] = json!(1);
+    summary["assessment_status"] = json!("non_affecting");
+    summary["current_version_affected"] = json!(false);
+    page
+}
+
+fn text_options(
+    syntax: githits_tools::VulnerabilitySyntax,
+) -> githits_tools::VulnerabilityTextOptions {
+    githits_tools::VulnerabilityTextOptions {
+        syntax,
+        verbose: false,
+        color: false,
+        width: 80,
+    }
+}
+
+#[tokio::test]
+async fn the_disputed_scope_lists_exclusions_with_the_reason() {
+    use githits_tools::VulnerabilitySyntax::Cli;
+    for (format, verbose, selector) in [
+        (Format::Text, false, VulnerabilityGroup::Analysis),
+        (Format::Text, true, VulnerabilityGroup::Analysis),
+        (Format::Json, false, VulnerabilityGroup::Analysis),
+        (Format::Json, true, VulnerabilityGroup::AnalysisClaims),
+    ] {
+        let api = Fixture::new([Ok(disputed_page())]);
+        let mut args = input("npm:fixture@2", format);
+        args.advisory_scope = Some("Disputed".into());
+        args.verbose = Some(verbose);
+        let report = args.prepare().unwrap().run(&api).await.unwrap();
+        {
+            let calls = api.calls.lock().unwrap();
+            assert_eq!(calls.len(), 1);
+            assert_eq!(calls[0].scope, Some(VulnerabilityScope::NonAffecting));
+            assert_eq!(calls[0].disputed_only, Some(true));
+            let analysis = [
+                VulnerabilityGroup::Analysis,
+                VulnerabilityGroup::AnalysisClaims,
+            ];
+            let own: Vec<_> = calls[0]
+                .fields
+                .iter()
+                .filter(|field| analysis.contains(field))
+                .collect();
+            assert_eq!(own, [&selector]);
+        }
+        if format == Format::Json {
+            let json = report.json();
+            assert_eq!(json["filter"]["advisoryScope"], "disputed");
+            let analysis = &json["advisories"][0]["analysis"];
+            assert_eq!(
+                analysis["conflicts"][0]["claims"][1]["sourcePublisher"],
+                "GITHUB_PROJECT"
+            );
+            assert_eq!(analysis["claims"].is_array(), verbose);
+        } else {
+            let text = report.text(text_options(Cli));
+            assert_eq!(
+                text.matches("GitHits follows the project.").count(),
+                1,
+                "{text}"
+            );
+            assert!(
+                text.contains("Scope   non-affecting advisories a package source disputes\n"),
+                "{text}"
+            );
+            assert!(!text.contains("--scope disputed"), "{text}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_affected_report_points_to_its_disputed_exclusions() {
+    use githits_tools::VulnerabilitySyntax::{Cli, Mcp};
+    let mut first = page(&[], 0, None, false);
+    summary(&mut first, 0, &[]);
+    first["vulnerabilities"]["summary"]["non_affecting_disagreement_count"] = json!(2);
+    let api = Fixture::new([Ok(first)]);
+    let query = input("npm:fixture@2", Format::Text).prepare().unwrap();
+    let report = query.run(&api).await.unwrap();
+    assert_eq!(api.calls.lock().unwrap()[0].disputed_only, None);
+    for (syntax, option) in [
+        (Cli, "--scope disputed"),
+        (Mcp, "advisory_scope=\"disputed\""),
+    ] {
+        let text = report.text(text_options(syntax));
+        let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(words.contains("2 non-affecting advisories are disputed: a package source says they affect package version 2.0.0."), "{text}");
+        assert_eq!(words.matches(option).count(), 1, "{text}");
+    }
+    assert_eq!(report.json()["summary"]["nonAffectingDisagreementCount"], 2);
+}
+
+/// A failed read names no finding, and a bundled advisory can have no analysis
+/// without one, so only the report says that some could not be read.
+fn unread() -> Value {
+    json!([{
+        "facet":"vulnerabilities.analysis","code":"BACKEND_UNAVAILABLE",
+        "detail":"Could not read it.","retryable":true
+    }])
+}
+
+fn unread_json() -> Value {
+    json!({"message":"Could not read it.","code":"UPSTREAM_ERROR","retryable":true})
+}
+
+/// JSON takes the analysis of a bundled advisory from its record. Its matches
+/// say what it affects, with `--details` alone too.
+#[tokio::test]
+async fn json_explains_bundled_advisories_from_their_records() {
+    let analysis =
+        disputed_page()["vulnerabilities"]["advisories"]["entries"][0]["analysis"].take();
+    let ids = ["explained", "failed", "without"];
+    for verbose in [false, true] {
+        for failed in [false, true] {
+            let mut first = page(&[], 0, None, false);
+            summary(&mut first, 0, &ids);
+            let open = &mut first["vulnerabilities"]["bundled"]["advisories"]["entries"][2];
+            assert_eq!(open["osv_id"], "without");
+            open["matches"]["entries"][0]["complete"] = json!(false);
+            let mut rows = ids.map(row);
+            rows[0]["analysis"] = analysis.clone();
+            let mut records = page(&rows, 3, None, true);
+            if failed {
+                records["facet_errors"] = unread();
+            }
+            let source = |id: &str| {
+                Ok(
+                    json!({"requested_id":id,"advisory":null,"affected_packages":null,"diagnostics":[]}),
+                )
+            };
+            let api = Fixture::new([
+                Ok(first),
+                Ok(records),
+                source("explained"),
+                source("failed"),
+                source("without"),
+            ]);
+            let mut args = input("npm:fixture@2", Format::Json);
+            args.details = Some(true);
+            args.verbose = Some(verbose);
+            let report = args.prepare().unwrap().run(&api).await.unwrap().json();
+            let own = report["bundledAdvisoryGroups"][0]["advisories"]
+                .as_array()
+                .unwrap();
+            assert_eq!(own.len(), 3);
+            assert_eq!(own[0]["analysis"]["claims"].as_array().unwrap().len(), 2);
+            assert_eq!(own[0]["analysis"]["conflicts"].as_array().unwrap().len(), 1);
+            for row in own {
+                assert!(row.get("analysisError").is_none(), "{row}");
+                assert_eq!(row["matches"].as_array().unwrap().len(), 1, "{row}");
+            }
+            for row in &own[1..] {
+                assert!(row.get("analysis").is_none(), "{row}");
+            }
+            assert!(own[0].get("assessmentComplete").is_none());
+            assert_eq!(own[2]["assessmentComplete"], false);
+            let expected = failed.then(unread_json);
+            assert_eq!(report.get("analysisError"), expected.as_ref());
+            let calls = api.calls.lock().unwrap();
+            for field in [
+                VulnerabilityGroup::BundledDetails,
+                VulnerabilityGroup::EvidenceReferences,
+            ] {
+                assert!(calls[0].fields.contains(&field));
+            }
+            assert!(
+                calls[1]
+                    .fields
+                    .contains(&VulnerabilityGroup::AnalysisClaims)
+            );
+        }
+    }
+}
+
+/// The verdict stands when only its explanation could not be read.
+#[tokio::test]
+async fn a_failed_analysis_read_is_reported_once() {
+    let mut first = disputed_page();
+    let explained = first["vulnerabilities"]["advisories"]["entries"][0].clone();
+    let mut other = explained.clone();
+    other["osv_id"] = json!("CVE-other");
+    other["analysis"] = json!(null);
+    first["vulnerabilities"]["advisories"]["entries"] = json!([explained, other]);
+    first["vulnerabilities"]["advisories"]["page_info"]["total_count"] = json!(2);
+    first["facet_errors"] = unread();
+    let run = async |first: Value, format, verbose| {
+        let mut args = input("npm:fixture@2", format);
+        args.advisory_scope = Some("disputed".into());
+        args.verbose = Some(verbose);
+        args.prepare()
+            .unwrap()
+            .run(&Fixture::new([Ok(first)]))
+            .await
+    };
+    for verbose in [false, true] {
+        let report = run(first.clone(), Format::Json, verbose).await.unwrap();
+        let json = report.json();
+        assert_eq!(json["analysisError"], unread_json());
+        for row in json["advisories"].as_array().unwrap() {
+            assert!(row.get("analysisError").is_none(), "{row}");
+        }
+        let report = run(first.clone(), Format::Text, verbose).await.unwrap();
+        let text = report.text(githits_tools::VulnerabilityTextOptions {
+            verbose,
+            ..text_options(githits_tools::VulnerabilitySyntax::Cli)
+        });
+        let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let said = "The analysis of some findings could not be read (UPSTREAM_ERROR); read the report again later.";
+        assert_eq!(words.matches(said).count(), usize::from(verbose), "{text}");
+    }
+
+    let mut unknown = disputed_page();
+    unknown["vulnerabilities"]["advisories"]["entries"][0]["analysis"]["conflicts"][0]["claim_ids"] =
+        json!(["a", "missing"]);
+    let error = run(unknown, Format::Text, false).await.err().unwrap();
+    assert_eq!(error.code, "PROTOCOL_ERROR");
+}
+
+fn clean_page() -> Value {
+    let publication = |id: &str, source: &str| json!({"advisory_id":id,"source":source,"advisory_url":format!("https://e.test/{id}")});
+    let mut page = page(&[], 0, None, false);
+    summary(&mut page, 0, &[]);
+    let rows = &mut page["vulnerabilities"];
+    rows["summary"]["assessment_status"] = json!("non_affecting");
+    rows["summary"]["assessment_complete"] = json!(true);
+    rows["summary"]["current_version_affected"] = json!(false);
+    rows["summary"]["non_affecting_vulnerability_count"] = json!(4);
+    rows["non_affecting_examples"] = json!({
+        "latest_advisory_modified_at":"2026-09-10T03:50:18Z",
+        "entries":[
+            {"osv_id":"GHSA-1","fixed_in_versions":["1.5.0"],"advisory_publications":[publication("GHSA-1","github_project")]},
+            {"osv_id":"GHSA-2","fixed_in_versions":["1.9.0","2.0.0"],"advisory_publications":[publication("CVE-2","osv")]},
+            {"osv_id":"GHSA-3","advisory_publications":[]},
+        ]
+    });
+    page
+}
+
+/// A compact report shows the exclusion that a fix in this release explains.
+#[tokio::test]
+async fn a_clean_report_shows_what_it_ruled_out() {
+    use githits_tools::VulnerabilitySyntax::Cli;
+    let run = async |page: Value, format, verbose| {
+        let mut args = input("npm:fixture@2.0.0", format);
+        args.verbose = Some(verbose);
+        args.prepare()
+            .unwrap()
+            .run(&Fixture::new([Ok(page)]))
+            .await
+            .unwrap()
+    };
+    let text = run(clean_page(), Format::Text, false)
+        .await
+        .text(text_options(Cli));
+    let end = "\nNon-affecting example: GHSA-2 (OSV CVE-2)\nSource-reported fix: 2.0.0\nhttps://e.test/CVE-2\nPublishers of non-affecting examples: GitHub, OSV\nLatest advisory edit: 2026-09-10\n";
+    assert!(text.ends_with(end), "{text}");
+    let report = run(clean_page(), Format::Text, true).await;
+    let text = report.text(githits_tools::VulnerabilityTextOptions {
+        verbose: true,
+        ..text_options(Cli)
+    });
+    for line in [
+        "  GHSA-1 [1] | Source-reported fixes: 1.5.0",
+        "  GHSA-2 [2] | Source-reported fixes: 1.9.0, 2.0.0",
+        "  GHSA-3",
+        "Latest advisory edit: 2026-09-10T03:50:18Z",
+    ] {
+        assert_eq!(
+            text.lines().filter(|row| *row == line).count(),
+            1,
+            "{line}: {text}"
+        );
+    }
+
+    let compact = &run(clean_page(), Format::Json, false).await.json()["summary"];
+    assert_eq!(
+        compact["samplePublishers"],
+        json!(["GITHUB_PROJECT", "OSV"])
+    );
+    assert_eq!(
+        compact["nonAffectingExamples"],
+        json!([{
+            "id":"GHSA-2","advisoryUrl":"https://e.test/CVE-2","sourcePublisher":"OSV",
+            "sourceId":"CVE-2","matchingFix":"2.0.0"
+        }])
+    );
+    let full = &run(clean_page(), Format::Json, true).await.json()["summary"];
+    assert_eq!(full["nonAffectingExamples"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        full["nonAffectingExamples"][1]["fixedIn"],
+        json!(["1.9.0", "2.0.0"])
+    );
+
+    // An affected release has findings to show instead.
+    let mut affected = clean_page();
+    summary(&mut affected, 1, &[]);
+    affected["vulnerabilities"]["advisories"] =
+        page(&[row("GHSA-9")], 1, None, false)["vulnerabilities"]["advisories"].take();
+    let report = run(affected, Format::Text, false).await;
+    assert!(
+        !report
+            .text(text_options(Cli))
+            .contains("on-affecting example")
+    );
+    assert!(
+        report.json()["summary"]
+            .get("nonAffectingExamples")
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn only_an_unfiltered_check_of_a_release_asks_for_examples() {
+    type Change = fn(&mut VulnerabilityInput);
+    let changes: [(&str, Change); 6] = [
+        ("npm:fixture@2.0.0", |_| ()),
+        ("npm:fixture", |_| ()),
+        ("npm:fixture@2.0.0", |own| {
+            own.min_severity = Some("low".into())
+        }),
+        ("npm:fixture@2.0.0", |own| {
+            own.include_withdrawn = Some(true)
+        }),
+        ("npm:fixture@2.0.0", |own| {
+            own.advisory_scope = Some("all".into())
+        }),
+        ("npm:fixture@2.0.0", |own| {
+            own.include_transitive = Some(true)
+        }),
+    ];
+    for (index, (target, change)) in changes.into_iter().enumerate() {
+        for (format, verbose, details) in MODES {
+            let api = Fixture::new([Err(ApiError::InvalidConfiguration)]);
+            let mut args = input(target, format);
+            args.verbose = Some(verbose);
+            args.details = Some(details);
+            change(&mut args);
+            let _ = args.prepare().unwrap().run(&api).await;
+            let calls = api.calls.lock().unwrap();
+            let asked = calls[0]
+                .fields
+                .contains(&VulnerabilityGroup::NonAffectingExamples);
+            let case = format!("case {index}, verbose {verbose}, details {details}");
+            assert_eq!(asked, index == 0, "{case}");
+            assert!(
+                !calls[0]
+                    .fields
+                    .contains(&VulnerabilityGroup::UpstreamAdvisories),
+                "{case}"
+            );
+        }
+    }
+}
+
+/// Format, verbose and details of each view.
+const MODES: [(Format, bool, bool); 8] = [
+    (Format::Text, false, false),
+    (Format::Text, true, false),
+    (Format::Text, false, true),
+    (Format::Text, true, true),
+    (Format::Json, false, false),
+    (Format::Json, true, false),
+    (Format::Json, false, true),
+    (Format::Json, true, true),
+];
+
+/// Without an example the report still says how recent its data is.
+#[tokio::test]
+async fn a_clean_report_without_examples_keeps_the_latest_edit() {
+    use githits_tools::VulnerabilitySyntax::Cli;
+    let mut empty = clean_page();
+    empty["vulnerabilities"]["non_affecting_examples"]["entries"] = json!([]);
+    for verbose in [false, true] {
+        let mut args = input("npm:fixture@2.0.0", Format::Text);
+        args.verbose = Some(verbose);
+        let api = Fixture::new([Ok(empty.clone())]);
+        let report = args.prepare().unwrap().run(&api).await.unwrap();
+        let text = report.text(githits_tools::VulnerabilityTextOptions {
+            verbose,
+            ..text_options(Cli)
+        });
+        assert_eq!(text.matches("Latest advisory edit: 2026-09-10").count(), 1);
+        assert!(!text.to_lowercase().contains("example"), "{text}");
+        assert!(!text.contains("Source-reported"), "{text}");
+        let mut args = input("npm:fixture@2.0.0", Format::Json);
+        args.verbose = Some(verbose);
+        let api = Fixture::new([Ok(empty.clone())]);
+        let report = args.prepare().unwrap().run(&api).await.unwrap();
+        let summary = &report.json()["summary"];
+        assert_eq!(summary["latestAdvisoryModifiedAt"], "2026-09-10T03:50:18Z");
+        for absent in ["nonAffectingExamples", "samplePublishers"] {
+            assert!(summary.get(absent).is_none(), "{summary}");
+        }
+    }
+}
+
+/// The request failed, so the caller gets its code and whether to retry. A null
+/// page without an error is only unavailable evidence.
+#[tokio::test]
+async fn a_port_whose_upstream_could_not_be_read_fails() {
+    for (code, retryable, expected, retry) in [
+        ("TIMEOUT", json!(true), "TIMEOUT", true),
+        ("RATE_LIMITED", json!(true), "RATE_LIMITED", true),
+        ("UPSTREAM_ERROR", json!(true), "BACKEND_ERROR", true),
+        ("UPSTREAM_ERROR", json!(false), "BACKEND_ERROR", false),
+        ("TIMEOUT", json!(null), "TIMEOUT", true),
+        ("RATE_LIMITED", json!(null), "RATE_LIMITED", true),
+        ("UPSTREAM_ERROR", json!(null), "BACKEND_ERROR", true),
+        ("UPSTREAM_ERROR", json!("absent"), "BACKEND_ERROR", true),
+        ("NOT_FOUND", json!(null), "BACKEND_ERROR", false),
+        ("NOT_FOUND", json!("absent"), "BACKEND_ERROR", false),
+    ] {
+        for (format, verbose, details) in MODES {
+            let mut page = port_page(json!(null));
+            page["facet_errors"] = json!([{"facet":"vulnerabilities.upstream_advisories",
+                "code":code,"detail":"Use the rest.","retryable":retryable}]);
+            if retryable == "absent" {
+                let error = page["facet_errors"][0].as_object_mut().unwrap();
+                error.remove("retryable");
+            }
+            let api = Fixture::new([Ok(page)]);
+            let mut args = input("vcpkg:fixture@2.0.0", format);
+            args.verbose = Some(verbose);
+            args.details = Some(details);
+            let error = args.prepare().unwrap().run(&api).await.err().unwrap();
+            assert_eq!((error.code, error.retryable), (expected, retry), "{code}");
+            assert_eq!(
+                error.message,
+                "The upstream advisories of this port could not be read."
+            );
+            let calls = api.calls.lock().unwrap();
+            assert!(
+                calls[0]
+                    .fields
+                    .contains(&VulnerabilityGroup::UpstreamAdvisories)
+            );
+        }
+    }
+}
+
+fn port_page(upstream: Value) -> Value {
+    let mut page = page(&[], 0, None, false);
+    summary(&mut page, 0, &[]);
+    page["package"]["registry"] = json!("vcpkg");
+    let rows = &mut page["vulnerabilities"];
+    rows["summary"]["assessment_status"] = json!("unknown");
+    rows["summary"]["assessment_complete"] = json!(false);
+    rows["summary"]["current_version_affected"] = json!(null);
+    rows["upstream_advisories"] = upstream;
+    page
+}
+
+fn upstream_advisories() -> Value {
+    json!({"truncated":true,"entries":[{
+        "osv_id":"CVE-1","ghsa_id":"GHSA-1","source_url":"https://e.test/GHSA-1","summary":"Bad\nread",
+        "description_excerpt":"First line.\n\n  Second line.","description_truncated":true,
+        "repository_url":"https://e.test/repo","commit_sha":"abc","commit_status":"non_affecting","complete":false,
+        "components":[
+            {"ecosystem":"c/c++","name":"lib","vulnerable_version_range":"< 2","patched_versions":"2.1"},
+            {}
+        ]
+    }]})
+}
+
+/// Upstream evidence stays apart from the verdict on the port.
+#[tokio::test]
+async fn a_port_lists_the_advisories_of_its_upstream() {
+    use githits_tools::VulnerabilitySyntax::Cli;
+    let run = async |page: Value, format, severity: Option<&str>| {
+        let api = Fixture::new([Ok(page)]);
+        let mut args = input("vcpkg:fixture@2.0.0", format);
+        args.min_severity = severity.map(str::to_owned);
+        let report = args.prepare().unwrap().run(&api).await.unwrap();
+        assert!(
+            api.calls.lock().unwrap()[0]
+                .fields
+                .contains(&VulnerabilityGroup::UpstreamAdvisories)
+        );
+        report
+    };
+    let warning = "Port assessment incomplete. Check upstream evidence against your build.";
+    let text = run(port_page(upstream_advisories()), Format::Text, None)
+        .await
+        .text(text_options(Cli));
+    let block = [
+        "",
+        "Upstream only. Check local build settings and patches for exposure.",
+        "CVE-1 / GHSA-1 | Bad read",
+        "Git commit: non-affecting (incomplete) | https://e.test/repo @ abc",
+        "c/c++:lib | affected: < 2 | source patches: 2.1",
+        "Component unknown | affected: unknown | source patches: not reported",
+        "Advisory excerpt (partial)",
+        "  First line.",
+        "  Second line.",
+        "https://e.test/GHSA-1",
+        "Upstream advisory list truncated.",
+        "",
+    ];
+    assert_eq!(text.matches(&block.join("\n")).count(), 1, "{text}");
+    assert_eq!(text.lines().nth(1), Some(warning), "{text}");
+    let json = run(port_page(upstream_advisories()), Format::Json, None)
+        .await
+        .json();
+    let entry = &json["upstreamAdvisories"]["entries"][0];
+    assert_eq!(entry["commitStatus"], "NON_AFFECTING");
+    assert_eq!(entry["components"][1]["patchedVersions"], json!(null));
+
+    let mut filtered = port_page(upstream_advisories());
+    filtered["filters"]["min_severity"] = json!("low");
+    let text = run(filtered, Format::Text, Some("low"))
+        .await
+        .text(text_options(Cli));
+    assert_eq!(text.matches(warning).count(), 1, "{text}");
+
+    let failed = run(port_page(json!(null)), Format::Json, None).await;
+    assert_eq!(failed.json().get("upstreamAdvisories"), Some(&json!(null)));
+    let text = failed.text(text_options(Cli));
+    assert!(
+        text.contains("\nUpstream advisory evidence unavailable.\n"),
+        "{text}"
+    );
+    assert!(!text.contains(warning), "{text}");
 }

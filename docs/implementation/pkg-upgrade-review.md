@@ -102,10 +102,8 @@ another spelling is annotated too: `django` `4.2.0` is published as `4.2`, and
 the header reads `4.2 (requested 4.2.0)`. Follow-up commands use the resolved release so
 they address what was reviewed.
 
-The native client reads the public REST API, which has no such fields. It uses
-the version of each inspected side, `security.current.version` and
-`security.target.version`, only when both are present. Otherwise native text
-shows the request for both sides and JSON omits both resolved fields.
+The native client selects `resolved_versions` from the public REST API in every
+mode and follows the same rules for each side.
 
 ### Entries that were not reviewed
 
@@ -514,3 +512,8 @@ diff rows. Other statuses and nonempty reasons remain explicit. Diff text omits
 NOT_ASSESSED because the producer builds these rows without a concrete report;
 it does not establish uncertainty about their comparison-side affectedness. The
 raw status stays in JSON. Other non-implied statuses still appear in diff text.
+
+Native selects `security.direct.assessment` for text and verbose JSON. The public
+API assesses only the rows of the current and target release, so native JSON has
+no status on diff rows. Diff text takes a fix disagreement from the row with the
+same ID in the release it is about, as TypeScript does.

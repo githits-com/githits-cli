@@ -48,6 +48,7 @@ import {
   normalizePkgInfoComparisonJson,
   parseCliSmokeArgs,
   parseRootHelpCommands,
+  vulnerabilityOpening,
 } from "./cli-smoke.ts";
 import { FAKE_BROWSER_SCRIPT } from "./cli-smoke-login.ts";
 import { parseMcpCallArgs } from "./mcp-call.ts";
@@ -77,6 +78,33 @@ it.skipIf(process.platform === "win32")(
     }
   },
 );
+
+it("compares matching symbol counts with the names TypeScript lists", () => {
+  const report = (file: object, replacement: object) => ({
+    bundledAdvisoryGroups: [
+      { advisories: [{ matches: [{ members: [file], replacement }] }] },
+    ],
+  });
+  const expected = report(
+    { path: "a.so", symbols: ["one", "two"] },
+    { version: "2", path: "/a.tgz", sha512: "ab" },
+  );
+  const native = (matchedSymbolCount: number, version: string) =>
+    report({ path: "a.so", matchedSymbolCount }, { version });
+  const at = "bundledAdvisoryGroups.0.advisories.0.matches.0";
+  const known = [`${at}.replacement.path`, `${at}.replacement.sha512`];
+  expect(compareVulnerabilityJson(native(2, "2"), expected)).toEqual({
+    known,
+    unexpected: [],
+  });
+  expect(compareVulnerabilityJson(native(3, "4"), expected)).toEqual({
+    known,
+    unexpected: [
+      `${at}.members.0.matchedSymbolCount`,
+      `${at}.replacement.version`,
+    ],
+  });
+});
 
 it("reports upgrade review gaps without deleting supported JSON fields", () => {
   expect(parseCliSmokeArgs(["--case", "pkg_upgrade_review"]).caseName).toBe(
@@ -179,6 +207,30 @@ it("requires upgrade support, publication references and dependency layout", () 
     "reviews.0.lifecycle",
     "reviews.0.security.added.0.advisoryPublications",
   ]);
+  // Only comparison rows may lack an assessment.
+  const unassessed = { advisories: [{}], affectedCount: 1 };
+  const assessed = {
+    advisories: [{ assessmentReasons: ["MISSING_RANGES"] }],
+    affectedCount: 1,
+  };
+  expect(
+    compareUpgradeReviewJson(
+      { reviews: [{ security: { added: [{}], target: unassessed } }] },
+      {
+        reviews: [
+          {
+            security: {
+              added: [{ assessmentStatus: "NOT_ASSESSED" }],
+              target: assessed,
+            },
+          },
+        ],
+      },
+    ),
+  ).toEqual({
+    known: ["reviews.0.security.added.0.assessmentStatus"],
+    unexpected: ["reviews.0.security.target.advisories.0.assessmentReasons"],
+  });
   expect(compareUpgradeReviewText(expected, expected)).toEqual({
     known: [],
     unexpected: [],
@@ -406,6 +458,16 @@ it("rejects missing advisory publications, report details and artifact evidence"
   }
 });
 
+it("compares the opening verdict of a vulnerability report", () => {
+  expect(
+    vulnerabilityOpening(
+      "pkg @ 1.0.0 | pypi\n2 advisories affect bundled components (1 high, 1\nlow); none are known to affect the package itself.\nAdvisory sources: x.\n",
+    ),
+  ).toBe(
+    "2 advisories affect bundled components (1 high, 1 low); none are known to affect the package itself.",
+  );
+});
+
 it("keeps vulnerability comparison gaps separate from changed package evidence", () => {
   expect(parseCliSmokeArgs(["--case", "pkg_vulns"]).caseName).toBe("pkg_vulns");
   const expected = {
@@ -459,7 +521,21 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
   ].join("\n");
   const nativeFiles = "  SQLite\n    File: a.so\n    CVE-1";
   const matches = "  SQLite\n    CVE-1\n      File: a.so (1 matching symbol)";
-  expect(compareVulnerabilityText(nativeFiles, matches).unexpected).toEqual([]);
+  expect(compareVulnerabilityText(nativeFiles, matches).unexpected).toEqual([
+    "terminal text",
+  ]);
+  const checks =
+    "\n\n  Upgrade to demo 2.0\n    1 new advisory\n      IDs: CVE-2";
+  expect(compareVulnerabilityText(matches + checks, matches)).toEqual({
+    known: ["checks of an upgrade as a whole"],
+    unexpected: [],
+  });
+  expect(
+    compareVulnerabilityText(
+      matches + checks,
+      matches + checks.replace("CVE-2", "CVE-3"),
+    ).unexpected,
+  ).toEqual(["terminal text"]);
   expect(
     compareVulnerabilityText(nativeFiles.replace("a.so", "b.so"), matches)
       .unexpected,
@@ -2161,63 +2237,27 @@ it("reports only estimate-driven wait drift for the same search action", () => {
   ]);
 });
 
-it("isolates missing REST sample fields while preserving the negative decision", () => {
+it("requires the evidence of a clean report", () => {
   const base = "No known advisories affect this version.";
   const caveat = "Source coverage and feed freshness unavailable.";
-  const native = [base, caveat].join("\n");
-  const reference = [
-    base,
-    "Non-affecting examples:",
-    "  GHSA-example [1] | Source-reported fixes: 1.0.0",
-    "Publishers in sample: OSV",
+  for (const evidence of [
+    "Non-affecting example: GHSA-example (GitHub)",
     "Latest advisory edit: 2026-03-01",
-    caveat,
-    "",
-    "Advisory sources",
-    "  [1] a source",
-  ].join("\n");
-  expect(compareVulnerabilityText(native, reference)).toEqual({
-    known: [
-      "excluded advisory sample",
-      "advisory publications",
-      "latest advisory edit",
-    ],
-    unexpected: [],
-  });
-  const incomplete = "No advisories are confirmed to affect this version.";
-  expect(
-    compareVulnerabilityText(
-      native.replace(base, incomplete),
-      reference.replace(base, incomplete),
-    ).unexpected,
-  ).toEqual([]);
-  expect(
-    compareVulnerabilityText(native, `${reference}\n  [2] unrelated source`)
-      .unexpected,
-  ).toEqual(["terminal text"]);
-  expect(compareVulnerabilityText(base, reference).unexpected).toEqual([
-    "terminal text",
-  ]);
-});
-
-it("compares wrapped exclusion samples with or without publisher metadata", () => {
-  const base = "No known advisories affect this version.";
-  const caveat = "Source coverage and feed freshness unavailable.";
-  const native = [base, caveat].join("\n");
-  for (const sample of [
-    "Non-affecting example: GHSA-example\nhttps://github.com/advisories/GHSA-example",
-    "Non-affecting example: GHSA-example\n(GitHub)\nSource-reported fix: 2.0.0\nhttps://example.org/a\nPublishers of non-affecting examples: CVE List,\nGitHub",
-    "Non-affecting examples:\n  GHSA-example\nPublishers of non-affecting examples: CVE List,\nGitHub",
-  ]) {
-    const reference = [base, sample, caveat].join("\n");
-    expect(compareVulnerabilityText(native, reference)).toEqual({
-      known: ["excluded advisory sample"],
-      unexpected: [],
-    });
-    expect(compareVulnerabilityText(base, reference).unexpected).toEqual([
-      "terminal text",
-    ]);
-  }
+  ])
+    expect(
+      compareVulnerabilityText(
+        [base, caveat].join("\n"),
+        [base, evidence, caveat].join("\n"),
+      ),
+    ).toEqual({ known: [], unexpected: ["terminal text"] });
+  const summary = {
+    latestAdvisoryModifiedAt: "2026-03-01T00:00:00Z",
+    samplePublishers: ["OSV"],
+    nonAffectingExamples: [{ id: "GHSA-example" }],
+  };
+  expect(compareVulnerabilityJson({ summary: {} }, { summary }).known).toEqual(
+    [],
+  );
 });
 
 it("rejects a generic record locator in place of a project publication", () => {

@@ -92,12 +92,12 @@ and parse each with `Target::parse()`.
 Run `Target::run()` with the host's `PackageApi` implementation. Use
 `format_pkg_info_json()` for the JSON result contract, `format_json()` for
 just the successful overview, or `format_text()` for its text. Text takes
-the host's width, color setting, clock, and optional unresolved-advisory
-action through `TextOptions`.
+the host's width, color setting and clock through `TextOptions`.
 Use `Target::run_info_batch()` with `PackageBatchApi` and
 `format_pkg_info_batch()` for an ordered set of results and errors. The host
-supplies any retry or unresolved-advisory action.
-Set `TextOptions.vulnerability_syntax` to offer a CLI or MCP follow-up when sources disagree about a fix. Leave it and `TextOptions.unresolved_advisory_action` unset for a host without an advisory tool.
+supplies any retry action. Set `TextOptions.vulnerability_syntax` to give the CLI
+or MCP calls that list a release's advisories, fixes and reasons. Leave it unset
+for a host without an advisory tool.
 Invalid inputs and API failures return a `ToolError` with the shared error
 message, code, retryability and structured details. Its JSON and text
 formatters are shared across adapters. The binary supplies local credential
@@ -227,6 +227,10 @@ including any vcpkg revision, or null when unconfirmed. A finding owns its
 `osvId` and `sourceUrl`. JSON preserves the nullable `summary` and the
 `fixedInVersions` list, including an empty list. Text hides placeholder titles
 and separates source-reported fixes from verified package upgrades. Text
+opens with how many targets are affected, then each target with the verdict of
+a single report. Both come from `vulnerabilities/outcome.rs`. The batch response
+gives each bundled component a count but no advisory IDs, so with several
+components the verdict says that they are affected without a total. Text
 uses the TypeScript batch layout: an indented body per target and the
 single-report advisory block (`batch_advisory_blocks`) for each finding, which
 states a missing fix on every finding and shares one publication `Links`
@@ -267,11 +271,12 @@ including candidate-only comparisons that mention the installed ID.
 Upstream counts preserve conflicting results and qualify sampled gaps.
 Verbose text includes the match basis, uncertainty flags, abbreviated
 upstream commit and files. Guidance JSON retains all public comparison
-fields. Read installed versions from the bundled groups. The public
-guidance response omits Git fix boundaries and installed-version arrays.
+fields, including installed versions. The public guidance response omits Git
+fix boundaries.
 JSON preserves the corresponding fields, including the artifact path and full
-commit, and lists advisory IDs. Verbose reports can select advisory metadata from the combined affected page
-and join it by group member ID. The public API owns registry admission, distinct
+commit, and lists advisory IDs. Verbose reports name the files, sources and
+verified fixes of each bundled advisory. Full JSON adds its dates and aliases
+from the combined affected page, joined by group member ID. The public API owns registry admission, distinct
 counts, group membership and row classification. It supplies each bundled
 group's highest score and advisory IDs grouped by severity band, score and
 score type under `component_severity`. Both formats separate Related rows
@@ -288,14 +293,17 @@ lists every transitive row, as the CLI does.
 Package advisory pages select coverage for row-level completeness in text and JSON. Compact JSON carries the score buckets
 under `componentSeverity`. It
 includes the relevant advisory record URL and keeps Related rows outside the
-direct package counts. Text counts advisory IDs per band. Verbose JSON uses
+direct package counts. The headline counts each distinct bundled advisory once,
+at its highest severity. Text orders findings by severity band, score and ID.
+JSON orders them by band and publication date. Text counts advisory IDs per band. Verbose JSON uses
 the score buckets to attach severity to each advisory. The client preserves
 the resolved version and opaque cursor for each selected advisory list. The native
 `pkg vulns` command and `pkg_vulns` MCP tool share this report.
 Package overviews select `security.source_checks`. Vulnerability reports select
 `vulnerabilities.source_checks` on the first page only. Both selectors include
 known collection times. The shared formatter maps status `found` to the existing
-`READ` state in JSON. Compact text groups sources by lookup status in first-seen order.
+`READ` state in JSON. Compact text is one sentence: sources with records, sources
+without, then those not read.
 Verbose text shows the lookup and collection history independently. Compact
 JSON keys `corpusChecks` by source. Detailed JSON preserves ordered rows,
 including nullable collection times. A lookup can find records even when a
@@ -324,7 +332,8 @@ The client reads up to four IDs concurrently and checks each group for fatal
 errors before starting the next. Missing OSV records are null results.
 Source arrays preserve advisory page order in JSON. Direct text reports follow
 the ranked findings. Bundled reports use the combined affected page filtered
-to group IDs in both formats. Non-verbose details text requests only the
+to group IDs in JSON and non-verbose text, and the order of the matches in
+verbose text. Non-verbose details text requests only the
 advisory list for that ordering. Whole severity scores use integer JSON numbers.
 The current OSV record is independent of the assessed release. Missing
 records and source diagnostics remain visible alongside successful reports.
@@ -508,11 +517,18 @@ replacement so hosts can render their own command or tool action.
 
 `pkg_info` requests package metadata, the selected release, downloads, GitHub
 metadata, advisory history and `selected_version.lifecycle`. Both single and
-batch requests select `security.assessment` for counts, completion and reasons
-and `security.coverage_gaps` for unresolved advisory checks. Both paths
-render supplied gaps with the same guidance as the vulnerability report. When only reasons are available, an incomplete assessment explains
-them without inventing advisory IDs. The package summary JSON keeps each
-gap's check, reason, message, next step and optional retry time.
+batch requests select `security.assessment` for completion and reasons,
+`security.severity` and `security.components` for the counts of affected and
+undecided advisories, and `security.coverage_gaps` for unfinished checks.
+`format/security.rs` renders them as described under
+[overview undecided counts](package-vulnerability-assessments.md#ordinary-package-findings-and-related-matches):
+the Vulnerabilities field counts the checks about advisories, and only checks of
+the whole release print below it. When only reasons are available, an incomplete
+assessment explains them. The package summary JSON keeps each gap's check,
+reason, message, next step, progress and optional retry time.
+`package.github_repository.availability` adds whether GitHub still serves the
+repository and when that was read. Text says so only for a missing or replaced
+repository.
 
 `selected_version.registry_repository` identifies the package registry
 separately from the source repository. A supplied version can be a selector

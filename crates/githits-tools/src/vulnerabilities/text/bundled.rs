@@ -1,517 +1,365 @@
-//! Package decisions span components. Risk and upstream fixes belong to one installed version.
-use super::super::project::{bundled_scores, severity_band, version_key};
-use super::{
-    VulnerabilityOutcome, VulnerabilitySyntax, VulnerabilityTextOptions, compact_coverage_gaps,
-    format_advisory_ids, list, plural, prose, sanitize, verbose_coverage_gaps, wrap_indented,
+//! Affected bundled components: risk and upstream fixes belong to one installed version.
+use super::super::coverage::component_check_lines;
+use super::super::origins;
+use super::super::platforms::{
+    At, ComponentRow, checked_platforms, every_platform_line, fold_rows, folded_line, heading,
+    id_line, merge_platforms, platform_names,
 };
+use super::super::project::version_key;
+use super::super::severity::{compare_libraries, highest, ranked, spread};
+use super::super::upgrades::{self, Installed, distinct, group_by, platform_name};
+use super::matches::Titles;
+use super::{format_advisory_ids, plural, prose, sanitize};
 use githits_api::{
-    VulnerabilityAssessment, VulnerabilityBundledComponentScoreGroup as Score,
-    VulnerabilityBundledGroup as Group, VulnerabilityCoverageGap,
-    VulnerabilityUpgradeCandidate as Candidate, VulnerabilityUpgradeGap,
+    VulnerabilityBundledGroup as Group, VulnerabilityComponentCoverage as Coverage,
+    VulnerabilityCoverageGap, VulnerabilityUpgradeGuidance as Guidance,
     VulnerabilityUpstreamRelease as Release,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-const BUNDLED_COMPONENTS_HEADING: &str = "Potentially affected bundled components";
-const CHECKS_PENDING: &str =
-    "GitHits has not finished checking newer package releases for these fixes.";
+pub(super) const BUNDLED_COMPONENTS_HEADING: &str = "Affected bundled components";
 
-fn component_heading(identity: &str, count: u64) -> String {
-    format!(
-        "  {identity}: {count} {}",
-        plural(count, "advisory", "advisories")
-    )
-}
-
-fn upgrade_platform(glibc: Option<&str>) -> Option<String> {
-    glibc.map(|glibc| format!("requires glibc {}+", sanitize(glibc)))
-}
-
-fn candidate_blocker(status: &str) -> Option<&'static str> {
-    match status {
-        "incompatible_platform" => Some("has no compatible build"),
-        "checks_in_progress" => Some("checks in progress"),
-        "unverified" => Some("unverified"),
-        _ => None,
-    }
-}
-
-fn candidate_verdict(status: &str) -> Option<&'static str> {
-    match status {
-        "verified" => Some("verified"),
-        "conditional_platform" => Some("platform requirements apply"),
-        "partial" => Some("partial fix"),
-        "still_affected" => Some("still affected"),
-        _ => None,
-    }
-}
-
-fn batch_gap_lines(gaps: &[VulnerabilityUpgradeGap], verbose: bool, lookup: bool) -> Vec<String> {
-    let gaps: Vec<_> = gaps
+/// The affected components of a compact report or a batch target, the most
+/// severe first. With an upgrade `verified` to fix everything, upstream releases
+/// add nothing. `checks` are those about an affected component. With `titles`
+/// each advisory has its own row where the section first lists it.
+pub(in crate::vulnerabilities) fn compact_section<'a>(
+    installed: &'a [Installed<'a>],
+    coverage: &[Coverage],
+    checks: &[&VulnerabilityCoverageGap],
+    guidance: Option<&Guidance>,
+    verified: bool,
+    verbose: bool,
+    mut titles: Option<Titles<'a>>,
+) -> Vec<String> {
+    let entries: Vec<_> = installed.iter().collect();
+    let platforms = distinct(installed.iter().map(|group| group.platform));
+    // One affected platform is in the heading. A platform is checked when it has
+    // any result, affected or not.
+    let checked = if platforms.len() == 1 {
+        platforms.clone()
+    } else {
+        checked_platforms(installed, coverage)
+    };
+    let components = by_component(installed);
+    let gap_ids: HashSet<_> = guidance
         .iter()
-        .map(|gap| VulnerabilityCoverageGap {
-            check: gap.check.clone(),
-            reason: gap.reason.clone(),
-            message: gap.message.clone(),
-            next_step: gap.next_step.clone(),
-            retry_at: gap.retry_at.clone(),
-            advisory_id: gap.advisory_id.clone(),
+        .flat_map(|guidance| &guidance.coverage_gaps)
+        .flat_map(|gap| {
+            gap.advisory_id
+                .iter()
+                .chain(gap.sample_advisory_ids.iter().flatten())
         })
         .collect();
-    if verbose {
-        verbose_coverage_gaps(&gaps, lookup)
-    } else {
-        compact_coverage_gaps(&gaps, lookup)
-    }
-}
-
-/// Render one line per component using the distinct counts already computed by the API.
-pub(in crate::vulnerabilities) fn batch_bundled_lines(
-    name: &str,
-    assessment: &VulnerabilityAssessment,
-    verbose: bool,
-    lookup: bool,
-) -> Vec<String> {
-    let mut lines = Vec::new();
-    if !assessment.bundled_advisory_groups.is_empty() {
-        lines.push(BUNDLED_COMPONENTS_HEADING.into());
-    }
-    for group in &assessment.bundled_advisory_groups {
-        let identity = format!(
-            "{} {}",
-            prose(&group.component),
-            list(&group.installed_versions)
-        );
-        let highest = group.component_severity_summary.highest_score;
-        let severity = match (highest, severity_band(highest)) {
-            (Some(score), Some(band)) => format!("highest {band} {score}"),
-            (Some(score), None) => format!("highest {score}"),
-            (None, _) => "severity unknown".into(),
-        };
-        lines.push(format!(
-            "{} | {severity}",
-            component_heading(&identity, group.advisory_count)
-        ));
-    }
-    let Some(guidance) = &assessment.bundled_upgrade_guidance else {
-        return lines;
-    };
-    let name = sanitize(name);
-    if guidance.candidates.is_empty() {
-        lines.push(match guidance.status.as_str() {
-            "no_newer_stable_release" => format!("  Upgrade: no newer stable {name} release"),
-            "checks_in_progress" => "  Upgrade: checks in progress".into(),
-            _ => "  Upgrade: no verified replacement".into(),
-        });
-    } else if guidance.status == "checks_in_progress"
-        && !guidance
-            .candidates
-            .iter()
-            .any(|candidate| candidate.status == "checks_in_progress")
-    {
-        lines.push(format!("  {CHECKS_PENDING}"));
-    }
-    lines.extend(
-        batch_gap_lines(&guidance.coverage_gaps, verbose, lookup)
-            .into_iter()
-            .map(|line| format!("  {line}")),
-    );
-    for candidate in &guidance.candidates {
-        let status = candidate.status.as_str();
-        let verdict = candidate_verdict(status).or_else(|| candidate_blocker(status));
-        let fixed_names: HashSet<_> = if verdict.is_some() && status != "incompatible_platform" {
-            candidate
-                .components
+    let (mut rows, mut verdicts, mut names) = (Vec::new(), Vec::new(), Vec::new());
+    for (component, groups) in &components {
+        let (releases, verdict) = component_releases(component, groups, guidance, &gap_ids);
+        verdicts.extend(verdict);
+        let releases = if verified { Vec::new() } else { releases };
+        let upstream_line = |own: &[&Installed<'_>], indent: &str| {
+            let ids: Vec<_> = ranked(own.iter().copied())
                 .iter()
-                .filter(|component| component.fixes_component)
-                .map(|component| component.component.as_str())
-                .collect()
-        } else {
-            HashSet::new()
+                .map(|row| row.id)
+                .collect();
+            upstream(&ids, &releases, &gap_ids).map(|text| format!("{indent}Upstream: {text}"))
         };
-        let (fixed, remaining): (Vec<_>, Vec<_>) = assessment
-            .bundled_advisory_groups
-            .iter()
-            .map(|group| group.component.as_str())
-            .partition(|component| fixed_names.contains(component));
-        let total = fixed.len() + remaining.len();
-        let partial = status == "partial";
-        let mut detail = Vec::new();
-        if !fixed.is_empty() || (partial && total > 0) {
-            let mut fixes = format!(
-                "fixes {} of {total} {}",
-                fixed.len(),
-                plural(total as u64, "component", "components")
-            );
-            if !remaining.is_empty() && remaining.len() < fixed.len() {
-                let names = remaining
-                    .iter()
-                    .map(|name| prose(name))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                fixes.push_str(&format!("; still affected or unresolved: {names}"));
-            } else if !fixed.is_empty() && !remaining.is_empty() {
-                let names = fixed
-                    .iter()
-                    .map(|name| prose(name))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                fixes.push_str(&format!(": {names}"));
+        let mut merged = merge_platforms(groups.iter().copied(), advisory_flags);
+        merged.sort_by(|a, b| {
+            compare_libraries(&ranked(a.iter().copied()), &ranked(b.iter().copied()))
+        });
+        for (own, folded) in fold_rows(merged, advisory_flags) {
+            let advisories = ranked(own.iter().copied());
+            let ids: Vec<_> = advisories.iter().map(|row| row.id).collect();
+            let row = ComponentRow {
+                component: own[0].component,
+                version: own[0].version,
+                platforms: platform_names(own.iter().map(|group| group.platform), &checked),
+                count: ids.len(),
+                qualifier: "",
+                spread: spread(&advisories),
+                highest: highest(&advisories),
+            };
+            let all: Vec<_> = own.iter().chain(folded.iter().flatten()).copied().collect();
+            rows.push(row.line());
+            // Verbose text gives origins in full with the undecided components.
+            if !verbose {
+                rows.extend(
+                    origins::row_labels(&all, coverage)
+                        .iter()
+                        .map(|label| format!("    {label}")),
+                );
             }
-            detail.push(fixes);
+            rows.extend(upstream_line(&own, "    "));
+            if let Some(titles) = titles.as_mut().filter(|titles| titles.any()) {
+                rows.extend(titles.lines(&own, &ids));
+            } else if !ids.is_empty() {
+                rows.push(id_line(&ids, "    "));
+            }
+            rows.extend(caveats(&own).map(|text| format!("    {text}")));
+            rows.extend(component_check_lines(checks, &entries, &all, verbose));
+            names.push(row.platforms);
+            for smaller in &folded {
+                let own = ranked(smaller.iter().copied());
+                // The others can be undecided here, so the row only names them.
+                let missing: Vec<_> = ids
+                    .iter()
+                    .filter(|id| !own.iter().any(|row| row.id == **id))
+                    .copied()
+                    .collect();
+                rows.push(folded_line(
+                    smaller.iter().map(|group| group.platform),
+                    own.len(),
+                    highest(&own),
+                    &missing,
+                ));
+                rows.extend(upstream_line(smaller, "      "));
+                rows.extend(caveats(smaller).map(|text| format!("      {text}")));
+            }
         }
-        let qualification = if partial && total > 0 {
-            if fixed.is_empty() {
-                "some advisories fixed"
-            } else if remaining.is_empty() {
-                "other checks failed or incomplete"
-            } else {
-                ""
-            }
-        } else {
-            verdict.unwrap_or("verdict unknown")
-        };
-        let platform = upgrade_platform(candidate.required_glibc_version.as_deref());
-        match (status, qualification, platform) {
-            ("conditional_platform", _, Some(platform)) | (_, "", Some(platform)) => {
-                detail.push(platform);
-            }
-            (_, label, Some(platform)) => detail.push(format!("{label}, {platform}")),
-            (_, "", None) => {}
-            (_, label, None) => detail.push(label.into()),
-        };
-        lines.push(format!(
-            "  Upgrade: {name} {} {}",
-            sanitize(&candidate.version),
-            detail.join(" | ")
-        ));
-        lines.extend(
-            batch_gap_lines(&candidate.coverage_gaps, verbose, lookup)
-                .into_iter()
-                .map(|line| format!("    {line}")),
-        );
     }
+    let mut lines = vec![heading(BUNDLED_COMPONENTS_HEADING, &platforms)];
+    lines.extend(vendor_patch_caveat(&components, coverage));
+    lines.extend(every_platform_line(&names, &[]));
+    lines.extend(rows);
+    lines.extend(verdicts);
     lines
 }
 
-pub(super) struct Decision<'a> {
-    pub(super) candidate: &'a Candidate,
-    fixed: usize,
-    pub(super) verified: bool,
-    line: String,
-}
-
-pub(super) fn review_target<'a>(choices: &[Decision<'a>]) -> Option<&'a str> {
-    let mut eligible = choices.iter().filter(|row| {
-        row.fixed > 0
-            && row.candidate.package_check == "non_affecting"
-            && matches!(row.candidate.status.as_str(), "verified" | "partial")
-            && row.candidate.required_glibc_version.is_none()
+/// The groups of each component, the most severe component first.
+pub(super) fn by_component<'a, 'g>(
+    installed: &'g [Installed<'a>],
+) -> Vec<(&'a str, Vec<&'g Installed<'a>>)> {
+    let mut components = group_by(installed, |group| group.component);
+    components.sort_by(|(_, a), (_, b)| {
+        compare_libraries(&ranked(a.iter().copied()), &ranked(b.iter().copied()))
     });
-    let first = eligible.next()?;
-    eligible
-        .next()
-        .is_none()
-        .then_some(first.candidate.version.as_str())
+    components
 }
 
-impl VulnerabilityOutcome {
-    pub(super) fn decisions(&self) -> Vec<Decision<'_>> {
-        let Some(guidance) = &self.guidance else {
-            return vec![];
-        };
-        let mut installed = HashMap::<&str, HashSet<&str>>::new();
-        for group in &self.bundled {
-            installed
-                .entry(&group.component)
-                .or_default()
-                .extend(group.advisory_ids.iter().map(String::as_str));
-        }
-        let ids = installed
-            .values()
-            .flatten()
-            .copied()
-            .collect::<HashSet<_>>();
-        let mut choices = guidance
-            .candidates
-            .iter()
-            .map(|candidate| decision(candidate, &self.package.name, &installed, &ids))
-            .collect::<Vec<_>>();
-        if choices.iter().any(|row| row.fixed > 0) {
-            choices.retain(|row| row.fixed > 0 || row.candidate.status == "checks_in_progress");
-        }
-        choices
-    }
-
-    pub(super) fn compact_bundled(
-        &self,
-        options: VulnerabilityTextOptions,
-        choices: &[Decision<'_>],
-    ) -> String {
-        let platforms = unique(self.bundled.iter().map(|g| g.platform.as_str()));
-        let mut heading = String::from(BUNDLED_COMPONENTS_HEADING);
-        if let [shared] = platforms.as_slice() {
-            heading.push_str(&format!(" ({})", platform(shared)));
-        }
-        let mut lines = vec![heading];
-        lines.extend(choices.iter().map(|choice| choice.line.clone()));
-        let mut summaries = Vec::new();
-        let components = unique(self.bundled.iter().map(|group| group.component.as_str()));
-        let mut unchecked = Vec::new();
-        let mut no_fix = false;
-        let gaps = self
-            .guidance
-            .iter()
-            .flat_map(|g| &g.coverage_gaps)
-            .collect::<Vec<_>>();
-        let gap_ids = gaps
-            .iter()
-            .flat_map(|g| {
-                g.advisory_id
+/// The upstream releases that fix a component's advisories, or without an
+/// upgrade to compare the one boundary that says it all.
+fn component_releases<'a>(
+    component: &str,
+    groups: &[&Installed<'_>],
+    guidance: Option<&'a Guidance>,
+    gap_ids: &HashSet<&String>,
+) -> (Vec<&'a Release>, Option<String>) {
+    let mut releases: Vec<_> = guidance
+        .iter()
+        .flat_map(|guidance| &guidance.upstream_releases)
+        .filter(|release| {
+            release.component == component
+                && release
+                    .advisory_ids
                     .iter()
-                    .chain(g.sample_advisory_ids.iter().flatten())
+                    .any(|id| groups.iter().any(|group| group.ids.contains(id)))
+        })
+        .collect();
+    releases.sort_by_cached_key(|release| {
+        (
+            release.fixed_release.is_none(),
+            release.fixed_release.as_deref().map(version_key),
+        )
+    });
+    let boundary = releases.first().filter(|first| {
+        guidance.is_some_and(|guidance| guidance.candidates.is_empty())
+            && releases.iter().all(|release| {
+                release.fixed_release.is_none() && release.newest_release == first.newest_release
             })
-            .collect::<HashSet<_>>();
-        for component in &components {
-            let groups = self
-                .bundled
-                .iter()
-                .filter(|g| g.component == *component)
-                .collect::<Vec<_>>();
-            if groups.iter().any(|g| flag(g, "downstream_patch_state")) {
-                unchecked.push(prose(component));
-            }
-            let mut releases = self
-                .guidance
-                .iter()
-                .flat_map(|g| &g.upstream_releases)
-                .filter(|r| {
-                    r.component == *component
-                        && r.advisory_ids
-                            .iter()
-                            .any(|id| groups.iter().any(|g| g.advisory_ids.contains(id)))
-                })
-                .collect::<Vec<_>>();
-            releases.sort_by_cached_key(|r| {
-                (
-                    r.fixed_release.is_none(),
-                    r.fixed_release.as_deref().map(version_key),
-                )
-            });
-            let boundary = releases.first().filter(|first| {
-                choices.is_empty()
-                    && releases.iter().all(|r| {
-                        r.fixed_release.is_none() && r.newest_release == first.newest_release
-                    })
-                    && groups.iter().flat_map(|g| &g.advisory_ids).all(|id| {
-                        !gap_ids.contains(id)
-                            && releases.iter().any(|r| r.advisory_ids.contains(id))
-                    })
-            });
-            if let Some(first) = boundary {
-                lines.push(format!(
-                    "  No fix yet: {} has none through {}",
-                    prose(component),
-                    sanitize(&first.newest_release)
-                ));
-                no_fix = true;
-            }
-            if boundary.is_some() || choices.iter().any(|c| c.verified) {
-                releases.clear();
-            }
-            for version in unique(groups.iter().map(|g| g.component_version.as_str())) {
-                let rows = groups
-                    .iter()
-                    .copied()
-                    .filter(|g| g.component_version == version)
-                    .collect::<Vec<_>>();
-                summaries.extend(summary(&rows, platforms.len() == 1, &releases, &gap_ids));
-            }
+            && groups.iter().flat_map(|group| group.ids).all(|id| {
+                !gap_ids.contains(id)
+                    && releases
+                        .iter()
+                        .any(|release| release.advisory_ids.contains(id))
+            })
+    });
+    match boundary {
+        Some(first) => {
+            let verdict = format!(
+                "  No fix yet: {} has none through {}",
+                prose(component),
+                sanitize(&first.newest_release)
+            );
+            (Vec::new(), Some(verdict))
         }
-        if !no_fix
-            && choices.is_empty()
-            && self
-                .guidance
-                .as_ref()
-                .is_some_and(|g| g.status == "no_newer_stable_release")
-        {
-            lines.push(format!(
-                "  Upgrade: no newer stable {} release",
-                sanitize(&self.package.name)
-            ));
-        }
-        lines.extend(summaries);
-        let mut package_gap = false;
-        for gap in gaps {
-            let message = match gap.reason.as_str() {
-                "artifact_reader_refresh_pending" => {
-                    "GitHits still needs to recheck the files shipped in this package version."
-                }
-                "upgrade_catalog_unavailable" => {
-                    "GitHits could not check which newer versions of this package are available."
-                }
-                _ => continue,
-            };
-            lines.push(format!("  {message}"));
-            package_gap = true;
-            break;
-        }
-        if !package_gap
-            && self
-                .guidance
-                .as_ref()
-                .is_some_and(|g| g.status == "checks_in_progress")
-            && !choices
-                .iter()
-                .any(|c| c.candidate.status == "checks_in_progress")
-        {
-            lines.push(format!("  {CHECKS_PENDING}"));
-        }
-        let vendor = if unchecked.is_empty() {
-            String::new()
-        } else if unchecked.len() == components.len() {
-            "Vendor patches not checked. ".into()
-        } else {
-            format!("Vendor patches not checked for {}. ", unchecked.join(", "))
-        };
-        let flag = match options.syntax {
-            VulnerabilitySyntax::Cli => "--verbose",
-            VulnerabilitySyntax::Mcp => "verbose=true",
-        };
-        lines.push(format!("{vendor}Use {flag} for files and evidence."));
-        lines
-            .iter()
-            .map(|line| wrap_indented(line, options.width))
-            .collect::<Vec<_>>()
-            .join("\n")
+        None => (releases, None),
     }
 }
 
-fn decision<'a>(
-    candidate: &'a Candidate,
-    name: &str,
-    installed: &HashMap<&str, HashSet<&str>>,
-    ids: &HashSet<&str>,
-) -> Decision<'a> {
-    let prefix = format!(
-        "  Upgrade: {} {}",
-        sanitize(name),
-        sanitize(&candidate.version)
-    );
-    let platform = upgrade_platform(candidate.required_glibc_version.as_deref())
-        .map_or_else(String::new, |platform| format!(", {platform}"));
-    let blocked = |reason: &str| Decision {
-        candidate,
-        fixed: 0,
-        verified: false,
-        line: format!("{prefix} {reason}{platform}"),
-    };
-    if let Some(reason) = candidate_blocker(&candidate.status) {
-        return blocked(reason);
-    }
-    if candidate_verdict(&candidate.status).is_none() {
-        return blocked("verdict unknown");
-    }
-    let mut remaining = HashSet::new();
-    let mut unresolved = HashSet::new();
-    let mut added = HashSet::new();
-    for (component, current) in installed {
-        let Some(row) = candidate
-            .components
+const OPTIONAL_FEATURE: &str = "optional_feature_applicability";
+pub(super) const PATCH_STATE: &str = "downstream_patch_state";
+
+/// Each advisory with its flags, which must agree before platforms share a row.
+/// Two flags are not part of it, because the text names what they apply to.
+fn advisory_flags<'a>(groups: &[&Installed<'a>]) -> BTreeMap<&'a str, String> {
+    let mut flags = BTreeMap::<&str, BTreeSet<String>>::new();
+    for group in groups {
+        let mut own: Vec<_> = group
+            .flags
             .iter()
-            .find(|r| r.component == *component)
-        else {
-            return blocked("comparison incomplete");
-        };
-        let open = row
-            .remaining_advisory_ids
-            .iter()
-            .chain(&row.unresolved_advisory_ids)
+            .filter(|flag| ![OPTIONAL_FEATURE, PATCH_STATE].contains(&flag.as_str()))
             .map(String::as_str)
-            .collect::<HashSet<_>>();
-        if !open.is_subset(current)
-            || row.cleared_advisory_count != (current.len() - open.len()) as u64
-        {
-            return blocked("comparison incomplete");
+            .collect();
+        own.sort_unstable();
+        for id in group.ids {
+            flags.entry(id).or_default().insert(own.join(","));
         }
-        remaining.extend(&row.remaining_advisory_ids);
-        unresolved.extend(&row.unresolved_advisory_ids);
     }
-    // A finding new to this component may already be installed in another.
-    for row in &candidate.components {
-        for id in &row.introduced_advisory_ids {
-            if ids.contains(id.as_str()) {
-                remaining.insert(id);
-            } else {
-                added.insert(id);
-            }
-        }
-        unresolved.extend(
-            row.unresolved_candidate_advisory_ids
+    flags
+        .into_iter()
+        .map(|(id, own)| (id, own.into_iter().collect::<Vec<_>>().join(";")))
+        .collect()
+}
+
+/// Names each component version whose vendor patches were not checked, with the
+/// platforms and files only where they differ.
+fn vendor_patch_caveat(
+    components: &[(&str, Vec<&Installed<'_>>)],
+    coverage: &[Coverage],
+) -> Option<String> {
+    let mut names = Vec::new();
+    let mut everywhere = true;
+    for (component, groups) in components {
+        let counted = |own: &[&Installed<'_>]| {
+            coverage
                 .iter()
-                .filter(|id| ids.contains(id.as_str())),
-        );
-    }
-    let unknown = unresolved.difference(&remaining).count();
-    let fixed = ids.len() - remaining.len() - unknown;
-    let mut details = Vec::<String>::new();
-    if fixed == 0 && !remaining.is_empty() {
-        details.push(format!(
-            "{} still {}",
-            remaining.len(),
-            plural(remaining.len() as u64, "applies", "apply")
-        ));
-    }
-    if fixed == 0 && !added.is_empty() {
-        details.push(format!("{} new", added.len()));
-    }
-    if unknown > 0 {
-        details.push(format!("{unknown} unresolved"));
-    }
-    if fixed > 0 && !added.is_empty() {
-        details.push(format!("{} new", added.len()));
-    }
-    match candidate.package_check.as_str() {
-        "affected" => details.push("package itself affected".into()),
-        "non_affecting" => {
-            if candidate.status == "still_affected" && remaining.is_empty() && added.is_empty() {
-                details.push("still affected".into());
-            }
-            if candidate.status == "partial" && fixed == ids.len() && added.is_empty() {
-                details.push("other checks failed or incomplete".into());
+                .find(|row| own.iter().any(|group| group.same_place(*row)))
+        };
+        let flagged = |own: &[&Installed<'_>]| own.iter().any(|group| flag(group, PATCH_STATE));
+        let places = group_by(groups.iter().copied(), |group| {
+            (group.version, group.platform)
+        });
+        if counted(groups).is_none() && places.iter().all(|(_, own)| flagged(own)) {
+            names.push(prose(component));
+            continue;
+        }
+        everywhere = false;
+        // The files not checked on one platform; `None` when all of them are.
+        let files = |own: &[&Installed<'_>]| match counted(own) {
+            None => flagged(own).then(String::new),
+            Some(row) => match row.unchecked_vendor_patch_member_count {
+                0 => None,
+                count if count < row.member_count => {
+                    Some(format!("{count} of {} files", row.member_count))
+                }
+                _ => Some(String::new()),
+            },
+        };
+        let mut versions: Vec<(&str, Vec<String>)> = Vec::new();
+        for row in merge_platforms(groups.iter().copied(), files) {
+            let Some(own) = files(&row) else { continue };
+            let version = row[0].version;
+            let of_version = groups.iter().filter(|group| group.version == version);
+            let checked = distinct(of_version.map(|group| group.platform));
+            let detail = [
+                platform_names(row.iter().map(|group| group.platform), &checked),
+                own,
+            ]
+            .into_iter()
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ");
+            match versions.iter_mut().find(|(known, _)| *known == version) {
+                Some((_, details)) => details.push(detail),
+                None => versions.push((version, vec![detail])),
             }
         }
-        _ => details.push("package check incomplete".into()),
+        names.extend(versions.into_iter().map(|(version, mut details)| {
+            details.retain(|detail| !detail.is_empty());
+            let name = format!("{} {}", prose(component), sanitize(version));
+            if details.is_empty() {
+                name
+            } else {
+                format!("{name} ({})", details.join("; "))
+            }
+        }));
     }
-    if candidate.status == "conditional_platform" && platform.is_empty() {
-        details.push("platform requirements apply".into());
-    }
-    let bundle = match candidate.components.as_slice() {
-        [row] if fixed > 0 && !row.candidate_versions.is_empty() => format!(
-            " ({} {})",
-            prose(&row.component),
-            super::list(&row.candidate_versions)
-        ),
-        _ => String::new(),
-    };
-    let verdict = if fixed > 0 {
-        format!("fixes {fixed} of {}", ids.len())
-    } else if !remaining.is_empty() || !added.is_empty() {
-        "does not help".into()
+    if names.is_empty() {
+        None
+    } else if everywhere {
+        Some("  Vendor patches not checked.".into())
     } else {
-        "no confirmed fixes".into()
-    };
-    let note = if details.is_empty() {
-        String::new()
-    } else {
-        format!(" ({})", details.join(", "))
-    };
-    Decision {
-        candidate,
-        fixed,
-        verified: candidate.status == "verified" && fixed == ids.len() && details.is_empty(),
-        line: format!("{prefix}{bundle} {verdict}{note}{platform}"),
+        Some(format!(
+            "  Vendor patches not checked for {}.",
+            names.join(", ")
+        ))
     }
+}
+
+/// Which of a row's advisories need an optional feature, and on which platforms
+/// where they differ. One needs it only when every group that lists it on that
+/// platform says so.
+fn optional_features(row: &[&Installed<'_>]) -> Vec<String> {
+    let platforms = group_by(
+        row.iter().copied().filter(|group| !group.ids.is_empty()),
+        |group| group.platform,
+    );
+    let results = group_by(platforms, |(_, groups)| {
+        ranked(groups.iter().copied())
+            .iter()
+            .map(|row| row.id)
+            .partition::<Vec<_>, _>(|id| {
+                groups.iter().all(|group| {
+                    flag(group, OPTIONAL_FEATURE) || !group.ids.iter().any(|own| own == id)
+                })
+            })
+    });
+    let several = results.len() > 1;
+    results
+        .iter()
+        .filter(|((optional, _), _)| !optional.is_empty())
+        .map(|((optional, always), same)| {
+            let count = optional.len() as u64;
+            // Name whichever IDs are fewer. The row says how many advisories it
+            // has, which can be more than one of its platforms has.
+            let subject = if always.is_empty() && several {
+                format!(
+                    "{count} {}",
+                    plural(count, "advisory requires", "advisories require")
+                )
+            } else if always.is_empty() {
+                "requires".into()
+            } else if optional.len() > always.len() {
+                format!("all but {} require", format_advisory_ids(always))
+            } else {
+                format!(
+                    "{} {}",
+                    format_advisory_ids(optional),
+                    plural(count, "requires", "require")
+                )
+            };
+            let caveat = format!("{subject} an optional feature that may be disabled");
+            if several {
+                let names: Vec<_> = same
+                    .iter()
+                    .map(|(platform, _)| platform_name(platform))
+                    .collect();
+                format!("on {}: {caveat}", names.join(", "))
+            } else {
+                caveat
+            }
+        })
+        .collect()
+}
+
+/// The caveats of a row's flags, as one sentence.
+fn caveats(row: &[&Installed<'_>]) -> Option<String> {
+    let mut caveats = optional_features(row);
+    let flags = row.iter().flat_map(|group| group.flags).map(String::as_str);
+    caveats.extend(
+        distinct(flags)
+            .into_iter()
+            .filter(|flag| ![OPTIONAL_FEATURE, PATCH_STATE].contains(flag))
+            .map(|flag| {
+                format!(
+                    "{} unverified",
+                    prose(flag).to_ascii_lowercase().replace('_', " ")
+                )
+            }),
+    );
+    let mut text = caveats.join("; ");
+    text.get_mut(..1)?.make_ascii_uppercase();
+    Some(format!("{text}."))
 }
 
 pub(super) fn unique<'a>(values: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
@@ -519,112 +367,8 @@ pub(super) fn unique<'a>(values: impl Iterator<Item = &'a str>) -> Vec<&'a str> 
     values.filter(|value| seen.insert(*value)).collect()
 }
 
-fn flag(group: &Group, flag: &str) -> bool {
-    group.uncertainty_flags.iter().flatten().any(|f| f == flag)
-}
-
-fn platform(value: &str) -> String {
-    if value == "linux-x64" {
-        "Linux x64".into()
-    } else {
-        sanitize(value)
-    }
-}
-
-const BANDS: [&str; 5] = ["critical", "high", "medium", "low", "unscored"];
-fn band_order(band: &str) -> usize {
-    BANDS.iter().position(|v| *v == band).unwrap_or(BANDS.len())
-}
-fn compare_score(a: &Score, b: &Score) -> std::cmp::Ordering {
-    band_order(&a.band)
-        .cmp(&band_order(&b.band))
-        .then_with(|| b.score.unwrap_or(-1.).total_cmp(&a.score.unwrap_or(-1.)))
-}
-
-fn summary(
-    rows: &[&Group],
-    shared: bool,
-    releases: &[&Release],
-    gaps: &HashSet<&String>,
-) -> Vec<String> {
-    let first = rows[0];
-    let mut ranked = rows
-        .iter()
-        .flat_map(|group| bundled_scores(group))
-        .collect::<Vec<_>>();
-    ranked.sort_by(|(a, left), (b, right)| compare_score(left, right).then_with(|| a.cmp(b)));
-    let mut seen = HashSet::new();
-    ranked.retain(|(id, _)| seen.insert(*id));
-    let ids = ranked.iter().map(|(id, _)| *id).collect::<Vec<_>>();
-    let mut bands = BTreeMap::new();
-    for (_, score) in &ranked {
-        *bands
-            .entry((band_order(&score.band), score.band.as_str()))
-            .or_insert(0) += 1;
-    }
-    let distribution = bands
-        .iter()
-        .map(|((_, band), count)| format!("{count} {}", sanitize(band)))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let highest = ranked
-        .iter()
-        .filter_map(|(_, score)| score.score)
-        .max_by(f64::total_cmp)
-        .map_or_else(String::new, |v| format!(" (highest {v})"));
-    let platforms = if shared {
-        String::new()
-    } else {
-        format!(
-            " ({})",
-            unique(rows.iter().map(|g| g.platform.as_str()))
-                .into_iter()
-                .map(platform)
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
-    };
-    let count = ids.len() as u64;
-    let identity = format!(
-        "{} {}{platforms}",
-        prose(&first.component),
-        sanitize(&first.component_version)
-    );
-    let mut lines = vec![format!(
-        "{}, {distribution}{highest}",
-        component_heading(&identity, count)
-    )];
-    if let Some(summary) = upstream(&ids, releases, gaps) {
-        lines.push(format!("    Upstream: {summary}"));
-    }
-    if !ids.is_empty() {
-        lines.push(format!("    IDs: {}", format_advisory_ids(&ids)));
-    }
-    let mut caveats = Vec::new();
-    if rows
-        .iter()
-        .all(|row| flag(row, "optional_feature_applicability"))
-    {
-        caveats.push("Requires an optional feature that may be disabled".to_owned());
-    }
-    for key in unique(
-        rows.iter()
-            .flat_map(|g| g.uncertainty_flags.iter().flatten().map(String::as_str)),
-    ) {
-        if !matches!(
-            key,
-            "optional_feature_applicability" | "downstream_patch_state"
-        ) {
-            caveats.push(format!(
-                "{} unverified",
-                prose(key).to_ascii_lowercase().replace('_', " ")
-            ));
-        }
-    }
-    if !caveats.is_empty() {
-        lines.push(format!("    {}.", caveats.join("; ")));
-    }
-    lines
+fn flag(group: &Installed<'_>, flag: &str) -> bool {
+    group.flags.iter().any(|known| known == flag)
 }
 
 fn upstream(ids: &[&str], releases: &[&Release], gaps: &HashSet<&String>) -> Option<String> {
@@ -688,10 +432,7 @@ fn upstream(ids: &[&str], releases: &[&Release], gaps: &HashSet<&String>) -> Opt
 
 // A gap can describe a sample across components. Only move it under a
 // component when its complete set of IDs identifies exactly one owner.
-fn gap_owner<'a>(
-    gap: &githits_api::VulnerabilityUpgradeGap,
-    groups: &'a [Group],
-) -> Option<&'a str> {
+fn gap_owner<'a>(gap: &VulnerabilityCoverageGap, groups: &'a [Group]) -> Option<&'a str> {
     let ids = gap
         .advisory_id
         .iter()
@@ -716,7 +457,7 @@ fn gap_owner<'a>(
     owners.next().is_none().then_some(first)
 }
 
-fn gap_detail(gap: &githits_api::VulnerabilityUpgradeGap, partial: bool) -> String {
+fn gap_detail(gap: &VulnerabilityCoverageGap, partial: bool) -> String {
     let label = if partial {
         "Incomplete check"
     } else {
@@ -736,12 +477,20 @@ fn gap_detail(gap: &githits_api::VulnerabilityUpgradeGap, partial: bool) -> Stri
     )
 }
 
+/// What a component's upstream releases and the package's upgrades do for it.
+pub(super) struct ReleaseDetails {
+    pub lines: Vec<String>,
+    /// It has upstream releases, but no upgrade row says what brings them.
+    pub needs_fix_hint: bool,
+}
+
 pub(super) fn release_details(
-    guidance: &githits_api::VulnerabilityUpgradeGuidance,
+    guidance: &Guidance,
     component: &str,
     name: &str,
     groups: &[Group],
-) -> Vec<String> {
+    installed: &[Installed<'_>],
+) -> ReleaseDetails {
     let mut lines = Vec::new();
     let mut rows = guidance
         .upstream_releases
@@ -854,112 +603,24 @@ pub(super) fn release_details(
             }
         }
     }
-    if guidance.status == "no_newer_stable_release" {
-        lines.push(format!(
-            "    Upgrade: no newer stable {} release",
-            sanitize(name)
-        ));
-    } else {
-        lines.extend(
-            guidance
-                .candidates
-                .iter()
-                .map(|candidate| component_upgrade(candidate, component, name)),
-        );
+    // The opening says when there is no newer release.
+    let mut needs_fix_hint = false;
+    if guidance.status != "no_newer_stable_release" {
+        let upgrades = upgrades::component_rows(name, component, installed, guidance);
+        needs_fix_hint = upgrades.is_empty() && !rows.is_empty();
+        lines.extend(upgrades);
     }
-    lines
+    ReleaseDetails {
+        lines,
+        needs_fix_hint,
+    }
 }
 
-fn component_upgrade(candidate: &Candidate, component: &str, name: &str) -> String {
-    let prefix = format!(
-        "    Upgrade: {} {}",
-        sanitize(name),
-        sanitize(&candidate.version)
-    );
-    let platform = upgrade_platform(candidate.required_glibc_version.as_deref())
-        .map_or_else(String::new, |platform| format!(", {platform}"));
-    if let Some(reason) = candidate_blocker(&candidate.status) {
-        let platform = if candidate.status == "incompatible_platform" {
-            ""
-        } else {
-            &platform
-        };
-        return format!("{prefix} {reason}{platform}");
-    }
-    if candidate_verdict(&candidate.status).is_none() {
-        return format!("{prefix} verdict unknown{platform}");
-    }
-    let row = candidate
-        .components
-        .iter()
-        .find(|r| r.component == component);
-    let known = row.map_or(0, |r| r.remaining_advisory_ids.len());
-    let unknown = row.map_or(0, |r| r.unresolved_advisory_ids.len());
-    let added = row.map_or(0, |r| r.introduced_advisory_ids.len());
-    let mut details = Vec::<String>::new();
-    let verdict = if candidate.status == "still_affected" {
-        if known > 0 {
-            details.push(format!(
-                "{known} still {}",
-                plural(known as u64, "applies", "apply")
-            ));
-        }
-        if added > 0 {
-            details.push(format!("{added} new"));
-        }
-        if unknown > 0 {
-            details.push(format!("{unknown} unresolved"));
-        }
-        if known + added > 0 {
-            "does not help".into()
-        } else {
-            format!("still affected, {} fixes unverified", prose(component))
-        }
-    } else if let Some(row) = row
-        && (row.cleared_advisory_count > 0 || known + unknown > 0)
-    {
-        let fixed = row.cleared_advisory_count;
-        let total = fixed + known as u64 + unknown as u64;
-        if unknown > 0 {
-            details.push(format!("{unknown} unresolved"));
-        }
-        if added > 0 {
-            details.push(format!(
-                "{added} new {}",
-                plural(added as u64, "advisory", "advisories")
-            ));
-        }
-        if candidate.status == "partial" && fixed == total && added == 0 {
-            details.push("other checks failed or incomplete".into());
-        }
-        if candidate.status == "conditional_platform" && platform.is_empty() {
-            details.push("platform requirements apply".into());
-        }
-        let bundle = if row.candidate_versions.is_empty() {
-            String::new()
-        } else {
-            format!(
-                "bundles {} {}, ",
-                prose(component),
-                super::list(&row.candidate_versions)
-            )
-        };
-        format!("{bundle}fixes {fixed} of {total}")
-    } else {
-        format!("has no {} comparison", prose(component))
-    };
-    let notes = if details.is_empty() {
-        String::new()
-    } else {
-        format!(" ({})", details.join(", "))
-    };
-    format!("{prefix} {verdict}{notes}{platform}")
-}
+pub(super) const UPSTREAM_FIX_HINT: &str =
+    "    An upstream fix helps only once this package ships a build that includes it.";
 
-pub(super) fn guidance_notes(
-    guidance: &githits_api::VulnerabilityUpgradeGuidance,
-    groups: &[Group],
-) -> Vec<String> {
+/// Checks of the guidance that belong to no listed component.
+pub(super) fn guidance_notes(guidance: &Guidance, groups: &[Group]) -> Vec<String> {
     let mut lines = Vec::new();
     for gap in guidance
         .coverage_gaps
@@ -968,23 +629,247 @@ pub(super) fn guidance_notes(
     {
         lines.push(format!("  {}", gap_detail(gap, true)));
     }
-    if guidance.status == "checks_in_progress"
-        && !guidance
-            .candidates
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use githits_api::VulnerabilityPlatformGroup;
+    use serde_json::{Value, json};
+
+    const X64: &str = "manylinux_2_28_x86_64";
+    const ARM: &str = "manylinux_2_28_aarch64";
+    const MUSL: &str = "musllinux_1_2_x86_64";
+
+    fn group(
+        component: &str,
+        platform: &str,
+        ids: &[(&str, f64)],
+        flags: &[&str],
+    ) -> VulnerabilityPlatformGroup {
+        let names: Vec<_> = ids.iter().map(|(id, _)| id).collect();
+        let scores: Vec<_> = ids
             .iter()
-            .any(|row| row.status == "checks_in_progress")
-        && !guidance
-            .coverage_gaps
-            .iter()
-            .any(|gap| gap.advisory_id.is_none() && gap.advisory_count.is_none())
-    {
-        lines.push(format!("  {CHECKS_PENDING}"));
+            .map(|(id, score)| json!({"score": score, "score_type": "CVSS_V3", "band": "", "advisory_ids": [id]}))
+            .collect();
+        serde_json::from_value(json!({
+            "component": component, "component_version": "1", "platform": platform,
+            "uncertainty_flags": flags, "advisory_count": ids.len(), "advisory_ids": names,
+            "component_severity": {"highest_score": null, "scores": scores}
+        }))
+        .unwrap()
     }
-    if !guidance.upstream_releases.is_empty() && guidance.candidates.is_empty() {
-        lines.push(
-            "    An upstream fix helps only once this package ships a build that includes it."
-                .into(),
+
+    fn coverage(component: &str, platform: &str, unchecked: u64, origins: Value) -> Coverage {
+        serde_json::from_value(json!({
+            "component": component, "component_version": "1", "platform": platform,
+            "unresolved_advisory_count": 0, "continuing_advisory_count": 0,
+            "member_count": 3, "unchecked_vendor_patch_member_count": unchecked,
+            "advisory_ids": [], "version_matched_advisory_ids": [],
+            "version_matched_severity": {
+                "highest_score": null, "critical": 0, "high": 0, "medium": 0, "low": 0,
+                "unscored": 0
+            },
+            "distribution_origins": origins
+        }))
+        .unwrap()
+    }
+
+    fn section(groups: &[VulnerabilityPlatformGroup], coverage: &[Coverage]) -> Vec<String> {
+        let installed: Vec<_> = groups.iter().map(Installed::from).collect();
+        compact_section(&installed, coverage, &[], None, false, false, None)
+    }
+
+    #[test]
+    fn the_most_severe_component_and_advisory_come_first() {
+        let groups = [
+            group(
+                "many",
+                X64,
+                &[("L-1", 3.0), ("M-1", 5.0), ("M-2", 5.5)],
+                &[],
+            ),
+            group("worst", X64, &[("M-3", 5.0), ("C-1", 9.8)], &[]),
+        ];
+        assert_eq!(
+            section(&groups, &[])[1..],
+            [
+                "  worst 1: 2 advisories, 1 critical, 1 medium (highest 9.8)",
+                "    IDs: C-1, M-3",
+                "  many 1: 3 advisories, 2 medium, 1 low (highest 5.5)",
+                "    IDs: M-2, M-1, L-1",
+            ]
         );
     }
-    lines
+
+    #[test]
+    fn a_smaller_platform_prints_under_the_row_that_has_its_advisories() {
+        let all = [("H-1", 8.0), ("H-2", 7.5), ("M-1", 5.0)];
+        let groups = [
+            group("ssl", X64, &all, &[]),
+            group("ssl", ARM, &all, &[]),
+            group("ssl", MUSL, &all[1..], &[]),
+        ];
+        let (x64, arm, musl) = (platform_name(X64), platform_name(ARM), platform_name(MUSL));
+        assert_eq!(
+            section(&groups, &[]),
+            [
+                "Affected bundled components".to_owned(),
+                format!("  ssl 1 ({x64}, {arm}): 3 advisories, 2 high, 1 medium (highest 8)"),
+                "    IDs: H-1, H-2, M-1".into(),
+                format!("    {musl}: 2 of these advisories (highest 7.5), all but H-1"),
+            ]
+        );
+        // Another flag is another result, so the row stands alone.
+        let groups = [
+            group("ssl", X64, &all, &[]),
+            group("ssl", MUSL, &all[1..], &["build_configuration"]),
+        ];
+        let text = section(&groups, &[]).join("\n");
+        assert!(!text.contains("of these advisories"), "{text}");
+        assert!(
+            text.contains("    Build configuration unverified."),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_platform_with_no_advisory_makes_the_others_name_theirs() {
+        let groups = [
+            group("ssl", X64, &[("H-1", 8.0)], &[]),
+            group("ssl", ARM, &[("H-1", 8.0)], &[]),
+            group("zlib", X64, &[("M-1", 5.0)], &[]),
+        ];
+        let text = section(&groups, &[]);
+        assert_eq!(
+            text[1..3],
+            [
+                "  A row without platforms covers every checked platform.",
+                "  ssl 1: 1 advisory, 1 high (highest 8)",
+            ]
+        );
+        assert_eq!(
+            text[4],
+            format!(
+                "  zlib 1 ({}): 1 advisory, 1 medium (highest 5)",
+                platform_name(X64)
+            )
+        );
+        // A checked platform without an affected component counts too.
+        let text = section(&groups, &[coverage("other", MUSL, 0, json!([]))]).join("\n");
+        assert!(!text.contains("every checked platform"), "{text}");
+    }
+
+    #[test]
+    fn unchecked_vendor_patches_name_what_was_not_checked() {
+        let ids = [("H-1", 8.0)];
+        let flagged = |component| group(component, X64, &ids, &[PATCH_STATE]);
+        let caveat = |groups: &[_], coverage: &[_]| {
+            section(groups, coverage)
+                .into_iter()
+                .find(|line| line.contains("Vendor patches"))
+        };
+        assert_eq!(caveat(&[group("ssl", X64, &ids, &[])], &[]), None);
+        assert_eq!(
+            caveat(&[flagged("ssl"), flagged("zlib")], &[]).unwrap(),
+            "  Vendor patches not checked."
+        );
+        let part = [
+            coverage("ssl", X64, 1, json!([])),
+            coverage("zlib", X64, 0, json!([])),
+        ];
+        assert_eq!(
+            caveat(&[flagged("ssl"), flagged("zlib")], &part).unwrap(),
+            "  Vendor patches not checked for ssl 1 (1 of 3 files)."
+        );
+        let groups = [flagged("ssl"), group("ssl", ARM, &ids, &[])];
+        let platforms = [
+            coverage("ssl", X64, 3, json!([])),
+            coverage("ssl", ARM, 0, json!([])),
+        ];
+        assert_eq!(
+            caveat(&groups, &platforms).unwrap(),
+            format!(
+                "  Vendor patches not checked for ssl 1 ({}).",
+                platform_name(X64)
+            )
+        );
+    }
+
+    #[test]
+    fn an_optional_feature_names_the_fewer_advisories() {
+        let caveat = |optional: &[(&str, f64)], always: &[(&str, f64)]| {
+            section(
+                &[
+                    group("ssl", X64, optional, &[OPTIONAL_FEATURE]),
+                    group("ssl", X64, always, &[]),
+                ],
+                &[],
+            )
+            .into_iter()
+            .find(|line| line.contains("optional feature"))
+        };
+        let (a, b, c) = (("A", 8.0), ("B", 8.0), ("C", 8.0));
+        let rest = "an optional feature that may be disabled.";
+        assert_eq!(
+            caveat(&[a, b], &[]).unwrap(),
+            format!("    Requires {rest}")
+        );
+        assert_eq!(
+            caveat(&[a], &[b, c]).unwrap(),
+            format!("    A requires {rest}")
+        );
+        assert_eq!(
+            caveat(&[a, b], &[c]).unwrap(),
+            format!("    All but C require {rest}")
+        );
+        // An advisory that one copy has without the feature does not need it.
+        assert_eq!(caveat(&[a], &[a]), None);
+    }
+
+    #[test]
+    fn an_origin_states_evidence_and_groups_equal_builds() {
+        let build = |release: &str, architecture: &str| {
+            json!({
+                "evidence_kind": "verified_build", "distribution": "AlmaLinux",
+                "package_name": "openssl-libs", "release": release, "stream": "AlmaLinux 8",
+                "architecture": architecture
+            })
+        };
+        let ids = [("H-1", 8.0)];
+        let groups = [group("ssl", X64, &ids, &[]), group("ssl", ARM, &ids, &[])];
+        let labels = |x64: Value, arm: Value| {
+            let coverage = [coverage("ssl", X64, 0, x64), coverage("ssl", ARM, 0, arm)];
+            section(&groups, &coverage)
+                .into_iter()
+                .filter(|line| line.contains("istribution") || line.contains("SBOM"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            labels(
+                json!([build("1-1", "x86_64"), build("1-2", "x86_64")]),
+                json!([build("1-1", "aarch64"), build("1-2", "aarch64")])
+            ),
+            [
+                "    Verified distribution builds: AlmaLinux 8 openssl-libs 1-1, 1-2 (x86_64, aarch64)"
+            ]
+        );
+        assert_eq!(
+            labels(json!([build("1-1", "x86_64")]), json!([])),
+            [format!(
+                "    {}: Verified distribution build: AlmaLinux 8 openssl-libs 1-1 (x86_64)",
+                platform_name(X64)
+            )]
+        );
+        let mut declared = build("1-1", "x86_64");
+        declared["evidence_kind"] = json!("declared_sbom");
+        declared["stream"] = json!(null);
+        assert_eq!(
+            labels(json!([declared]), json!([declared])),
+            [
+                "    The SBOM declares a member from AlmaLinux package openssl-libs 1-1. GitHits has not checked whether that package includes the fix."
+            ]
+        );
+    }
 }

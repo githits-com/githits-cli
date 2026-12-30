@@ -38,10 +38,9 @@ export async function checkConcurrentNpx(
   ]);
   const informational =
     target.os === "win32" && target.cpu === "x64" && nodeVersion === "20.18.1";
-  const expected = `githits ${candidate}`;
   const launches = results.map(({ code, stdout, stderr }) => ({
     code,
-    versionMatches: stdout.trim() === expected,
+    versionMatches: stdout.trim() === candidate,
     tarEperm: /tar TAR_ENTRY_ERROR EPERM/.test(stderr),
   }));
   record({
@@ -59,7 +58,7 @@ export async function checkConcurrentNpx(
   if (!informational) {
     for (const result of results) {
       assert.equal(result.code, 0, result.stderr);
-      assert.equal(result.stdout.trim(), expected);
+      assert.equal(result.stdout.trim(), candidate);
     }
   }
 }
@@ -233,10 +232,7 @@ export async function verify(
           const result = await install.run(["--version"]);
           assert.equal(result.code, 0, result.stderr);
           const native = version === candidate;
-          assert.equal(
-            result.stdout.trim(),
-            native ? `githits ${version}` : version,
-          );
+          assert.equal(result.stdout.trim(), version);
           const base = await modules(install, kind);
           assert.equal(
             (await Bun.file(join(base, "githits", "package.json")).json())

@@ -113,27 +113,32 @@ impl UpgradeReviewOutcome {
     }
 }
 
-/// Releases the backend inspected, when it inspected both sides. The review
-/// echoes the request, which can be a selector such as latest or 5.x. One side
-/// alone would mix an inspected release with an unresolved request.
-fn resolved_versions(review: &UpgradeReview) -> Option<(&str, &str)> {
-    let security = review.security.as_ref()?;
-    Some((
-        &security.current.as_ref()?.version,
-        &security.target.as_ref()?.version,
-    ))
-}
-
-/// Current and target releases behind the evidence, or the request without both.
+/// The releases behind the evidence, or the request where no release matched.
+/// The review echoes the request, which can be a selector such as latest or 5.x.
 pub(super) fn reviewed_versions(review: &UpgradeReview) -> (&str, &str) {
-    resolved_versions(review).unwrap_or((&review.current_version, &review.target_version))
+    (
+        review
+            .current_resolved_version
+            .as_deref()
+            .unwrap_or(&review.current_version),
+        review
+            .target_resolved_version
+            .as_deref()
+            .unwrap_or(&review.target_version),
+    )
 }
 
 fn add_resolved_versions(review: &UpgradeReview, value: &mut Value) {
-    if let Some((current, target)) = resolved_versions(review) {
-        value["currentResolvedVersion"] = json!(current);
-        value["targetResolvedVersion"] = json!(target);
-    }
+    optional(
+        value,
+        "currentResolvedVersion",
+        review.current_resolved_version.as_deref(),
+    );
+    optional(
+        value,
+        "targetResolvedVersion",
+        review.target_resolved_version.as_deref(),
+    );
 }
 
 /// The backend explains the failure but returned no evidence for the pair, so
@@ -356,6 +361,30 @@ fn project_advisory(advisory: &UpgradeAdvisory) -> Value {
             .map(str::to_ascii_lowercase),
     );
     optional(&mut result, "isMalicious", advisory.is_malicious);
+    // Every listed advisory affects its release, so only another status is news.
+    optional(
+        &mut result,
+        "assessmentStatus",
+        advisory
+            .assessment_status
+            .as_deref()
+            .filter(|status| *status != "affected")
+            .map(str::to_ascii_uppercase),
+    );
+    optional(
+        &mut result,
+        "assessmentReasons",
+        advisory
+            .assessment_reasons
+            .as_ref()
+            .filter(|reasons| !reasons.is_empty())
+            .map(|reasons| {
+                reasons
+                    .iter()
+                    .map(|reason| reason.to_ascii_uppercase())
+                    .collect::<Vec<_>>()
+            }),
+    );
     result
 }
 

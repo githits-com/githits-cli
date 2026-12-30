@@ -30,7 +30,7 @@ export async function packageBinary(
   const path = join(dir, target.executable);
   assert.equal(
     execFileSync(path, ["--version"], { encoding: "utf8" }).trim(),
-    `githits ${release.candidate}`,
+    release.candidate,
   );
   await writeNotices(dir, target);
   const manifest = {

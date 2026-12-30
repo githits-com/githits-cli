@@ -1,0 +1,151 @@
+//! The opening verdict of a report or batch target. Both name the package
+//! itself and its bundled components in the same words.
+use super::project::severity_counts;
+use super::severity;
+use super::upgrades::Installed;
+use crate::sanitize;
+use githits_api::VulnerabilityAdvisory;
+
+pub(super) const AFFECTED_VERSION: &str = "This version is affected.";
+pub(super) const NONE_KNOWN: &str = "No known advisories affect this version.";
+pub(super) const NONE_CONFIRMED: &str = "No advisories are confirmed to affect this version.";
+
+/// Why the package itself has no verdict. Its bundled components can have one.
+pub(super) fn unchecked_package(unsupported: bool, bundled: bool) -> String {
+    if unsupported {
+        let scope = if bundled {
+            " of the package itself"
+        } else {
+            ""
+        };
+        format!("Advisory checks{scope} are not supported for this registry.")
+    } else {
+        let subject = if bundled {
+            "the package itself"
+        } else {
+            "this version"
+        };
+        format!("GitHits could not check {subject} for advisories.")
+    }
+}
+
+/// What is affected and how severe it is, or `None` with nothing affected.
+/// `direct` is `None` when the package itself was not assessed, or only partly
+/// selected, so that nothing claims it has no advisories. `bundled` counts the
+/// distinct advisories of affected bundled components, with their severities.
+/// `undecided` says that other bundled advisories are open or possibly affecting.
+pub(super) fn affected_outcome(
+    direct: Option<u64>,
+    direct_spread: &str,
+    bundled: Option<(u64, String)>,
+    undecided: bool,
+) -> Option<String> {
+    let spread = |text: &str| {
+        if text.is_empty() {
+            String::new()
+        } else {
+            format!(" ({text})")
+        }
+    };
+    let verb = |count| if count == 1 { "affects" } else { "affect" };
+    let advisories = |count| {
+        let noun = if count == 1 { "advisory" } else { "advisories" };
+        format!("{count} {noun} {}", verb(count))
+    };
+    let mut affected = Vec::new();
+    if let Some(count) = direct.filter(|count| *count > 0) {
+        let subject = if bundled.is_none() && !undecided {
+            "this version"
+        } else {
+            "the package itself"
+        };
+        affected.push(format!(
+            "{} {subject}{}",
+            advisories(count),
+            spread(direct_spread)
+        ));
+    }
+    if let Some((count, bands)) = &bundled {
+        let count = if affected.is_empty() {
+            advisories(*count)
+        } else {
+            format!("{count} {}", verb(*count))
+        };
+        affected.push(format!("{count} bundled components{}", spread(bands)));
+        if direct == Some(0) {
+            affected.push("none are known to affect the package itself".into());
+        }
+    }
+    (!affected.is_empty()).then(|| format!("{}.", affected.join("; ")))
+}
+
+/// Severity counts of a package's own advisories, such as `1 critical, 2 high`.
+pub(super) fn package_spread<'a>(
+    rows: impl IntoIterator<Item = &'a VulnerabilityAdvisory>,
+) -> String {
+    spread_text(
+        ["malware", "critical", "high", "medium", "low", "unrated"]
+            .into_iter()
+            .zip(severity_counts(rows)),
+    )
+}
+
+/// Count each bundled advisory once at its highest severity.
+pub(super) fn bundled_total(groups: &[Installed<'_>]) -> Option<(u64, String)> {
+    let rows = severity::ranked(groups);
+    (!groups.is_empty()).then(|| (rows.len() as u64, severity::spread(&rows)))
+}
+
+fn spread_text<'a>(counts: impl Iterator<Item = (&'a str, usize)>) -> String {
+    counts
+        .filter(|(_, count)| *count > 0)
+        .map(|(band, count)| format!("{count} {}", sanitize(band)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn states_each_combination_in_the_typescript_words() {
+        let counted = |count, spread: &str| Some((count, spread.to_owned()));
+        for (direct, spread, bundled, expected) in [
+            (
+                Some(2),
+                "1 medium, 1 low",
+                counted(159, "13 critical, 1 unrated"),
+                Some(
+                    "2 advisories affect the package itself (1 medium, 1 low); 159 affect bundled components (13 critical, 1 unrated).",
+                ),
+            ),
+            (
+                Some(1),
+                "1 high",
+                None,
+                Some("1 advisory affects this version (1 high)."),
+            ),
+            (
+                Some(0),
+                "",
+                counted(1, "1 low"),
+                Some(
+                    "1 advisory affects bundled components (1 low); none are known to affect the package itself.",
+                ),
+            ),
+            (
+                None,
+                "",
+                counted(3, ""),
+                Some("3 advisories affect bundled components."),
+            ),
+            (Some(0), "", None, None),
+        ] {
+            assert_eq!(
+                affected_outcome(direct, spread, bundled, false).as_deref(),
+                expected
+            );
+        }
+    }
+}

@@ -24,8 +24,14 @@ pub enum DataGroup {
     SelectedVersion,
     Downloads,
     GithubRepository,
+    /// Whether GitHub still serves the repository, and when that was read.
+    GithubAvailability,
     Security,
     SecurityAssessment,
+    /// Severity of the affecting advisories and counts of the bundled ones.
+    SecuritySeverity,
+    /// Undecided counts for each bundled component, with each check's progress.
+    SecurityComponents,
     SecurityCoverageGaps,
     SecuritySourceChecks,
     RegistryRepository,
@@ -49,7 +55,10 @@ impl DataGroup {
             Self::SelectedVersion => "selected_version",
             Self::Downloads => "package.downloads",
             Self::GithubRepository => "package.github_repository",
+            Self::GithubAvailability => "package.github_repository.availability",
             Self::Security => "security",
+            Self::SecuritySeverity => "security.severity",
+            Self::SecurityComponents => "security.components",
             Self::SecurityAssessment => "security.assessment",
             Self::SecuritySourceChecks => "security.source_checks",
             Self::SecurityCoverageGaps => "security.coverage_gaps",
@@ -116,6 +125,12 @@ pub struct GithubRepository {
     pub language: Option<String>,
     pub topics: Option<Vec<String>>,
     pub pushed_at: Option<String>,
+    /// `available`, `not_found` or `replaced`. This and the fields below arrive
+    /// only with `DataGroup::GithubAvailability`.
+    pub availability: Option<String>,
+    pub availability_checked_at: Option<String>,
+    /// When these repository facts were read.
+    pub observed_at: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -243,6 +258,29 @@ pub struct Security {
     pub coverage_gaps: Option<Vec<crate::VulnerabilityCoverageGap>>,
     pub unknown_vulnerability_count: u64,
     pub package_vulnerability_count: Option<u64>,
+    /// This and the fields up to the matched severity arrive only with
+    /// `DataGroup::SecuritySeverity`.
+    pub affected_severity: Option<crate::VulnerabilityMatchedSeverity>,
+    pub affected_malware_count: Option<u64>,
+    /// Bundled advisories GitHits could not decide.
+    pub undecided_bundled_advisory_count: Option<u64>,
+    /// Those whose published range includes the bundled version.
+    pub version_matched_bundled_advisory_count: Option<u64>,
+    pub version_matched_bundled_severity: Option<crate::VulnerabilityMatchedSeverity>,
+    /// This and the count below arrive only with `DataGroup::SecurityComponents`.
+    pub component_coverage: Option<Vec<PackageComponentCoverage>>,
+    /// Undecided advisories that no component row holds.
+    pub undecided_outside_components_count: Option<u64>,
+}
+
+/// Undecided counts for one bundled component version on one platform.
+#[derive(Debug, Deserialize)]
+pub struct PackageComponentCoverage {
+    pub component: String,
+    pub component_version: String,
+    pub platform: String,
+    pub unresolved_advisory_count: u64,
+    pub continuing_advisory_count: u64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -332,7 +370,8 @@ pub struct LicenseReference {
     pub url: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+/// A selected part of a package or vulnerability report that could not be read.
+#[derive(Clone, Debug, Deserialize)]
 pub struct PackageFacetError {
     pub facet: String,
     pub code: String,

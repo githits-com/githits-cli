@@ -1,7 +1,7 @@
 use githits_tools::{
     ApiError, DataGroup, Format, PackageApi, PackageInfo, PackageRequest, PkgInfoInput, Target,
-    TextOptions, ToolDefinition, ToolError, definitions, format_json, format_pkg_info_batch,
-    format_pkg_info_json, format_text,
+    TextOptions, ToolDefinition, ToolError, VulnerabilitySyntax, definitions, format_json,
+    format_pkg_info_batch, format_pkg_info_json, format_text,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -46,7 +46,10 @@ const COMPACT: &[DataGroup] = &[
     DataGroup::SelectedVersion,
     DataGroup::Downloads,
     DataGroup::GithubRepository,
+    DataGroup::GithubAvailability,
     DataGroup::SecurityAssessment,
+    DataGroup::SecuritySeverity,
+    DataGroup::SecurityComponents,
     DataGroup::SecurityCoverageGaps,
     DataGroup::SecuritySourceChecks,
     DataGroup::RegistryRepository,
@@ -60,7 +63,10 @@ const SELECTED: &[DataGroup] = &[
     DataGroup::SelectedVersion,
     DataGroup::Downloads,
     DataGroup::GithubRepository,
+    DataGroup::GithubAvailability,
     DataGroup::SecurityAssessment,
+    DataGroup::SecuritySeverity,
+    DataGroup::SecurityComponents,
     DataGroup::SecurityCoverageGaps,
     DataGroup::SecuritySourceChecks,
     DataGroup::RegistryRepository,
@@ -75,7 +81,10 @@ const DETAILED: &[DataGroup] = &[
     DataGroup::SelectedVersion,
     DataGroup::Downloads,
     DataGroup::GithubRepository,
+    DataGroup::GithubAvailability,
     DataGroup::SecurityAssessment,
+    DataGroup::SecuritySeverity,
+    DataGroup::SecurityComponents,
     DataGroup::SecurityCoverageGaps,
     DataGroup::SecuritySourceChecks,
     DataGroup::RegistryRepository,
@@ -91,7 +100,10 @@ const LATEST: &[DataGroup] = &[
     DataGroup::SelectedVersion,
     DataGroup::Downloads,
     DataGroup::GithubRepository,
+    DataGroup::GithubAvailability,
     DataGroup::SecurityAssessment,
+    DataGroup::SecuritySeverity,
+    DataGroup::SecurityComponents,
     DataGroup::SecurityCoverageGaps,
     DataGroup::SecuritySourceChecks,
     DataGroup::RegistryRepository,
@@ -232,7 +244,7 @@ async fn missing_facets_render_as_absent_and_unavailable() {
     };
     assert_eq!(
         host.call("pkg_info", json!({"target":"npm:tiny"})).await,
-        "tiny @ 1.0.0\n\nVulnerabilities  Latest: unavailable\n                 Native history: unavailable\n"
+        "tiny @ 1.0.0\n\nVulnerabilities  Not available\n                 All versions: not available\n"
     );
     host.api.groups = LATEST;
     assert_eq!(
@@ -242,36 +254,305 @@ async fn missing_facets_render_as_absent_and_unavailable() {
     );
 }
 
-#[tokio::test]
-async fn unresolved_advisories_include_the_host_action_for_the_resolved_release() {
+fn express(security: Value) -> Value {
     let mut fixture: Value = serde_json::from_str(EXPRESS).unwrap();
-    fixture["security"]["unknown_vulnerability_count"] = json!(1);
-    let fixture = fixture.to_string();
-    let target = Target::parse("npm:express@4.21").unwrap();
-    let result = target
+    for (field, value) in security.as_object().unwrap() {
+        fixture["security"][field] = value.clone();
+    }
+    fixture
+}
+
+fn severity(high: u64, unscored: u64) -> Value {
+    json!({"highest_score": if high > 0 { json!(7.5) } else { json!(null) },
+        "critical":0,"high":high,"medium":0,"low":0,"unscored":unscored})
+}
+
+async fn overview(fixture: &Value, format: Format, verbose: bool) -> githits_tools::PackageResult {
+    let groups = match (format, verbose) {
+        (Format::Text, false) => SELECTED.to_vec(),
+        (_, false) => DETAILED.to_vec(),
+        (_, true) => with_artifacts(DETAILED),
+    };
+    Target::parse("npm:express@4.21")
+        .unwrap()
         .run(
             &TestApi {
-                groups: SELECTED,
-                fixture: &fixture,
+                groups: &groups,
+                fixture: &fixture.to_string(),
+            },
+            format,
+            verbose,
+        )
+        .await
+        .unwrap()
+}
+
+fn overview_text(result: &githits_tools::PackageResult, syntax: VulnerabilitySyntax) -> String {
+    format_text(
+        result,
+        TextOptions {
+            width: 80,
+            vulnerability_syntax: Some(syntax),
+            ..TextOptions::default()
+        },
+    )
+}
+
+/// The lines of the Vulnerabilities field, unwrapped.
+fn vulnerabilities(text: &str) -> String {
+    let (_, field) = text.split_once("Vulnerabilities  ").unwrap();
+    let field = field.split("\n\n").next().unwrap();
+    field.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// One count for each part, most severe first, and one call for the rest.
+#[tokio::test]
+async fn the_vulnerabilities_field_counts_what_is_known_and_what_is_open() {
+    let affected = json!({
+        "affected_vulnerability_count":4,"selected_version_affected":true,
+        "assessment_status":"affected","unknown_vulnerability_count":9,
+        "affected_severity":severity(2, 1),"affected_malware_count":1,
+        "undecided_bundled_advisory_count":5,"version_matched_bundled_advisory_count":3,
+        "version_matched_bundled_severity":severity(3, 0),
+        "component_coverage":[],"undecided_outside_components_count":1,
+    });
+    let clean = json!({
+        "affected_vulnerability_count":0,"selected_version_affected":false,
+        "assessment_status":"unknown","unknown_vulnerability_count":1,
+        "affected_severity":severity(0, 0),"affected_malware_count":0,
+        "undecided_bundled_advisory_count":0,"version_matched_bundled_advisory_count":0,
+        "version_matched_bundled_severity":severity(0, 0),
+        "component_coverage":[],"undecided_outside_components_count":1,
+    });
+    let with = |base: &Value, changes: Value| {
+        let mut changed = base.clone();
+        for (field, value) in changes.as_object().unwrap() {
+            changed[field] = value.clone();
+        }
+        changed
+    };
+    let running = json!([{"component":"zlib","component_version":"1.2","platform":"any",
+        "unresolved_advisory_count":2,"continuing_advisory_count":1}]);
+    let report = "githits pkg vulns 'npm:express@4.21.2'";
+    let all = "All versions: 5 known advisories for the package itself";
+    for (security, expected) in [
+        (
+            affected.clone(),
+            format!(
+                "4 affect this version (1 malware, 2 high, 1 unrated) Advisories and fixes: {report} 3 more possibly affect bundled components (3 high). GitHits could not determine whether 2 other bundled advisories apply. GitHits could not determine whether 1 advisory applies to the package or to bundled files it could not identify. Reasons and IDs: {report} --verbose {all}"
+            ),
+        ),
+        // Without possible matches the rest is "more", and running checks say so.
+        (
+            with(
+                &affected,
+                json!({"undecided_bundled_advisory_count":1,
+                "version_matched_bundled_advisory_count":0,"undecided_outside_components_count":0,
+                "component_coverage":running}),
+            ),
+            format!(
+                "4 affect this version (1 malware, 2 high, 1 unrated) Advisories and fixes: {report} GitHits could not determine whether 1 more bundled advisory applies. Some bundled checks are still running; read again later. Reasons and IDs: {report} --verbose {all}"
+            ),
+        ),
+        // With nothing affected, the call stands for the bundled remainder.
+        (
+            with(
+                &clean,
+                json!({"undecided_bundled_advisory_count":2,
+                "version_matched_bundled_advisory_count":1,"undecided_outside_components_count":0,
+                "version_matched_bundled_severity":severity(1, 0)}),
+            ),
+            format!(
+                "None confirmed to affect this version 1 possibly affects bundled components (1 high). Reasons and IDs: {report} --verbose {all}"
+            ),
+        ),
+        // The default report explains the package's own advisories.
+        (
+            clean.clone(),
+            format!(
+                "None confirmed to affect this version GitHits could not determine whether 1 advisory applies to the package or to bundled files it could not identify. Reasons and IDs: {report} {all}"
+            ),
+        ),
+        (
+            with(
+                &clean,
+                json!({"unknown_vulnerability_count":0,"assessment_status":"non_affecting",
+                "undecided_outside_components_count":0}),
+            ),
+            format!("None known to affect this version {all}"),
+        ),
+    ] {
+        let result = overview(&express(security), Format::Text, false).await;
+        let text = overview_text(&result, VulnerabilitySyntax::Cli);
+        assert_eq!(vulnerabilities(&text), expected);
+        for line in text
+            .lines()
+            .filter(|line| line.contains("githits pkg vulns"))
+        {
+            assert!(line.contains(report), "a call stays on one line: {line}");
+        }
+    }
+    let result = overview(&express(affected), Format::Text, false).await;
+    let text = vulnerabilities(&overview_text(&result, VulnerabilitySyntax::Mcp));
+    assert!(
+        text.contains("Reasons and IDs: pkg_vulns target=\"npm:express@4.21.2\" verbose=true"),
+        "{text}"
+    );
+}
+
+/// A registry without vulnerability reports gets the count and no call.
+#[tokio::test]
+async fn zig_overview_counts_undecided_advisories_without_a_dead_end_call() {
+    let mut fixture = express(json!({
+        "assessment_status":"unsupported","unknown_vulnerability_count":1,
+        "undecided_bundled_advisory_count":0,"undecided_outside_components_count":1,
+    }));
+    fixture["package"]["registry"] = json!("ZIG");
+    let result = Target::parse("zig:gh/fixture/demo")
+        .unwrap()
+        .run(
+            &TestApi {
+                groups: COMPACT,
+                fixture: &fixture.to_string(),
             },
             Format::Text,
             false,
         )
         .await
         .unwrap();
-    let text = format_text(
-        &result,
-        TextOptions {
-            unresolved_advisory_action: Some(|target| format!("fixture action {target}")),
-            ..TextOptions::default()
-        },
+    let text = overview_text(&result, VulnerabilitySyntax::Cli);
+    assert!(vulnerabilities(&text).contains("could not determine whether 1 advisory applies"));
+    assert!(!text.contains("pkg vulns"), "{text}");
+}
+
+/// Only checks of the whole release print below the field. The count stands for
+/// a bundled component's check, except in verbose text.
+#[tokio::test]
+async fn overview_checks_name_the_release_and_leave_advisories_to_the_report() {
+    let gap = |message: &str, extra: Value| {
+        let mut gap = json!({"check":"shipped_components","reason":"pending","message":message,
+            "next_step":"Look again.","retry_at":null,"advisory_id":null,"advisory_count":null,
+            "sample_advisory_ids":null,"progress":"stopped"});
+        for (field, value) in extra.as_object().unwrap() {
+            gap[field] = value.clone();
+        }
+        gap
+    };
+    let security = |bundled: u64| {
+        json!({
+            "assessment_status":"unknown","assessment_complete":false,
+            "undecided_bundled_advisory_count":bundled,"undecided_outside_components_count":0,
+            "component_coverage":[{"component":"zlib","component_version":"1.2","platform":"any",
+                "unresolved_advisory_count":2,"continuing_advisory_count":0}],
+            "coverage_gaps":[
+                gap("One advisory is open.", json!({"advisory_id":"CVE-1"})),
+                gap("Several advisories are open.", json!({"advisory_count":3})),
+                gap("The archive is still read.", json!({"progress":"continuing"})),
+                gap("The library was not read.", json!({"component":"zlib",
+                    "component_version":"1.2","platform":"any"})),
+            ],
+        })
+    };
+    for (bundled, verbose, component) in [(2, false, 0), (0, false, 1), (2, true, 1)] {
+        let result = overview(&express(security(bundled)), Format::Text, verbose).await;
+        let text = overview_text(&result, VulnerabilitySyntax::Cli);
+        assert!(!text.contains("advisory is open"), "{text}");
+        assert!(!text.contains("advisories are open"), "{text}");
+        let release =
+            "\nIncomplete checks for this release\n  The archive is still read. Look again.";
+        assert_eq!(text.matches(release).count(), 1, "{text}");
+        assert_eq!(
+            text.matches("The library was not read.").count(),
+            component,
+            "{text}"
+        );
+        assert!(vulnerabilities(&text).contains("; GitHits is still checking"));
+    }
+}
+
+#[tokio::test]
+async fn overview_json_has_the_counts_and_the_repository_state() {
+    let mut fixture = express(json!({
+        "affected_severity":severity(0, 0),"affected_malware_count":0,
+        "undecided_bundled_advisory_count":5,"version_matched_bundled_advisory_count":3,
+        "version_matched_bundled_severity":severity(3, 0),
+        "coverage_gaps":[{"check":"release_metadata","reason":"pending","message":"Open.",
+            "next_step":"Wait.","retry_at":null,"advisory_id":null,"advisory_count":null,
+            "sample_advisory_ids":null,"progress":"request_again"}],
+    }));
+    fixture["package"]["github_repository"]["availability"] = json!("not_found");
+    fixture["package"]["github_repository"]["availability_checked_at"] =
+        json!("2026-12-02T03:04:05Z");
+    fixture["package"]["github_repository"]["observed_at"] = json!("2026-11-01T03:04:05Z");
+    let result = overview(&fixture, Format::Json, false).await;
+    let json = format_pkg_info_json("npm:express@4.21", Ok(&result));
+    let info = &json["results"][0]["info"];
+    let own = &info["vulnerabilities"];
+    assert_eq!(
+        own["affectedSeveritySummary"],
+        json!({"highestScore":null,"critical":0,"high":0,"medium":0,"low":0,"unscored":0})
     );
-    assert!(text.contains("Native history: 5 known advisories across all versions"));
-    assert!(text.contains("Registry latest"));
-    assert!(text.contains("Inspect unresolved advisories: fixture action npm:express@4.21.2"));
-    let without_action = format_text(&result, TextOptions::default());
-    assert!(without_action.contains("1 advisory could not be evaluated"));
-    assert!(!without_action.contains("Inspect unresolved advisories:"));
+    assert_eq!(own["affectedMalwareCount"], 0);
+    assert_eq!(own["undecidedBundledAdvisoryCount"], 5);
+    assert_eq!(own["versionMatchedBundledAdvisoryCount"], 3);
+    assert_eq!(own["versionMatchedBundledSeveritySummary"]["high"], 3);
+    assert_eq!(own["coverageGaps"][0]["progress"], "REQUEST_AGAIN");
+    assert_eq!(info["github"]["availability"], "NOT_FOUND");
+    assert_eq!(
+        info["github"]["availabilityCheckedAt"],
+        "2026-12-02T03:04:05Z"
+    );
+    assert_eq!(info["github"]["observedAt"], "2026-11-01T03:04:05Z");
+}
+
+#[tokio::test]
+async fn overview_text_explains_a_missing_or_replaced_repository() {
+    for (state, address, expected) in [
+        (
+            "not_found",
+            true,
+            Some(
+                "Not found on GitHub as of 2026-12-02 (made private or removed). Repository facts last read 2026-11-01.",
+            ),
+        ),
+        (
+            "not_found",
+            false,
+            Some(
+                "Not found on GitHub as of 2026-12-02 (made private or removed). Repository facts last read 2026-11-01.",
+            ),
+        ),
+        (
+            "replaced",
+            true,
+            Some(
+                "Another project uses this address as of 2026-12-02. Repository facts describe the original project, last read 2026-11-01.",
+            ),
+        ),
+        ("available", true, None),
+        ("later_value", true, None),
+    ] {
+        let mut fixture = express(json!({}));
+        if !address {
+            fixture["package"]["repository_url"] = json!(null);
+        }
+        let github = &mut fixture["package"]["github_repository"];
+        github["availability"] = json!(state);
+        github["availability_checked_at"] = json!("2026-12-02T03:04:05Z");
+        github["observed_at"] = json!("2026-11-01T03:04:05Z");
+        let result = overview(&fixture, Format::Text, false).await;
+        let text = overview_text(&result, VulnerabilitySyntax::Cli);
+        let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        match expected {
+            Some(note) => assert_eq!(words.matches(note).count(), 1, "{text}"),
+            None => assert!(!words.contains("as of 2026-12-02"), "{text}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_batch_numbers_each_overview_and_keeps_its_errors() {
+    let result = overview(&express(json!({})), Format::Text, false).await;
     let batch_text = format_pkg_info_batch(
         &[
             ("npm:express@4.21", Ok(result)),
@@ -285,36 +566,6 @@ async fn unresolved_advisories_include_the_host_action_for_the_resolved_release(
     );
     assert!(batch_text.starts_with("Package info: 1/2 resolved\n\n[1] npm:express @ 4.21.2\n"));
     assert!(batch_text.ends_with("\n\n[2] npm:missing-fixture\nPackage not found."));
-}
-
-#[tokio::test]
-async fn zig_overview_keeps_unresolved_counts_without_a_dead_end_action() {
-    let mut fixture: Value = serde_json::from_str(EXPRESS).unwrap();
-    fixture["package"]["registry"] = json!("ZIG");
-    fixture["package"]["name"] = json!("gh/fixture/demo");
-    fixture["security"]["assessment_status"] = json!("unsupported");
-    fixture["security"]["unknown_vulnerability_count"] = json!(1);
-    let result = Target::parse("zig:gh/fixture/demo")
-        .unwrap()
-        .run(
-            &TestApi {
-                groups: COMPACT,
-                fixture: &fixture.to_string(),
-            },
-            Format::Text,
-            false,
-        )
-        .await
-        .unwrap();
-    let text = format_text(
-        &result,
-        TextOptions {
-            unresolved_advisory_action: Some(|target| format!("fixture action {target}")),
-            ..TextOptions::default()
-        },
-    );
-    assert!(text.contains("1 advisory could not be evaluated"));
-    assert!(!text.contains("Inspect unresolved advisories:"));
 }
 
 #[tokio::test]
@@ -661,7 +912,7 @@ async fn detailed_overview_projects_license_and_history_without_claiming_release
     ]});
     let release = &mut fixture["selected_version"];
     release["license_info"] = json!({"identified_expression":null,"display_value":"MIT","release_value":null,"kind":"context","scope":"repository","status":"classified","explanation":"Repository only","limitations":[{"code":"relationship_unresolved","source":"repository","message":"No release match was established for the package with the supplied repository data and license expression."}],"policy_evidence":{"basis":"provider_detection","terms":["MIT"],"references":[{"label":"source"}]}});
-    release["recent_changelogs"] = json!([{"version":"1.0.0","body":"\n## Changes\nmore","published_at":"2026-01-03T00:00:00Z"},{"version":null,"normalized_version":"0.9.0"},{"version":null}]);
+    release["recent_changelogs"] = json!([{"version":"1.0.0","body":"\n## Changes to the route parser\nmore","published_at":"2026-01-03T00:00:00Z"},{"version":null,"normalized_version":"0.9.0"},{"version":null}]);
     let target = Target::parse("npm:tiny").unwrap();
     let result = target
         .run(
@@ -707,7 +958,7 @@ async fn detailed_overview_projects_license_and_history_without_claiming_release
     );
     assert_eq!(
         data["recentChanges"],
-        json!([{"version":"1.0.0","summary":"Changes","date":"2026-01-03"},{"version":"0.9.0"}])
+        json!([{"version":"1.0.0","summary":"Changes to the route parser","date":"2026-01-03"},{"version":"0.9.0"}])
     );
     let text = format_text(
         &result,
@@ -721,14 +972,16 @@ async fn detailed_overview_projects_license_and_history_without_claiming_release
         text.split_once("License evidence")
             .unwrap()
             .1
-            .split_once("Native advisory history")
+            .split_once("dvisories for the package itself (")
             .unwrap()
             .0
             .lines()
             .all(|line| line.len() <= 40)
     );
-    assert!(text.contains("critical  GHSA-one  2026-01-03"));
-    assert!(text.contains("Recent changes\n  1.0.0  2026-01-03  Changes"));
+    assert!(text.contains("  critical  GHSA-one  2026-01-03\n    "));
+    assert!(text.contains(
+        "Recent changes\n  1.0.0  2026-01-03  Changes to the\n                     route parser"
+    ));
     assert!(!text.contains('\u{1b}'));
     fixture["selected_version"]["requested_version"] = json!("1.0.0");
     fixture["selected_version"]["license"] = json!("MIT");
@@ -823,7 +1076,7 @@ async fn overview_distinguishes_registry_provenance_and_an_incomplete_assessment
         .unwrap();
     let text = format_text(&report, TextOptions::default());
     assert!(text.contains("Package registry  Maven Central (https://repo1.maven.org/maven2)"));
-    assert!(text.contains("Vulnerabilities   Latest: 0 known to affect this release"));
+    assert!(text.contains("Vulnerabilities   None confirmed to affect this version"));
     assert!(text.contains("Advisory range could not be evaluated."));
     let report = target
         .run(
@@ -920,7 +1173,8 @@ async fn default_selection_explains_registry_latest_without_reselecting_a_versio
                 .contains(explanation),
             "{text}"
         );
-        assert!(text.contains("Selected: none affected"));
+        let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(words.contains("Vulnerabilities None known to affect this version"));
         let info = format_json(&report);
         assert!(info["vulnerabilities"].get("affectsLatest").is_none());
         assert_eq!(info["vulnerabilities"]["affectsSelectedVersion"], false);
@@ -933,69 +1187,10 @@ async fn default_selection_explains_registry_latest_without_reselecting_a_versio
 }
 
 #[tokio::test]
-async fn long_overview_lookup_stays_on_one_line_and_keeps_the_separator() {
-    let mut fixture: Value = serde_json::from_str(MINIMAL).unwrap();
-    let ids = std::iter::once("-GHSA-dash".to_owned())
-        .chain((1..=9).map(|index| format!("CVE-2026-10000{index}")))
-        .collect::<Vec<_>>();
-    let gaps: Vec<_> = ids
-        .iter()
-        .map(|id| {
-            json!({"check":"shipped_components","reason":"invalid_range",
-                "advisory_id":id,"message":format!("{id} — The range is invalid."),
-                "next_step":"Check the publisher's ranges.","retry_at":null})
-        })
-        .collect();
-    fixture["security"] = json!({
-        "selected_version_affected":false,"affected_vulnerability_count":0,
-        "assessment_status":"unknown","unknown_vulnerability_count":0,
-        "assessment_complete":false,"assessment_reasons":[],"coverage_gaps":gaps
-    });
-    let wire = fixture.to_string();
-    let report = Target::parse("npm:tiny")
-        .unwrap()
-        .run(
-            &TestApi {
-                groups: COMPACT,
-                fixture: &wire,
-            },
-            Format::Text,
-            false,
-        )
-        .await
-        .unwrap();
-    let text = format_text(
-        &report,
-        TextOptions {
-            width: 80,
-            vulnerability_syntax: Some(githits_tools::VulnerabilitySyntax::Cli),
-            ..Default::default()
-        },
-    );
-    let lines: Vec<_> = text.lines().collect();
-    let row = lines
-        .iter()
-        .position(|line| *line == "10 unresolved advisory checks")
-        .unwrap_or_else(|| panic!("{text}"));
-    // The command pastes as one line; a leading-dash ID keeps the `--` separator.
-    let command = format!("Details: githits vulns -- {}", ids.join(" "));
-    assert!(command.len() > 80);
-    assert_eq!(
-        lines[row + 1..row + 3],
-        [
-            "The range is invalid. Check the publisher's ranges.",
-            command.as_str(),
-        ],
-        "{text}"
-    );
-    assert!(!text.contains("not shown"));
-}
-
-#[tokio::test]
-async fn overview_groups_gap_guidance_and_preserves_each_explanation_in_detailed_output() {
+async fn overview_text_leaves_advisory_checks_to_the_report_and_json_keeps_them() {
     let mut fixture: Value = serde_json::from_str(MINIMAL).unwrap();
     let gaps: Vec<_> = ["A","B","C","D"].into_iter().map(|id| json!({
-        "check":"package_version_ranges","reason":"invalid_range","advisory_id":id,
+        "advisory_count":null,"sample_advisory_ids":null,"check":"package_version_ranges","reason":"invalid_range","advisory_id":id,
         "message":format!("{id} — Invalid range."),"next_step":"Check the release.","retry_at":null
     })).collect();
     fixture["security"] = json!({
@@ -1037,46 +1232,20 @@ async fn overview_groups_gap_guidance_and_preserves_each_explanation_in_detailed
     );
     let single = format_text(&compact, TextOptions::default());
     assert!(
-        single.contains("Records: OSV registry (refresh partial)\n4 unresolved advisory checks")
+        single.contains("Advisory sources: records found in OSV (last update incomplete)."),
+        "{single}"
     );
-    assert!(!single.contains("Check current maintainer"));
-    // CLI readers get the advisory lookup; MCP and embedded text have no such command.
-    // Compact text looks up every ID in place of the ID label; verbose does too.
-    use githits_tools::VulnerabilitySyntax::{Cli, Mcp};
-    for (report, details) in [
-        (
-            &compact,
-            "\nInvalid range. Check the release.\nDetails: githits vulns A B C D\n",
-        ),
-        (&detailed, "\nDetails: githits vulns A B C D"),
-    ] {
-        let syntax_text = |syntax| {
-            format_text(
-                report,
-                TextOptions {
-                    vulnerability_syntax: Some(syntax),
-                    ..Default::default()
-                },
-            )
-        };
-        assert!(syntax_text(Cli).contains(details), "{}", syntax_text(Cli));
-        assert!(!syntax_text(Mcp).contains("Details: githits vulns"));
-        assert!(!format_text(report, TextOptions::default()).contains("githits vulns"));
-    }
+    assert!(!single.contains("Invalid range."), "{single}");
     let text = format_pkg_info_batch(
         &[("npm:tiny", Ok(compact))],
         Format::Text,
         TextOptions::default(),
     );
-    assert!(
-        text.contains(
-            "4 unresolved advisory checks\nA, B, C, D: Invalid range. Check the release."
-        )
-    );
+    assert!(!text.contains("Invalid range."), "{text}");
     let verbose = format_text(&detailed, TextOptions::default());
-    assert!(verbose.contains("D — Invalid range. Check the release."));
+    assert!(!verbose.contains("Invalid range."), "{verbose}");
     let data = format_json(&detailed);
-    assert!(verbose.contains("OSV registry: records read, refresh partial, success 2026-01-02 00:00Z, full\n  2026-01-01 00:00Z"));
+    assert!(verbose.contains("OSV: records found (last update incomplete); last updated 2026-01-02 00:00Z,\n  last full import 2026-01-01 00:00Z"), "{verbose}");
     assert_eq!(
         data["vulnerabilities"]["corpusChecks"],
         json!([{
@@ -1123,7 +1292,7 @@ async fn explicit_latest_keeps_registry_ordering_evidence() {
 
 #[tokio::test]
 async fn incomplete_overviews_show_retry_guidance_once_and_avoid_generic_duplicates() {
-    let retry = json!({"check":"release_metadata","reason":"pending","message":"Waiting.",
+    let retry = json!({"advisory_count":null,"sample_advisory_ids":null,"check":"release_metadata","reason":"pending","message":"Waiting.",
         "next_step":"Check later.","retry_at":"2026-12-17T14:30:00Z","advisory_id":null});
     let target = Target::parse("npm:tiny").unwrap();
     for (status, reasons, gaps, unknown, expected) in [
@@ -1132,7 +1301,7 @@ async fn incomplete_overviews_show_retry_guidance_once_and_avoid_generic_duplica
             json!([]),
             json!([retry, retry]),
             0,
-            Some("Waiting. Check later. Scheduled retry: 2026-12-17T14:30:00Z."),
+            Some("Waiting. Check later (retry after 2026-12-17 14:30 UTC)."),
         ),
         (
             "unknown",
@@ -1353,7 +1522,9 @@ async fn overview_disagreement_does_not_change_completeness() {
             );
             let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
             assert!(
-                words.contains("Records: OSV registry GitHub and the project disagree"),
+                words.contains(
+                    "Advisory sources: records found in OSV. GitHub and the project disagree"
+                ),
                 "{text}"
             );
             assert_eq!(

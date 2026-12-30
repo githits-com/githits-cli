@@ -21,7 +21,6 @@ use std::{
 
 #[derive(clap::Args)]
 #[command(
-    args_override_self = true,
     after_help = "Choose user or project settings. Interactive removal keeps guidance used
 by other detected tools. With --yes, removal covers all tools in the chosen
 scope. Project removal leaves user settings and guidance intact.

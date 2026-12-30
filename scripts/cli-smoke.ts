@@ -1234,6 +1234,8 @@ const REFRESHING_PKG_INFO_FIELDS = [
   "github.stars",
   "github.forks",
   "github.openIssues",
+  "github.observedAt",
+  "github.availabilityCheckedAt",
 ] as const;
 
 function asComparisonRecord(
@@ -2476,8 +2478,11 @@ function reportToolComparison(context: string, diff: PackageComparison): void {
   );
 }
 
+// Comparison rows have no assessment of their own: the backend marks them
+// NOT_ASSESSED, and the public API leaves them out. The rows of the current and
+// target release have one and must match.
 const UPGRADE_REVIEW_JSON_GAPS =
-  /^reviews\.\d+\.(?:changelog\.sampledEntries|security\.(?:(?:added|removed|notAddressed|fixed|introduced|unchanged)\.\d+|(?:current|target)\.advisories\.\d+|transitive\.(?:introduced|fixed|stillAffected)PackageDetails\.\d+)\.(?:assessmentStatus|assessmentReasons))$/;
+  /^reviews\.\d+\.(?:changelog\.sampledEntries|security\.(?:added|removed|notAddressed|fixed|introduced|unchanged)\.\d+\.(?:assessmentStatus|assessmentReasons))$/;
 
 export function compareUpgradeReviewJson(
   actual: unknown,
@@ -3684,12 +3689,37 @@ function assertUpgradePathDetails(
   );
 }
 
+/** The verdict under a report's title: what is affected and how severely. */
+export function vulnerabilityOpening(text: string): string {
+  const lines = text.split("\n").slice(1);
+  const end = lines.findIndex((line) => line.endsWith("."));
+  return lines
+    .slice(0, end + 1)
+    .join(" ")
+    .trim();
+}
+
+/** Native counts the symbols of a matching file. TypeScript names them. */
+function countMatchedSymbols(value: unknown): unknown {
+  return JSON.parse(
+    JSON.stringify(value, (_key, entry) => {
+      const record = asComparisonRecord(entry);
+      if (!record || !("path" in record) || !Array.isArray(record.symbols))
+        return entry;
+      const { symbols, ...file } = record;
+      return symbols.length
+        ? { ...file, matchedSymbolCount: symbols.length }
+        : file;
+    }),
+  );
+}
+
 export function compareVulnerabilityJson(
   actual: unknown,
   expected: unknown,
 ): PackageComparison {
-  return compareJsonFields(actual, expected, (path) =>
-    /^(?:summary\.(?:latestAdvisoryModifiedAt|samplePublishers|nonAffectingExamples)|registryRepository|bundledUpgradeGuidance\.(?:candidates\.\d+\.components\.\d+\.installedVersions|(?:candidates\.\d+\.)?coverageGaps\.\d+\.divergedFixBoundary)|advisories\.\d+\.relationship|bundledAdvisoryGroups\.\d+\.advisories\.\d+\.matches)$/.test(
+  return compareJsonFields(actual, countMatchedSymbols(expected), (path) =>
+    /^(?:registryRepository|bundledUpgradeGuidance\.(?:(?:candidates\.\d+\.)?coverageGaps\.\d+\.divergedFixBoundary)|advisories\.\d+\.relationship|bundledAdvisoryGroups\.\d+\.advisories\.\d+\.matches\.\d+\.replacement\.(?:path|sha512))$/.test(
       path,
     ),
   );
@@ -3700,62 +3730,11 @@ export function compareVulnerabilityText(
   expected: string,
 ): PackageComparison {
   const known: string[] = [];
-  // REST lacks the whole sample. Its optional publishers and prose may wrap
-  // without indentation. Keep the edit date and coverage caveat independent.
-  const sampleHeading = /^(?:Non-affecting examples?:)/m;
-  if (!sampleHeading.test(actual) && sampleHeading.test(expected)) {
-    const sample = expected.match(
-      /^(?:Non-affecting examples?:)[\s\S]*?\n(?=Latest advisory edit:|Source coverage and feed freshness)/m,
-    )?.[0];
-    if (sample) {
-      known.push("excluded advisory sample");
-      expected = expected.replace(sample, "");
-      // Only remove the bibliography if every entry belongs to the omitted sample.
-      const sources = expected.match(
-        /\n\nAdvisory sources\n[\s\S]*?(?=\n\n|$)/,
-      )?.[0];
-      if (sources && !actual.includes("Advisory sources\n")) {
-        const references = new Set(
-          sample
-            .match(/\[\d+(?:,\d+)*\]/g)
-            ?.flatMap((ids) => ids.slice(1, -1).split(",")),
-        );
-        const entries = Array.from(
-          sources.matchAll(/^ {2}\[(\d+)\]/gm),
-          ([, id]) => id!,
-        );
-        if (entries.length && entries.every((id) => references.has(id))) {
-          known.push("advisory publications");
-          expected = expected.replace(sources, "");
-        }
-      }
-    }
-  }
-  if (
-    !actual.includes("Latest advisory edit:") &&
-    expected.includes("Latest advisory edit:")
-  ) {
-    known.push("latest advisory edit");
-    expected = expected.replace(/^Latest advisory edit:\s+\S+\n/m, "");
-  }
-  if (!actual.includes("      File:") && expected.includes("      File:")) {
-    known.push("individual bundled file matches and verified fixes");
-    // Native lists paths per group. TypeScript repeats them per advisory.
-    const paths = new Set(
-      Array.from(expected.matchAll(/^ {6}File: .*$/gm), ([line]) =>
-        line
-          .slice("      File: ".length)
-          .replace(/ \(\d+ matching symbols?\)$/, ""),
-      ),
-    );
-    actual = actual.replace(
-      /\n {4}File: ([^\n]*)/g,
-      (line: string, path: string) => (paths.has(path) ? "" : line),
-    );
-    expected = expected.replace(
-      /\n {6}(?:File:|Verified fix for this advisory)[^\n]*(?:\n {6}[^\n]*)*/g,
-      "",
-    );
+  // 0.50.0 gives this section of a single report only per platform.
+  const upgrade = actual.match(/\n\n {2}Upgrade to [\s\S]*?(?=\n\n|\n*$)/)?.[0];
+  if (upgrade && !/^ {2}Upgrades? to /m.test(expected)) {
+    known.push("checks of an upgrade as a whole");
+    actual = actual.replace(upgrade, "");
   }
   return {
     known,
@@ -4152,6 +4131,24 @@ async function runVulnerabilityCliSubset(
   }
   assertJsonOutput(probe, "vulnerability probe");
 
+  if (options.compare) {
+    // The headline alone: other text waits for fields the public API lacks.
+    const argv = ["pkg", "vulns", "pypi:opencv-python@5.1.0.95"];
+    const [actual, expected] = await Promise.all(
+      [options.target, options.compare].map(async (target) => {
+        const output = await runCliWithEnv(argv, env, target);
+        assert(output.exitCode === 0, "bundled headline: lookup failed");
+        return vulnerabilityOpening(output.stdout);
+      }),
+    );
+    assert(
+      /^\d+ advisories affect bundled components \(/.test(actual!),
+      `bundled headline omits bundled advisories: ${actual}`,
+    );
+    assertDeepEqual(actual, expected, "bundled vulnerability headline");
+    console.log("Matched bundled vulnerability headline");
+  }
+
   const bundled = "npm:@bufbuild/buf-linux-x64@1.49.0";
   const cases = [
     { label: "bundled", spec: bundled, cli: [], mcp: {} },
@@ -4399,10 +4396,7 @@ async function runVulnerabilityCliSubset(
       );
       const [, section = ""] = text.split("Possibly affected bundled");
       assert(
-        // The native client's API does not serve these yet.
-        options.target.kind === "native" ||
-          !possible.length ||
-          section.length > 0,
+        !possible.length || section.length > 0,
         `${context}: missing possibly affected components`,
       );
       // Text drops confirmed checks and lets a component row replace its own.
@@ -4420,15 +4414,13 @@ async function runVulnerabilityCliSubset(
       );
       const words = text.replace(/\s+/g, " ");
       assert(
-        options.target.kind === "native"
-          ? !checks.length || /undecided advisor(?:y|ies)\b/i.test(text)
-          : // A related advisory has its check beside it, any other a section.
-            checks.every(
-              ({ advisoryId = "", message = "" }: SmokeGap) =>
-                words.includes(advisoryId) &&
-                // The entry names the advisory, so its reason does not.
-                words.includes(message.replace(`${advisoryId} — `, "")),
-            ),
+        // A related advisory has its check beside it, any other a section.
+        checks.every(
+          ({ advisoryId = "", message = "" }: SmokeGap) =>
+            words.includes(advisoryId) &&
+            // The entry names the advisory, so its reason does not.
+            words.includes(message.replace(`${advisoryId} — `, "")),
+        ),
         `${context}: missing undecided check`,
       );
       for (const finding of assessment.findings) {
@@ -4455,9 +4447,15 @@ async function runVulnerabilityCliSubset(
         if (!(key in expected.results[2].details))
           delete report.results[2].details[key];
       }
+      // Native checks of a batch also give sample IDs and the fix boundary.
+      const observed = JSON.parse(JSON.stringify(report), (_key, value) => {
+        if (!asComparisonRecord(value)?.nextStep) return value;
+        const { sampleAdvisoryIds, divergedFixBoundary, ...check } = value;
+        return check;
+      });
       reportToolComparison(
         context,
-        compareJsonFields(report, expected, () => false),
+        compareJsonFields(observed, expected, () => false),
       );
     }
   }
@@ -7814,6 +7812,39 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
   );
 }
 
+/** Version output and repeated flags match without a network or sign-in. */
+async function runVersionAndFlagSmoke(
+  native: CliLaunchTarget,
+  baseline: CliLaunchTarget,
+): Promise<void> {
+  const isolated = createIsolatedSmokeEnvironment("githits-cli-flags-");
+  try {
+    for (const argv of [
+      ["--version"],
+      ["-V"],
+      ["pkg", "vulns", "npm:express", "--version"],
+      ["grep", "needle", "npm:express", "--path", "--version"],
+      ["pkg", "vulns", "npm:express", "--json", "--json"],
+      ["pkg", "info", "npm:express", "--verbose", "--verbose", "--json"],
+    ]) {
+      const [actual, expected] = await Promise.all(
+        [native, baseline].map(async (target) => {
+          const { exitCode, stdout, stderr } = await runCliWithEnv(
+            argv,
+            isolated.env,
+            target,
+          );
+          return { exitCode, stdout, stderr };
+        }),
+      );
+      assertDeepEqual(actual, expected, `githits ${argv.join(" ")}`);
+    }
+    console.log("Matched version output and repeated flags");
+  } finally {
+    isolated.cleanup();
+  }
+}
+
 export async function main(argv = process.argv.slice(2)): Promise<void> {
   const options = parseCliSmokeArgs(argv);
   cliLaunchTarget = options.target;
@@ -7825,6 +7856,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
       options.target.kind === "native" && options.compare,
       "Auth smoke requires a release binary and a built TypeScript comparison",
     );
+    await runVersionAndFlagSmoke(options.target, options.compare);
     await runAuthLifecycleSmoke(options.target, options.compare);
     await runLoginSmoke(options.target, options.compare);
     return;

@@ -6,11 +6,12 @@
 14 tools plus `quick_start`, the retained CLI commands and the local stdio
 host. The [macOS parity audit](rust-parity-audit.md) compared both release
 builds against production. Code, discovery, changelog and dependency tools
-match apart from small error, rounding and input differences. The gap that
-blocks cutover is package reports: `pkg vulns`, `pkg info` and verbose
-`pkg upgrade-review`. Most of the missing evidence is on the public API's main
-branch but not in production, and the rest needs one more approved API change.
-Some text and JSON differences are native defects that can be fixed today.
+match apart from small error, rounding and input differences. The gap was in
+package reports: `pkg vulns`, `pkg info` and verbose `pkg upgrade-review`.
+Native now reads the public API fields that close it. They work on the
+development service, and cutover waits until they are in production. The audit's
+[gap table](rust-parity-audit.md#public-api-gaps) lists the two rows that still
+have no field.
 
 ### Recommended order of work
 
@@ -22,10 +23,8 @@ Some text and JSON differences are native defects that can be fixed today.
 2. **Public API catch-up.** Add the fields under
    [Package reports](#package-reports) and deploy them to production.
    All are additive to v1.
-3. **Native port.** Fix the [native defects](rust-parity-audit.md#native-defects)
-   first, because they need no API change. Then select and render the new
-   fields. Remove each smoke exception and the `disputed` rejection with the
-   fix that closes it.
+3. **Native port.** Select and render the new fields, and remove each smoke
+   exception with the fix that closes it.
 4. **Signing.** Set up macOS signing and notarization and Windows Authenticode,
    and measure keychain prompts under the signed identity.
 5. **Candidate qualification on five targets.** Run the
@@ -162,22 +161,8 @@ shared JSON contract.
 names each field and its state. All additions are opt-in through `fields`
 selectors.
 
-1. **Merged, not yet in production.** Component coverage for single, batch and
-   `pkg info` reports, component and progress fields on coverage gaps, upgrade
-   path details, distribution origins, batch platform groups, `pkg info`
-   severity and bundled counts, and GitHub availability. Finding `analysis`, the
-   disagreement count, per-platform `profiles` and component coverage on upgrade
-   candidates, vcpkg upstream advisories, and examples for a clean report. After
-   production deployment, apply the
-   [TypeScript layout](../implementation/package-vulnerability-assessments.md).
-   Disputed findings use `disputed_only=true` with
-   `advisory_scope=non_affecting`. The scope enum is closed in v1, so native maps
-   `--scope disputed` to that parameter. Cover unavailable analysis on one
-   finding and a report with actual disputed rows.
-2. **Next API change.** Per-advisory bundled matches with their files, sources
-   and verified fixes, read from a new `bundledMatches` field on the backend's
-   advisory page. Also `supporting_references`, and assessment status and
-   reasons on upgrade review advisories.
+All of them are merged but not yet in production. `pkg vulns`, `pkg info` and
+`pkg upgrade-review` read every one.
 
 `example --explain` needs an option on the example request and is not in these
 changes.
@@ -192,8 +177,7 @@ across all advisory streams. Rust returns a retryable error on changed
 pages. TypeScript restarts once and reports incomplete results from
 the latest attempt if churn persists.
 
-**Upgrade review.** Verify assessment status and reasons on direct and
-transitive advisory changes and check the
+**Upgrade review.** Check the
 [MCP client size limit](open-backlog.md#mcp-output-size-for-large-upgrade-reviews)
 on large reports.
 
