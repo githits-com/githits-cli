@@ -6,9 +6,8 @@
 `quick_start`, the retained CLI commands and the local stdio host. The
 [macOS parity audit](rust-parity-audit.md) compared release builds of both
 clients from main on the development services. Text matches in nearly every
-case, package reports included. One report, verbose `pkg vulns` for memray,
-waits for a backend fix. The public API fields that native reads are not in
-production yet, and cutover waits for them. Then repeat the audit there. The
+case, package reports included. The public API fields that native reads are not
+in production yet, and cutover waits for them. Then repeat the audit there. The
 audit's [gap table](rust-parity-audit.md#public-api-gaps) lists the three rows
 that still have no field.
 

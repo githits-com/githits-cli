@@ -3,18 +3,16 @@
 The [conversion plan](rust-conversion.md) tracks fixes and release gates.
 This audit compares the built TypeScript CLI and its local MCP server with the
 Rust release executable. Both were built from main at `f0b065a2` on macOS arm64
+(the verbose and details cases for memray at `d8b52a79`, after a backend fix)
 and ran against the development services, which have the public API fields that
 production still lacks. It replaces the 2026-12-29 audit of 0.50.0 against
 production.
 
 **Result.** Text matches in nearly every case, package reports included. The
-remaining differences are [accepted](#accepted-changes), except these:
-
-- Verbose `pkg vulns pypi:memray@1.15.0` fails on native. The backend rejects
-  its own page cursor. See [backend issues](#backend-issues).
-- Three [public API gaps](#public-api-gaps) are open.
-
-The audit also found two [native defects](#native-defects), both fixed since.
+remaining differences are [accepted](#accepted-changes), except three open
+[public API gaps](#public-api-gaps). The audit also found two
+[native defects](#native-defects), both fixed since, and
+[backend issues](#backend-issues) that need no client change.
 Repeat the audit against production once the public API is deployed there.
 
 ## What was measured
@@ -28,10 +26,10 @@ sessions.
 | --- | --- | ---: | ---: | ---: | ---: |
 | All tools | CLI | 56 | 47 | 43 | 52 |
 | All tools | Local MCP | 55 | 48 | 42 | 53 |
-| Large package reports | CLI | 16 | 15 | 7 | 14 |
-| Large package reports | Local MCP | 16 | 15 | 7 | 14 |
-| Added cases | CLI | 14 | 13 | 5 | 13 |
-| Added cases | Local MCP | 14 | 13 | 5 | 13 |
+| Large package reports | CLI | 16 | 16 | 7 | 15 |
+| Large package reports | Local MCP | 16 | 16 | 7 | 15 |
+| Added cases | CLI | 14 | 14 | 5 | 13 |
+| Added cases | Local MCP | 14 | 14 | 5 | 13 |
 
 Each case contributes one comparison per format. The last two columns include
 matching errors. The comparison covers exit status and both output channels,
@@ -73,7 +71,7 @@ means `npm:express@5.2.1`, `missing` means `npm:express@9999.0.0`, and
 | `pkg_upgrade_review` advisories | Verbose text for Next.js 13.0.0 to 14.2.0, memray 1.15.0 to 1.21.1, cryptography 42.0.0 to 43.0.1, Lodash 4.17.20 to 4.17.21, axios 0.21.0 to 1.6.0, Pillow 9.0.0 to 10.2.0 and log4j-core 2.14.0 to 2.17.1 | The Security sections matched, except that native omitted the open reason of one Next.js advisory. That is [fixed](#native-defects), and the sections now match. |
 | `pkg_vulns` | lodash compact, verbose and details; batch [lodash, express]; express and `vcpkg:openexr@3.4.4` compact and verbose, alone and as a batch; `npm:express@4.17.1` with scope all and medium severity, and with transitive checks; `pypi:opencv-python@5.1.0.95` and `pypi:cryptography@42.0.0` compact and verbose; batch [memray, cryptography, `npm:express@4.17.1`, lodash] compact and verbose | Same text. JSON differs by the accepted additions and cuts, and by the dependency ranges in the [gap table](#public-api-gaps). |
 | `pkg_vulns` | `npm:@bufbuild/buf-linux-x64@1.49.0` compact and verbose | Same, except that verbose native text also names the advisory that an upgrade adds. TypeScript gives only the count. |
-| `pkg_vulns` | `pypi:memray@1.15.0` compact, verbose and details | Compact matched. Verbose, and details in JSON, fail on native with a changed-results error. **Blocked on the [backend fix](#backend-issues).** Details text succeeds and shows more than TypeScript, which gets [no source report](#backend-issues) for 63 of the 162 bundled advisories and omits the possibly affected components. |
+| `pkg_vulns` | `pypi:memray@1.15.0` compact, verbose and details | Compact and verbose text matched, and JSON differs by the accepted additions and cuts. In details TypeScript gets [no source report](#backend-issues) for 63 of the 162 bundled advisories and one of the package. Its details text also omits the possibly affected components. |
 | `pkg_vulns` disputed scope | lodash compact and verbose, opencv compact | Same text and findings. |
 | `vulns` (CLI only) | `GHSA-3ppc-4f35-3m26 CVE-2026-26996 CVE-2099-9999999` compact and verbose | All matched, including the unknown ID. |
 | `resolve_target` | `express` compact and verbose | Same text. One JSON score differs by rounding (0.92). |
@@ -98,16 +96,13 @@ Both are fixed on main, after the revision that this audit measured.
 
 These need no client change.
 
-- **Verbose memray fails on native.** The page cursor depends on whether
-  `vulnerabilities.upgrade_guidance.profiles` was selected, so the backend
-  rejects it on the next page. A fix is written but not yet on the development
-  service. Then rerun the verbose and details cases and their timings.
 - **Source reports are missing in TypeScript details.** `--details` gets a null
   source for advisories whose main record is from the CVE List. This affects
   released clients too. A fix is in progress.
 - **A request can fail while the service restarts.** One opencv request got a
-  502 when a server that was shutting down cut it off. The error is marked
-  retryable. The cause is under investigation.
+  502. The proxy in front of the backend cuts connections 20 seconds after a
+  server is told to stop, although the server itself finished the request. The
+  error is marked retryable. A longer wait before the cut is prepared.
 
 ## Public API gaps
 
@@ -188,15 +183,17 @@ cases.
 ## Timings
 
 The report cases ran one at a time from one machine, with no other request from
-this audit running. Compact values are medians of three runs, verbose values are
-single runs. Response size is decoded bytes over all requests, with the number of
-requests in parentheses. Values are TypeScript / native in seconds. They are for
-the development service, so do not compare them with earlier production figures.
+this audit running. Compact values are medians of three runs, verbose and
+details values are single runs. Response size is decoded bytes over all requests,
+with the number of requests in parentheses. Values are TypeScript / native in
+seconds. They are for the development service, so do not compare them with
+earlier production figures.
 
 | Case | CLI text | CLI JSON | MCP text | MCP JSON | Response KB, text | Response KB, JSON |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | memray | 3.5 / 3.3 | 3.7 / 3.4 | 3.4 / 3.3 | 3.6 / 3.5 | 64 (1) / 90 (1) | 81 (1) / 95 (1) |
-| memray verbose | blocked | blocked | blocked | blocked | blocked | blocked |
+| memray verbose | 19.0 / 16.0 | 20.1 / 17.9 | 18.4 / 17.8 | 18.5 / 15.9 | 713 (6) / 355 (5) | 773 (6) / 459 (7) |
+| memray details | 177.6 / 21.6 | 177.9 / 29.1 | 176.1 / 24.9 | 182.0 / 27.6 | 420 (56) / 3252 (167) | 994 (56) / 3529 (171) |
 | opencv-python | 5.2 / 4.2 | 4.4 / 4.1 | 4.5 / 4.7 | 4.9 / 4.3 | 58 (1) / 54 (1) | 74 (1) / 80 (1) |
 | opencv-python verbose | 22.0 / 19.9 | 25.2 / 42.1 | 26.8 / 21.4 | 27.0 / 36.9 | 1373 (6) / 352 (5) | 1380 (6) / 471 (13) |
 | opencv-python verbose, with the fix | | 23.2 / 24.5 | | 24.1 / 20.0 | | 1380 (6) / 438 (7) |
@@ -212,9 +209,12 @@ the development service, so do not compare them with earlier production figures.
 | Upgrade batch verbose | 1.3 / 0.9 | 1.2 / 0.9 | 1.0 / 0.8 | 0.7 / 1.1 | 43 (1) / 55 (1) | 81 (1) / 76 (1) |
 
 With the fix native takes about as long as TypeScript or less. The largest
-gap is 1.3 seconds, in verbose opencv JSON. Memray details text took 23 seconds on native and 189 on
-TypeScript. Compact upgrade reviews and vulnerability batches transfer up to
-twice the TypeScript bytes on native.
+gap is 1.3 seconds, in verbose opencv JSON. Compact upgrade reviews and
+vulnerability batches transfer up to twice the TypeScript bytes on native.
+
+Details reports read the source report of every advisory. Native is much faster
+there, with more requests and bytes. Running two memray details cases at once
+reached the rate limit of the development service on both clients.
 
 ## Local checks
 
