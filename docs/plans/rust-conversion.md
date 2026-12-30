@@ -1,17 +1,15 @@
 # Rust Conversion of the GitHits CLI
 
-## Status on 2026-12-29
+## Status on 2026-12-30
 
-**Keep npm on TypeScript for now.** At `a985c237` (0.50.0) Rust implements all
-14 tools plus `quick_start`, the retained CLI commands and the local stdio
-host. The [macOS parity audit](rust-parity-audit.md) compared both release
-builds against production. Code, discovery, changelog and dependency tools
-match apart from small error, rounding and input differences. The gap was in
-package reports: `pkg vulns`, `pkg info` and verbose `pkg upgrade-review`.
-Native now reads the public API fields that close it. They work on the
-development service, and cutover waits until they are in production. The audit's
-[gap table](rust-parity-audit.md#public-api-gaps) lists the two rows that still
-have no field.
+**Keep npm on TypeScript for now.** Rust implements all 14 tools plus
+`quick_start`, the retained CLI commands and the local stdio host. The
+[macOS parity audit](rust-parity-audit.md) compared release builds of both
+clients from main on the development services. Text matches in nearly every
+case, package reports included. The public API fields that native reads are not
+in production yet, and cutover waits for them. Then repeat the audit there. The
+audit's [gap table](rust-parity-audit.md#public-api-gaps) lists the four rows
+that still have no field.
 
 ### Recommended order of work
 
@@ -20,11 +18,11 @@ have no field.
    public API lacks a field, add the field first. TypeScript-only PRs carry
    bug fixes only. Without this rule each release reopens the gap: 0.50.0
    changed text that matched in the previous audit.
-2. **Public API catch-up.** Add the fields under
-   [Package reports](#package-reports) and deploy them to production.
-   All are additive to v1.
-3. **Native port.** Select and render the new fields, and remove each smoke
-   exception with the fix that closes it.
+2. **Public API in production.** Deploy the fields under
+   [Package reports](#package-reports). All are additive to v1, and native
+   reads them on the development service.
+3. **Production audit.** Repeat the [audit](rust-parity-audit.md) against
+   production, and fix what it finds.
 4. **Signing.** Set up macOS signing and notarization and Windows Authenticode,
    and measure keychain prompts under the signed identity.
 5. **Candidate qualification on five targets.** Run the
@@ -164,8 +162,9 @@ selectors.
 All of them are merged but not yet in production. `pkg vulns`, `pkg info` and
 `pkg upgrade-review` read every one.
 
-`example --explain` needs an option on the example request and is not in these
-changes.
+The table's other four rows have no field yet: bundled files of excluded
+advisories, all ranges of a vulnerable dependency, source reports for several
+advisories in one request, and `example --explain`.
 
 **Cut at the switch.** Cutover drops verbose data that no reader needs. Do not
 add public API fields for the audit's
@@ -196,11 +195,8 @@ production rollout.
 
 Both clients returned the GitHub project record and alias in the
 [`githits vulns` comparison](rust-parity-audit.md#live-cases-and-findings).
-Restore `advisoryResult.status` and matching recovery text for unknown IDs.
-The public API answers an unknown ID with a `404 NOT_FOUND`, which already
-means that no publisher record exists, so this needs no API change.
-Add the mixed-ID case to paired smoke with compact and verbose text and
-JSON, stderr, order and exit status.
+Unknown IDs match too. Add the mixed-ID case to paired smoke with compact and
+verbose text and JSON, stderr, order and exit status.
 
 ## Phase 5: Host features
 
