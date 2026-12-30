@@ -4,8 +4,8 @@ use crate::format::{date, json_score};
 use crate::publications::{primary, publication_json, publisher};
 use githits_api::{
     VulnerabilityBundledComponentScoreGroup, VulnerabilityBundledComponentSeverity,
-    VulnerabilityBundledGroup, VulnerabilityFindingAnalysis, VulnerabilityUpgradeGuidance,
-    VulnerabilityUpgradePathDetail,
+    VulnerabilityBundledGroup, VulnerabilityFindingAnalysis, VulnerabilityPublication,
+    VulnerabilityUpgradeGuidance, VulnerabilityUpgradePathDetail,
 };
 use serde_json::{Value, json};
 use std::cmp::{Ordering, Reverse};
@@ -264,8 +264,10 @@ impl VulnerabilityOutcome {
                     projected["advisories"] = Value::Array(group.advisory_ids.iter().map(|id| {
                         let mut advisory = if let Some(row) = self.bundled_advisories.get(id) {
                             let (published, modified, withdrawn) = advisory_dates(row);
+                            // The matches carry the links; the records would need their original checks.
+                            let links = self.bundled_matches.get(id).and_then(|own| own.advisory_publications.as_deref());
                             let mut advisory = omit_nulls(json!({
-                                "advisoryPublications":publications(row), "id":id,"aliases":some_items(&row.aliases),"summary":advisory_summary(row),
+                                "advisoryPublications":publications(id, links.unwrap_or_default()), "id":id,"aliases":some_items(&row.aliases),"summary":advisory_summary(row),
                                 "publishedAt":published,"modifiedAt":modified,"withdrawnAt":withdrawn,
                             }));
                             add_analysis(&mut advisory, row.analysis.as_ref(), false);
@@ -449,10 +451,11 @@ pub(super) fn add_analysis(
     }
 }
 
-fn publications(row: &VulnerabilityAdvisory) -> Option<Vec<Value>> {
-    some_items(&row.advisory_publications).map(|ps| {
-        ps.iter()
-            .map(|p| publication_json(Some(&row.osv_id), p))
+fn publications(id: &str, links: &[VulnerabilityPublication]) -> Option<Vec<Value>> {
+    (!links.is_empty()).then(|| {
+        links
+            .iter()
+            .map(|link| publication_json(Some(id), link))
             .collect()
     })
 }
@@ -487,7 +490,7 @@ fn advisory(row: &VulnerabilityAdvisory, compact: bool) -> Value {
     if compact {
         citation_json(&mut result, &row.osv_id, &row.advisory_publications);
     } else {
-        if let Some(ps) = publications(row) {
+        if let Some(ps) = publications(&row.osv_id, &row.advisory_publications) {
             result["advisoryPublications"] = json!(ps);
         }
         if let Some(complete) = row.assessment_complete {
