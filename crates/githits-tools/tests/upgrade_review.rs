@@ -101,7 +101,11 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
     npm["security"]["introduced"] = json!([advisory]);
     let assessed = &mut npm["security"]["target"]["advisories"][0];
     assessed["assessment_status"] = json!("unknown");
-    assessed["assessment_reasons"] = json!(["reviewed_fix_disagreement", "future_reason"]);
+    assessed["assessment_reasons"] = json!([
+        "reviewed_fix_disagreement",
+        "future_reason",
+        "invalid_range"
+    ]);
     npm["security"]["fixed"] = json!([{"id":"FIXED-1","aliases":[],"fixed_in":["2.0.0"]}]);
     npm["security"]["current"] = json!({
         "version":"1.0.0","published_at":null,"deprecated":false,"deprecation_reason":null,
@@ -231,7 +235,11 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
         assessed("target", 0),
         (
             json!("UNKNOWN"),
-            json!(["REVIEWED_FIX_DISAGREEMENT", "FUTURE_REASON"])
+            json!([
+                "REVIEWED_FIX_DISAGREEMENT",
+                "FUTURE_REASON",
+                "INVALID_RANGE"
+            ])
         )
     );
     // A confirmed advisory without open checks says neither.
@@ -349,6 +357,13 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
                 "{words}"
             );
             assert!(!words.contains("future_reason"));
+            // What is open about an advisory comes before its title.
+            assert!(
+                words.contains(&format!(
+                    "assessment incomplete | 2.0.0: {sentence} | Advisory range could not be evaluated"
+                )),
+                "{words}"
+            );
             assert!(
                 words.contains("direct matches:") && words.contains("transitive matches:"),
                 "{words}"
