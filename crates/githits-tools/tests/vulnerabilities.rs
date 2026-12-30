@@ -2984,7 +2984,7 @@ async fn details_keep_current_osv_source_separate_from_package_assessment() {
         width: 40,
     });
     assert!(text.contains("  first\n    second"));
-    assert!(text.contains("Current OSV source unavailable."));
+    assert!(text.contains("Current source record unavailable."));
     assert!(!text.contains('\u{1b}'));
     assert!(!text.contains("details=true"));
 }

@@ -100,7 +100,7 @@ export function formatPackageSourceDetails(
   if (!entries.length) return "";
   const blocks = [
     wrapTerminalProse(
-      "Current advisory reports from OSV (assessment above is not recomputed):",
+      "Current advisory reports (assessment above is not recomputed):",
       width,
     ).join("\n"),
   ];
@@ -117,7 +117,8 @@ export function formatPackageSourceDetails(
         formatOsvSourceDetails(entry.source, width, heading).join("\n"),
       );
     else {
-      const message = entry.error?.message ?? "Current OSV source unavailable.";
+      const message =
+        entry.error?.message ?? "Current source record unavailable.";
       const retry = entry.error
         ? ` ${entry.error.retryable ? "Retryable." : "Not retryable."}${entry.error.retryAfterSeconds !== undefined ? ` Retry after ${entry.error.retryAfterSeconds}s.` : ""}`
         : "";

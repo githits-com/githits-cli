@@ -1266,7 +1266,7 @@ describe("source detail parity", () => {
         source: null,
         error: {
           code: "TIMEOUT",
-          message: "Current OSV source unavailable (TIMEOUT).",
+          message: "Current source record unavailable (TIMEOUT).",
           retryable: true,
         },
       },
@@ -1362,8 +1362,8 @@ it.each([false, true])(
     expect(mcp).toContain("registry:name@resolvedVersion with details=true");
     expect(mcp).not.toContain("githits vulns");
     if (directRows) {
-      expect(cli).toContain("Current OSV source unavailable.");
-      expect(mcp).toContain("Current OSV source unavailable.");
+      expect(cli).toContain("Current source record unavailable.");
+      expect(mcp).toContain("Current source record unavailable.");
     }
   },
 );
@@ -2182,7 +2182,7 @@ describe("unified findings parity and exit status", () => {
             source: null,
             error: {
               code: "TIMEOUT",
-              message: "Current OSV source unavailable (TIMEOUT).",
+              message: "Current source record unavailable (TIMEOUT).",
               retryable: true,
             },
           },

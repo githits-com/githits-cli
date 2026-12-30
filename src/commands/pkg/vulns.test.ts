@@ -886,7 +886,7 @@ it("advertises --details as full source reports, separately from assessment verb
   const command = registerPkgVulnsCommand(new Command().command("pkg"));
   const details = command.options.find((option) => option.long === "--details");
   expect(details?.description).toContain(
-    "full advisory text and source metadata from OSV",
+    "full advisory text and source metadata",
   );
   expect(
     command.options.some((option) => option.long === "--source-details"),

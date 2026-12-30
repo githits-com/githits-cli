@@ -35,7 +35,7 @@ fn unavailable(code: &str, retryable: bool, retry_after_seconds: Option<u64>) ->
     }
     Err(SourceError {
         code: code.into(),
-        message: format!("Current OSV source unavailable ({code})."),
+        message: format!("Current source record unavailable ({code})."),
         retryable,
         retry_after_seconds,
         timeout_ms: None,
@@ -224,7 +224,7 @@ impl Sources {
             return;
         }
         let mut sections = vec![wrap_words(
-            "Current advisory reports from OSV (assessment above is not recomputed):",
+            "Current advisory reports (assessment above is not recomputed):",
             width,
             "",
             "  ",
@@ -250,7 +250,7 @@ impl Sources {
             )];
             match report {
                 Ok(Some(s)) => render(&mut lines, s, width),
-                Ok(None) => lines.push("  Current OSV source unavailable.".into()),
+                Ok(None) => lines.push("  Current source record unavailable.".into()),
                 Err(e) => lines.push(wrap_words(
                     &format!(
                         "{} {}{}",
