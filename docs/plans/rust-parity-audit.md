@@ -11,10 +11,10 @@ production.
 remaining differences are [accepted](#accepted-changes), except these:
 
 - Verbose `pkg vulns pypi:memray@1.15.0` fails on native. The backend rejects
-  its own page cursor. The fix belongs there and is in progress.
-- Two [native defects](#native-defects) have open fixes.
+  its own page cursor. See [backend issues](#backend-issues).
 - Three [public API gaps](#public-api-gaps) are open.
 
+The audit also found two [native defects](#native-defects), both fixed since.
 Repeat the audit against production once the public API is deployed there.
 
 ## What was measured
@@ -70,10 +70,10 @@ means `npm:express@5.2.1`, `missing` means `npm:express@9999.0.0`, and
 | `pkg_deps` | express default and issues, same Packagist tag | Express matched. TypeScript rejects the `v` tag and Rust resolves 3.8.1. |
 | `pkg_changelog` | `npm:express@4.20.0`, verbose `4.19.2..4.20.0`, express with limit 1 compact and verbose, limit on a single release | All matched. |
 | `pkg_upgrade_review` | Express 5.0.0 to 5.2.1 and 4.21.2 to 5 compact and verbose, Express 5.0.0 to an unpublished version, batch with Lodash, MCP single-item batch, and a batch with `npm:nonexistent-pkg-zzz-123@1.0.0..2.0.0` compact and verbose | Compact text and JSON matched. Verbose JSON lacks `changelog.sampledEntries`. Verbose text matched except for the batch, where native wraps the totals and leaves out the hint to use verbose. |
-| `pkg_upgrade_review` advisories | Verbose text for Next.js 13.0.0 to 14.2.0, memray 1.15.0 to 1.21.1, cryptography 42.0.0 to 43.0.1, Lodash 4.17.20 to 4.17.21, axios 0.21.0 to 1.6.0, Pillow 9.0.0 to 10.2.0 and log4j-core 2.14.0 to 2.17.1 | The Security sections matched, except that native omitted the open reason of one Next.js advisory. See [native defects](#native-defects). |
+| `pkg_upgrade_review` advisories | Verbose text for Next.js 13.0.0 to 14.2.0, memray 1.15.0 to 1.21.1, cryptography 42.0.0 to 43.0.1, Lodash 4.17.20 to 4.17.21, axios 0.21.0 to 1.6.0, Pillow 9.0.0 to 10.2.0 and log4j-core 2.14.0 to 2.17.1 | The Security sections matched, except that native omitted the open reason of one Next.js advisory. That is [fixed](#native-defects), and the sections now match. |
 | `pkg_vulns` | lodash compact, verbose and details; batch [lodash, express]; express and `vcpkg:openexr@3.4.4` compact and verbose, alone and as a batch; `npm:express@4.17.1` with scope all and medium severity, and with transitive checks; `pypi:opencv-python@5.1.0.95` and `pypi:cryptography@42.0.0` compact and verbose; batch [memray, cryptography, `npm:express@4.17.1`, lodash] compact and verbose | Same text. JSON differs by the accepted additions and cuts, and by the dependency ranges in the [gap table](#public-api-gaps). |
 | `pkg_vulns` | `npm:@bufbuild/buf-linux-x64@1.49.0` compact and verbose | Same, except that verbose native text also names the advisory that an upgrade adds. TypeScript gives only the count. |
-| `pkg_vulns` | `pypi:memray@1.15.0` compact, verbose and details | Compact matched. Verbose, and details in JSON, fail on native with a changed-results error. The backend's cursor depends on whether `vulnerabilities.upgrade_guidance.profiles` was selected, so it rejects the cursor on the next page. **Blocked on the backend fix.** Details text succeeds and shows more than TypeScript, which found no source report for 63 of the 162 bundled advisories and omits the possibly affected components. |
+| `pkg_vulns` | `pypi:memray@1.15.0` compact, verbose and details | Compact matched. Verbose, and details in JSON, fail on native with a changed-results error. **Blocked on the [backend fix](#backend-issues).** Details text succeeds and shows more than TypeScript, which gets [no source report](#backend-issues) for 63 of the 162 bundled advisories and omits the possibly affected components. |
 | `pkg_vulns` disputed scope | lodash compact and verbose, opencv compact | Same text and findings. |
 | `vulns` (CLI only) | `GHSA-3ppc-4f35-3m26 CVE-2026-26996 CVE-2099-9999999` compact and verbose | All matched, including the unknown ID. |
 | `resolve_target` | `express` compact and verbose | Same text. One JSON score differs by rounding (0.92). |
@@ -84,7 +84,7 @@ means `npm:express@5.2.1`, `missing` means `npm:express@9999.0.0`, and
 
 ## Native defects
 
-Both have an open fix.
+Both are fixed on main, after the revision that this audit measured.
 
 - **Verbose and details JSON read too many pages.** Native asked for the source
   checks of every bundled advisory and did not print them, which cut the page
@@ -93,6 +93,21 @@ Both have an open fix.
 - **Upgrade reviews did not say why an advisory result is open.** Verbose
   TypeScript text printed "Advisory range could not be evaluated" for
   GHSA-g77x-44xx-532m in Next.js. Native did not.
+
+## Backend issues
+
+These need no client change.
+
+- **Verbose memray fails on native.** The page cursor depends on whether
+  `vulnerabilities.upgrade_guidance.profiles` was selected, so the backend
+  rejects it on the next page. A fix is written but not yet on the development
+  service. Then rerun the verbose and details cases and their timings.
+- **Source reports are missing in TypeScript details.** `--details` gets a null
+  source for advisories whose main record is from the CVE List. This affects
+  released clients too. A fix is in progress.
+- **A request can fail while the service restarts.** One opencv request got a
+  502 when a server that was shutting down cut it off. The error is marked
+  retryable. The cause is under investigation.
 
 ## Public API gaps
 
@@ -196,7 +211,7 @@ the development service, so do not compare them with earlier production figures.
 | Upgrade batch, one missing | 1.3 / 0.9 | 1.2 / 0.9 | 1.0 / 0.8 | 0.7 / 0.8 | 6 (1) / 12 (1) | 6 (1) / 12 (1) |
 | Upgrade batch verbose | 1.3 / 0.9 | 1.2 / 0.9 | 1.0 / 0.8 | 0.7 / 1.1 | 43 (1) / 55 (1) | 81 (1) / 76 (1) |
 
-With the paging fix native takes about as long as TypeScript or less. The largest
+With the fix native takes about as long as TypeScript or less. The largest
 gap is 1.3 seconds, in verbose opencv JSON. Memray details text took 23 seconds on native and 189 on
 TypeScript. Compact upgrade reviews and vulnerability batches transfer up to
 twice the TypeScript bytes on native.
