@@ -171,23 +171,37 @@ async fn source_reports_follow_advisory_page_order_and_keep_group_order_separate
     let combined = page(&[row("second"), row("other"), row("first")], 3, None, true);
     let missing = |id: &str| json!({"requested_id":id,"advisory":null,"affected_packages":null,"diagnostics":[]});
     for format in [Format::Json, Format::Text] {
-        let api = Fixture::new([
-            Ok(regular.clone()),
-            Ok(combined.clone()),
-            Ok(missing("second")),
-            Ok(missing("first")),
-        ]);
+        // Text takes the reports from the matches, so it does not read the records.
+        let json = matches!(format, Format::Json);
+        let order = if json {
+            ["second", "first"]
+        } else {
+            ["first", "second"]
+        };
+        let mut responses = vec![Ok(regular.clone())];
+        responses.extend(json.then(|| Ok(combined.clone())));
+        responses.extend(order.map(|id| Ok(missing(id))));
+        let api = Fixture::new(responses);
         let mut args = input("npm:fixture@2", format);
         args.details = Some(true);
         let outcome = args.prepare().unwrap().run(&api).await.unwrap();
         let data = outcome.json();
-        assert_eq!(data["bundledSourceDetails"][0]["advisoryId"], "second");
-        assert_eq!(data["bundledSourceDetails"][1]["advisoryId"], "first");
-        // Neither format prints the original checks of a bundled advisory.
+        for (index, id) in order.iter().enumerate() {
+            assert_eq!(data["bundledSourceDetails"][index]["advisoryId"], *id);
+        }
+        let calls = api.calls.lock().unwrap();
+        assert_eq!(calls.len(), if json { 2 } else { 1 });
         assert!(
-            !api.calls.lock().unwrap()[1]
+            calls[0]
                 .fields
-                .contains(&VulnerabilityGroup::Evidence)
+                .contains(&VulnerabilityGroup::BundledDetails)
+        );
+        // JSON does not print the original checks of a bundled advisory.
+        assert!(
+            calls
+                .iter()
+                .skip(1)
+                .all(|call| !call.fields.contains(&VulnerabilityGroup::Evidence))
         );
     }
 }
@@ -661,7 +675,7 @@ async fn bundled_details_validate_terminal_count_before_accepting_all_group_ids(
     summary(&mut regular, 0, &["bundled"]);
     let incomplete = page(&[row("bundled")], 2, None, true);
     let api = Fixture::new([Ok(regular), Ok(incomplete)]);
-    let mut args = input("npm:fixture@2", Format::Text);
+    let mut args = input("npm:fixture@2", Format::Json);
     args.details = Some(true);
     let error = args.prepare().unwrap().run(&api).await.err().unwrap();
     assert_eq!(error.code, "PROTOCOL_ERROR");
@@ -2987,6 +3001,251 @@ async fn details_keep_current_osv_source_separate_from_package_assessment() {
     assert!(text.contains("Current source record unavailable."));
     assert!(!text.contains('\u{1b}'));
     assert!(!text.contains("details=true"));
+}
+
+/// The OSV record of the same ID can state another severity than the CVE List
+/// record that the finding rests on.
+#[tokio::test]
+async fn details_show_the_cve_list_record_of_a_finding_that_cites_only_it() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let cited = |sources: &[&str]| {
+        sources
+            .iter()
+            .map(|source| {
+                json!({"advisory_id":"CVE-x","original_id":"CVE-x","source":source,
+                    "advisory_url":format!("https://{source}.example.test/CVE-x")})
+            })
+            .collect::<Value>()
+    };
+    let source = |state: &str| {
+        let publication = |publisher: &str, representative: bool, score: &str| {
+            json!({"original_id":"CVE-x","source_publisher":publisher,
+                "url":format!("https://{publisher}.example.test/CVE-x"),"state":state,
+                "representative":representative,
+                "severity":[{"type":"CVSS_V3","score":score,"source":null,"provider":"ADP"}],
+                "references":[{"type":"WEB","url":"https://example.test/fix"}],"affected":[],
+                "severity_truncated":true,"references_truncated":true,"affected_truncated":false})
+        };
+        json!({"requested_id":"CVE-x","advisory":{
+            "osv_id":"CVE-x","summary":null,"details":"OSV text","source_url":"https://osv.example.test/CVE-x","aliases":[],"affected":[],"published_at":null,"modified_at":"2026-01-01","withdrawn_at":null,
+            "source_metadata":{"schema_version":"1.9","related_ids":[],"upstream_ids":[],"credits":[]},
+            "content_safety":{"filtered":false,"modifications":[]},"severity":[{"type":"CVSS_V3","score":"osv-vector","source":null}],"references":[]
+        },"advisory_result":{"status":"found","advisory":{
+            "id":"CVE-x","aliases":["GHSA-x"],"aliases_truncated":true,"summary":"CVE List text","details":"CVE List text","details_truncated":true,"published_at":"2026-02-01","modified_at":"2026-02-02",
+            "advisory_publications":{"entries":[publication("osv",false,"osv-vector"),publication("cve_list",true,"cve-vector")],"truncated":false}
+        }},"affected_packages":null,"diagnostics":[]})
+    };
+    let read_format = async |bundled: bool, sources: &[&str], state: &str, format: Format| {
+        let mut finding = row("CVE-x");
+        let mut responses = Vec::new();
+        if bundled {
+            // Only the matches of a bundled advisory name its sources.
+            finding
+                .as_object_mut()
+                .unwrap()
+                .remove("advisory_publications");
+            let mut first = page(&[], 0, None, false);
+            summary(&mut first, 0, &["CVE-x"]);
+            first["vulnerabilities"]["bundled"]["advisories"]["entries"][0]["advisory_publications"] =
+                cited(sources);
+            responses.push(Ok(first));
+            if matches!(format, Format::Json) {
+                responses.push(Ok(page(&[finding], 1, None, true)));
+            }
+        } else {
+            finding["advisory_publications"] = cited(sources);
+            let mut first = page(&[finding], 1, None, false);
+            summary(&mut first, 1, &[]);
+            responses.push(Ok(first));
+        }
+        responses.push(Ok(source(state)));
+        let api = Fixture::new(responses);
+        let mut args = input("npm:fixture@2", format);
+        args.details = Some(true);
+        let report = args.prepare().unwrap().run(&api).await.unwrap();
+        let key = if bundled {
+            "bundledSourceDetails"
+        } else {
+            "sourceDetails"
+        };
+        let text = report.text(VulnerabilityTextOptions {
+            syntax: VulnerabilitySyntax::Mcp,
+            verbose: false,
+            color: false,
+            width: 80,
+        });
+        (report.json()[key][0]["source"].clone(), text)
+    };
+    let read = async |bundled: bool, sources: &[&str], state: &str| {
+        let (record, _) = read_format(bundled, sources, state, Format::Json).await;
+        let (_, text) = read_format(bundled, sources, state, Format::Text).await;
+        (record, text)
+    };
+    let unavailable = json!([
+        "schemaVersion",
+        "relatedIds",
+        "upstreamIds",
+        "credits",
+        "contentSafety"
+    ]);
+    for bundled in [false, true] {
+        let (record, text) = read(bundled, &["cve_list"], "active").await;
+        assert_eq!(record["sourceUrl"], "https://cve_list.example.test/CVE-x");
+        assert_eq!(record["severity"][0]["score"], "cve-vector");
+        assert_eq!(record["modifiedAt"], "2026-02-02");
+        assert_eq!(record["summary"], Value::Null);
+        for part in ["aliases", "details", "severity", "references"] {
+            assert_eq!(record[format!("{part}Truncated")], true, "{part}");
+        }
+        // The API does not send these, so an empty value would be a claim.
+        for key in ["credits", "schemaVersion", "contentSafety", "state"] {
+            assert!(record.get(key).is_none(), "{key}");
+        }
+        assert_eq!(record["unavailableFields"], unavailable);
+        assert!(text.contains("Source severity CVSS_V3: cve-vector"));
+        assert_eq!(text.matches("CVE List text").count(), 1);
+        assert!(text.contains("The text continues in the source record."));
+        assert!(text.contains("The source record has more references."));
+        assert!(text.contains("The source record has more severity entries."));
+        assert!(text.contains("The advisory has more aliases."));
+        assert_eq!(
+            text.matches("not available for CVE List records.").count(),
+            1
+        );
+        assert!(!text.contains("osv-vector"));
+        for sources in [&["cve_list", "osv"][..], &["osv"], &[]] {
+            let (record, text) = read(bundled, sources, "active").await;
+            assert_eq!(record["sourceUrl"], "https://osv.example.test/CVE-x");
+            assert_eq!(record["schemaVersion"], "1.9");
+            assert!(!text.contains("cve-vector"));
+            assert!(!text.contains("CVE List records"));
+            assert!(record.get("unavailableFields").is_none());
+        }
+        let (record, text) = read(bundled, &["cve_list"], "rejected").await;
+        assert_eq!(record["state"], "REJECTED");
+        assert!(text.contains("[REJECTED]"));
+    }
+
+    // Package, bundled and related findings can share an ID and cite different
+    // records. All come from the one response that the fixture has for the ID.
+    let shared = async |findings: [Option<&[&str]>; 3], format: Format| {
+        let json = matches!(format, Format::Json);
+        let [package, bundled, related] = findings;
+        let own = |sources: &[&str]| {
+            let mut finding = row("CVE-x");
+            finding["advisory_publications"] = cited(sources);
+            finding
+        };
+        let direct: Vec<_> = package.map(own).into_iter().collect();
+        let count = direct.len() as u64;
+        let mut first = page(&direct, count, None, false);
+        summary(&mut first, count, bundled.map_or(&[][..], |_| &["CVE-x"]));
+        if let Some(sources) = bundled {
+            first["vulnerabilities"]["bundled"]["advisories"]["entries"][0]["advisory_publications"] =
+                cited(sources);
+        }
+        if let Some(sources) = related {
+            first["vulnerabilities"]["related"] =
+                page(&[own(sources)], 1, None, false)["vulnerabilities"]["advisories"].take();
+        }
+        let mut responses = vec![Ok(first)];
+        if json && bundled.is_some() {
+            responses.push(Ok(page(&[row("CVE-x")], 1, None, true)));
+        }
+        responses.push(Ok(source("active")));
+        let mut args = input("npm:fixture@2", format);
+        args.details = Some(true);
+        let fixture = Fixture::new(responses);
+        let report = args.prepare().unwrap().run(&fixture).await.unwrap();
+        assert!(fixture.responses.lock().unwrap().is_empty());
+        let data = report.json();
+        let text = report.text(VulnerabilityTextOptions {
+            syntax: VulnerabilitySyntax::Mcp,
+            verbose: false,
+            color: false,
+            width: 80,
+        });
+        let sections: Vec<_> = text.split("Current advisory reports").skip(1).collect();
+        assert_eq!(sections.len(), findings.iter().flatten().count());
+        [
+            (&data["sourceDetails"], "affects this version"),
+            (&data["bundledSourceDetails"], "Affects bundled components"),
+            (&data["related"]["sourceDetails"], "Related; package"),
+        ]
+        .into_iter()
+        .zip(findings)
+        .filter(|(_, finding)| finding.is_some())
+        .map(|((rows, label), _)| {
+            if json {
+                return rows[0]["source"]["severity"][0]["score"].clone();
+            }
+            let section = sections.iter().find(|s| s.contains(label)).unwrap();
+            let line = section
+                .lines()
+                .find_map(|line| line.trim().strip_prefix("Source severity CVSS_V3: "));
+            json!(line.unwrap())
+        })
+        .collect::<Vec<_>>()
+    };
+    let cve = Some(&["cve_list"][..]);
+    let both = Some(&["cve_list", "osv"][..]);
+    for format in [Format::Json, Format::Text] {
+        for (findings, expected) in [
+            ([cve, both, None], ["cve-vector", "osv-vector"]),
+            ([both, cve, None], ["osv-vector", "cve-vector"]),
+            ([cve, None, both], ["cve-vector", "osv-vector"]),
+            ([both, None, cve], ["osv-vector", "cve-vector"]),
+            ([None, cve, both], ["cve-vector", "osv-vector"]),
+            ([None, both, cve], ["osv-vector", "cve-vector"]),
+        ] {
+            assert_eq!(shared(findings, format).await, expected, "{findings:?}");
+        }
+    }
+
+    // One section with both kinds says once what CVE List records lack.
+    let named = |value: Value, id: &str| -> Value {
+        serde_json::from_str(&value.to_string().replace("CVE-x", id)).unwrap()
+    };
+    let mixed = [
+        ("CVE-a", &["osv"][..]),
+        ("CVE-b", &["cve_list"]),
+        ("CVE-c", &["cve_list"]),
+    ];
+    for format in [Format::Json, Format::Text] {
+        let findings = mixed.map(|(id, sources)| {
+            let mut finding = row(id);
+            finding["advisory_publications"] = named(cited(sources), id);
+            finding
+        });
+        let mut first = page(&findings, 3, None, false);
+        summary(&mut first, 3, &[]);
+        let mut responses = vec![Ok(first)];
+        responses.extend(mixed.map(|(id, _)| Ok(named(source("active"), id))));
+        let mut args = input("npm:fixture@2", format);
+        args.details = Some(true);
+        let api = Fixture::new(responses);
+        let report = args.prepare().unwrap().run(&api).await.unwrap();
+        let data = report.json();
+        let records = data["sourceDetails"].as_array().unwrap();
+        assert_eq!(records.len(), 3);
+        assert_eq!(records[0]["source"]["schemaVersion"], "1.9");
+        assert!(records[0]["source"].get("unavailableFields").is_none());
+        for record in &records[1..] {
+            assert_eq!(record["source"]["unavailableFields"], unavailable);
+        }
+        let text = report.text(VulnerabilityTextOptions {
+            syntax: VulnerabilitySyntax::Mcp,
+            verbose: false,
+            color: false,
+            width: 400,
+        });
+        assert_eq!(text.matches("cve-vector").count(), 2);
+        assert_eq!(text.matches("osv-vector").count(), 1);
+        assert_eq!(
+            text.matches("Source schema, related and upstream IDs, credits and content normalization are not available for CVE List records.").count(),
+            1
+        );
+    }
 }
 
 #[tokio::test]

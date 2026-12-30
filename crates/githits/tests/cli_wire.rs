@@ -7790,8 +7790,12 @@ mod vulnerability_requests {
         };
         let records =
             |fields: &str| ["-", "records-next"].map(|after| format!("{after} | true | {fields}"));
+        // The matches name the source of each bundled advisory, whose report follows.
         let mut details_text = compact("components");
-        details_text.extend(records("advisories"));
+        details_text[0] = format!(
+            "- | false | {base},components,bundled.details,evidence,analysis,non_affecting_examples"
+        );
+        details_text.push("matches-next | - | bundled.details".to_owned());
         let mut full_json = full("analysis.claims", "evidence.references");
         full_json.extend(records("advisories,analysis.claims"));
         for (flags, expected) in [
