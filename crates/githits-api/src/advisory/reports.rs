@@ -1,7 +1,7 @@
 //! Original advisory reports, each as its source published it.
 
 use super::{AdvisoryError, ContentSafety, Credit, Reference, Severity, advisory_error};
-use crate::{ApiClient, ApiError, PublicProblem};
+use crate::{ApiClient, ApiError};
 use serde::{Deserialize, Serialize};
 use std::future::Future;
 
@@ -55,8 +55,12 @@ pub struct OriginalReport {
 /// Why one report of a batch could not be read.
 #[derive(Debug, Deserialize)]
 pub struct AdvisoryReportProblem {
-    #[serde(flatten)]
-    pub common: PublicProblem,
+    pub status: u16,
+    pub code: String,
+    pub detail: String,
+    pub retryable: Option<bool>,
+    /// When a used-up allowance resets.
+    pub resets_at: Option<String>,
     /// Such as `record_too_large`. Values can be added.
     pub reason: Option<String>,
 }

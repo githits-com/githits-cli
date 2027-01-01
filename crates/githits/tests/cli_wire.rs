@@ -5460,7 +5460,7 @@ fn resolved_dependency_scope_and_limit_reach_the_wire_from_both_hosts() {
             let request = read_request(&mut client);
             let path = request.split_whitespace().nth(1).unwrap();
             assert!(path.contains("vulnerabilities.related%2Clifecycle%2C"));
-            assert!(path.contains("vulnerabilities.transitive.advisories%2C"));
+            assert!(path.contains("vulnerabilities.transitive.advisories.ranges%2C"));
             let evidence = path.contains("vulnerabilities.evidence");
             let references = path.contains("vulnerabilities.evidence.references");
             assert!(evidence && references == verbose);
@@ -5485,7 +5485,8 @@ fn resolved_dependency_scope_and_limit_reach_the_wire_from_both_hosts() {
                             "by_severity":{"malware":0,"critical":0,"high":1,"medium":0,"low":0,"unrated":0},
                             "entries":[{"registry":"npm","name":"past","version":"2.0.0","advisory_source":"osv","osv_id":"GHSA-past",
                                 "severity_score":8.0,"assessment_status":"non_affecting","assessment_reasons":[],
-                                "matched_affected_version_ranges":[],"higher_fixed_versions":[],"advisory_publications":[]}]}
+                                "matched_affected_version_ranges":[],"higher_fixed_versions":[],"advisory_publications":[],
+                                "affected_version_display":{"ranges":["<1.5.0"],"total_count":1,"truncated":false}}]}
                     }
                 }
             });
@@ -5543,8 +5544,13 @@ fn resolved_dependency_scope_and_limit_reach_the_wire_from_both_hosts() {
                 graph["packages"][0]["occurrences"][0]["fixVersionsAboveResolved"],
                 json!([])
             );
+            assert_eq!(
+                graph["packages"][0]["occurrences"][0]["affectedRanges"],
+                json!(["<1.5.0"])
+            );
             reports.push(report);
         } else {
+            assert!(text.contains("affected        <1.5.0"));
             assert_eq!(
                 text.matches("Fixture 1 security support ended 2025-03-01")
                     .count(),
@@ -7753,7 +7759,7 @@ mod vulnerability_requests {
         if request.starts_with("POST /v1/vulnerabilities/reports/batch ") {
             let (_, body) = request.split_once("\r\n\r\n").unwrap();
             let body: Value = serde_json::from_str(body).unwrap();
-            let missing = |index| json!({"index":index,"error":{"code":"NOT_FOUND","detail":"missing","retryable":false}});
+            let missing = |index| json!({"index":index,"error":{"status":404,"code":"NOT_FOUND","detail":"missing","retryable":false}});
             let count = body["reports"].as_array().unwrap().len();
             return (
                 "200 OK",

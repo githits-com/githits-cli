@@ -462,7 +462,8 @@ async fn one_post_reads_the_reports_that_findings_name() {
     let results = client(url).advisory_reports(&ids).await.unwrap();
     assert_eq!(results[0].as_ref().unwrap().id, "CVE-1");
     let error = results[1].as_ref().unwrap_err();
-    assert_eq!(error.common.code, "NOT_FOUND");
+    assert_eq!(error.code, "NOT_FOUND");
+    assert_eq!((error.status, error.retryable), (404, Some(false)));
     assert_eq!(error.reason.as_deref(), Some("fixture"));
     let request = wire.await.unwrap();
     assert!(request.starts_with("POST /v1/vulnerabilities/reports/batch HTTP/1.1"));

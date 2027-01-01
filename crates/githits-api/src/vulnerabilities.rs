@@ -46,6 +46,8 @@ pub enum VulnerabilityGroup {
     ComponentDetails,
     Transitive,
     TransitiveAdvisories,
+    /// Includes the transitive advisories.
+    TransitiveAdvisoryRanges,
     Evidence,
     EvidenceReferences,
     Analysis,
@@ -71,6 +73,7 @@ impl VulnerabilityGroup {
             Self::UpgradeCoverage => "vulnerabilities.upgrade_guidance.coverage",
             Self::Transitive => "vulnerabilities.transitive",
             Self::TransitiveAdvisories => "vulnerabilities.transitive.advisories",
+            Self::TransitiveAdvisoryRanges => "vulnerabilities.transitive.advisories.ranges",
             Self::Evidence => "vulnerabilities.evidence",
             Self::EvidenceReferences => "vulnerabilities.evidence.references",
             Self::Analysis => "vulnerabilities.analysis",
@@ -339,6 +342,8 @@ pub struct VulnerabilityTransitiveAdvisory {
     pub assessment_status: String,
     pub assessment_reasons: Vec<String>,
     pub matched_affected_version_ranges: Vec<String>,
+    /// With `VulnerabilityGroup::TransitiveAdvisoryRanges`.
+    pub affected_version_display: Option<VulnerabilityRangeDisplay>,
     pub fixed_in_versions: Option<Vec<String>>,
     pub nearest_fixed_version: Option<String>,
     pub higher_fixed_versions: Vec<String>,

@@ -207,7 +207,14 @@ impl VulnerabilityQuery {
             fields.push(VulnerabilityGroup::ComponentDetails);
         }
         if self.include_transitive {
-            fields.push(VulnerabilityGroup::TransitiveAdvisories);
+            // Text shows the matched ranges of an affected row, and every
+            // range only to explain the rows that these scopes add.
+            let ranges = self.json_output || !matches!(self.scope, None | Some(Affected));
+            fields.push(if ranges {
+                VulnerabilityGroup::TransitiveAdvisoryRanges
+            } else {
+                VulnerabilityGroup::TransitiveAdvisories
+            });
         }
         // Full JSON has the evidence of verbose text, also when only
         // `--details` asks for it.
@@ -401,18 +408,18 @@ impl VulnerabilityQuery {
             }
         }
         let sources = if self.details {
-            // JSON lists the reports in the order of the records.
-            let shown: Vec<_> = if bundled_advisories.is_empty() {
-                bundled_matches
-                    .iter()
-                    .map(|row| (&row.osv_id, &row.advisory_source))
-                    .collect()
-            } else {
-                bundled_advisories
-                    .iter()
-                    .map(|row| (&row.osv_id, &row.advisory_source))
-                    .collect()
-            };
+            let mut shown: Vec<_> = bundled_matches
+                .iter()
+                .map(|row| (&row.osv_id, &row.advisory_source))
+                .collect();
+            // JSON lists the reports in the order of the records. The record of
+            // a shared ID can name the source of a package finding instead.
+            let order: HashMap<_, _> = bundled_advisories
+                .iter()
+                .enumerate()
+                .map(|(index, row)| (&row.osv_id, index))
+                .collect();
+            shown.sort_by_key(|(id, _)| order.get(id));
             details::Sources::load(api, &advisories, shown, related.as_ref()).await?
         } else {
             details::Sources::default()

@@ -1756,7 +1756,7 @@ async fn compact_mcp_loads_and_lists_every_related_advisory_across_pages() {
 
 #[tokio::test]
 async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_page() {
-    use VulnerabilityGroup::TransitiveAdvisories;
+    use VulnerabilityGroup::{TransitiveAdvisories, TransitiveAdvisoryRanges};
     use githits_tools::{
         VulnerabilitySyntax::{Cli, Mcp},
         VulnerabilityTextOptions,
@@ -1817,7 +1817,12 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
         if format == Format::Json || verbose {
             fields.push(VulnerabilityGroup::ComponentDetails);
         }
-        fields.push(TransitiveAdvisories);
+        // Text of affected findings shows only the matched ranges.
+        fields.push(if format == Format::Json {
+            TransitiveAdvisoryRanges
+        } else {
+            TransitiveAdvisories
+        });
         let evidence = if verbose {
             fields.push(VulnerabilityGroup::BundledDetails);
             VulnerabilityGroup::EvidenceReferences
@@ -1901,6 +1906,100 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
             assert!(!narrow.contains("other fixes     1.20.3"));
         }
     }
+}
+
+#[tokio::test]
+async fn unaffected_dependency_rows_show_the_ranges_of_their_advisory() {
+    use githits_tools::{
+        VulnerabilitySyntax::{Cli, Mcp},
+        VulnerabilityTextOptions,
+    };
+    let entry = |id: &str, status: &str, ranges: Value| {
+        json!({"registry":"npm","name":"dep","version":"2.6.9","advisory_source":"osv","osv_id":id,
+            "severity_score":7.5,"assessment_status":status,"assessment_reasons":[],
+            "matched_affected_version_ranges":if status == "affected" {vec!["<3.0.0"]} else {vec![]},
+            "nearest_fixed_version":(status == "affected").then_some("3.0.0"),
+            "higher_fixed_versions":if status == "affected" {vec!["3.0.0"]} else {vec![]},
+            "advisory_publications":[],"affected_version_display":ranges})
+    };
+    let shown = |ranges: &[&str], total: usize| json!({"ranges":ranges,"total_count":total,"truncated":total > ranges.len()});
+    let many: Vec<_> = (0..10).map(|n| format!(">={n}.0.0 <{n}.1.0")).collect();
+    let many: Vec<_> = many.iter().map(String::as_str).collect();
+    let mut first = page(&[], 0, None, false);
+    summary(&mut first, 0, &[]);
+    first["filters"]["advisory_scope"] = json!("all");
+    first["vulnerabilities"]["transitive"] = json!({
+        "resolved_version_count":1,"affected_package_count":1,"affected_finding_count":1,
+        "non_affecting_finding_count":2,"unknown_finding_count":1,
+        "advisories":{"total_count":4,"package_count":1,"truncated":false,
+            "by_severity":{"malware":0,"critical":0,"high":4,"medium":0,"low":0,"unrated":0},
+            "entries":[
+                entry("GHSA-few", "non_affecting", shown(&["<2.6.9", ">=3.0.0 <3.1.0"], 2)),
+                entry("GHSA-many", "non_affecting", shown(&many, 11)),
+                entry("GHSA-hit", "affected", shown(&["<3.0.0", ">=40.0.0 <41.0.0"], 2)),
+                entry("GHSA-none", "unknown", Value::Null),
+            ]}
+    });
+    for (syntax, verbose) in [(Cli, false), (Cli, true), (Mcp, false), (Mcp, true)] {
+        let api = Fixture::new([Ok(first.clone())]);
+        let mut args = input("npm:fixture", Format::Text);
+        args.include_transitive = Some(true);
+        args.advisory_scope = Some("all".into());
+        args.verbose = Some(verbose);
+        let outcome = args.prepare().unwrap().run(&api).await.unwrap();
+        let fields = &api.calls.lock().unwrap()[0].fields;
+        assert!(fields.contains(&VulnerabilityGroup::TransitiveAdvisoryRanges));
+        assert!(!fields.contains(&VulnerabilityGroup::TransitiveAdvisories));
+        let text = outcome.text(VulnerabilityTextOptions {
+            syntax,
+            verbose,
+            color: false,
+            width: 80,
+        });
+        assert!(
+            text.contains("            affected        <2.6.9, >=3.0.0 <3.1.0\n"),
+            "{text}"
+        );
+        // Every served range shows at any detail level, and the rest are counted.
+        for range in &many {
+            assert!(text.contains(range), "{text}");
+        }
+        assert!(text.contains("(+1 range omitted by service)"), "{text}");
+        assert!(!text.contains("more; use"), "{text}");
+        // An affected row keeps its fix, and an unavailable display adds no row.
+        assert!(!text.contains(">=40.0.0 <41.0.0"), "{text}");
+        assert_eq!(text.matches("  affected        ").count(), 2, "{text}");
+        assert!(text.lines().all(|line| line.len() <= 80), "{text}");
+        let narrow = outcome.text(VulnerabilityTextOptions {
+            syntax,
+            verbose,
+            color: false,
+            width: 56,
+        });
+        let (_, graph) = narrow.split_once("Resolved dependencies").unwrap();
+        let rows = graph.split("\n\n").nth(1).unwrap();
+        assert!(rows.contains("... (+1 range omitted by\n"), "{rows}");
+        assert!(rows.lines().all(|line| line.len() <= 56), "{rows}");
+    }
+    let api = Fixture::new([Ok(first)]);
+    let mut args = input("npm:fixture", Format::Json);
+    args.include_transitive = Some(true);
+    args.advisory_scope = Some("all".into());
+    let report = args.prepare().unwrap().run(&api).await.unwrap().json();
+    let rows = &report["transitive"]["packages"][0]["occurrences"];
+    assert_eq!(
+        rows[0]["affectedRanges"],
+        json!(["<2.6.9", ">=3.0.0 <3.1.0"])
+    );
+    assert!(rows[0].get("affectedVersionRangesCount").is_none());
+    assert_eq!(rows[1]["affectedRanges"], json!(many));
+    assert_eq!(rows[1]["affectedVersionRangesCount"], 11);
+    assert_eq!(rows[1]["affectedVersionRangesTruncated"], true);
+    assert_eq!(
+        rows[2]["affectedRanges"],
+        json!(["<3.0.0", ">=40.0.0 <41.0.0"])
+    );
+    assert!(rows[3].get("affectedRanges").is_none());
 }
 
 #[tokio::test]
@@ -3201,54 +3300,76 @@ async fn each_finding_shows_the_report_of_the_source_it_names() {
         report["severity"] = json!([{"type":"CVSS_V3","score":score,"source":null}]);
         report
     };
-    for format in [Format::Json, Format::Text] {
-        let json_output = matches!(format, Format::Json);
-        let mut first = page(&[sourced("CVE-x", "cve_list")], 1, None, false);
-        summary(&mut first, 1, &["CVE-x"]);
-        // The bundled and the related finding cite the same report.
-        first["vulnerabilities"]["related"] =
-            page(&[sourced("CVE-x", "osv")], 1, None, false)["vulnerabilities"]["advisories"]
+    let code = |source| if source == "osv" { "OSV" } else { "CVE_LIST" };
+    let name = |source| if source == "osv" { "OSV" } else { "CVE List" };
+    // The bundled and the Related finding cite the same report.
+    for (own, other) in [("cve_list", "osv"), ("osv", "cve_list")] {
+        for format in [Format::Json, Format::Text] {
+            let json_output = matches!(format, Format::Json);
+            let mut first = page(&[sourced("CVE-x", own)], 1, None, false);
+            summary(&mut first, 1, &["CVE-x"]);
+            first["vulnerabilities"]["bundled"]["advisories"]["entries"][0]["advisory_source"] =
+                json!(other);
+            first["vulnerabilities"]["related"] = page(&[sourced("CVE-x", other)], 1, None, false)
+                ["vulnerabilities"]["advisories"]
                 .take();
-        let mut responses = vec![Ok(first)];
-        if json_output {
-            responses.push(Ok(page(&[row("CVE-x")], 1, None, true)));
-        }
-        responses.push(Ok(originals([
-            ("CVE-x", "cve_list", scored("cve-vector")),
-            ("CVE-x", "osv", scored("osv-vector")),
-        ])));
-        let api = Fixture::new(responses);
-        let report = details(format).prepare().unwrap().run(&api).await.unwrap();
-        assert!(!report.source_failed());
-        if json_output {
-            let data = report.json();
-            for (rows, source, score) in [
-                (&data["sourceDetails"], "CVE_LIST", "cve-vector"),
-                (&data["bundledSourceDetails"], "OSV", "osv-vector"),
-                (&data["related"]["sourceDetails"], "OSV", "osv-vector"),
-            ] {
-                assert_eq!(rows[0]["advisorySource"], source);
-                assert_eq!(rows[0]["source"]["severity"][0]["score"], score);
+            let mut responses = vec![Ok(first)];
+            if json_output {
+                // The combined record of a shared ID follows the package finding.
+                responses.push(Ok(page(&[sourced("CVE-x", own)], 1, None, true)));
             }
-        } else {
-            let text = report.text(plain(200));
-            assert_eq!(
-                text.matches("severity CVSS_V3: cve-vector").count(),
-                1,
-                "{text}"
-            );
-            assert_eq!(
-                text.matches("severity CVSS_V3: osv-vector").count(),
-                2,
-                "{text}"
-            );
-            assert!(text.contains("CVE-x | CVE List | Assessment: "), "{text}");
-            assert_eq!(
-                text.matches("CVE-x | OSV | Assessment: ").count(),
-                2,
-                "{text}"
-            );
+            responses.push(Ok(originals([
+                ("CVE-x", own, scored(own)),
+                ("CVE-x", other, scored(other)),
+            ])));
+            let api = Fixture::new(responses);
+            let query = details(format).prepare().unwrap();
+            let report = query.run(&api).await.unwrap();
+            assert!(!report.source_failed());
+            if json_output {
+                let data = report.json();
+                for (rows, source) in [
+                    (&data["sourceDetails"], own),
+                    (&data["bundledSourceDetails"], other),
+                    (&data["related"]["sourceDetails"], other),
+                ] {
+                    assert_eq!(rows[0]["advisorySource"], code(source));
+                    assert_eq!(rows[0]["source"]["severity"][0]["score"], source);
+                }
+            } else {
+                let text = report.text(plain(200));
+                for (source, count) in [(own, 1), (other, 2)] {
+                    let score = format!("severity CVSS_V3: {source}\n");
+                    assert_eq!(text.matches(&score).count(), count, "{text}");
+                    let heading = format!("CVE-x | {} | Assessment: ", name(source));
+                    assert_eq!(text.matches(&heading).count(), count, "{text}");
+                }
+            }
         }
+    }
+}
+
+/// The service states only sometimes whether a retry may help.
+#[tokio::test]
+async fn a_report_error_without_a_retry_flag_follows_its_status() {
+    let cases = [
+        (503, None, true),
+        (429, None, true),
+        (404, None, false),
+        (503, Some(false), false),
+    ];
+    for (status, stated, expected) in cases {
+        let mut first = page(&[row("GHSA-x")], 1, None, false);
+        summary(&mut first, 1, &[]);
+        let mut problem = json!({"status":status,"code":"FIXTURE","detail":"Fixture."});
+        if let Some(stated) = stated {
+            problem["retryable"] = json!(stated);
+        }
+        let api = Fixture::new([Ok(first), Ok(originals([("GHSA-x", "osv", problem)]))]);
+        let query = details(Format::Json).prepare().unwrap();
+        let data = query.run(&api).await.unwrap().json();
+        let error = &data["sourceDetails"][0]["error"];
+        assert_eq!(error["retryable"], expected, "{status} {stated:?}");
     }
 }
 

@@ -51,14 +51,18 @@ impl SourceError {
 
 impl From<AdvisoryReportProblem> for SourceError {
     fn from(problem: AdvisoryReportProblem) -> Self {
-        let common = problem.common;
         Self {
-            message: common.detail,
+            message: problem.detail,
             reason: problem.reason,
-            resets_at: common.resets_at,
-            ..Self::new(&common.code, common.retryable == Some(true))
+            resets_at: problem.resets_at,
+            ..Self::new(&problem.code, can_retry(problem.retryable, problem.status))
         }
     }
+}
+
+/// The service can leave out whether a retry may help.
+fn can_retry(stated: Option<bool>, status: u16) -> bool {
+    stated.unwrap_or(status == 429 || status >= 500)
 }
 
 type SourceResult = Result<OriginalReport, Box<SourceError>>;
@@ -148,10 +152,7 @@ fn request_error(error: AdvisoryError) -> Result<SourceError, ToolError> {
                 _ => SourceError {
                     retry_after_seconds: p.retry_after_seconds,
                     resets_at: p.resets_at,
-                    ..SourceError::new(
-                        &p.code,
-                        p.retryable.unwrap_or(p.status == 429 || p.status >= 500),
-                    )
+                    ..SourceError::new(&p.code, can_retry(p.retryable, p.status))
                 },
             }
         }
@@ -166,7 +167,7 @@ fn request_error(error: AdvisoryError) -> Result<SourceError, ToolError> {
                 } else {
                     "UPSTREAM_ERROR"
                 },
-                status == 429 || status >= 500,
+                can_retry(None, status),
             )
         },
     })
