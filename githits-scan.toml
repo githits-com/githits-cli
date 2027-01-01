@@ -9,6 +9,7 @@ version = 1
 [lockfiles]
 include = [
     "bun.lock",
+    "Cargo.lock",
 ]
 exclude = []
 manifests = []
