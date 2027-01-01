@@ -18,20 +18,17 @@ function sourceProseLines(value: string, width: number): string[] {
 }
 
 /**
- * Shared source metadata for package explanations and advisory-wide detail.
- * Package reports can hold CVE List records, so they label the schema
- * neutrally; the advisory lookup reads OSV records.
+ * Shared source metadata for package explanations and advisory-wide detail. The
+ * schema version stays in JSON, because a reader cannot act on it.
  */
 export function formatOsvSourceMetadata(
   source: Partial<OsvSourceMetadata>,
   width: number = 80,
-  schemaLabel: string = "OSV schema",
 ): string[] {
   const lines: string[] = [];
   const add = (value: string): void => {
     lines.push(...sourceProseLines(value, width));
   };
-  if (source.schemaVersion) add(`  ${schemaLabel}: ${source.schemaVersion}`);
   if (source.relatedIds?.length)
     add(`  Related IDs: ${source.relatedIds.join(", ")}`);
   if (source.upstreamIds?.length)
@@ -66,7 +63,7 @@ export function formatOsvSourceDetails(
   add(`  Modified: ${source.modifiedAt}`);
   if (source.withdrawnAt !== null) add(`  Withdrawn: ${source.withdrawnAt}`);
   if (source.aliases.length) add(`  Aliases: ${source.aliases.join(", ")}`);
-  lines.push(...formatOsvSourceMetadata(source, width, "Source schema"));
+  lines.push(...formatOsvSourceMetadata(source, width));
   if (source.details) {
     add("  Advisory text:");
     lines.push(...literalMarkdownLines(source.details));

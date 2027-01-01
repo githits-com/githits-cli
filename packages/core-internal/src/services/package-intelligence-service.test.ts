@@ -1130,6 +1130,7 @@ const VULNS_HAPPY_BODY = {
           entries: [
             {
               osvId: "GHSA-xxxx-xxxx-xxxx",
+              sourcePublisher: "OSV",
               summary: "Open redirect",
               severityScore: 7.5,
               severityType: "CVSS_V3",
@@ -1148,6 +1149,7 @@ const VULNS_HAPPY_BODY = {
             },
             {
               osvId: "GHSA-mmmm-mmmm-mmmm",
+              sourcePublisher: "OSV",
               summary: "Malicious impersonator",
               severityScore: null,
               severityType: null,
@@ -1946,6 +1948,7 @@ describe("PackageIntelligenceServiceImpl.packageVulnerabilities", () => {
     secondPage.data.packageVulnerabilities.security.advisories.entries = [
       {
         osvId: "GHSA-last-last-last",
+        sourcePublisher: "OSV",
         summary: "Last page advisory",
         severityScore: 4.1,
         severityType: "CVSS_V3",

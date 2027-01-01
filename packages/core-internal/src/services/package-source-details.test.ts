@@ -11,8 +11,15 @@ import {
 } from "./package-intelligence-service.js";
 import { createMockTokenProvider } from "./test-helpers.js";
 
-type Publisher = "OSV" | "CVE_LIST" | "GITHUB_PROJECT" | "VCPKG";
-type Lookup = "advisory" | "cveListDetails";
+type Publisher =
+  | "OSV"
+  | "PACKAGIST"
+  | "CVE_LIST"
+  | "GITHUB_PROJECT"
+  | "VCPKG"
+  | "FUTURE_PUBLISHER";
+const FIELDS = ["advisory", "cveListDetails", "githubProjectRecords"] as const;
+type Lookup = (typeof FIELDS)[number];
 type Relationship = "PACKAGE" | "RELATED";
 interface Request {
   query: string;
@@ -36,23 +43,18 @@ function source(id: string, sourceUrl?: string): OsvSourceDetails {
   };
 }
 
-/** A finding, with the publishers of its own ID and of other originals. */
+/** A finding of a publisher, with the publishers that its links name. */
 function row(
   id: string | null,
-  own: Publisher[] = ["OSV"],
-  others: Publisher[] = [],
+  sourcePublisher: Publisher = "OSV",
+  links: Publisher[] = [sourcePublisher],
   relationship: Relationship = "PACKAGE",
 ) {
-  const publication = (originalId: string) => (sourcePublisher: Publisher) => ({
-    advisoryId: id ?? "",
-    originalId,
-    sourcePublisher,
-    url: "https://example.test/advisory",
-  });
   return {
     relationship,
     assessmentComplete: true,
     osvId: id,
+    sourcePublisher,
     summary: "Imported assessment",
     aliases: [],
     affectsInspectedVersion: true,
@@ -62,10 +64,12 @@ function row(
     affectedVersionRangesTruncated: false,
     fixedInVersions: ["2"],
     duplicateIds: [],
-    advisoryPublications: [
-      ...own.map(publication(id ?? "")),
-      ...others.map(publication("OTHER-original")),
-    ],
+    advisoryPublications: links.map((publisher) => ({
+      advisoryId: id ?? "",
+      originalId: id ?? "",
+      sourcePublisher: publisher,
+      url: "https://example.test/advisory",
+    })),
   };
 }
 type Row = ReturnType<typeof row>;
@@ -120,14 +124,21 @@ function reportBody(direct: Row[], related: Row[] = [], bundled: Row[] = []) {
   };
 }
 
-const found = (field: Lookup, id: string) =>
-  field === "advisory"
-    ? { advisory: source(id), unknownDetails: [] }
-    : {
-        cveListDetails: source(id, `https://www.cve.org/CVERecord?id=${id}`),
-      };
-const lookupField = ({ query }: Request): Lookup =>
-  query.includes("cveListDetails {") ? "cveListDetails" : "advisory";
+const projectSource = (id: string) =>
+  source(id, `https://github.com/example/repo/security/advisories/${id}`);
+const found = (field: Lookup, id: string) => {
+  if (field === "advisory") return { advisory: source(id), unknownDetails: [] };
+  if (field === "cveListDetails")
+    return {
+      cveListDetails: source(id, `https://www.cve.org/CVERecord?id=${id}`),
+    };
+  return { githubProjectRecords: [projectSource(id)] };
+};
+function lookupField({ query }: Request): Lookup {
+  const fields = FIELDS.filter((field) => query.includes(`${field} {`));
+  expect(fields).toHaveLength(1);
+  return fields[0]!;
+}
 const isPage = ({ query }: Request): boolean =>
   query.startsWith("query PackageVulnerabilities(");
 
@@ -139,18 +150,12 @@ function setup(
   const requests: Request[] = [];
   const respond = (request: Request): unknown => {
     if (isPage(request)) return report;
-    const { ids } = request.variables;
-    if (ids)
-      return {
-        data: {
-          vulnerabilityLookup: ids.map((id) => found(lookupField(request), id)),
-        },
-      };
-    return rowBody(
-      ...Object.keys(request.variables)
-        .filter((name) => /^id\d+$/.test(name))
-        .map((name) => projectSource(String(request.variables[name]))),
-    );
+    const { ids = [] } = request.variables;
+    return {
+      data: {
+        vulnerabilityLookup: ids.map((id) => found(lookupField(request), id)),
+      },
+    };
   };
   const fetchFn = mock(async (_url: unknown, init?: RequestInit) => {
     const request: Request = JSON.parse(String(init?.body));
@@ -177,22 +182,6 @@ function setup(
       }),
   };
 }
-const projectSource = (id: string) =>
-  source(id, `https://github.com/example/repo/security/advisories/${id}`);
-function rowBody(...sources: Array<OsvSourceDetails | null>) {
-  return {
-    data: {
-      packageVulnerabilities: {
-        security: Object.fromEntries(
-          sources.map((sourceDetails, index) => [
-            `row${index}`,
-            { entries: [{ sourceDetails }] },
-          ]),
-        ),
-      },
-    },
-  };
-}
 /** Replace the source answers, but not the report page. */
 const sourcesAnswer = (body: unknown) => (request: Request) =>
   isPage(request) ? undefined : body;
@@ -216,6 +205,8 @@ const reason = (code: string, retryable: boolean) => ({
 });
 const REPORT_FIELDS =
   "osvId aliases summary details sourceUrl publishedAt modifiedAt withdrawnAt schemaVersion relatedIds upstreamIds credits { name contact type } severity { type score source } references { type url } contentSafety { filtered modifications }";
+/** The publisher of a finding, and not of its links. */
+const SELECTS_PUBLISHER = /assessmentComplete severityType sourcePublisher/;
 const normal = (query: string | undefined) =>
   query?.replace(/\s+/g, " ").trim();
 
@@ -223,19 +214,25 @@ describe("source reports of package findings", () => {
   it.each([undefined, false])(
     "reads no report when opt-in=%s, and pages the findings alike",
     async (includeSourceDetails) => {
-      const direct = [row("OSV-1"), row("CVE-2", ["CVE_LIST"])];
+      const direct = [row("OSV-1"), row("CVE-2", "CVE_LIST")];
       const plain = setup(reportBody(direct));
       const report = await plain.run({ includeSourceDetails });
       expect(plain.requests).toHaveLength(1);
       expect(report.sourceDetails).toBeUndefined();
       const detailed = setup(reportBody(direct));
-      await detailed.run();
+      const withReports = await detailed.run();
       for (const { query } of [plain.requests[0]!, detailed.requests[0]!]) {
         expect(query).toContain("advisories: advisories(first: 100,");
         expect(query).not.toMatch(
           /sourceDetails|vulnerabilityLookup|schemaVersion|credits|\bdetails\b/,
         );
       }
+      // Only a reader of reports needs the publisher of each finding.
+      expect(plain.requests[0]!.query).not.toMatch(SELECTS_PUBLISHER);
+      expect(detailed.requests[0]!.query).toMatch(SELECTS_PUBLISHER);
+      for (const { security } of [report, withReports])
+        for (const finding of security?.vulnerabilities ?? [])
+          expect(finding).not.toHaveProperty("sourcePublisher");
     },
   );
 
@@ -243,8 +240,8 @@ describe("source reports of package findings", () => {
     const { run, lookups } = setup(
       reportBody([
         row("OSV-1"),
-        row("CVE-2", ["CVE_LIST"]),
-        row("GHSA-3", ["GITHUB_PROJECT", "OSV"]),
+        row("CVE-2", "CVE_LIST"),
+        row("GHSA-3", "GITHUB_PROJECT", ["GITHUB_PROJECT", "OSV"]),
       ]),
     );
     const report = await run({ version: "1", minSeverity: 7 });
@@ -260,14 +257,8 @@ describe("source reports of package findings", () => {
         { ids: ["CVE-2"] },
       ],
       [
-        `query VulnerabilityRowSourceReports($registry: Registry!, $name: String!, $version: String, $minSeverity: Float, $includeWithdrawn: Boolean, $id0: String!) { packageVulnerabilities(registry: $registry, name: $name, version: $version, minSeverity: $minSeverity, includeWithdrawn: $includeWithdrawn, deduplicate: true) { security { row0: advisories(first: 1, scope: ALL, relationship: PACKAGE, osvId: $id0) { entries { sourceDetails { ${REPORT_FIELDS} } } } } } }`,
-        {
-          registry: "NPM",
-          name: "example",
-          version: "1",
-          minSeverity: 7,
-          id0: "GHSA-3",
-        },
+        `query VulnerabilitySourceReports($ids: [String!]!) { vulnerabilityLookup(ids: $ids) { githubProjectRecords { ${REPORT_FIELDS} } } }`,
+        { ids: ["GHSA-3"] },
       ],
     ]);
     expect(report.sourceDetails).toEqual([
@@ -285,61 +276,78 @@ describe("source reports of package findings", () => {
     );
   });
 
-  it.each<[string, Publisher[], Publisher[], Lookup | "row"]>([
-    ["OSV", ["OSV"], [], "advisory"],
-    ["OSV beside the CVE List", ["CVE_LIST", "OSV"], [], "advisory"],
-    ["no publication", [], [], "advisory"],
-    ["only another CVE List original", [], ["CVE_LIST"], "advisory"],
-    ["only the CVE List", ["CVE_LIST"], [], "cveListDetails"],
-    ["the CVE List beside other OSV", ["CVE_LIST"], ["OSV"], "cveListDetails"],
-    ["only a project", ["GITHUB_PROJECT"], [], "row"],
-    ["a project and OSV", ["GITHUB_PROJECT", "OSV"], [], "row"],
-    ["a port and OSV", ["VCPKG", "OSV"], [], "row"],
+  it.each<[Publisher, Publisher[], Lookup]>([
+    ["OSV", ["OSV"], "advisory"],
+    ["OSV", ["CVE_LIST", "OSV"], "advisory"],
+    ["OSV", ["GITHUB_PROJECT", "OSV"], "advisory"],
+    ["OSV", [], "advisory"],
+    ["PACKAGIST", ["PACKAGIST"], "advisory"],
+    ["FUTURE_PUBLISHER", ["FUTURE_PUBLISHER"], "advisory"],
+    ["CVE_LIST", ["CVE_LIST"], "cveListDetails"],
+    ["GITHUB_PROJECT", ["GITHUB_PROJECT"], "githubProjectRecords"],
+    ["GITHUB_PROJECT", ["GITHUB_PROJECT", "OSV"], "githubProjectRecords"],
+    ["VCPKG", ["VCPKG", "OSV"], "githubProjectRecords"],
+    // The links can miss the publisher of the finding.
+    ["GITHUB_PROJECT", [], "githubProjectRecords"],
+    ["VCPKG", [], "githubProjectRecords"],
+    ["CVE_LIST", [], "cveListDetails"],
+    ["GITHUB_PROJECT", ["OSV"], "githubProjectRecords"],
+    ["OSV", ["CVE_LIST"], "advisory"],
+    ["CVE_LIST", ["OSV"], "cveListDetails"],
   ])(
-    "reads a finding that cites %s from its source",
-    async (_, own, others, origin) => {
+    "reads the report of a %s finding with links %j from %s",
+    async (publisher, links, field) => {
       const { run, lookups } = setup(
-        reportBody([row("CVE-2026-1", own, others)]),
+        reportBody([row("CVE-2026-1", publisher, links)]),
       );
       const report = await run();
-      const [lookup] = lookups();
-      expect(lookups()).toHaveLength(1);
-      expect(
-        lookup?.query.includes("vulnerabilityLookup(")
-          ? lookupField(lookup)
-          : "row",
-      ).toBe(origin);
+      expect(lookups().map(lookupField)).toEqual([field]);
       expect(report.sourceDetails?.[0]?.source?.osvId).toBe("CVE-2026-1");
     },
   );
 
-  // The links can miss the publisher that a finding represents. These cases are
-  // wrong until the report names it; they fail here as soon as they are right.
-  it.failing.each<[string, Publisher[], Lookup | "row"]>([
-    ["a project without its link", [], "row"],
-    ["a port without its link", [], "row"],
-    ["the CVE List without its link", [], "cveListDetails"],
-    ["a project of which only the OSV link is left", ["OSV"], "row"],
-    ["OSV of which only the CVE List link is left", ["CVE_LIST"], "advisory"],
-    [
-      "the CVE List of which only the OSV link is left",
-      ["OSV"],
-      "cveListDetails",
-    ],
-  ])("reads the report of %s from its source", async (_, links, origin) => {
-    const { run, lookups } = setup(reportBody([row("CVE-2026-1", links)]));
-    await run();
-    const [lookup] = lookups();
-    expect(
-      lookup?.query.includes("vulnerabilityLookup(")
-        ? lookupField(lookup)
-        : "row",
-    ).toBe(origin);
+  it("reads one ID from two publishers for two findings", async () => {
+    const id = "GHSA-shared";
+    const { run } = setup(
+      reportBody([row(id)], [], [row(id, "GITHUB_PROJECT")]),
+    );
+    const report = await run();
+    expect(report.sourceDetails?.[0]?.source).toEqual(source(id));
+    expect(report.bundled?.sourceDetails?.[0]?.source).toEqual(
+      projectSource(id),
+    );
+  });
+
+  it("shows every record that a project has under the ID, and no other", async () => {
+    const id = "GHSA-1";
+    const second = source(id, "https://github.com/example/fork/advisories/1");
+    const { run } = setup(
+      reportBody([row(id, "GITHUB_PROJECT"), row("GHSA-2", "GITHUB_PROJECT")]),
+      sourcesAnswer({
+        data: {
+          vulnerabilityLookup: [
+            {
+              githubProjectRecords: [
+                projectSource(id),
+                projectSource("GHSA-alias"),
+                second,
+              ],
+            },
+            found("githubProjectRecords", "GHSA-2"),
+          ],
+        },
+      }),
+    );
+    expect((await run()).sourceDetails).toEqual([
+      { advisoryId: id, source: projectSource(id) },
+      { advisoryId: id, source: second },
+      { advisoryId: "GHSA-2", source: projectSource("GHSA-2") },
+    ]);
   });
 
   it("reads five distinct IDs per request and five requests at once, in finding order", async () => {
     const direct = Array.from({ length: 32 }, (_, i) => row(`OSV-${i}`));
-    const related = [row("OSV-related", ["OSV"], [], "RELATED")];
+    const related = [row("OSV-related", "OSV", [], "RELATED")];
     // A bundled finding can also be a finding of the package itself.
     const bundled = [row("OSV-3"), row("OSV-bundled")];
     let running = 0;
@@ -374,27 +382,8 @@ describe("source reports of package findings", () => {
       );
   });
 
-  it("reads findings of a project five at a time with their own relationship", async () => {
-    const direct = Array.from({ length: 5 }, (_, i) =>
-      row(`GHSA-${i}`, ["GITHUB_PROJECT"]),
-    );
-    const { run, lookups } = setup(
-      reportBody(direct, [
-        row("GHSA-related", ["GITHUB_PROJECT"], [], "RELATED"),
-      ]),
-    );
-    const report = await run();
-    expect(
-      lookups().map(({ query }) => query.match(/row\d+: advisories/g)?.length),
-    ).toEqual([5, 1]);
-    expect(lookups()[1]?.query).toContain("relationship: RELATED");
-    expect(report.related?.sourceDetails?.[0]?.source).toEqual(
-      projectSource("GHSA-related"),
-    );
-  });
-
   it("keeps a finding without an ID and asks for nothing", async () => {
-    const { run, requests } = setup(reportBody([row(null, [])]));
+    const { run, requests } = setup(reportBody([row(null)]));
     expect((await run()).sourceDetails).toEqual([
       { advisoryId: null, source: null },
     ]);
@@ -481,19 +470,12 @@ describe("source reports of package findings", () => {
     );
     // The same error as one that GraphQL reports for the finding itself.
     const direct = setup(
-      reportBody([row("GHSA-1", ["GITHUB_PROJECT"])]),
+      reportBody([row("GHSA-1", "GITHUB_PROJECT")]),
       sourcesAnswer({
-        ...rowBody(null),
+        data: { vulnerabilityLookup: [{ githubProjectRecords: null }] },
         errors: [
           failure(
-            [
-              "packageVulnerabilities",
-              "security",
-              "row0",
-              "entries",
-              0,
-              "sourceDetails",
-            ],
+            ["vulnerabilityLookup", 0, "githubProjectRecords"],
             "ADVISORY_PREPARING",
           ),
         ],
@@ -508,7 +490,7 @@ describe("source reports of package findings", () => {
   it("explains missing, oversized and unreadable CVE List reports", async () => {
     const ids = ["CVE-1", "CVE-2", "CVE-3", "CVE-4"];
     const { run } = setup(
-      reportBody(ids.map((id) => row(id, ["CVE_LIST"]))),
+      reportBody(ids.map((id) => row(id, "CVE_LIST"))),
       sourcesAnswer({
         data: {
           vulnerabilityLookup: [
@@ -540,19 +522,12 @@ describe("source reports of package findings", () => {
 
   it("keeps the provider facts of an unavailable project report", async () => {
     const { run } = setup(
-      reportBody([row("GHSA-1", ["GITHUB_PROJECT"])]),
+      reportBody([row("GHSA-1", "GITHUB_PROJECT")]),
       sourcesAnswer({
-        ...rowBody(null),
+        data: { vulnerabilityLookup: [{ githubProjectRecords: null }] },
         errors: [
           failure(
-            [
-              "packageVulnerabilities",
-              "security",
-              "row0",
-              "entries",
-              0,
-              "sourceDetails",
-            ],
+            ["vulnerabilityLookup", 0, "githubProjectRecords"],
             "RATE_LIMITED",
             {
               retry_after_ms: 1500,
@@ -580,19 +555,28 @@ describe("source reports of package findings", () => {
     });
   });
 
-  it("leaves a report unavailable when its finding left between the requests", async () => {
-    const body = {
-      data: {
-        packageVulnerabilities: { security: { row0: { entries: [] } } },
-      },
-    };
+  it.each([
+    ["no record", []],
+    ["no list", null],
+    ["only the record of an alias", [projectSource("GHSA-alias")]],
+  ])("explains a missing project report with %s", async (_, records) => {
     const { run } = setup(
-      reportBody([row("GHSA-1", ["GITHUB_PROJECT"])]),
-      sourcesAnswer(body),
+      reportBody([row("GHSA-1", "GITHUB_PROJECT")]),
+      sourcesAnswer({
+        data: { vulnerabilityLookup: [{ githubProjectRecords: records }] },
+      }),
     );
     expect((await run()).sourceDetails).toEqual([
-      { advisoryId: "GHSA-1", source: null },
+      { advisoryId: "GHSA-1", ...unavailable("NOT_FOUND", false) },
     ]);
+  });
+
+  it("rejects a finding without its publisher", async () => {
+    const { sourcePublisher: _, ...finding } = row("GHSA-1");
+    const { run } = setup(reportBody([finding as Row]));
+    await expect(run()).rejects.toBeInstanceOf(
+      MalformedPackageIntelligenceResponseError,
+    );
   });
 
   const field = ["vulnerabilityLookup", 0, "cveListDetails"];
@@ -605,7 +589,7 @@ describe("source reports of package findings", () => {
     ["the request", failure(undefined)],
   ])("rejects an error about %s", async (_, problem) => {
     const { run } = setup(
-      reportBody([row("CVE-1", ["CVE_LIST"])]),
+      reportBody([row("CVE-1", "CVE_LIST")]),
       sourcesAnswer({
         data: { vulnerabilityLookup: [{ cveListDetails: null }] },
         errors: [problem],
@@ -616,7 +600,7 @@ describe("source reports of package findings", () => {
 
   it("rejects an error on a report that is present", async () => {
     const { run } = setup(
-      reportBody([row("CVE-1", ["CVE_LIST"])]),
+      reportBody([row("CVE-1", "CVE_LIST")]),
       sourcesAnswer({
         data: { vulnerabilityLookup: [found("cveListDetails", "CVE-1")] },
         errors: [failure(field)],
@@ -636,7 +620,7 @@ describe("source reports of package findings", () => {
     ])
       await expect(
         setup(
-          reportBody([row("CVE-1", ["CVE_LIST"])]),
+          reportBody([row("CVE-1", "CVE_LIST")]),
           sourcesAnswer(body),
         ).run(),
       ).rejects.toMatchObject({ name: "AuthenticationError" });
@@ -670,14 +654,23 @@ describe("source reports of package findings", () => {
       { data: { vulnerabilityLookup: [found("cveListDetails", "CVE-9")] } },
     ],
     [
-      "a project report of another ID",
+      "a project report without its schema version",
       "GITHUB_PROJECT",
-      rowBody(source("GHSA-9")),
+      {
+        data: {
+          vulnerabilityLookup: [
+            {
+              githubProjectRecords: [
+                { ...projectSource("CVE-1"), schemaVersion: null },
+              ],
+            },
+          ],
+        },
+      },
     ],
-    ["no selected finding", "GITHUB_PROJECT", rowBody()],
   ])("rejects a response with %s", async (_, publisher, body) => {
     const { run } = setup(
-      reportBody([row("CVE-1", [publisher])]),
+      reportBody([row("CVE-1", publisher)]),
       sourcesAnswer(body),
     );
     await expect(run()).rejects.toBeInstanceOf(
