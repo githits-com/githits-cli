@@ -42,9 +42,6 @@ fn natural_order(mut a: &[u8], mut b: &[u8]) -> Ordering {
 fn equivalent(source: &Value) -> bool {
     matches!(s(&source["relationship"]), "alias" | "advisory")
 }
-fn served_osv(publication: &Value, advisory: &Value) -> bool {
-    publication["sourcePublisher"] == "OSV" && publication["originalId"] == advisory["id"]
-}
 fn markers(source: &Value) -> String {
     let mut out = String::new();
     if source["malicious"] == true {
@@ -289,7 +286,7 @@ impl Text {
         if !a.is_null() {
             if !rows(&canonical["publications"]["entries"])
                 .iter()
-                .any(|p| served_osv(p, a))
+                .any(|p| super::report::is_served(p, a))
             {
                 self.add(s(&a["url"]));
             }
@@ -644,9 +641,6 @@ impl Text {
             ));
         }
         let mut metadata = |text: String| self.prose(&text.replace(['\n', '\r', '\t'], " "), 0);
-        if let Some(schema) = a["schemaVersion"].as_str().filter(|v| !v.is_empty()) {
-            metadata(format!("  OSV schema: {schema}"));
-        }
         for (key, label) in [
             ("relatedIds", "Related IDs"),
             ("upstreamIds", "Upstream IDs"),
@@ -926,6 +920,31 @@ mod tests {
         assert!(text.contains("Last paragraph."));
         assert!(!text.contains("Description truncated"));
         assert!(!text.contains("Aliases: CVE-known"));
+    }
+
+    #[test]
+    fn a_served_packagist_link_prints_once() {
+        const ID: &str = "PKSA-jjqm-t5jj-c2r4";
+        const URL: &str = "https://packagist.org/security-advisories/PKSA-jjqm-t5jj-c2r4";
+        let publication = |publisher: &str, id: &str, url: &str| serde_json::json!({"sourcePublisher":publisher,"originalId":id,"url":url,"state":"ACTIVE","representative":true});
+        let report = |id: &str, url: &str, publication: serde_json::Value| serde_json::json!({"inputId":id,"status":"success","advisory":{"id":id,"url":url,"schemaVersion":"1.0"},"advisoryResult":{"status":"FOUND","advisory":{"id":id,"aliases":[],"publications":{"entries":[publication],"truncated":false}}}});
+        let served = report(ID, URL, publication("PACKAGIST", ID, URL));
+        for verbose in [false, true] {
+            let text = super::render(std::slice::from_ref(&served), verbose, 120);
+            assert_eq!(text.matches(URL).count(), 1, "{text}");
+            assert!(text.contains(&format!("Packagist: {URL}")), "{text}");
+            assert!(!text.contains("OSV"), "{text}");
+        }
+        // The CVE List uses the ID of the OSV record, which has its own link.
+        let cve = "CVE-2026-1";
+        let osv = "https://osv.dev/vulnerability/CVE-2026-1";
+        let list = publication(
+            "CVE_LIST",
+            cve,
+            "https://www.cve.org/CVERecord?id=CVE-2026-1",
+        );
+        let text = super::render(&[report(cve, osv, list)], false, 120);
+        assert_eq!(text.matches(osv).count(), 1, "{text}");
     }
 
     #[test]

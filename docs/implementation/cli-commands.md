@@ -833,8 +833,8 @@ is exact-first and backend-owned; requested and served IDs are shown separately.
 
 Canonical `advisoryResult` identifies the resolved advisory and attributed
 publications. Matching project records move into those publications; unmatched or
-differing observations remain in `githubProjectRecords`. Verbose OSV publications
-may use `detailsRef: "advisory"` for matching full source detail. This is a breaking
+differing observations remain in `githubProjectRecords`. The verbose publication of
+the served `advisory` may use `detailsRef: "advisory"` for matching full source detail. This is a breaking
 JSON migration; package source indexes retain their meaning. Text leads with the
 canonical summary, publisher links and packages, then bounded source previews.
 Use `--verbose --json` for complete returned prose and original declarations. See
