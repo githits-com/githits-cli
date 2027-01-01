@@ -188,8 +188,15 @@ impl VulnerabilityQuery {
             VulnerabilityGroup::Lifecycle,
         ];
         let guidance = self.json_output || matches!(self.scope, None | Some(Affected | All));
+        // Compact text gives the result of each upgrade and how many advisories
+        // are undecided, not the checks behind them.
+        let checks = self.json_output || self.verbose;
         if guidance {
-            fields.push(VulnerabilityGroup::UpgradeGuidance);
+            fields.push(if checks {
+                VulnerabilityGroup::UpgradeGuidance
+            } else {
+                VulnerabilityGroup::UpgradeGuidanceCompact
+            });
             // Only PyPI releases ship several wheels. Compact JSON keeps the
             // comparison of each upgrade as a whole.
             if self.target.registry == "pypi" && (!self.json_output || self.verbose || self.details)
@@ -197,14 +204,14 @@ impl VulnerabilityQuery {
                 fields.push(VulnerabilityGroup::UpgradeProfiles);
             }
         }
-        // Compact text gives the result of each upgrade, not the checks behind it.
-        if guidance && (self.json_output || self.verbose) {
+        if guidance && checks {
             fields.push(VulnerabilityGroup::UpgradeCoverage);
         }
-        fields.push(VulnerabilityGroup::Components);
-        // Compact text says how many are undecided, not why.
-        if self.json_output || self.verbose {
+        if checks {
+            fields.push(VulnerabilityGroup::Components);
             fields.push(VulnerabilityGroup::ComponentDetails);
+        } else {
+            fields.push(VulnerabilityGroup::ComponentShortMessages);
         }
         if self.include_transitive {
             fields.push(VulnerabilityGroup::TransitiveAdvisories);

@@ -975,6 +975,7 @@ async fn normalizes_scope_and_blank_severity_without_requesting_unselected_evide
     // Not even verbose text has upgrades to explain in this scope.
     for upgrades in [
         VulnerabilityGroup::UpgradeGuidance,
+        VulnerabilityGroup::UpgradeGuidanceCompact,
         VulnerabilityGroup::UpgradeCoverage,
     ] {
         assert!(!calls[0].fields.contains(&upgrades));
@@ -1773,16 +1774,21 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
             Bundled,
             Related,
             Lifecycle,
-            VulnerabilityGroup::UpgradeGuidance,
         ];
         // Text groups the open checks by component. Verbose text and JSON have
         // their reasons, and the checks of each upgrade.
         if format == Format::Json || verbose {
-            fields.push(VulnerabilityGroup::UpgradeCoverage);
-        }
-        fields.push(VulnerabilityGroup::Components);
-        if format == Format::Json || verbose {
-            fields.push(VulnerabilityGroup::ComponentDetails);
+            fields.extend([
+                VulnerabilityGroup::UpgradeGuidance,
+                VulnerabilityGroup::UpgradeCoverage,
+                VulnerabilityGroup::Components,
+                VulnerabilityGroup::ComponentDetails,
+            ]);
+        } else {
+            fields.extend([
+                VulnerabilityGroup::UpgradeGuidanceCompact,
+                VulnerabilityGroup::ComponentShortMessages,
+            ]);
         }
         fields.push(TransitiveAdvisories);
         let evidence = if verbose {
@@ -2531,7 +2537,12 @@ fn guidance_report() -> Value {
     regular
 }
 
-async fn compact_guidance(report: Value) -> String {
+async fn compact_guidance(mut report: Value) -> String {
+    // The compact selector leaves these out.
+    let guidance = &mut report["vulnerabilities"]["upgrade_guidance"];
+    for candidate in guidance["candidates"].as_array_mut().unwrap() {
+        candidate.as_object_mut().unwrap().remove("coverage_gaps");
+    }
     let api = Fixture::new([Ok(report)]);
     let result = input("npm:fixture@2.0.0", Format::Text)
         .prepare()
@@ -2542,7 +2553,7 @@ async fn compact_guidance(report: Value) -> String {
     assert!(
         api.calls.lock().unwrap()[0]
             .fields
-            .contains(&VulnerabilityGroup::UpgradeGuidance)
+            .contains(&VulnerabilityGroup::UpgradeGuidanceCompact)
     );
     let text = result.text(githits_tools::VulnerabilityTextOptions {
         syntax: githits_tools::VulnerabilitySyntax::Cli,
