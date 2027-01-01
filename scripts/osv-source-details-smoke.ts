@@ -95,6 +95,7 @@ assert.deepEqual(compact.summary.bySeverity, full.summary.bySeverity);
 assert.deepEqual(compact.upgradePaths, full.upgradePaths);
 const text = await cli(["pkg", "vulns", target, "--scope", "all", "--details"]);
 let osvRecords = 0;
+let bothRecords = 0;
 for (const entry of full.sourceDetails) {
   const source = entry.source;
   const direct: VulnsResponse = JSON.parse(
@@ -102,7 +103,12 @@ for (const entry of full.sourceDetails) {
   );
   const result = direct.results[0];
   assert.equal(result?.status, "success");
-  if (result.advisory) {
+  if (result.advisory && result.advisory.url !== source.sourceUrl) {
+    // OSV and the project both have a record, and this finding cites the
+    // project's. The lookup does not return the text of that one.
+    assert.match(source.sourceUrl, /^https:\/\/github\.com\/.+\/advisories\//);
+    bothRecords++;
+  } else if (result.advisory) {
     osvRecords++;
     assert.equal(result.advisory.explanation, source.details);
     assert.equal(result.advisory.schemaVersion, source.schemaVersion);
@@ -137,7 +143,7 @@ for (const entry of full.sourceDetails) {
   }
 }
 assert(osvRecords > 0, "Need at least one advisory with an OSV record");
-const projectOnly = full.sourceDetails.length - osvRecords;
+const projectOnly = full.sourceDetails.length - osvRecords - bothRecords;
 assert(projectOnly > 0, "Need at least one project-only advisory");
 const env = Object.fromEntries(
   Object.entries(process.env).filter(
@@ -214,6 +220,7 @@ console.log(
     affected: full.summary.total,
     sources: full.sourceDetails.length,
     osvRecords,
+    bothRecords,
     projectOnly,
     markdownLengths: full.sourceDetails.map(
       (entry) => entry.source.details?.length ?? 0,

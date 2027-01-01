@@ -1130,6 +1130,7 @@ const VULNS_HAPPY_BODY = {
           entries: [
             {
               osvId: "GHSA-xxxx-xxxx-xxxx",
+              sourcePublisher: "OSV",
               summary: "Open redirect",
               severityScore: 7.5,
               severityType: "CVSS_V3",
@@ -1148,6 +1149,7 @@ const VULNS_HAPPY_BODY = {
             },
             {
               osvId: "GHSA-mmmm-mmmm-mmmm",
+              sourcePublisher: "OSV",
               summary: "Malicious impersonator",
               severityScore: null,
               severityType: null,
@@ -1669,23 +1671,25 @@ describe("PackageIntelligenceServiceImpl.packageVulnerabilities", () => {
   });
 
   it("keeps lazy sources off unbounded transitive rows when direct source details are enabled", async () => {
-    const body = structuredClone(VULNS_HAPPY_BODY);
     const { affected: _, ...source } = structuredClone(defaultAdvisoryDetails);
-    for (const entry of body.data.packageVulnerabilities.security.advisories
-      .entries) {
-      Object.assign(entry, {
-        sourceDetails: { ...source, osvId: entry.osvId },
-      });
-    }
     const queries: string[] = [];
     const fetchFn = mock((_url: string, init?: RequestInit) => {
-      const query = JSON.parse(String(init?.body)).query as string;
+      const { query, variables } = JSON.parse(String(init?.body));
       queries.push(query);
       return Promise.resolve(
         jsonResponse(
           query.includes("PackageTransitiveVulnerabilityAudit")
             ? TRANSITIVE_AUDIT_BODY
-            : body,
+            : query.includes("vulnerabilityLookup(")
+              ? {
+                  data: {
+                    vulnerabilityLookup: variables.ids.map((osvId: string) => ({
+                      advisory: { ...source, osvId },
+                      unknownDetails: [],
+                    })),
+                  },
+                }
+              : VULNS_HAPPY_BODY,
         ),
       );
     });
@@ -1700,10 +1704,12 @@ describe("PackageIntelligenceServiceImpl.packageVulnerabilities", () => {
       includeTransitive: true,
       includeSourceDetails: true,
     });
-    expect(queries).toHaveLength(2);
-    expect(queries[0]).toContain("sourceDetails {");
-    expect(queries[1]).not.toContain("sourceDetails");
-    expect(report.sourceDetails).toHaveLength(2);
+    expect(queries).toHaveLength(3);
+    expect(queries[1]).toContain("vulnerabilityLookup(");
+    expect(queries[2]).not.toMatch(/sourceDetails|vulnerabilityLookup/);
+    expect(report.sourceDetails?.map(({ source }) => source?.osvId)).toEqual(
+      report.security?.vulnerabilities?.map(({ osvId }) => osvId),
+    );
     expect(report.transitive).toBeDefined();
   });
 
@@ -1942,6 +1948,7 @@ describe("PackageIntelligenceServiceImpl.packageVulnerabilities", () => {
     secondPage.data.packageVulnerabilities.security.advisories.entries = [
       {
         osvId: "GHSA-last-last-last",
+        sourcePublisher: "OSV",
         summary: "Last page advisory",
         severityScore: 4.1,
         severityType: "CVSS_V3",
