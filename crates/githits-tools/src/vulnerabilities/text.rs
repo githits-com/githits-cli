@@ -20,7 +20,7 @@ use crate::format::{is_labelled_url, sanitize, shell_quote, wrap_terminal_prose}
 pub(super) use bundled::compact_section;
 use githits_api::{
     VulnerabilityComponentCoverage, VulnerabilityCoverageGap, VulnerabilityDistributionOrigin,
-    VulnerabilityUpgradeReason,
+    VulnerabilityRangeDisplay, VulnerabilityUpgradeReason,
 };
 pub(super) use matches::Titles;
 use std::cell::Cell;
@@ -1234,6 +1234,25 @@ impl VulnerabilityOutcome {
                     lines.push(detail("reason", reason));
                 }
             }
+            // The ranges say why the version is not affected, so compact text
+            // has all of them too.
+            if !affected
+                && let Some(display) = &row.affected_version_display
+                && !display.ranges.is_empty()
+            {
+                let all = VulnerabilityTextOptions {
+                    verbose: true,
+                    ..options
+                };
+                let prefix = format!("{indent}{:<15} ", "affected");
+                let ranges = range_list(&display.ranges, 0, all);
+                lines.push(detail_items(&prefix, &ranges, ", ", width));
+                let omitted = omitted_ranges(display);
+                if omitted > 0 {
+                    let column = " ".repeat(prefix.len());
+                    lines.push(wrap_words(&omitted_note(omitted), width, &column, &column));
+                }
+            }
             // Affected rows show their checked fixes above instead.
             if options.verbose
                 && !affected
@@ -1644,17 +1663,10 @@ fn advisory_text(
         && !show_match
         && !ranges.ranges.is_empty()
     {
-        let hidden = if ranges.truncated {
-            ranges
-                .total_count
-                .saturating_sub(ranges.ranges.len() as u64)
-        } else {
-            0
-        };
         detail_list(
             &mut lines,
             "affected",
-            range_list(&ranges.ranges, hidden, options),
+            range_list(&ranges.ranges, omitted_ranges(ranges), options),
         );
     }
     if affecting
@@ -1944,6 +1956,22 @@ fn evidence_lines(
     lines
 }
 
+/// How many ranges the service left out.
+fn omitted_ranges(display: &VulnerabilityRangeDisplay) -> u64 {
+    if display.truncated {
+        display
+            .total_count
+            .saturating_sub(display.ranges.len() as u64)
+    } else {
+        0
+    }
+}
+
+fn omitted_note(count: u64) -> String {
+    let noun = plural(count, "range", "ranges");
+    format!("... (+{count} {noun} omitted by service)")
+}
+
 fn range_list(
     ranges: &[String],
     backend_hidden: u64,
@@ -1977,7 +2005,7 @@ fn range_list(
     };
     let hint = match (hidden, backend_hidden) {
         (0, 0) => return safe,
-        (0, _) => format!("... (+{backend_hidden} ranges omitted by service)"),
+        (0, _) => omitted_note(backend_hidden),
         (_, 0) => format!("... (+{hidden} more; {action})"),
         _ => format!("... (+{hidden} more with {action}; +{backend_hidden} omitted by service)"),
     };

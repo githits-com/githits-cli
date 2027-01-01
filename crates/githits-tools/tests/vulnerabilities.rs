@@ -1723,7 +1723,7 @@ async fn compact_mcp_loads_and_lists_every_related_advisory_across_pages() {
 
 #[tokio::test]
 async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_page() {
-    use VulnerabilityGroup::TransitiveAdvisories;
+    use VulnerabilityGroup::{TransitiveAdvisories, TransitiveAdvisoryRanges};
     use githits_tools::{
         VulnerabilitySyntax::{Cli, Mcp},
         VulnerabilityTextOptions,
@@ -1784,7 +1784,12 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
         if format == Format::Json || verbose {
             fields.push(VulnerabilityGroup::ComponentDetails);
         }
-        fields.push(TransitiveAdvisories);
+        // Text of affected findings shows only the matched ranges.
+        fields.push(if format == Format::Json {
+            TransitiveAdvisoryRanges
+        } else {
+            TransitiveAdvisories
+        });
         let evidence = if verbose {
             fields.push(VulnerabilityGroup::BundledDetails);
             VulnerabilityGroup::EvidenceReferences
@@ -1868,6 +1873,100 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
             assert!(!narrow.contains("other fixes     1.20.3"));
         }
     }
+}
+
+#[tokio::test]
+async fn unaffected_dependency_rows_show_the_ranges_of_their_advisory() {
+    use githits_tools::{
+        VulnerabilitySyntax::{Cli, Mcp},
+        VulnerabilityTextOptions,
+    };
+    let entry = |id: &str, status: &str, ranges: Value| {
+        json!({"registry":"npm","name":"dep","version":"2.6.9","osv_id":id,
+            "severity_score":7.5,"assessment_status":status,"assessment_reasons":[],
+            "matched_affected_version_ranges":if status == "affected" {vec!["<3.0.0"]} else {vec![]},
+            "nearest_fixed_version":(status == "affected").then_some("3.0.0"),
+            "higher_fixed_versions":if status == "affected" {vec!["3.0.0"]} else {vec![]},
+            "advisory_publications":[],"affected_version_display":ranges})
+    };
+    let shown = |ranges: &[&str], total: usize| json!({"ranges":ranges,"total_count":total,"truncated":total > ranges.len()});
+    let many: Vec<_> = (0..10).map(|n| format!(">={n}.0.0 <{n}.1.0")).collect();
+    let many: Vec<_> = many.iter().map(String::as_str).collect();
+    let mut first = page(&[], 0, None, false);
+    summary(&mut first, 0, &[]);
+    first["filters"]["advisory_scope"] = json!("all");
+    first["vulnerabilities"]["transitive"] = json!({
+        "resolved_version_count":1,"affected_package_count":1,"affected_finding_count":1,
+        "non_affecting_finding_count":2,"unknown_finding_count":1,
+        "advisories":{"total_count":4,"package_count":1,"truncated":false,
+            "by_severity":{"malware":0,"critical":0,"high":4,"medium":0,"low":0,"unrated":0},
+            "entries":[
+                entry("GHSA-few", "non_affecting", shown(&["<2.6.9", ">=3.0.0 <3.1.0"], 2)),
+                entry("GHSA-many", "non_affecting", shown(&many, 11)),
+                entry("GHSA-hit", "affected", shown(&["<3.0.0", ">=40.0.0 <41.0.0"], 2)),
+                entry("GHSA-none", "unknown", Value::Null),
+            ]}
+    });
+    for (syntax, verbose) in [(Cli, false), (Cli, true), (Mcp, false), (Mcp, true)] {
+        let api = Fixture::new([Ok(first.clone())]);
+        let mut args = input("npm:fixture", Format::Text);
+        args.include_transitive = Some(true);
+        args.advisory_scope = Some("all".into());
+        args.verbose = Some(verbose);
+        let outcome = args.prepare().unwrap().run(&api).await.unwrap();
+        let fields = &api.calls.lock().unwrap()[0].fields;
+        assert!(fields.contains(&VulnerabilityGroup::TransitiveAdvisoryRanges));
+        assert!(!fields.contains(&VulnerabilityGroup::TransitiveAdvisories));
+        let text = outcome.text(VulnerabilityTextOptions {
+            syntax,
+            verbose,
+            color: false,
+            width: 80,
+        });
+        assert!(
+            text.contains("            affected        <2.6.9, >=3.0.0 <3.1.0\n"),
+            "{text}"
+        );
+        // Every served range shows at any detail level, and the rest are counted.
+        for range in &many {
+            assert!(text.contains(range), "{text}");
+        }
+        assert!(text.contains("(+1 range omitted by service)"), "{text}");
+        assert!(!text.contains("more; use"), "{text}");
+        // An affected row keeps its fix, and an unavailable display adds no row.
+        assert!(!text.contains(">=40.0.0 <41.0.0"), "{text}");
+        assert_eq!(text.matches("  affected        ").count(), 2, "{text}");
+        assert!(text.lines().all(|line| line.len() <= 80), "{text}");
+        let narrow = outcome.text(VulnerabilityTextOptions {
+            syntax,
+            verbose,
+            color: false,
+            width: 56,
+        });
+        let (_, graph) = narrow.split_once("Resolved dependencies").unwrap();
+        let rows = graph.split("\n\n").nth(1).unwrap();
+        assert!(rows.contains("... (+1 range omitted by\n"), "{rows}");
+        assert!(rows.lines().all(|line| line.len() <= 56), "{rows}");
+    }
+    let api = Fixture::new([Ok(first)]);
+    let mut args = input("npm:fixture", Format::Json);
+    args.include_transitive = Some(true);
+    args.advisory_scope = Some("all".into());
+    let report = args.prepare().unwrap().run(&api).await.unwrap().json();
+    let rows = &report["transitive"]["packages"][0]["occurrences"];
+    assert_eq!(
+        rows[0]["affectedRanges"],
+        json!(["<2.6.9", ">=3.0.0 <3.1.0"])
+    );
+    assert!(rows[0].get("affectedVersionRangesCount").is_none());
+    assert_eq!(rows[1]["affectedRanges"], json!(many));
+    assert_eq!(rows[1]["affectedVersionRangesCount"], 11);
+    assert_eq!(rows[1]["affectedVersionRangesTruncated"], true);
+    assert_eq!(
+        rows[2]["affectedRanges"],
+        json!(["<3.0.0", ">=40.0.0 <41.0.0"])
+    );
+    assert!(rows[3].get("affectedRanges").is_none());
 }
 
 #[tokio::test]

@@ -124,13 +124,20 @@ async fn omits_unset_filters_and_retains_typed_version_recovery() {
 
 #[tokio::test]
 async fn dependency_counts_and_limited_findings_use_distinct_selectors() {
-    use VulnerabilityGroup::{Evidence, Transitive, TransitiveAdvisories};
+    use VulnerabilityGroup::{
+        Evidence, Transitive, TransitiveAdvisories, TransitiveAdvisoryRanges,
+    };
     for (fields, limit, query) in [
         (&[Transitive][..], None, "fields=vulnerabilities.transitive"),
         (
             &[TransitiveAdvisories, Evidence][..],
             Some(5),
             "fields=vulnerabilities.transitive.advisories%2Cvulnerabilities.evidence&transitive_advisory_limit=5",
+        ),
+        (
+            &[TransitiveAdvisoryRanges],
+            None,
+            "fields=vulnerabilities.transitive.advisories.ranges",
         ),
     ] {
         let (url, capture) = server(200, PAGE).await;
