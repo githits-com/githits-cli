@@ -6792,7 +6792,8 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
   );
   for (const verbose of [false, true]) {
     const context = `pkg vulns maximum batch${verbose ? " verbose" : ""}`;
-    const text = assertTerminalOutput(
+    // The size limit is for one report; this prints 30.
+    const text = assertCompleteTerminalOutput(
       await runCli([
         "pkg",
         "vulns",
