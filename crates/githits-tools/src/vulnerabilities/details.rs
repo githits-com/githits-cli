@@ -56,7 +56,8 @@ struct SourceReport {
     references_truncated: bool,
     metadata: Option<SourceMetadata>,
     content_safety: Option<ContentSafety>,
-    /// The publisher of a record that the API does not send in full.
+    /// The publisher of a record that the API does not send in full, as text
+    /// names it.
     partial: Option<String>,
 }
 
@@ -170,7 +171,11 @@ fn combined_report(
         references_truncated: record.references_truncated,
         metadata: None,
         content_safety: None,
-        partial: Some(publisher_name(&record.source_publisher).to_owned()),
+        partial: Some(match record.source_publisher.as_str() {
+            // GitHub also publishes reviewed advisories, which these are not.
+            "github_project" => "GitHub project".to_owned(),
+            code => publisher_name(code).to_owned(),
+        }),
     })
 }
 
@@ -448,9 +453,14 @@ impl Sources {
             .filter_map(|e| self.report(e).as_ref().ok()?.as_ref()?.partial.as_deref())
             .collect();
         if !partial.is_empty() {
-            let publishers = Vec::from_iter(partial).join(" and ");
+            let mut publishers = Vec::from_iter(partial);
+            let last = publishers.pop().unwrap_or_default();
+            let publishers = match publishers.as_slice() {
+                [] => last.to_owned(),
+                others => format!("{} and {last}", others.join(", ")),
+            };
             sections.push(wrap_words(
-                &format!("Source schema, related and upstream IDs, credits and content normalization are not available for {publishers} records."),
+                &format!("Related and upstream IDs and credits are not available for {publishers} records."),
                 width,
                 "",
                 "  ",
@@ -532,7 +542,6 @@ fn render(lines: &mut Vec<String>, s: &SourceReport, width: usize) {
         add("The advisory has more aliases.");
     }
     if let Some(m) = &s.metadata {
-        add(&format!("Source schema: {}", m.schema_version));
         for (label, ids) in [("Related", &m.related_ids), ("Upstream", &m.upstream_ids)] {
             if !ids.is_empty() {
                 add(&format!("{label} IDs: {}", ids.join(", ")));

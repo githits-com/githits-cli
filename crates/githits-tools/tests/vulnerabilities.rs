@@ -3391,9 +3391,14 @@ async fn details_show_the_cve_list_record_of_a_finding_that_cites_only_it() {
         assert_eq!(text.matches("cve-vector").count(), 2);
         assert_eq!(text.matches("osv-vector").count(), 1);
         assert_eq!(
-            text.matches("Source schema, related and upstream IDs, credits and content normalization are not available for CVE List records.").count(),
+            text.matches(
+                "Related and upstream IDs and credits are not available for CVE List records."
+            )
+            .count(),
             1
         );
+        // JSON keeps the schema version, which says nothing to a reader.
+        assert!(!text.contains("schema"));
     }
 }
 
@@ -3463,7 +3468,37 @@ async fn details_show_the_original_of_a_finding_when_osv_only_has_an_alias() {
     assert!(source.get("credits").is_none());
     assert_eq!(source["unavailableFields"].as_array().unwrap().len(), 5);
     assert!(text.contains("  Project text"));
-    assert!(text.contains("content normalization are not available for GitHub records."));
+    let note = "Related and upstream IDs and credits are not available for";
+    assert!(text.contains(&format!("{note} GitHub project records.")));
+
+    // One note names every publisher of the section.
+    const CVE: &str = "CVE-2026-1";
+    let mut cited = row(CVE);
+    cited["advisory_publications"] = json!([{"advisory_id":CVE,"original_id":CVE,"source":"cve_list","advisory_url":"https://www.cve.org/CVERecord?id=CVE-2026-1"}]);
+    let mut first = page(&[row(ID), cited], 2, None, false);
+    summary(&mut first, 2, &[]);
+    let mut listed = served.clone();
+    listed["requested_id"] = json!(CVE);
+    listed["advisory"] = Value::Null;
+    listed["advisory_result"]["advisory"]["advisory_publications"]["entries"] =
+        json!([publication(
+            CVE,
+            "cve_list",
+            "https://www.cve.org/CVERecord?id=CVE-2026-1",
+            true
+        )]);
+    let mut args = input("npm:fixture@2", Format::Text);
+    args.details = Some(true);
+    let api = Fixture::new([Ok(first), Ok(listed), Ok(served.clone())]);
+    let report = args.prepare().unwrap().run(&api).await.unwrap();
+    let text = report.text(VulnerabilityTextOptions {
+        syntax: VulnerabilitySyntax::Cli,
+        verbose: false,
+        color: false,
+        width: 400,
+    });
+    assert_eq!(text.matches(note).count(), 1);
+    assert!(text.contains(&format!("{note} CVE List and GitHub project records.")));
 
     // The same when OSV has neither ID.
     let mut without_osv = served.clone();
