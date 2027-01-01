@@ -17,8 +17,8 @@ export interface UpgradeProfileReason {
 /**
  * How one suggested upgrade compares on one platform profile, such as
  * `linux-arm64`. Its verdict, counts and checks are about that platform's
- * wheels alone. Selected by PyPI text and full JSON. A report stored before
- * the backend compared every platform has no profiles.
+ * wheels alone. Selected by PyPI text and full JSON. The backend gives every
+ * PyPI upgrade at least one; an injected service can send none.
  */
 export interface BundledUpgradeProfile {
   profile: string;
