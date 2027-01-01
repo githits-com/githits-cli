@@ -60,9 +60,12 @@ Consumers must read both canonical publications and remaining project records:
   `advisoryResult.advisory.publications.entries`. Their range/patch declarations,
   distinct `summary` and `withdrawnAt` belong to that publication. Unmatched or
   differing observations remain in `githubProjectRecords`.
-- A verbose OSV publication may use `detailsRef: "advisory"` instead of duplicate
-  `severity`, `references` and `affected`. Follow it to the existing full OSV
-  `advisory`. Identity alone is insufficient: normalized facts and ordering must
+- The verbose publication of the served `advisory` may use `detailsRef: "advisory"`
+  instead of duplicate `severity`, `references` and `affected`. Follow it to the
+  full `advisory`. It is the OSV publication with the ID of `advisory`, or that of
+  another publisher, such as Packagist, with the same ID and URL. Text then prints
+  that link once. Publishers can share an ID, so the ID alone is not enough to
+  find the publication. Identity alone is insufficient: normalized facts and ordering must
   match. Producer-marked nonempty prefixes may reference fuller detail; differing
   observations remain inline. Lifecycle contradictions prevent replacement.
 - Source truncation flags remain facts about the bounded publication, even when

@@ -41,6 +41,14 @@ fn preserved(observed: &Value, full: &Value, truncated: bool) -> bool {
     }
 }
 
+/// Whether `advisory` is the record of this publication. Publishers share IDs, so
+/// the ID alone does not say so. An OSV record can have another URL than its
+/// publication. A record of any other publisher has the same one.
+pub(in crate::vulns) fn is_served(publication: &Value, advisory: &Value) -> bool {
+    publication["originalId"] == advisory["id"]
+        && (publication["sourcePublisher"] == "OSV" || publication["url"] == advisory["url"])
+}
+
 pub(super) fn compact(result: &mut Value, verbose: bool) {
     let Some(mut outcome) = result.as_object_mut().unwrap().remove("advisoryResult") else {
         return;
@@ -69,8 +77,7 @@ pub(super) fn compact(result: &mut Value, verbose: bool) {
     {
         if verbose
             && !legacy.is_null()
-            && p["sourcePublisher"] == "OSV"
-            && p["originalId"] == legacy["id"]
+            && is_served(p, legacy)
             && !(p["state"] == "ACTIVE" && legacy["withdrawnAt"].is_string())
             && !(p["state"] == "WITHDRAWN" && !legacy["withdrawnAt"].is_string())
         {
@@ -211,6 +218,22 @@ mod tests {
             r["packages"][0]["evidence"][0]["details"][0]["advisoryAffectedIndexes"][0],
             0
         );
+    }
+
+    #[test]
+    fn a_served_packagist_record_is_referenced_by_its_id_and_url() {
+        let served = |url: &str| {
+            let mut r = report();
+            r["advisory"]["url"] = json!("https://example.test/packagist");
+            let p = &mut r["advisoryResult"]["advisory"]["publications"]["entries"][0];
+            p["sourcePublisher"] = json!("PACKAGIST");
+            p["url"] = json!(url);
+            compact(&mut r, true);
+            r["advisoryResult"]["advisory"]["publications"]["entries"][0]["detailsRef"].clone()
+        };
+        assert_eq!(served("https://example.test/packagist"), "advisory");
+        // Another publisher can use the ID of the served record.
+        assert!(served("https://example.test/other").is_null());
     }
 
     #[test]

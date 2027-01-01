@@ -2,6 +2,7 @@
 mod publications;
 use super::{Lookup, diagnostic};
 use githits_tools::{advisory::*, parse_registry, supports_vulnerabilities, visible_summary};
+pub(super) use publications::is_served;
 use regex::Regex;
 use serde_json::{Value, json};
 use std::sync::LazyLock;

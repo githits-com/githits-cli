@@ -1,5 +1,6 @@
 import type { AdvisoryLookup } from "@githits/core-internal";
 import type {
+  VulnsPublication,
   VulnsPublicationAffected,
   VulnsReport,
 } from "./vulns-response.js";
@@ -61,7 +62,22 @@ function preserved(
   return observed === full;
 }
 
-/** Keep matching OSV payloads and project originals once in the public projection. */
+/**
+ * Whether `advisory` is the record of this publication. Publishers share IDs, so
+ * the ID alone does not say so. An OSV record can have another URL than its
+ * publication. A record of any other publisher has the same one.
+ */
+export function isServedPublication(
+  publication: Pick<VulnsPublication, "sourcePublisher" | "originalId" | "url">,
+  advisory: { id: string; url: string },
+): boolean {
+  return (
+    publication.originalId === advisory.id &&
+    (publication.sourcePublisher === "OSV" || publication.url === advisory.url)
+  );
+}
+
+/** Keep the payload of the served publication and project originals once in the public projection. */
 export function compactPublicationDetails(
   report: VulnsReport,
   lookup: AdvisoryLookup | undefined,
@@ -77,8 +93,7 @@ export function compactPublicationDetails(
       !verbose ||
       !legacy ||
       !original ||
-      publication.sourcePublisher !== "OSV" ||
-      publication.originalId !== legacy.id
+      !isServedPublication(publication, legacy)
     )
       continue;
     if (
