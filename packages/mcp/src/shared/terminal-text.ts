@@ -51,7 +51,11 @@ const SHORT_ESCAPES = new Map<string, string>([
   ["\r", "\\r"],
 ]);
 
-/** Wrap human prose while retaining bullet and continuation indentation. */
+/**
+ * Wrap human prose while retaining bullet and continuation indentation. A URL
+ * right after the label that opens a line stays beside it, past the width if
+ * need be.
+ */
 export function wrapTerminalProse(
   text: string,
   width: number = 80,
@@ -69,7 +73,9 @@ export function wrapTerminalProse(
     const lines: string[] = [];
     for (const word of words) {
       const next = current.trim() ? `${current} ${word}` : `${current}${word}`;
-      if (current.trim() && terminalWidth(next) > width) {
+      const labelled =
+        !lines.length && current.endsWith(":") && /^https?:\/\//.test(word);
+      if (current.trim() && !labelled && terminalWidth(next) > width) {
         lines.push(current);
         current = `${continuation}${word}`;
       } else current = next;

@@ -108,9 +108,6 @@ platform.
         IDs: CVE-2026-11979
 
 Advisory sources
-  [1] CVE List:
-      https://www.cve.org/CVERecord?id=CVE-2025-7424
-  [2] CVE List:
-      https://www.cve.org/CVERecord?id=CVE-2025-10911
-  [3] CVE List:
-      https://www.cve.org/CVERecord?id=CVE-2025-11731
+  [1] CVE List: https://www.cve.org/CVERecord?id=CVE-2025-7424
+  [2] CVE List: https://www.cve.org/CVERecord?id=CVE-2025-10911
+  [3] CVE List: https://www.cve.org/CVERecord?id=CVE-2025-11731

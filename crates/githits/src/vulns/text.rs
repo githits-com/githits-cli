@@ -1,6 +1,6 @@
 //! Render the public projection. Never parse ranges or infer a safe release.
 mod publications;
-use githits_tools::sanitize;
+use githits_tools::{is_labelled_url, sanitize};
 use indexmap::{IndexMap, IndexSet};
 use serde_json::Value;
 use std::cmp::Ordering;
@@ -108,10 +108,13 @@ impl Text {
             let safe = sanitize(raw);
             let indent = &safe[..safe.len() - safe.trim_start().len()];
             let mut current = indent.to_string();
+            let mut wrapped = false;
             for word in safe.split_whitespace() {
                 if !current.trim().is_empty() {
-                    if current.width() + 1 + word.width() > self.width {
+                    let labelled = !wrapped && is_labelled_url(&current, word);
+                    if !labelled && current.width() + 1 + word.width() > self.width {
                         self.line(&current);
+                        wrapped = true;
                         current = format!("{indent}{}", " ".repeat(hanging));
                     } else {
                         current.push(' ');
@@ -698,10 +701,9 @@ impl Text {
             self.add("  References:");
         }
         for (kind, urls) in references {
-            self.add(format!("    {kind}:"));
             for url in urls {
                 self.add(format!(
-                    "      {}",
+                    "    {kind}: {}",
                     url.filter(|u| !u.is_empty()).unwrap_or("URL unavailable")
                 ));
             }
@@ -920,6 +922,24 @@ mod tests {
         assert!(text.contains("Last paragraph."));
         assert!(!text.contains("Description truncated"));
         assert!(!text.contains("Aliases: CVE-known"));
+    }
+
+    #[test]
+    fn a_link_stays_beside_its_label_at_any_width() {
+        let url = "https://example.test/a/very/long/path/to/the/advisory/record";
+        let report = serde_json::json!({"inputId":"CVE-1","status":"success",
+            "advisory":{"id":"CVE-1","url":"https://osv.dev/vulnerability/CVE-1","schemaVersion":"1.0",
+                "references":[{"type":"WEB","url":url},{"type":"WEB","url":format!("{url}/2")}]},
+            "advisoryResult":{"status":"FOUND","advisory":{"id":"CVE-1","aliases":[],"publications":{"truncated":false,
+                "entries":[{"sourcePublisher":"GITHUB_PROJECT","originalId":"GHSA-1","url":format!("{url}/3"),"state":"ACTIVE","representative":true}]}}}});
+        let text = super::render(&[report], true, 40);
+        for line in [
+            format!("    WEB: {url}"),
+            format!("    WEB: {url}/2"),
+            format!("GitHub GHSA-1: {url}/3"),
+        ] {
+            assert!(text.lines().any(|l| l == line), "{line}: {text}");
+        }
     }
 
     #[test]

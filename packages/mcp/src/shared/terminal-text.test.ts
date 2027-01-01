@@ -67,4 +67,17 @@ describe("hanging provenance prose", () => {
       wrapTerminalProse("  - source with several qualifiers and a date", 25)[1],
     ).toStartWith("    ");
   });
+
+  it("keeps a URL beside the label that opens the line", () => {
+    const url = "https://example.test/a/long/path/to/an/advisory";
+    expect(wrapTerminalProse(`  WEB: ${url}`, 20)).toEqual([`  WEB: ${url}`]);
+    expect(
+      wrapTerminalProse(`[1] GitHub, OSV: ${url} (withdrawn)`, 20),
+    ).toEqual([`[1] GitHub, OSV: ${url}`, "(withdrawn)"]);
+    // A URL inside prose wraps as any other word.
+    expect(wrapTerminalProse(`Read more about it at ${url}`, 22)).toEqual([
+      "Read more about it at",
+      url,
+    ]);
+  });
 });
