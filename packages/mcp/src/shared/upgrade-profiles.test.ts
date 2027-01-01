@@ -461,6 +461,24 @@ describe("upgrade outcome per platform", () => {
     ]);
   });
 
+  it("reads only the platforms of a compared upgrade, whose own rows compact text does not select", () => {
+    const groups = [group("linux-x64", "ab"), group("linux-arm64", "ab")];
+    const compared = upgrade("2", [
+      on("linux-x64", [row(1, "b")]),
+      on("linux-arm64", [row(0, "ab")]),
+    ]);
+    const expected = outcome(groups, [compared]);
+    expect(expected?.sentence).toContain("fixes 1 of 2");
+    for (const components of [[], [row(2)]])
+      expect(outcome(groups, [{ ...compared, components }])).toEqual(expected);
+    // Without either, nothing claims a result.
+    expect(
+      outcome(groups, [{ ...upgrade("2", []), components: [] }])?.sentence,
+    ).toStartWith(
+      `${X64}: No upgrade is confirmed to fix the bundled advisories: 2 could not be compared.`,
+    );
+  });
+
   it("keeps the single comparison of a report without profiles", () => {
     expect(
       outcome(

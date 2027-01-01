@@ -461,8 +461,7 @@ export function formatVulns(
       }
       if (references.size) add("  References:");
       for (const [type, urls] of references) {
-        add(`    ${type}:`);
-        for (const url of urls) add(`      ${url || "URL unavailable"}`);
+        for (const url of urls) add(`    ${type}: ${url || "URL unavailable"}`);
       }
     }
   }
@@ -582,6 +581,8 @@ function renderAffected(
           `${indent}    ${key === "lastAffected" ? "last affected" : key}: ${value}`,
         );
   }
-  if (!entry.ranges?.length && !entry.versions?.length)
+  if (entry.vulnerableVersionRange)
+    add(`${indent}  Affected range: ${entry.vulnerableVersionRange}`);
+  else if (!entry.ranges?.length && !entry.versions?.length)
     add(`${indent}  Affected versions/ranges: unknown`);
 }

@@ -22,6 +22,7 @@ const fullAdvisorySchema = osvSourceDetailsSchema.extend({
       package: packageSchema.required({ purl: true }).nullable(),
       severity: z.array(severitySchema),
       versions: z.array(z.string()),
+      vulnerableVersionRange: z.string().nullable(),
       ranges: z.array(
         z.object({
           type: z.string(),
@@ -229,6 +230,8 @@ export interface AdvisoryAffected {
   package: AdvisoryPackage | null;
   severity: AdvisorySeverity[];
   versions: string[];
+  /** The range as its publisher wrote it, such as Packagist. OSV has `ranges`. */
+  vulnerableVersionRange: string | null;
   ranges: AdvisoryRange[];
 }
 export interface AdvisorySafety {

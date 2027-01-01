@@ -5,7 +5,7 @@ mod security;
 pub(crate) mod source;
 mod text;
 
-pub use text::{TextOptions, format_text, sanitize, wrap_terminal_prose};
+pub use text::{TextOptions, format_text, is_labelled_url, sanitize, wrap_terminal_prose};
 pub(crate) use text::{compact_number, wrap, wrap_words};
 
 use crate::{Format, PackageResult, ToolError};

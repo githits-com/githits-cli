@@ -40,6 +40,7 @@ export interface VulnsOriginalAffected {
   package?: { name: string; ecosystem: string; purl?: string };
   severity?: VulnsReportedSeverity[];
   versions?: string[];
+  vulnerableVersionRange?: string;
   ranges?: Array<{
     type: string;
     repo?: string;
@@ -702,6 +703,9 @@ function originalAffected(
       ? { severity: entry.severity.map(reportedSeverity) }
       : {}),
     ...(entry.versions.length ? { versions: entry.versions } : {}),
+    ...(entry.vulnerableVersionRange
+      ? { vulnerableVersionRange: entry.vulnerableVersionRange }
+      : {}),
     ...(entry.ranges.length
       ? {
           ranges: entry.ranges.map((range) => ({

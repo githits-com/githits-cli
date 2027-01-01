@@ -679,6 +679,27 @@ it("selects and requires typed OSV metadata only on the initial detailed advisor
   }
 });
 
+it("keeps the range that a publisher wrote beside the range events of OSV", async () => {
+  const response = success();
+  const advisory = response.body.data.vulnerabilityLookup[0]!.advisory!;
+  const [osv] = advisory.affected!;
+  const packagist = {
+    ...osv!,
+    versions: [],
+    ranges: [],
+    vulnerableVersionRange: ">=8.0.0,<8.71.0",
+  };
+  advisory.affected = [osv!, packagist];
+  const { service, requests } = setup([response]);
+  const [result] = await service.lookup(["CVE-example"], true);
+  expect(requests[0]?.query).toMatch(
+    /fragment LookupAffected on VulnerabilityAffected \{[^}]*\}[^}]*\}[^}]*\bvulnerableVersionRange\b/,
+  );
+  expect(result?.advisory?.affected).toEqual([osv!, packagist]);
+  expect(osv!.vulnerableVersionRange).toBeNull();
+  expect(osv!.ranges).not.toBeEmpty();
+});
+
 describe("project originals", () => {
   const id = "GHSA-5gxj-9r28-x6r4";
   it("retrieves a declaration even when the OSV advisory is absent", async () => {

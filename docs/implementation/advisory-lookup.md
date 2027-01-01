@@ -294,8 +294,13 @@ recommendations. JSON arrays and Git event sequences retain source order.
 Verbose text omits alias IDs already identified by headings/source rows, an
 update date equal to publication, exact same-record alias/date metadata already
 shown under the root detail, and repeated per-event qualifiers. References are
-grouped by type and exact duplicates omitted from text; JSON preserves their
-original sequence, repeated entries and null URLs. Same-record package entries
+grouped by type and exact duplicates omitted from text. Each prints as
+`TYPE: URL` on one line, which runs past the width if the URL is long. A record
+without range events, such as Packagist's, shows its `vulnerableVersionRange` as
+`Affected range`; JSON has it under `originalAffected`. This range is only in the
+TypeScript client: the public API that the native client uses does not return
+it, so native text says `Affected versions/ranges: unknown`. JSON keeps references
+in their original sequence, with repeated entries and null URLs. Same-record package entries
 already contained in the root advisory are omitted from package text; differing
 observations remain visible. Consecutive original entries for the same nonnull
 package share a heading/PURL; package-less entries keep separate headings, and

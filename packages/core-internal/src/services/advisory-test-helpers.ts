@@ -26,6 +26,7 @@ export const defaultAdvisoryDetails: AdvisoryDetails = {
       package: null,
       severity: [],
       versions: ["source-version"],
+      vulnerableVersionRange: null,
       ranges: [
         {
           type: "GIT",
