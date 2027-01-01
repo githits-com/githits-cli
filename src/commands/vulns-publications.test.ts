@@ -191,6 +191,20 @@ describe("publication projection", () => {
     expect(full.severity).toEqual([]);
     expect(full.references).toEqual([]);
   });
+  it("names Packagist as a publisher and keeps its code in JSON", async () => {
+    const lookup = canonicalAdvisoryLookup("GHSA-one");
+    const p = lookup.advisoryResult!.advisory!.advisoryPublications.entries[0]!;
+    p.sourcePublisher = "PACKAGIST";
+    p.originalId = "PKSA-one";
+    p.url = "https://packagist.org/security-advisories/PKSA-one";
+    const { report, result } = await reports(lookup);
+    expect(
+      report.advisoryResult!.advisory!.publications.entries[0]!.sourcePublisher,
+    ).toBe("PACKAGIST");
+    expect(formatVulns(result, { verbose: false, width: 120 })).toContain(
+      `Packagist PKSA-one: ${p.url}`,
+    );
+  });
   it("folds matching project facts, summary and withdrawal into their publication", async () => {
     const lookup = canonicalAdvisoryLookup("GHSA-one");
     const p = lookup.advisoryResult!.advisory!.advisoryPublications.entries[0]!;

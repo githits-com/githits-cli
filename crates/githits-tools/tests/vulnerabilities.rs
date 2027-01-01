@@ -3060,6 +3060,43 @@ async fn package_and_related_links_prefer_originals_and_share_numbered_reference
 }
 
 #[tokio::test]
+async fn packagist_publications_have_a_readable_name_and_an_uppercase_code() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    const URL: &str = "https://packagist.org/security-advisories/PKSA-x";
+    let mut finding = row("GHSA-x");
+    finding["advisory_publications"] =
+        json!([{"advisory_id":"PKSA-x","source":"packagist","advisory_url":URL}]);
+    let mut regular = page(&[finding], 1, None, false);
+    summary(&mut regular, 1, &[]);
+    for (verbose, label) in [(false, "Packagist"), (true, "[1] Packagist: ")] {
+        let mut args = input("packagist:vendor/fixture@2", Format::Text);
+        args.verbose = Some(verbose);
+        let report = args
+            .prepare()
+            .unwrap()
+            .run(&Fixture::new([Ok(regular.clone())]))
+            .await
+            .unwrap();
+        let text = report.text(VulnerabilityTextOptions {
+            syntax: VulnerabilitySyntax::Cli,
+            verbose,
+            color: false,
+            width: 120,
+        });
+        let line = text.lines().find(|line| line.contains(URL)).unwrap();
+        assert!(line.contains(label), "{text}");
+        let data = report.json();
+        let first = &data["advisories"][0];
+        let cited = if verbose {
+            &first["advisoryPublications"][0]
+        } else {
+            first
+        };
+        assert_eq!(cited["sourcePublisher"], "PACKAGIST");
+    }
+}
+
+#[tokio::test]
 async fn details_keep_current_osv_source_separate_from_package_assessment() {
     use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
     let mut regular = page(&[row("GHSA-x")], 1, None, false);
