@@ -287,6 +287,48 @@ it.each([false, true])(
   },
 );
 
+it("keeps the assessment of each finding when one has several reports", () => {
+  const item = report();
+  const template = item.sourceDetails![0]!.source!;
+  item.security!.vulnerabilities = [
+    {
+      osvId: "GHSA-first",
+      severityScore: 9.5,
+      aliases: [],
+      assessmentStatus: "AFFECTED",
+      affectsInspectedVersion: true,
+    },
+    {
+      osvId: "GHSA-second",
+      severityScore: 3,
+      aliases: [],
+      assessmentStatus: "NON_AFFECTING",
+      affectsInspectedVersion: false,
+    },
+  ];
+  item.sourceDetails = ["first", "first", "second"].map((name, index) => ({
+    advisoryId: `GHSA-${name}`,
+    source: {
+      ...template,
+      osvId: `GHSA-${name}`,
+      withdrawnAt: null,
+      details: `BODY-${index}`,
+    },
+  }));
+  const output = formatPackageVulnerabilitiesTerminal(item, {
+    terminalWidth: 120,
+  });
+  const affected = "GHSA-first | Assessment: critical; affects this version";
+  expect(output).toContain(`[1/3] ${affected}`);
+  expect(output).toContain(`[2/3] ${affected}`);
+  expect(output).toContain(
+    "[3/3] GHSA-second | Assessment: low; non-affecting",
+  );
+  expect(output).not.toContain("Unlinked source records");
+  const bodies = [0, 1, 2].map((index) => output.indexOf(`BODY-${index}`));
+  expect(bodies).toEqual([...bodies].sort((a, b) => a - b));
+});
+
 it.each([
   "$(touch /tmp/unwanted)",
   "-GHSA-leading",

@@ -3880,10 +3880,18 @@ function sourceReportDisplay(
     for (const id of [advisory.id, ...(advisory.aliases ?? [])])
       if (id) positions.set(id, index);
   });
+  // Reports follow the order of the findings. A finding has one or more, all
+  // with its ID, so a report that is not of the next finding is of the last one.
+  const rows = report.security?.vulnerabilities ?? [];
+  let next = 0;
   return (report.sourceDetails ?? [])
     .map((entry, index) => {
-      // The service derives both arrays from the same page entries, without filtering.
-      const row = report.security?.vulnerabilities?.[index];
+      if (
+        next < rows.length &&
+        entry.advisoryId === (rows[next]?.osvId ?? null)
+      )
+        next++;
+      const row = rows[next - 1];
       const keys = [row?.osvId, ...(row?.aliases ?? [])];
       const position = keys
         .map((id) => (id ? positions.get(id) : undefined))
