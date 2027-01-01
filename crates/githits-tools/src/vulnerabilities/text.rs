@@ -16,7 +16,7 @@ use super::{
     VulnerabilityAdvisory, VulnerabilityOutcome, VulnerabilityScope, VulnerabilitySeverity,
 };
 use super::{examples, upstream};
-use crate::format::{sanitize, shell_quote, wrap_terminal_prose};
+use crate::format::{is_labelled_url, sanitize, shell_quote, wrap_terminal_prose};
 pub(super) use bundled::compact_section;
 use githits_api::{
     VulnerabilityComponentCoverage, VulnerabilityCoverageGap, VulnerabilityDistributionOrigin,
@@ -2215,7 +2215,7 @@ pub(super) fn wrap_words(value: &str, width: usize, first: &str, continuation: &
             word
         };
         if !line.trim().is_empty() {
-            if line.width() + 1 + word.width() > width {
+            if !is_labelled_url(&line, word) && line.width() + 1 + word.width() > width {
                 output.push(std::mem::replace(&mut line, continuation.into()));
             } else {
                 line.push(' ');
@@ -2381,6 +2381,34 @@ fn paint(value: &str, code: u8, color: bool) -> String {
 mod tests {
     use super::super::coverage::tests::gap;
     use super::*;
+
+    #[test]
+    fn a_link_stays_beside_its_label() {
+        let url = "https://example.test/a/long/path/to/an/advisory";
+        assert_eq!(
+            super::wrap_words(
+                &format!("[1] GitHub, OSV: {url} (withdrawn)"),
+                20,
+                "  ",
+                "    "
+            ),
+            format!("  [1] GitHub, OSV: {url}\n    (withdrawn)")
+        );
+        assert_eq!(
+            super::wrap_words(&format!("Read more about it at {url}"), 22, "", ""),
+            format!("Read more about it at\n{url}")
+        );
+        // A label that wraps keeps the link on its last line.
+        assert_eq!(
+            super::wrap_words(
+                &format!("CVE-1 (GitHub), CVE-2 (OSV) - {url}"),
+                20,
+                "",
+                "  "
+            ),
+            format!("CVE-1 (GitHub),\n  CVE-2 (OSV) - {url}")
+        );
+    }
 
     #[test]
     fn lookup_keeps_the_separator_for_a_leading_dash_id() {

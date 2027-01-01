@@ -3,6 +3,7 @@ use super::{
     project::{has_changes, nothing_reviewed, reviewed_versions},
 };
 use crate::format::{
+    is_labelled_url,
     lifecycle::{has_notice, registry_notice, upgrade_support},
     quote_cli_arg, sanitize,
 };
@@ -373,6 +374,7 @@ impl Text {
             let separator = if at_prefix { "" } else { " " };
             if line.encode_utf16().count() + separator.len() + word.encode_utf16().count()
                 <= self.options.width
+                || is_labelled_url(&line, word)
                 || (at_prefix && prefix.trim_end().encode_utf16().count() >= self.options.width)
             {
                 line.push_str(separator);

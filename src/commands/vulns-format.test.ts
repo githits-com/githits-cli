@@ -76,7 +76,7 @@ describe("vulns formatter", () => {
     expect(output).toContain("2026-11-03T12:34:56.123456789Z");
     expect(output).toContain("UNSAFE_LINKS_NEUTRALIZED");
     expect(output).toContain("Full source explanation.\n\n  Second paragraph.");
-    expect(output).toContain("FUTURE_REFERENCE:\n      URL unavailable");
+    expect(output).toContain("    FUTURE_REFERENCE: URL unavailable");
     expect(output).not.toContain("add --verbose");
   });
 
@@ -195,6 +195,36 @@ describe("vulns formatter", () => {
     const different = formatVulns([item], { verbose: true });
     expect(different).toContain("introduced: package-only");
     expect(different).toContain("introduced: ffff");
+  });
+
+  it("shows the range of a record without range events, such as Packagist", () => {
+    const item = result();
+    const affected = item.lookup!.advisory!.affected![0]!;
+    affected.ranges = [];
+    affected.versions = [];
+    expect(formatVulns([item], { verbose: true })).toContain(
+      "Affected versions/ranges: unknown",
+    );
+    affected.vulnerableVersionRange = ">=8.0.0,<8.71.0";
+    const output = formatVulns([item], { verbose: true });
+    expect(output).toContain("Affected range: >=8.0.0,<8.71.0");
+    expect(output).not.toContain("Affected versions/ranges: unknown");
+    const json = buildVulnsResponse([item], { verbose: true }).results[0]!;
+    expect(json.advisory!.originalAffected![0]).toMatchObject({
+      vulnerableVersionRange: ">=8.0.0,<8.71.0",
+    });
+  });
+
+  it("keeps the label and URL of a reference on one line at any width", () => {
+    const item = result();
+    const url = "https://example.test/a/very/long/path/to/the/advisory/record";
+    item.lookup!.advisory!.references = [
+      { type: "WEB", url },
+      { type: "WEB", url: `${url}/2` },
+    ];
+    const lines = formatVulns([item], { verbose: true, width: 40 }).split("\n");
+    expect(lines).toContain(`    WEB: ${url}`);
+    expect(lines).toContain(`    WEB: ${url}/2`);
   });
 
   it("groups consecutive same-package original entries and condenses non-Git event lines", () => {

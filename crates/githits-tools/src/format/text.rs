@@ -580,6 +580,13 @@ pub(crate) fn wrap_words(text: &str, width: usize, break_long_words: bool) -> St
     )
 }
 
+/// Whether `word` is the URL of the label that ends `line`, as in `WEB: URL` or
+/// `CVE-1 (OSV) - URL`. It stays on that line, past the width if need be.
+pub fn is_labelled_url(line: &str, word: &str) -> bool {
+    (line.ends_with(':') || line.ends_with(" -"))
+        && (word.starts_with("https://") || word.starts_with("http://"))
+}
+
 /// Wrap diagnostic prose while keeping quoted operands and commands intact.
 pub fn wrap_terminal_prose(text: &str, width: usize) -> String {
     static WORD: LazyLock<Regex> = LazyLock::new(|| {

@@ -718,6 +718,10 @@ async fn compact_rack_batch_links_only_confirmed_target_advisories() {
                 .join(" "),
             format!("[1] {ID} (GitHub), SECOND-ORIGINAL (custom) - {URL}"),
         );
+        assert!(
+            footer.lines().any(|l| l.ends_with(&format!(" - {URL}"))),
+            "{footer}"
+        );
     }
 
     batch["verbose"] = json!(true);

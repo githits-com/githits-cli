@@ -7,6 +7,7 @@ const display = (max: number): string =>
   `affectedVersionDisplay(maxRanges: ${max}) { ranges totalCount truncated }`;
 const affected = `fragment LookupAffected on VulnerabilityAffected {
   package { name ecosystem purl } severity { type score source } versions
+  vulnerableVersionRange
   ranges { type repo events { introduced fixed lastAffected limit } }
 }`;
 
