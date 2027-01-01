@@ -1937,6 +1937,16 @@ async fn unaffected_dependency_rows_show_the_ranges_of_their_advisory() {
         assert!(!text.contains(">=40.0.0 <41.0.0"), "{text}");
         assert_eq!(text.matches("  affected        ").count(), 2, "{text}");
         assert!(text.lines().all(|line| line.len() <= 80), "{text}");
+        let narrow = outcome.text(VulnerabilityTextOptions {
+            syntax,
+            verbose,
+            color: false,
+            width: 56,
+        });
+        let (_, graph) = narrow.split_once("Resolved dependencies").unwrap();
+        let rows = graph.split("\n\n").nth(1).unwrap();
+        assert!(rows.contains("... (+1 range omitted by\n"), "{rows}");
+        assert!(rows.lines().all(|line| line.len() <= 56), "{rows}");
     }
     let api = Fixture::new([Ok(first)]);
     let mut args = input("npm:fixture", Format::Json);

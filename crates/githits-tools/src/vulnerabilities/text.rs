@@ -1244,12 +1244,14 @@ impl VulnerabilityOutcome {
                     verbose: true,
                     ..options
                 };
-                lines.push(detail_items(
-                    &format!("{indent}{:<15} ", "affected"),
-                    &range_list(&display.ranges, omitted_ranges(display), all),
-                    ", ",
-                    width,
-                ));
+                let prefix = format!("{indent}{:<15} ", "affected");
+                let ranges = range_list(&display.ranges, 0, all);
+                lines.push(detail_items(&prefix, &ranges, ", ", width));
+                let omitted = omitted_ranges(display);
+                if omitted > 0 {
+                    let column = " ".repeat(prefix.len());
+                    lines.push(wrap_words(&omitted_note(omitted), width, &column, &column));
+                }
             }
             // Affected rows show their checked fixes above instead.
             if options.verbose
@@ -1965,6 +1967,11 @@ fn omitted_ranges(display: &VulnerabilityRangeDisplay) -> u64 {
     }
 }
 
+fn omitted_note(count: u64) -> String {
+    let noun = plural(count, "range", "ranges");
+    format!("... (+{count} {noun} omitted by service)")
+}
+
 fn range_list(
     ranges: &[String],
     backend_hidden: u64,
@@ -1998,10 +2005,7 @@ fn range_list(
     };
     let hint = match (hidden, backend_hidden) {
         (0, 0) => return safe,
-        (0, _) => format!(
-            "... (+{backend_hidden} {} omitted by service)",
-            plural(backend_hidden, "range", "ranges")
-        ),
+        (0, _) => omitted_note(backend_hidden),
         (_, 0) => format!("... (+{hidden} more; {action})"),
         _ => format!("... (+{hidden} more with {action}; +{backend_hidden} omitted by service)"),
     };
