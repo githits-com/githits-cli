@@ -3,15 +3,16 @@ use super::{
     RelatedAdvisories, VulnerabilityAdvisory, VulnerabilityOutcome,
     text::{severity_label, wrap_words},
 };
+use crate::publications::publisher_name;
 use crate::{ApiError, ToolError, sanitize};
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use githits_api::VulnerabilityPublication;
 use githits_api::advisory::{
-    AdvisoryApi, AdvisoryError, AdvisoryReport, AdvisoryRequest, ContentSafety, Reference,
-    Severity, SourceAdvisory, SourceMetadata,
+    AdvisoryApi, AdvisoryError, AdvisoryReport, AdvisoryRequest, ContentSafety, Publication,
+    Reference, Severity, SourceAdvisory, SourceMetadata,
 };
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 impl VulnerabilityOutcome {
     pub fn source_failed(&self) -> bool {
@@ -33,8 +34,8 @@ struct SourceError {
 
 type SourceResult = Result<Option<SourceReport>, SourceError>;
 
-/// The record a finding cites. The API returns OSV records in full. Of a CVE
-/// List record it does not send the credits, schema version or content
+/// The record a finding cites. The API returns OSV records in full. Of another
+/// publisher's record it does not send the credits, schema version or content
 /// normalization, so those are unknown here, not empty.
 struct SourceReport {
     id: String,
@@ -55,6 +56,8 @@ struct SourceReport {
     references_truncated: bool,
     metadata: Option<SourceMetadata>,
     content_safety: Option<ContentSafety>,
+    /// The publisher of a record that the API does not send in full.
+    partial: Option<String>,
 }
 
 impl From<SourceAdvisory> for SourceReport {
@@ -77,13 +80,14 @@ impl From<SourceAdvisory> for SourceReport {
             references_truncated: false,
             metadata: s.source_metadata,
             content_safety: Some(s.content_safety),
+            partial: None,
         }
     }
 }
 
 const CVE_LIST: &str = "cve_list";
-/// JSON keys of an OSV report that the API does not send for the CVE List.
-const CVE_LIST_UNAVAILABLE: [&str; 5] = [
+/// JSON keys of an OSV report that the API does not send for other publishers.
+const PARTIAL_UNAVAILABLE: [&str; 5] = [
     "schemaVersion",
     "relatedIds",
     "upstreamIds",
@@ -122,44 +126,62 @@ impl Cited {
     }
 }
 
-/// The CVE List record from the combined advisory of the same response.
-fn cve_list_report(id: &str, report: &mut AdvisoryReport) -> Option<SourceReport> {
-    let advisory = report.advisory_result.take()?.advisory?;
+/// The record of `id` in the combined advisory of a response, if the finding
+/// can rest on it.
+fn combined_report(
+    id: &str,
+    response: &AdvisoryReport,
+    cited: impl Fn(&Publication) -> bool,
+) -> Option<SourceReport> {
+    let advisory = response.advisory_result.as_ref()?.advisory.as_ref()?;
     let record = advisory
         .advisory_publications
         .entries
-        .into_iter()
-        .find(|p| p.source_publisher == CVE_LIST && p.original_id == id)?;
+        .iter()
+        .find(|p| p.original_id == id && cited(p))?;
     Some(SourceReport {
-        id: record.original_id,
-        aliases: advisory.aliases,
+        id: record.original_id.clone(),
+        aliases: advisory.aliases.clone(),
         aliases_truncated: advisory.aliases_truncated,
-        url: record.url,
+        url: record.url.clone(),
         // The API repeats the text as the summary of a record without a title.
         summary: advisory
             .summary
+            .clone()
             .filter(|summary| advisory.details.as_ref() != Some(summary)),
-        details: advisory.details,
+        details: advisory.details.clone(),
         details_truncated: advisory.details_truncated,
-        published_at: advisory.published_at,
-        modified_at: advisory.modified_at,
+        published_at: advisory.published_at.clone(),
+        modified_at: advisory.modified_at.clone(),
         withdrawn_at: None,
         inactive: (record.state != "active").then(|| record.state.to_ascii_uppercase()),
         severity: record
             .severity
-            .into_iter()
+            .iter()
             .map(|s| Severity {
-                r#type: s.r#type,
-                score: s.score,
-                source: s.source,
+                r#type: s.r#type.clone(),
+                score: s.score.clone(),
+                source: s.source.clone(),
             })
             .collect(),
         severity_truncated: record.severity_truncated,
-        references: record.references,
+        references: record.references.clone(),
         references_truncated: record.references_truncated,
         metadata: None,
         content_safety: None,
+        partial: Some(publisher_name(&record.source_publisher).to_owned()),
     })
+}
+
+/// The OSV record of `id`. OSV can lack the ID, and the API then answers with
+/// the record of an alias, which the finding does not cite. The combined
+/// advisory still has the original of `id` in that case, and its text is that
+/// of the representative record.
+fn osv_report(id: &str, response: &mut AdvisoryReport) -> Option<SourceReport> {
+    match response.advisory.take() {
+        Some(record) if record.osv_id == id => Some(record.into()),
+        _ => combined_report(id, response, |p| p.representative),
+    }
 }
 
 fn unavailable(code: &str, retryable: bool, retry_after_seconds: Option<u64>) -> SourceResult {
@@ -188,15 +210,10 @@ fn source_results(
                 .iter()
                 .map(|cited| {
                     let record = match cited {
-                        Cited::CveList => cve_list_report(id, &mut report),
-                        Cited::Osv => match report.advisory.take() {
-                            Some(record)
-                                if record.osv_id != id || record.source_metadata.is_none() =>
-                            {
-                                return Err(super::malformed());
-                            }
-                            record => record.map(Into::into),
-                        },
+                        Cited::CveList => {
+                            combined_report(id, &report, |p| p.source_publisher == CVE_LIST)
+                        }
+                        Cited::Osv => osv_report(id, &mut report),
                     };
                     let failed = report.diagnostics.iter().find(|d| d.section == "advisory");
                     Ok(match (record, failed) {
@@ -216,6 +233,10 @@ fn source_results(
             })
         }
         Err(AdvisoryError::Transport(ApiError::Timeout)) => unavailable("TIMEOUT", true, None),
+        // One unreadable record says nothing about the other findings.
+        Err(AdvisoryError::Transport(ApiError::MalformedResponse)) => {
+            unavailable("UPSTREAM_ERROR", false, None)
+        }
         Err(AdvisoryError::Transport(e)) => return Err(fatal(e)),
         Err(AdvisoryError::Problem(problem)) => {
             let p = problem.common;
@@ -379,8 +400,8 @@ impl Sources {
                     source["upstreamIds"] = json!(m.upstream_ids);
                     source["credits"] = json!(m.credits);
                 }
-                if entry.cited == Cited::CveList {
-                    source["unavailableFields"] = json!(CVE_LIST_UNAVAILABLE);
+                if s.partial.is_some() {
+                    source["unavailableFields"] = json!(PARTIAL_UNAVAILABLE);
                 }
                 if s.withdrawn_at.is_none()
                     && let Some(state) = &s.inactive
@@ -425,12 +446,14 @@ impl Sources {
             "  ",
         )];
         // Once for the section: a report can have dozens of these records.
-        if entries
+        let partial: BTreeSet<_> = entries
             .iter()
-            .any(|e| e.cited == Cited::CveList && matches!(self.report(e), Ok(Some(_))))
-        {
+            .filter_map(|e| self.report(e).as_ref().ok()?.as_ref()?.partial.as_deref())
+            .collect();
+        if !partial.is_empty() {
+            let publishers = Vec::from_iter(partial).join(" and ");
             sections.push(wrap_words(
-                "Source schema, related and upstream IDs, credits and content normalization are not available for CVE List records.",
+                &format!("Source schema, related and upstream IDs, credits and content normalization are not available for {publishers} records."),
                 width,
                 "",
                 "  ",
