@@ -138,7 +138,7 @@ GraphQL names are the fields the TypeScript client selects.
 | All affected version ranges of a vulnerable dependency in `--transitive` JSON. Native gives only the ranges that match the resolved version. Text is the same. | `affectedRanges` on transitive occurrences | None. Dependency findings have `matched_affected_version_ranges`. | Not decided |
 | Fewer details reports per day. Source reports are read one ID per request, so native memray details costs 166 to 168 units against 56. See [timings](#timings). | `sourceDetails` on each page of advisories | None. `GET /v1/vulnerabilities/{id}` takes one ID. | Not decided |
 | `example --explain` | `includeExplanation` on the REST request | An explanation option on `ExampleRequest`. Native returns `UNSUPPORTED_OPTION` before generation. | Not decided |
-| Credits, schema version and content normalization of a CVE List report in `--details`, and its references beyond the first 20. Native output says that they are missing. In memray 55 of 64 such reports have credits, and 6 of the 63 bundled ones have more references. | `sourceDetails` on each advisory | `advisory_result` of `GET /v1/vulnerabilities/{id}` has neither credits nor a schema version, and marks a cut reference list. | Not decided |
+| Credits, schema version and content normalization of a CVE List report in `--details`, and its references beyond the first 20. Native JSON says that they are missing, and text says it of the credits. In memray 55 of 64 such reports have credits, and 6 of the 63 bundled ones have more references. | `sourceDetails` on each advisory | `advisory_result` of `GET /v1/vulnerabilities/{id}` has neither credits nor a schema version, and marks a cut reference list. | Not decided |
 
 ## Accepted changes
 
