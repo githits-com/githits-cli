@@ -1724,7 +1724,7 @@ describe("unified findings parity and exit status", () => {
           "compactGaps: coverageGaps { check reason advisoryId undecidedAdvisoryIds nextStep retryAt progress component componentVersion platform distributionOrigins { evidenceKind distribution packageName release stream architecture memberPaths packageType sourcePackage purl declarationPath originalPath } }",
         );
         const compactGuidance = query.includes(
-          "coverageGaps { check reason message nextStep retryAt progress advisoryId advisoryCount undecidedAdvisoryIds component componentVersion platform }",
+          "coverageGaps { check reason message(additionalToComponentReasons: true) nextStep retryAt progress advisoryId advisoryCount undecidedAdvisoryIds component componentVersion platform }",
         );
         const compactGroups = compactGaps || compactGuidance;
         const detailedSeverity = query.includes(
@@ -2438,7 +2438,7 @@ it("replaces component gaps with the same counts on both surfaces, with source d
   expect(queries).toHaveLength(2);
   for (const query of queries) {
     expect(query).toContain(
-      "coverageGaps { check reason message nextStep retryAt progress advisoryId advisoryCount undecidedAdvisoryIds component componentVersion platform }",
+      "coverageGaps { check reason message(additionalToComponentReasons: true) nextStep retryAt progress advisoryId advisoryCount undecidedAdvisoryIds component componentVersion platform }",
     );
     expect(query).toContain(
       "componentCoverage { component componentVersion platform unresolvedAdvisoryCount continuingAdvisoryCount advisoryIds versionMatchedAdvisoryIds versionMatchedSeveritySummary { highestScore critical high medium low unscored } distributionOrigins { evidenceKind distribution packageName release stream architecture } memberCount uncheckedVendorPatchMemberCount }",
