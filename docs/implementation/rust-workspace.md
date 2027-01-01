@@ -347,7 +347,15 @@ resolved direct and indirect dependency versions, except for vcpkg. Scope
 selects rows, minimum severity filters both assessments, and withdrawn
 dependency advisories are always excluded. The initial request selects
 `vulnerabilities.transitive.advisories` (includes counts) and
-`vulnerabilities.evidence` for publication links. The API client also exposes
+`vulnerabilities.evidence` for publication links. JSON, and text in the
+non-affecting, unknown and all scopes, selects
+`vulnerabilities.transitive.advisories.ranges` instead, which adds the affected
+ranges of each advisory. Text prints them as `affected` under every row that is
+not affected, in compact output too, because they say why the resolved version
+is not affected. An affected row keeps its matched ranges and its fix. The API
+returns up to ten ranges: text counts the rest, and JSON adds
+`affectedVersionRangesCount` and `affectedVersionRangesTruncated` to
+`affectedRanges`. The API client also exposes
 `vulnerabilities.transitive` for counts alone. Neither graph selector nor the
 row limit travels with package or Related cursors. No request sets
 `transitive_advisory_limit`, so CLI, MCP and JSON all receive up to the API
