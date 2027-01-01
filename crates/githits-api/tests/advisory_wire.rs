@@ -3,7 +3,10 @@ mod common;
 use common::{LOCAL_TOKEN, server};
 use githits_api::{
     ApiClient, ApiError, BearerToken, Url,
-    advisory::{AdvisoryApi, AdvisoryError, AdvisoryReport, AdvisoryRequest},
+    advisory::{
+        AdvisoryApi, AdvisoryError, AdvisoryReport, AdvisoryReportId, AdvisoryReportsApi,
+        AdvisoryRequest,
+    },
 };
 
 const REPORT: &str = r#"{
@@ -431,20 +434,72 @@ async fn rejects_project_evidence_for_a_different_id_even_when_the_request_id_ma
     ));
 }
 
+fn original(id: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id":id,"url":format!("https://example.test/{id}"),"aliases":[],"related_ids":[],
+        "upstream_ids":[],"summary":null,"details":null,"published_at":null,
+        "modified_at":"2026-01-01T00:00:00Z","withdrawn_at":null,"severity":[],"references":[],
+        "credits":[],"content_safety":{"filtered":false,"modifications":[]}
+    })
+}
+
 #[tokio::test]
-async fn package_sources_request_only_osv_metadata_and_the_minimum_page() {
-    let (url, wire) = server(
-        200,
-        r#"{"requested_id":"GHSA-1","advisory":null,"affected_packages":null,"diagnostics":[]}"#,
-    )
-    .await;
-    let report = client(url)
-        .advisory(AdvisoryRequest::source("GHSA-1").unwrap())
-        .await
-        .unwrap();
-    assert!(report.advisory.is_none());
+async fn one_post_reads_the_reports_that_findings_name() {
+    let problem = serde_json::json!({
+        "type":"about:blank","title":"Not found","status":404,"code":"NOT_FOUND",
+        "detail":"OSV has no report for this advisory ID.","instance":"id","retryable":false,
+        "reason":"fixture"
+    });
+    let body = serde_json::json!({"results":[
+        {"index":0,"report":original("CVE-1")},{"index":1,"error":problem}
+    ]});
+    let (url, wire) = server(200, body.to_string().leak()).await;
+    let ids =
+        [("CVE-1", "cve_list"), ("GHSA-1", "osv")].map(|(advisory_id, source)| AdvisoryReportId {
+            advisory_id,
+            source,
+        });
+    let results = client(url).advisory_reports(&ids).await.unwrap();
+    assert_eq!(results[0].as_ref().unwrap().id, "CVE-1");
+    let error = results[1].as_ref().unwrap_err();
+    assert_eq!(error.code, "NOT_FOUND");
+    assert_eq!((error.status, error.retryable), (404, Some(false)));
+    assert_eq!(error.reason.as_deref(), Some("fixture"));
+    let request = wire.await.unwrap();
+    assert!(request.starts_with("POST /v1/vulnerabilities/reports/batch HTTP/1.1"));
     assert_eq!(
-        wire.await.unwrap().lines().next().unwrap(),
-        "GET /v1/vulnerabilities/GHSA-1?fields=advisory.source_metadata&limit=1 HTTP/1.1"
+        serde_json::from_str::<serde_json::Value>(request.split_once("\r\n\r\n").unwrap().1)
+            .unwrap(),
+        serde_json::json!({"reports":[
+            {"advisory_id":"CVE-1","source":"cve_list"},{"advisory_id":"GHSA-1","source":"osv"}
+        ]})
     );
+}
+
+#[tokio::test]
+async fn report_batches_reject_missing_moved_and_incomplete_results() {
+    let mut incomplete = original("A");
+    incomplete.as_object_mut().unwrap().remove("withdrawn_at");
+    for results in [
+        serde_json::json!([]),
+        serde_json::json!([{"index":1,"report":original("A")}]),
+        serde_json::json!([{"index":0}]),
+        serde_json::json!([{"index":0,"report":incomplete}]),
+    ] {
+        let (url, wire) = server(
+            200,
+            serde_json::json!({"results":results}).to_string().leak(),
+        )
+        .await;
+        let ids = [AdvisoryReportId {
+            advisory_id: "A",
+            source: "osv",
+        }];
+        let result = client(url).advisory_reports(&ids).await;
+        wire.await.unwrap();
+        assert!(matches!(
+            result,
+            Err(AdvisoryError::Transport(ApiError::MalformedResponse))
+        ));
+    }
 }

@@ -325,21 +325,27 @@ an alias or mirror. Verbose reports include individual checks, assessment
 completeness and any truncation. The API supplies the relationship per check,
 not for the whole finding.
 
-CLI `--details` and MCP `details=true` additionally request
-`GET /v1/vulnerabilities/{id}` once per distinct selected direct, bundled
-or Related ID with `advisory.source_metadata` and the minimum package page.
-The client reads up to four IDs concurrently and checks each group for fatal
-errors before starting the next. Missing OSV records are null results.
+Direct, Related, bundled, dependency, batch and upgrade findings name the source
+of their original report in `advisory_source`, and JSON gives it as
+`advisorySource`. CLI `--details` and MCP `details=true`
+additionally read these reports with `POST /v1/vulnerabilities/reports/batch`,
+each distinct ID and source once, up to 100 per request. Two findings can share
+an ID and cite the reports of different sources. A report that its source does
+not have, or has only under an alias, is a `NOT_FOUND` error of its finding.
+Some sources never give some fields: the CVE List gives no aliases, Packagist no
+severity or credits, and only OSV gives related and upstream IDs. JSON leaves
+these out and names them in `unavailableFields`, and text states them once per
+section, because an empty list would be a claim.
 Source arrays preserve advisory page order in JSON. Direct text reports follow
 the ranked findings. Bundled reports use the combined affected page filtered
 to group IDs in JSON and non-verbose text, and the order of the matches in
 verbose text. Non-verbose details text requests only the
 advisory list for that ordering. Whole severity scores use integer JSON numbers.
-The current OSV record is independent of the assessed release. Missing
-records and source diagnostics remain visible alongside successful reports.
-A source failure makes the CLI exit 1 after writing the assessment. MCP keeps
-the assessment as a successful tool result. An invalid source record is an
-error of its finding. Authorization failures stop the request.
+The reports are independent of the assessed release. Errors remain visible
+alongside successful reports. A missing or failed report makes the CLI exit 1
+after writing the assessment. MCP keeps the assessment as a successful tool
+result. A failed request is an error of each finding in it. Authorization
+failures stop the whole report.
 Dependency advisories require a separate lookup.
 
 CLI `--transitive` and MCP `include_transitive: true` add findings on

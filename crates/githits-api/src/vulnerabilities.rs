@@ -331,6 +331,8 @@ pub struct VulnerabilityTransitiveAdvisory {
     pub name: String,
     pub version: String,
     pub osv_id: String,
+    /// The source whose report `osv_id` names. Values can be added.
+    pub advisory_source: String,
     pub aliases: Option<Vec<String>>,
     pub summary: Option<String>,
     #[serde(deserialize_with = "Deserialize::deserialize")]
@@ -503,6 +505,8 @@ pub struct VulnerabilityAdvisory {
     #[serde(default)]
     pub advisory_publications: Vec<VulnerabilityPublication>,
     pub osv_id: String,
+    /// The source whose report `osv_id` names. Values can be added.
+    pub advisory_source: String,
     pub summary: Option<String>,
     pub severity_score: Option<f64>,
     pub is_malicious: Option<bool>,
@@ -620,6 +624,8 @@ pub struct VulnerabilityBundledAdvisories {
 #[derive(Debug, Deserialize)]
 pub struct VulnerabilityBundledAdvisory {
     pub osv_id: String,
+    /// The source whose report `osv_id` names. Values can be added.
+    pub advisory_source: String,
     /// This and the publications are absent when the advisory list of the same
     /// response has them.
     pub summary: Option<String>,

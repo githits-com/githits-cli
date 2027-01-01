@@ -273,6 +273,9 @@ impl VulnerabilityOutcome {
                             add_analysis(&mut advisory, row.analysis.as_ref(), false);
                             advisory
                         } else { json!({"id":id}) };
+                        if let Some(own) = self.bundled_matches.get(id) {
+                            advisory["advisorySource"] = json!(publisher(&own.advisory_source));
+                        }
                         self.add_matches(&mut advisory, id, index);
                         if let Some(severity) = scores.get(id.as_str()) {
                             advisory["severityScore"] = json!(severity.score.map(json_score));
@@ -373,7 +376,8 @@ impl VulnerabilityOutcome {
             let mut packages = BTreeMap::new();
             for row in &page.entries {
                 let mut occurrence = omit_nulls(json!({
-                    "id":row.osv_id, "aliases":row.aliases, "summary":visible_summary(row.summary.as_deref()),
+                    "id":row.osv_id, "advisorySource":publisher(&row.advisory_source),
+                    "aliases":row.aliases, "summary":visible_summary(row.summary.as_deref()),
                     "resolvedVersion":row.version,
                     "severityLabel":severity_band(row.severity_score),
                     "severity":row.severity_score.filter(|score| *score > 0.0).map(json_score),
@@ -479,6 +483,7 @@ fn advisory(row: &VulnerabilityAdvisory, compact: bool) -> Value {
     };
     let mut result = omit_nulls(json!({
         "id":row.osv_id,
+        "advisorySource":publisher(&row.advisory_source),
         "aliases":some_items(&row.aliases),
         "summary":advisory_summary(row),
         "severity":row.severity_score.filter(|score| *score > 0.0).map(json_score),

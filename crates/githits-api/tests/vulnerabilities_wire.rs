@@ -170,12 +170,12 @@ fn required_fix_arrays_distinguish_empty_evidence_from_missing_fields() {
     use serde_json::{Value, from_value, json};
 
     let mut batch = json!({
-        "osv_id":"GHSA-example", "source_url":"https://example.org/advisory",
+        "advisory_source":"osv","osv_id":"GHSA-example", "source_url":"https://example.org/advisory",
         "aliases":[], "is_malicious":false, "assessment_status":"unknown",
         "assessment_complete":false, "advisory_publications":[]
     });
     let mut dependency = json!({
-        "registry":"npm","name":"example","version":"1.0.0","osv_id":"GHSA-example",
+        "registry":"npm","name":"example","version":"1.0.0","advisory_source":"osv","osv_id":"GHSA-example",
         "severity_score":null,"assessment_status":"unknown","assessment_reasons":[],
         "matched_affected_version_ranges":[]
     });

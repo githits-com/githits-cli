@@ -834,7 +834,7 @@ mod tests {
 
     fn matched(id: &str, matches: &[Value]) -> Value {
         json!({
-            "osv_id":id,"summary":format!("Title of {id}"),"advisory_publications":[],
+            "advisory_source":"osv","osv_id":id,"summary":format!("Title of {id}"),"advisory_publications":[],
             "matches":{"entries":matches}
         })
     }

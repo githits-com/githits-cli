@@ -194,6 +194,8 @@ pub struct UpgradeAdvisory {
     pub assessment_status: Option<String>,
     pub assessment_reasons: Option<Vec<String>>,
     pub id: Option<String>,
+    /// The source whose report `id` names. Values can be added.
+    pub advisory_source: String,
     pub aliases: Vec<String>,
     pub summary: Option<String>,
     pub severity: Option<f64>,
@@ -244,6 +246,15 @@ pub struct UpgradeTransitivePackage {
     pub max_severity_score: Option<f64>,
     pub max_severity_label: Option<String>,
     pub advisory_ids: Vec<String>,
+    /// The original reports behind the findings.
+    pub advisories: Vec<UpgradeTransitiveAdvisory>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpgradeTransitiveAdvisory {
+    pub advisory_id: String,
+    /// The source whose report `advisory_id` names. Values can be added.
+    pub advisory_source: String,
 }
 
 #[derive(Debug, Deserialize)]

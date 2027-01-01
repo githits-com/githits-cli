@@ -1688,7 +1688,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                         "scores":[{"band":band,"score":score,"score_type":score_type,"advisory_ids":["OSV-fixture"]}],
                     },
                 }],"advisories":{"entries":[{
-                    "osv_id":"OSV-fixture","advisory_publications":[],"matches":{"entries":[{
+                    "advisory_source":"osv","osv_id":"OSV-fixture","advisory_publications":[],"matches":{"entries":[{
                         "group_index":0,"advisory_id":"CVE-original","source":"cve_list",
                         "members":[{"member_index":0,"matched_symbol_count":2}],
                         "verified_replacement_version":"9.9.9","complete":true
@@ -1704,7 +1704,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
         combined["vulnerabilities"] = json!({
             "advisories":{
                 "entries":[{
-                    "osv_id":"OSV-fixture","affects_inspected_version":true,"assessment_status":"affected",
+                    "advisory_source":"osv","osv_id":"OSV-fixture","affects_inspected_version":true,"assessment_status":"affected",
                     "assessment_reasons":[],"matched_affected_version_ranges":[],"duplicate_ids":[],
                 }],
                 "page_info":{"total_count":1,"has_next_page":false},
@@ -1869,7 +1869,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                     assert_eq!(
                         group["advisories"],
                         json!([{
-                            "id":"OSV-fixture","severityScore":score,"severityType":score_type,
+                            "id":"OSV-fixture","advisorySource":"OSV","severityScore":score,"severityType":score_type,
                             "severityBand":band.to_ascii_uppercase(),
                             "matches":[{
                                 "sourceId":"CVE-original","sourcePublisher":"CVE_LIST",
@@ -5483,7 +5483,7 @@ fn resolved_dependency_scope_and_limit_reach_the_wire_from_both_hosts() {
                         "non_affecting_finding_count":1,"unknown_finding_count":0,
                         "advisories":{"total_count":1,"package_count":1,"truncated":false,
                             "by_severity":{"malware":0,"critical":0,"high":1,"medium":0,"low":0,"unrated":0},
-                            "entries":[{"registry":"npm","name":"past","version":"2.0.0","osv_id":"GHSA-past",
+                            "entries":[{"registry":"npm","name":"past","version":"2.0.0","advisory_source":"osv","osv_id":"GHSA-past",
                                 "severity_score":8.0,"assessment_status":"non_affecting","assessment_reasons":[],
                                 "matched_affected_version_ranges":[],"higher_fixed_versions":[],"advisory_publications":[],
                                 "affected_version_display":{"ranges":["<1.5.0"],"total_count":1,"truncated":false}}]}
@@ -5657,7 +5657,7 @@ fn krb5_report(scope: &str, undecided: &[&str]) -> serde_json::Value {
     };
     let matched = |id: &str, group: usize| {
         serde_json::json!({
-            "osv_id":id,"advisory_publications":[],"matches":{"entries":[{
+            "advisory_source":"osv","osv_id":id,"advisory_publications":[],"matches":{"entries":[{
                 "group_index":group,"advisory_id":id,"source":"osv","members":[{"member_index":0}],
                 "verified_replacement_version":null,"complete":true
             }]}
@@ -5875,7 +5875,7 @@ mod vulnerability_batch {
         });
         if matches!(status, "affected" | "unknown") {
             assessment["findings"] = json!([{
-                "osv_id":"GHSA-example", "source_url":"https://example.org/source", "aliases":["CVE-example"], "severity_score":null,
+                "advisory_source":"osv","osv_id":"GHSA-example", "source_url":"https://example.org/source", "aliases":["CVE-example"], "severity_score":null,
                 "severity_type":null, "is_malicious":false, "assessment_status":status, "fixed_in_versions":[],
                 "assessment_complete":complete, "advisory_publications":[{
                     "original_id":"example",
@@ -7129,7 +7129,7 @@ fn advisory_project_only_result_preserves_the_original_and_stops_on_denial() {
     let (api, server) = api_fixture_server(
         "200 OK",
         r#"{"requested_id":"GHSA-one","advisory":null,"affected_packages":null,
-      "github_project_records":[{"osv_id":"GHSA-one","source_url":"https://example.test/one","summary":"Summary","withdrawn_at":null,
+      "github_project_records":[{"advisory_source":"osv","osv_id":"GHSA-one","source_url":"https://example.test/one","summary":"Summary","withdrawn_at":null,
        "affected":[{"package":{"ecosystem":"npm","name":"lib"},"vulnerable_version_range":"<2","patched_versions":""}]}],
       "diagnostics":[{"code":"NOT_FOUND","message":"Missing","section":"advisory","retryable":false,"candidate_ids":null,"candidate_ids_truncated":null,"path":null}]}"#,
     );
@@ -7456,7 +7456,7 @@ fn advisory_evidence_keeps_withdrawals_partial_displays_and_raw_ranges_distinct(
     local["affected_version_display"] = json!({"ranges":["<3"],"total_count":2,"truncated":true});
     local["content_safety"] = json!({"filtered":true,"modifications":["removed controls"]});
     let live = json!({
-        "osv_id":"GHSA-aaaa-bbbb-cccc","source_url":"https://example.test/record",
+        "advisory_source":"osv","osv_id":"GHSA-aaaa-bbbb-cccc","source_url":"https://example.test/record",
         "modified_at":"2026-01-01","withdrawn_at":null,"affected":fixture["advisory"]["affected"],
         "content_safety":fixture["advisory"]["content_safety"],"fixed_in_versions":[],
         "affected_version_ranges":["osv-invalid:broken","1","2","3","4","5","6","7","8","9","10"],
@@ -7547,21 +7547,24 @@ fn source_throttling_keeps_the_assessment_and_retry_delay_on_both_hosts() {
                         "bundled_group_count":0,"bundled_advisory_count":0,"non_affecting_vulnerability_count":0,
                         "all_vulnerability_count":1,"unknown_vulnerability_count":0,"assessment_status":"affected",
                         "assessment_reasons":[],"current_version_affected":true},
-                    "bundled":{"groups":[]},"advisories":{"entries":[{"osv_id":"GHSA-x","duplicate_ids":[],
+                    "bundled":{"groups":[]},"advisories":{"entries":[{"advisory_source":"osv","osv_id":"GHSA-x","duplicate_ids":[],
                         "affects_inspected_version":true,"assessment_status":"affected","assessment_reasons":[],
                         "matched_affected_version_ranges":[]}],"page_info":{"total_count":1,"has_next_page":false}}
                 }
             });
             respond(&mut first, "200 OK", &report.to_string());
             let mut second = accept_fixture_client(&listener);
-            assert!(read_request(&mut second).starts_with(
-                "GET /v1/vulnerabilities/GHSA-x?fields=advisory.source_metadata&limit=1 "
-            ));
+            let request = read_request(&mut second);
+            assert!(request.starts_with("POST /v1/vulnerabilities/reports/batch HTTP/1.1"));
+            assert!(
+                request.ends_with(r#"{"reports":[{"advisory_id":"GHSA-x","source":"osv"}]}"#),
+                "{request}"
+            );
             if missing {
                 respond(
                     &mut second,
-                    "404 Not Found",
-                    r#"{"code":"NOT_FOUND","detail":"missing"}"#,
+                    "200 OK",
+                    r#"{"results":[{"index":0,"error":{"status":404,"code":"NOT_FOUND","detail":"missing","retryable":false}}]}"#,
                 );
                 return;
             }
@@ -7589,7 +7592,7 @@ fn source_throttling_keeps_the_assessment_and_retry_delay_on_both_hosts() {
                 .args(["pkg", "vulns", "npm:fixture", "--details", "--json"])
                 .output()
                 .unwrap();
-            assert_eq!(output.status.code(), Some(i32::from(!missing)));
+            assert_eq!(output.status.code(), Some(1));
             serde_json::from_slice(&output.stdout).unwrap()
         };
         server.join().unwrap();
@@ -7597,7 +7600,8 @@ fn source_throttling_keeps_the_assessment_and_retry_delay_on_both_hosts() {
         if missing {
             assert_eq!(
                 report["sourceDetails"][0],
-                json!({"advisoryId":"GHSA-x","source":null})
+                json!({"advisoryId":"GHSA-x","advisorySource":"OSV","source":null,
+                    "error":{"code":"NOT_FOUND","message":"missing","retryable":false}})
             );
             continue;
         }
@@ -7740,7 +7744,7 @@ mod vulnerability_requests {
 
     fn row(id: &str) -> Value {
         json!({
-            "osv_id":id,"duplicate_ids":[],"affects_inspected_version":true,
+            "advisory_source":"osv","osv_id":id,"duplicate_ids":[],"affects_inspected_version":true,
             "assessment_status":"affected","assessment_reasons":[],"matched_affected_version_ranges":[]
         })
     }
@@ -7752,10 +7756,14 @@ mod vulnerability_requests {
     }
 
     fn answer(request: &str) -> (&'static str, Value) {
-        if request.starts_with("GET /v1/vulnerabilities/") {
+        if request.starts_with("POST /v1/vulnerabilities/reports/batch ") {
+            let (_, body) = request.split_once("\r\n\r\n").unwrap();
+            let body: Value = serde_json::from_str(body).unwrap();
+            let missing = |index| json!({"index":index,"error":{"status":404,"code":"NOT_FOUND","detail":"missing","retryable":false}});
+            let count = body["reports"].as_array().unwrap().len();
             return (
-                "404 Not Found",
-                json!({"code":"NOT_FOUND","detail":"missing"}),
+                "200 OK",
+                json!({"results":(0..count).map(missing).collect::<Vec<_>>()}),
             );
         }
         let own_only =
@@ -7770,7 +7778,7 @@ mod vulnerability_requests {
                         "score":null,"score_type":null,"advisory_ids":["BUNDLED-1","BUNDLED-2"]}]}
                 }],
                 "advisories":{"entries":[{
-                    "osv_id":id,
+                    "advisory_source":"osv","osv_id":id,
                     "advisory_publications":[{"advisory_id":id,"source":"osv",
                         "advisory_url":format!("https://example.test/{id}")}],
                     "matches":{"entries":[{"group_index":0,"advisory_id":id,"source":"osv",
@@ -7866,11 +7874,11 @@ mod vulnerability_requests {
                 .map(|request| selection(request))
                 .collect();
             assert_eq!(sorted(&reports), sorted(&expected), "{flags:?}: {errors}");
-            // The other requests are the source reports of `--details`.
+            // `--details` reads all source reports in one other request.
             let details = flags.contains(&"--details");
             assert_eq!(
                 requests.len() - reports.len(),
-                if details { 6 } else { 0 },
+                usize::from(details),
                 "{flags:?}"
             );
             if flags.len() == 2 {

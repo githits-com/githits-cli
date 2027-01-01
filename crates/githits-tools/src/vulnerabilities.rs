@@ -175,7 +175,7 @@ impl VulnerabilityInput {
 impl VulnerabilityQuery {
     pub async fn run(
         self,
-        api: &(impl VulnerabilityApi + githits_api::advisory::AdvisoryApi),
+        api: &(impl VulnerabilityApi + githits_api::advisory::AdvisoryReportsApi),
     ) -> Result<VulnerabilityOutcome, ToolError> {
         let mut fields = vec![
             Coverage,
@@ -408,20 +408,18 @@ impl VulnerabilityQuery {
             }
         }
         let sources = if self.details {
-            // JSON lists the reports in the order of the records.
-            let order: Vec<_> = if bundled_advisories.is_empty() {
-                bundled_matches.iter().map(|row| &row.osv_id).collect()
-            } else {
-                bundled_advisories.iter().map(|row| &row.osv_id).collect()
-            };
-            let cited: HashMap<_, _> = bundled_matches
+            let mut shown: Vec<_> = bundled_matches
                 .iter()
-                .filter_map(|row| Some((&row.osv_id, row.advisory_publications.as_deref()?)))
+                .map(|row| (&row.osv_id, &row.advisory_source))
                 .collect();
-            let shown = order
-                .into_iter()
-                .map(|id| (id, cited.get(id).copied().unwrap_or_default()))
+            // JSON lists the reports in the order of the records. The record of
+            // a shared ID can name the source of a package finding instead.
+            let order: HashMap<_, _> = bundled_advisories
+                .iter()
+                .enumerate()
+                .map(|(index, row)| (&row.osv_id, index))
                 .collect();
+            shown.sort_by_key(|(id, _)| order.get(id));
             details::Sources::load(api, &advisories, shown, related.as_ref()).await?
         } else {
             details::Sources::default()

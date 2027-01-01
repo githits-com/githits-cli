@@ -79,7 +79,7 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
     let mut npm = review("npm", "@fixture/example", "1.0.0", "2.0.0");
     npm["latest_version"] = json!("3.0.0");
     let advisory = json!({
-        "id":"FIXTURE-1","aliases":["ALIAS-1"],"summary":"Example advisory","severity":7.5,
+        "advisory_source":"osv","id":"FIXTURE-1","aliases":["ALIAS-1"],"summary":"Example advisory","severity":7.5,
         "severity_label":"high","fixed_in":[],"is_malicious":false,
         "advisory_publications":[
             {"advisory_id":"ORIGINAL","source":"osv","advisory_url":"https://example.org/advisory/1"},
@@ -89,6 +89,9 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
         "id":"npm:工具箱","registry":"npm","name":"工具箱","versions":["3.0.0"],
         "affected_count":2,"max_severity_score":8.0,"max_severity_label":"high",
         "advisory_ids":["FIXTURE-1","OTHER"],
+        "advisories":[
+            {"advisory_id":"ALIAS","advisory_source":"cve_list"},
+            {"advisory_id":"OTHER","advisory_source":"future_source"}],
         "advisory_publications":[
             {"finding_id":"OTHER","advisory_id":"THIRD","source":"custom","advisory_url":"https://example.org/advisory/1"},
             {"finding_id":"FIXTURE-1","advisory_id":"ALIAS","source":"cve_list","advisory_url":"https://example.org/2"},
@@ -106,14 +109,15 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
         "future_reason",
         "invalid_range"
     ]);
-    npm["security"]["fixed"] = json!([{"id":"FIXED-1","aliases":[],"fixed_in":["2.0.0"]}]);
+    npm["security"]["fixed"] =
+        json!([{"advisory_source":"osv","id":"FIXED-1","aliases":[],"fixed_in":["2.0.0"]}]);
     npm["security"]["current"] = json!({
         "version":"1.0.0","published_at":null,"deprecated":false,"deprecation_reason":null,
         "assessment_status":"unknown","affected_count":1,"unknown_count":1,
         "non_affecting_count":0,"all_count":2,"advisories":[
-            {"id":"FIXED-1","aliases":[],"fixed_in":["2.0.0"],
+            {"advisory_source":"osv","id":"FIXED-1","aliases":[],"fixed_in":["2.0.0"],
                 "assessment_status":"affected","assessment_reasons":["reviewed_fix_disagreement"]},
-            {"id":"FIXED-2","aliases":[],"fixed_in":[],
+            {"advisory_source":"osv","id":"FIXED-2","aliases":[],"fixed_in":[],
                 "assessment_status":"affected","assessment_reasons":[]}
         ]
     });
@@ -248,6 +252,14 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
         (Value::Null, json!(["REVIEWED_FIX_DISAGREEMENT"]))
     );
     assert_eq!(assessed("current", 1), (Value::Null, Value::Null));
+    assert_eq!(supported["security"]["added"][0]["advisorySource"], "OSV");
+    assert_eq!(
+        supported["security"]["transitive"]["introducedPackageDetails"][0]["advisories"],
+        json!([
+            {"advisoryId":"ALIAS","advisorySource":"CVE_LIST"},
+            {"advisoryId":"OTHER","advisorySource":"future_source"}
+        ])
+    );
     let links =
         &supported["security"]["transitive"]["introducedPackageDetails"][0]["advisoryPublications"];
     assert_eq!(
@@ -470,13 +482,12 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
         "version": "2", "assessment_status": "affected", "affected_count": 3,
         "unknown_count": 0, "non_affecting_count": 0, "all_count": 3,
         "advisories": [
-            {"id": "MEDIUM-ON-TARGET", "aliases": [], "severity": 6.9, "severity_label": "medium", "fixed_in": []},
-            {"id": "HIGH-ON-TARGET", "assessment_reasons":["reviewed_fix_disagreement"], "aliases": [], "severity":null, "severity_label": "high", "fixed_in": []},
-            {"id": "MALICIOUS-ON-TARGET", "summary":"🐛".repeat(141), "aliases": [], "is_malicious": true, "fixed_in": []}
+            {"advisory_source":"osv","id": "MEDIUM-ON-TARGET", "aliases": [], "severity": 6.9, "severity_label": "medium", "fixed_in": []},
+            {"advisory_source":"osv","id": "HIGH-ON-TARGET", "assessment_reasons":["reviewed_fix_disagreement"], "aliases": [], "severity":null, "severity_label": "high", "fixed_in": []},
+            {"advisory_source":"osv","id": "MALICIOUS-ON-TARGET", "summary":"🐛".repeat(141), "aliases": [], "is_malicious": true, "fixed_in": []}
         ]
     });
-    confirmed["security"]["unchanged"] =
-        json!([{"id": "UNVERIFIED-ON-TARGET", "aliases": [], "severity": 10, "fixed_in": []}]);
+    confirmed["security"]["unchanged"] = json!([{"advisory_source":"osv","id": "UNVERIFIED-ON-TARGET", "aliases": [], "severity": 10, "fixed_in": []}]);
     let mut partial = review("pypi", "sample", "1", "3");
     partial["latest_version"] = Value::Null;
     partial["unknown_details"] = json!([{"section":"target_vulnerabilities","code":"vulnerability_checks_incomplete","message":"Check CVE-2022-24999."}]);
@@ -631,18 +642,18 @@ async fn compact_rack_batch_links_only_confirmed_target_advisories() {
         "version": "3.1.23", "assessment_status": "affected", "affected_count": 3,
         "unknown_count": 0, "non_affecting_count": 0, "all_count": 3, "deprecated": false,
         "advisories": [
-            {"id": "THIRD-ON-TARGET", "summary":"Hidden title", "aliases": [], "severity_label": "low", "fixed_in": [],
+            {"advisory_source":"osv","id": "THIRD-ON-TARGET", "summary":"Hidden title", "aliases": [], "severity_label": "low", "fixed_in": [],
              "advisory_publications": [
                 {"advisory_id": "THIRD-ON-TARGET", "source": "osv", "advisory_url": "https://example.test/hidden"}
              ]},
-            {"id": ID, "summary":" Multipart\nparser \x1b[31mDoS\x1b[0m ", "aliases": [], "severity_label": "high", "fixed_in": [],
+            {"advisory_source":"osv","id": ID, "summary":" Multipart\nparser \x1b[31mDoS\x1b[0m ", "aliases": [], "severity_label": "high", "fixed_in": [],
              "advisory_publications": [
                 {"advisory_id": ID, "source": "osv", "advisory_url": "https://fixture@example.test/invalid"},
                 {"advisory_id": ID, "source": "github_project", "advisory_url": URL},
                 {"advisory_id": ID, "source": "osv", "advisory_url": URL},
                 {"advisory_id": ID, "source": "osv", "advisory_url": "https://example.test/alternate"}
              ]},
-            {"id": "SECOND-ON-TARGET", "summary":"No summary available", "aliases": [], "severity": 6.9, "severity_label": "medium", "fixed_in": [],
+            {"advisory_source":"osv","id": "SECOND-ON-TARGET", "summary":"No summary available", "aliases": [], "severity": 6.9, "severity_label": "medium", "fixed_in": [],
              "advisory_publications": [{"advisory_id": "SECOND-ORIGINAL", "source": "custom", "advisory_url": URL}]}
         ]
     });
@@ -1747,7 +1758,7 @@ async fn verbose_text_states_each_reason_of_an_advisory_once() {
             "The advisory's prerelease fix version could not be matched to a published version, so it is not recommended yet".to_owned(),
         ),
     ] {
-        let row = json!({"id":"OPEN-1","aliases":[],"summary":"Title","fixed_in":["3.0.0"]});
+        let row = json!({"advisory_source":"osv","id":"OPEN-1","aliases":[],"summary":"Title","fixed_in":["3.0.0"]});
         let mut own = row.clone();
         own["assessment_status"] = json!("affected");
         own["assessment_reasons"] = reasons;

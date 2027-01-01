@@ -807,6 +807,7 @@ fn batch_advisory(finding: &VulnerabilityFinding, disputed: bool) -> Vulnerabili
             })
             .collect(),
         osv_id: finding.osv_id.clone(),
+        advisory_source: finding.advisory_source.clone(),
         summary: finding.summary.as_deref().map(prose),
         severity_score: finding.severity_score,
         is_malicious: Some(finding.is_malicious),
@@ -1122,7 +1123,7 @@ mod tests {
 
     fn finding(id: &str, summary: &str, score: f64) -> Value {
         json!({
-            "osv_id": id, "summary": summary, "fixed_in_versions": [],
+            "advisory_source":"osv","osv_id": id, "summary": summary, "fixed_in_versions": [],
             "source_url": format!("https://osv.example/{id}"), "aliases": [],
             "severity_score": score, "severity_type": "CVSS_V3", "is_malicious": false,
             "assessment_status": "affected", "assessment_complete": true,
@@ -1475,7 +1476,7 @@ mod tests {
 
     fn related(id: &str, score: f64) -> Value {
         json!({
-            "osv_id": id, "summary": format!("Title of {id}"), "severity_score": score,
+            "advisory_source":"osv","osv_id": id, "summary": format!("Title of {id}"), "severity_score": score,
             "aliases": [], "duplicate_ids": [], "affects_inspected_version": false,
             "assessment_status": "unknown", "assessment_reasons": [],
             "matched_affected_version_ranges": [], "fixed_in_versions": []
@@ -1483,7 +1484,7 @@ mod tests {
     }
 
     fn affecting(id: &str) -> Value {
-        json!({"osv_id": id, "summary": format!("Title of {id}"), "matched_affected_version_ranges": ["<2.0"]})
+        json!({"advisory_source":"osv","osv_id": id, "summary": format!("Title of {id}"), "matched_affected_version_ranges": ["<2.0"]})
     }
 
     fn listing(entries: &[Value], total: usize) -> Value {
@@ -1606,7 +1607,7 @@ mod tests {
             "unknown_vulnerability_count": 0, "upgrade_paths": [], "upgrade_path_details": [],
             "findings": [], "bundled": {"platform_groups": []},
             "upstream_advisories": {"truncated": false, "entries": [{
-                "osv_id": "GHSA-1", "ghsa_id": "GHSA-1", "source_url": "https://e.test/GHSA-1",
+                "advisory_source":"osv","osv_id": "GHSA-1", "ghsa_id": "GHSA-1", "source_url": "https://e.test/GHSA-1",
                 "summary": "Bad read", "description_excerpt": "Only when enabled.",
                 "description_truncated": false, "repository_url": "https://e.test/repo",
                 "commit_sha": "abc", "commit_status": "affected", "complete": true, "components": []
