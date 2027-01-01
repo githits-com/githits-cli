@@ -1,4 +1,5 @@
 use super::UpgradeReviewOutcome;
+use crate::publications::publisher;
 use githits_api::{
     UpgradeAdvisory, UpgradeChange, UpgradeChangeGroup, UpgradeChangelog, UpgradeChangelogEntry,
     UpgradeDependencyChanges, UpgradeDependencyIssues, UpgradeReview, UpgradeSecurity,
@@ -336,6 +337,7 @@ fn project_version_security(security: &UpgradeVersionSecurity) -> Value {
 fn project_advisory(advisory: &UpgradeAdvisory) -> Value {
     let mut result = json!({
         "aliases": advisory.aliases,
+        "advisorySource": publisher(&advisory.advisory_source),
         "fixedIn": advisory.fixed_in,
     });
     if !advisory.advisory_publications.is_empty() {
@@ -417,6 +419,10 @@ fn project_transitive_package(package: &UpgradeTransitivePackage) -> Value {
         "versions": package.versions,
         "affectedCount": package.affected_count,
         "advisoryIds": package.advisory_ids,
+        "advisories": package.advisories.iter().map(|advisory| json!({
+            "advisoryId": advisory.advisory_id,
+            "advisorySource": publisher(&advisory.advisory_source),
+        })).collect::<Vec<_>>(),
     });
     if !package.advisory_publications.is_empty() {
         result["advisoryPublications"] = package
@@ -646,7 +652,7 @@ fn summary_security(review: &UpgradeReview, s: &UpgradeSecurity) -> Value {
                 {
                     example["url"] = json!(p.advisory_url);
                     example["originalId"] = json!(p.advisory_id);
-                    example["sourcePublisher"] = json!(crate::publications::publisher(&p.source));
+                    example["sourcePublisher"] = json!(publisher(&p.source));
                 }
                 example
             })

@@ -1,7 +1,9 @@
 //! Advisory evidence by source ID, independent of package-version assessments.
 
-use crate::{ApiClient, ApiError, PublicProblem};
+use crate::{ApiClient, ApiError, ApiResponse, PublicProblem};
+mod reports;
 mod result;
+pub use reports::*;
 pub use result::*;
 use serde::{Deserialize, Serialize};
 use std::future::Future;
@@ -18,7 +20,6 @@ pub trait AdvisoryApi: Send + Sync {
 #[derive(Debug)]
 pub struct AdvisoryRequest<'a> {
     id: &'a str,
-    source_only: bool,
     /// Request original source metadata on the first page of a verbose report.
     pub detailed: bool,
     pub limit: Option<u8>,
@@ -52,19 +53,8 @@ impl<'a> AdvisoryRequest<'a> {
         Ok(Self {
             id,
             detailed: false,
-            source_only: false,
             limit: None,
             after: None,
-        })
-    }
-
-    /// Full OSV record for a package finding. Only the standard first package group is needed.
-    pub fn source(id: &'a str) -> Result<Self, ApiError> {
-        Ok(Self {
-            source_only: true,
-            detailed: true,
-            limit: Some(1),
-            ..Self::new(id)?
         })
     }
 
@@ -98,13 +88,27 @@ pub struct AdvisoryProblem {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// The error of a response without a success status.
+fn advisory_error(response: ApiResponse) -> AdvisoryError {
+    let status = response.status.as_u16();
+    let retry_after_seconds = response.retry_after_seconds;
+    match response.public_problem(|problem: &mut AdvisoryProblem| &mut problem.common) {
+        Ok(problem) => Box::new(problem).into(),
+        Err(error) if matches!(status, 401 | 403) => error.into(),
+        Err(_) => AdvisoryError::Http {
+            status,
+            retry_after_seconds,
+        },
+    }
+}
+
 impl AdvisoryApi for ApiClient {
     async fn advisory(
         &self,
         request: AdvisoryRequest<'_>,
     ) -> Result<AdvisoryReport, AdvisoryError> {
         let first = request.after.is_none();
-        let projects = first && !request.source_only && request.id.starts_with("GHSA-");
+        let projects = first && request.id.starts_with("GHSA-");
         let metadata = first && request.detailed;
         let max = if projects { 7 } else { 8 };
         if request.limit.is_some_and(|n| !(1..=max).contains(&n)) {
@@ -140,18 +144,7 @@ impl AdvisoryApi for ApiClient {
         }
         let response = self.send(call, "GET", url.path()).await?;
         if !response.status.is_success() {
-            let status = response.status.as_u16();
-            let retry_after_seconds = response.retry_after_seconds;
-            let problem = response
-                .public_problem(|problem: &mut AdvisoryProblem| &mut problem.common)
-                .map_err(|error| match status {
-                    401 | 403 => AdvisoryError::Transport(error),
-                    _ => AdvisoryError::Http {
-                        status,
-                        retry_after_seconds,
-                    },
-                })?;
-            return Err(Box::new(problem).into());
+            return Err(advisory_error(response));
         }
         let report: AdvisoryReport =
             serde_json::from_slice(&response.bytes).map_err(|_| ApiError::MalformedResponse)?;

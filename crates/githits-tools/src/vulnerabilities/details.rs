@@ -3,13 +3,12 @@ use super::{
     RelatedAdvisories, VulnerabilityAdvisory, VulnerabilityOutcome,
     text::{severity_label, wrap_words},
 };
-use crate::publications::publisher_name;
+use crate::publications::{publisher, publisher_name};
 use crate::{ApiError, ToolError, sanitize};
-use futures_util::{StreamExt, stream::FuturesUnordered};
-use githits_api::VulnerabilityPublication;
+use futures_util::future::try_join_all;
 use githits_api::advisory::{
-    AdvisoryApi, AdvisoryError, AdvisoryReport, AdvisoryRequest, ContentSafety, Reference,
-    Severity, SourceAdvisory, SourceMetadata,
+    AdvisoryError, AdvisoryReportId, AdvisoryReportProblem, AdvisoryReportResult,
+    AdvisoryReportsApi, MAX_ADVISORY_REPORTS, OriginalReport,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -27,220 +26,118 @@ struct SourceError {
     message: String,
     retryable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     retry_after_seconds: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resets_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     timeout_ms: Option<u128>,
 }
 
-type SourceResult = Result<Option<SourceReport>, SourceError>;
-
-/// The record a finding cites. The API returns OSV records in full. Of another
-/// publisher's record it does not send the credits, schema version or content
-/// normalization, so those are unknown here, not empty.
-struct SourceReport {
-    id: String,
-    aliases: Vec<String>,
-    aliases_truncated: bool,
-    url: String,
-    summary: Option<String>,
-    details: Option<String>,
-    details_truncated: bool,
-    published_at: Option<String>,
-    modified_at: Option<String>,
-    withdrawn_at: Option<String>,
-    /// Upper-case state of a record that is no longer active.
-    inactive: Option<String>,
-    severity: Vec<Severity>,
-    severity_truncated: bool,
-    references: Vec<Reference>,
-    references_truncated: bool,
-    metadata: Option<SourceMetadata>,
-    content_safety: Option<ContentSafety>,
-    /// The publisher of a record that the API does not send in full, as text
-    /// names it.
-    partial: Option<String>,
-}
-
-impl From<SourceAdvisory> for SourceReport {
-    fn from(s: SourceAdvisory) -> Self {
+impl SourceError {
+    fn new(code: &str, retryable: bool) -> Self {
         Self {
-            id: s.osv_id,
-            aliases: s.aliases,
-            aliases_truncated: false,
-            url: s.source_url,
-            summary: s.summary,
-            details: s.details,
-            details_truncated: false,
-            published_at: s.published_at,
-            modified_at: Some(s.modified_at),
-            inactive: s.withdrawn_at.is_some().then(|| "WITHDRAWN".into()),
-            withdrawn_at: s.withdrawn_at,
-            severity: s.severity,
-            severity_truncated: false,
-            references: s.references,
-            references_truncated: false,
-            metadata: s.source_metadata,
-            content_safety: Some(s.content_safety),
-            partial: None,
+            code: code.into(),
+            message: format!("Current source record unavailable ({code})."),
+            retryable,
+            reason: None,
+            retry_after_seconds: None,
+            resets_at: None,
+            timeout_ms: None,
         }
     }
 }
 
-const CVE_LIST: &str = "cve_list";
-/// JSON keys of an OSV report that the API does not send for other publishers.
-const PARTIAL_UNAVAILABLE: [&str; 5] = [
-    "schemaVersion",
-    "relatedIds",
-    "upstreamIds",
-    "credits",
-    "contentSafety",
-];
-
-/// Which record of an advisory ID a finding cites. Findings of one report can
-/// share an ID and cite different records.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Cited {
-    Osv,
-    CveList,
+impl From<AdvisoryReportProblem> for SourceError {
+    fn from(problem: AdvisoryReportProblem) -> Self {
+        let common = problem.common;
+        Self {
+            message: common.detail,
+            reason: problem.reason,
+            resets_at: common.resets_at,
+            ..Self::new(&common.code, common.retryable == Some(true))
+        }
+    }
 }
+
+type SourceResult = Result<OriginalReport, Box<SourceError>>;
 
 struct Entry {
     id: String,
+    /// The source that the finding names.
+    source: String,
     label: String,
-    cited: Cited,
 }
 
-impl Cited {
-    /// The CVE List only when a finding names no other source. The OSV record
-    /// of the ID, if there is one, is then not the evidence of the finding and
-    /// can contradict it, for example on severity.
-    fn by(publications: &[VulnerabilityPublication]) -> Self {
-        let only_cve_list = !publications.is_empty()
-            && publications
-                .iter()
-                .all(|p| p.source.eq_ignore_ascii_case(CVE_LIST));
-        if only_cve_list {
-            Self::CveList
-        } else {
-            Self::Osv
-        }
+/// The name of a source in text. GitHub also publishes reviewed advisories,
+/// which those of a project are not.
+fn source_name(source: &str) -> &str {
+    match source {
+        "github_project" => "GitHub project",
+        other => publisher_name(other),
     }
 }
 
-/// The record of `id` in the combined advisory of a response, from `publisher`
-/// if given. The text and dates are those of the representative record, so no
-/// other record can be shown with them.
-fn combined_report(
-    id: &str,
-    response: &AdvisoryReport,
-    publisher: Option<&str>,
-) -> Option<SourceReport> {
-    let advisory = response.advisory_result.as_ref()?.advisory.as_ref()?;
-    let record = advisory.advisory_publications.entries.iter().find(|p| {
-        p.representative
-            && p.original_id == id
-            && publisher.is_none_or(|name| p.source_publisher == name)
-    })?;
-    Some(SourceReport {
-        id: record.original_id.clone(),
-        aliases: advisory.aliases.clone(),
-        aliases_truncated: advisory.aliases_truncated,
-        url: record.url.clone(),
-        // The API repeats the text as the summary of a record without a title.
-        summary: advisory
-            .summary
-            .clone()
-            .filter(|summary| advisory.details.as_ref() != Some(summary)),
-        details: advisory.details.clone(),
-        details_truncated: advisory.details_truncated,
-        published_at: advisory.published_at.clone(),
-        modified_at: advisory.modified_at.clone(),
-        withdrawn_at: None,
-        inactive: (record.state != "active").then(|| record.state.to_ascii_uppercase()),
-        severity: record
-            .severity
-            .iter()
-            .map(|s| Severity {
-                r#type: s.r#type.clone(),
-                score: s.score.clone(),
-                source: s.source.clone(),
-            })
-            .collect(),
-        severity_truncated: record.severity_truncated,
-        references: record.references.clone(),
-        references_truncated: record.references_truncated,
-        metadata: None,
-        content_safety: None,
-        partial: Some(match record.source_publisher.as_str() {
-            // GitHub also publishes reviewed advisories, which these are not.
-            "github_project" => "GitHub project".to_owned(),
-            code => publisher_name(code).to_owned(),
-        }),
-    })
-}
-
-fn unavailable(code: &str, retryable: bool, retry_after_seconds: Option<u64>) -> SourceResult {
-    if code == "NOT_FOUND" {
-        return Ok(None);
+/// JSON keys that reports of a source never fill, so that an empty list would
+/// be a claim.
+fn unavailable_fields(source: &str) -> &'static [&'static str] {
+    match source {
+        "osv" => &[],
+        "cve_list" => &["aliases", "relatedIds", "upstreamIds"],
+        "packagist" => &["relatedIds", "upstreamIds", "severity", "credits"],
+        _ => &["relatedIds", "upstreamIds"],
     }
-    Err(SourceError {
-        code: code.into(),
-        message: format!("Current source record unavailable ({code})."),
-        retryable,
-        retry_after_seconds,
-        timeout_ms: None,
-    })
 }
 
-/// The cited records of one ID, all from the same response.
-fn source_results(
-    id: &str,
-    cited: &[Cited],
-    response: Result<AdvisoryReport, AdvisoryError>,
-) -> Result<Vec<SourceResult>, ToolError> {
+/// What the reports of these sources never say.
+fn source_limits(sources: &BTreeSet<&str>) -> String {
+    let mut limits = Vec::new();
+    if sources.iter().any(|source| *source != "osv") {
+        limits.push("Only OSV reports list related and upstream IDs.");
+    }
+    if sources.contains("cve_list") {
+        limits.push("CVE List reports do not list aliases.");
+    }
+    if sources.contains("packagist") {
+        limits.push("Packagist reports have no severity or credits.");
+    }
+    limits.join(" ")
+}
+
+/// The report that a finding cites. OSV can answer with that of an alias.
+fn cited(id: AdvisoryReportId<'_>, result: AdvisoryReportResult) -> SourceResult {
+    let report = result.map_err(|problem| Box::new((*problem).into()))?;
+    if report.id == id.advisory_id {
+        return Ok(report);
+    }
+    Err(Box::new(SourceError {
+        message: format!(
+            "{} has no report with this ID, only {}.",
+            source_name(id.source),
+            report.id
+        ),
+        ..SourceError::new("NOT_FOUND", false)
+    }))
+}
+
+/// Why a whole request failed. Only access errors also fail the assessment.
+fn request_error(error: AdvisoryError) -> Result<SourceError, ToolError> {
     let fatal = |e| crate::error::source_transport(e, "Invalid advisory source response.");
-    let failure = match response {
-        Ok(mut report) => {
-            return cited
-                .iter()
-                .map(|cited| {
-                    let failed = report.diagnostics.iter().find(|d| d.section == "advisory");
-                    let record = match cited {
-                        Cited::CveList => combined_report(id, &report, Some(CVE_LIST)),
-                        Cited::Osv => match report.advisory.take() {
-                            Some(record) if record.osv_id == id => Some(record.into()),
-                            // OSV has no record of this ID, only of an alias at
-                            // most, so the finding rests on another original.
-                            // After a failed read it can still rest on OSV.
-                            _ if failed.is_none_or(|d| d.code == "NOT_FOUND") => {
-                                combined_report(id, &report, None)
-                            }
-                            _ => None,
-                        },
-                    };
-                    Ok(match (record, failed) {
-                        (None, Some(d)) => unavailable(&d.code, d.retryable, None),
-                        (record, _) => Ok(record),
-                    })
-                })
-                .collect();
+    Ok(match error {
+        AdvisoryError::Transport(ApiError::Connect | ApiError::Network) => {
+            SourceError::new("UPSTREAM_ERROR", true)
         }
-        Err(AdvisoryError::Transport(ApiError::Connect | ApiError::Network)) => {
-            unavailable("UPSTREAM_ERROR", true, None)
+        AdvisoryError::Transport(ApiError::RequestDeadline(duration)) => SourceError {
+            timeout_ms: Some(duration.as_millis()),
+            ..SourceError::new("TIMEOUT", true)
+        },
+        AdvisoryError::Transport(ApiError::Timeout) => SourceError::new("TIMEOUT", true),
+        AdvisoryError::Transport(ApiError::MalformedResponse) => {
+            SourceError::new("UPSTREAM_ERROR", false)
         }
-        Err(AdvisoryError::Transport(ApiError::RequestDeadline(duration))) => {
-            unavailable("TIMEOUT", true, None).map_err(|error| SourceError {
-                timeout_ms: Some(duration.as_millis()),
-                ..error
-            })
-        }
-        Err(AdvisoryError::Transport(ApiError::Timeout)) => unavailable("TIMEOUT", true, None),
-        // One unreadable record says nothing about the other findings.
-        Err(AdvisoryError::Transport(ApiError::MalformedResponse)) => {
-            unavailable("UPSTREAM_ERROR", false, None)
-        }
-        Err(AdvisoryError::Transport(e)) => return Err(fatal(e)),
-        Err(AdvisoryError::Problem(problem)) => {
+        AdvisoryError::Transport(e) => return Err(fatal(e)),
+        AdvisoryError::Problem(problem) => {
             let p = problem.common;
             match p.status {
                 401 => return Err(fatal(ApiError::Unauthenticated)),
@@ -248,32 +145,49 @@ fn source_results(
                     return Err(fatal(ApiError::TermsAcceptanceRequired(Box::new(p))));
                 }
                 403 => return Err(fatal(ApiError::Forbidden)),
-                _ => unavailable(
-                    &p.code,
-                    p.retryable.unwrap_or(p.status == 429 || p.status >= 500),
-                    p.retry_after_seconds,
-                ),
+                _ => SourceError {
+                    retry_after_seconds: p.retry_after_seconds,
+                    resets_at: p.resets_at,
+                    ..SourceError::new(
+                        &p.code,
+                        p.retryable.unwrap_or(p.status == 429 || p.status >= 500),
+                    )
+                },
             }
         }
-        Err(AdvisoryError::Http {
+        AdvisoryError::Http {
             status,
             retry_after_seconds,
-        }) => {
-            let code = match status {
-                404 => "NOT_FOUND",
-                429 => "RATE_LIMITED",
-                _ => "UPSTREAM_ERROR",
-            };
-            unavailable(code, status == 429 || status >= 500, retry_after_seconds)
+        } => SourceError {
+            retry_after_seconds,
+            ..SourceError::new(
+                if status == 429 {
+                    "RATE_LIMITED"
+                } else {
+                    "UPSTREAM_ERROR"
+                },
+                status == 429 || status >= 500,
+            )
+        },
+    })
+}
+
+/// The results of one request, in the order of `ids`.
+async fn read(
+    api: &impl AdvisoryReportsApi,
+    ids: &[AdvisoryReportId<'_>],
+) -> Result<Vec<SourceResult>, ToolError> {
+    match api.advisory_reports(ids).await {
+        Ok(results) => Ok(ids
+            .iter()
+            .zip(results)
+            .map(|(id, result)| cited(*id, result))
+            .collect()),
+        Err(error) => {
+            let error = Box::new(request_error(error)?);
+            Ok(ids.iter().map(|_| Err(error.clone())).collect())
         }
-    };
-    Ok(cited
-        .iter()
-        .map(|_| match &failure {
-            Err(error) => Err(error.clone()),
-            Ok(_) => Ok(None),
-        })
-        .collect())
+    }
 }
 
 #[derive(Default)]
@@ -283,82 +197,71 @@ pub(super) struct Sources {
     related: Vec<Entry>,
     /// The report has a related list, which can be empty.
     has_related: bool,
-    reports: HashMap<(String, Cited), SourceResult>,
+    /// By advisory ID and source.
+    reports: HashMap<(String, String), SourceResult>,
 }
 
 impl Sources {
     pub(super) async fn load(
-        api: &impl AdvisoryApi,
+        api: &impl AdvisoryReportsApi,
         direct: &[VulnerabilityAdvisory],
-        bundled: Vec<(&String, &[VulnerabilityPublication])>,
+        bundled: Vec<(&String, &String)>,
         related: Option<&RelatedAdvisories>,
     ) -> Result<Self, ToolError> {
-        let mut sources = Self::default();
-        for row in direct {
-            let status = match row.assessment_status.as_str() {
-                "affected" => "affects this version",
-                "non_affecting" => "non-affecting",
-                other => other,
-            };
-            sources.direct.push(Entry {
-                id: row.osv_id.clone(),
-                label: format!("{}; {status}", severity_label(row)),
-                cited: Cited::by(&row.advisory_publications),
-            });
-        }
-        for (id, publications) in bundled {
-            sources.bundled.push(Entry {
-                id: id.clone(),
-                label: "Affects bundled components".into(),
-                cited: Cited::by(publications),
-            });
-        }
-        if let Some(related) = related {
-            sources.has_related = true;
-            for row in &related.entries {
-                sources.related.push(Entry {
-                    id: row.osv_id.clone(),
-                    label: "Related; package applicability unproved".into(),
-                    cited: Cited::by(&row.advisory_publications),
-                });
-            }
-        }
-        // Each ID is read once, whatever its findings cite.
+        let entry = |id: &String, source: &String, label: String| Entry {
+            id: id.clone(),
+            source: source.clone(),
+            label,
+        };
+        let mut sources = Self {
+            direct: direct
+                .iter()
+                .map(|row| {
+                    let status = match row.assessment_status.as_str() {
+                        "affected" => "affects this version",
+                        "non_affecting" => "non-affecting",
+                        other => other,
+                    };
+                    let label = format!("{}; {status}", severity_label(row));
+                    entry(&row.osv_id, &row.advisory_source, label)
+                })
+                .collect(),
+            bundled: bundled
+                .into_iter()
+                .map(|(id, source)| entry(id, source, "Affects bundled components".into()))
+                .collect(),
+            related: related
+                .iter()
+                .flat_map(|related| &related.entries)
+                .map(|row| {
+                    let label = "Related; package applicability unproved".into();
+                    entry(&row.osv_id, &row.advisory_source, label)
+                })
+                .collect(),
+            has_related: related.is_some(),
+            reports: HashMap::new(),
+        };
+        // A report that several findings cite is read once.
         let mut seen = HashSet::new();
-        let mut cited: HashMap<&str, Vec<Cited>> = HashMap::new();
-        let mut requests = Vec::new();
-        for entry in sources
+        let wanted: Vec<_> = sources
             .direct
             .iter()
             .chain(&sources.bundled)
             .chain(&sources.related)
-        {
-            if !seen.insert((entry.id.as_str(), entry.cited)) {
-                continue;
-            }
-            let records = cited.entry(&entry.id).or_default();
-            if records.is_empty() {
-                requests.push(AdvisoryRequest::source(&entry.id).map_err(|_| super::malformed())?);
-            }
-            records.push(entry.cited);
-        }
-        // A short group bounds in-flight reads. All futures live inside the
-        // request, so a fatal response cancels the rest on return.
-        let mut requests = requests.into_iter();
-        while !requests.as_slice().is_empty() {
-            let mut pending = requests
-                .by_ref()
-                .take(4)
-                .map(|request| async move { (request.id(), api.advisory(request).await) })
-                .collect::<FuturesUnordered<_>>();
-            while let Some((id, response)) = pending.next().await {
-                let records = &cited[id];
-                let results = source_results(id, records, response)?;
-                for (cited, result) in records.iter().zip(results) {
-                    sources.reports.insert((id.to_owned(), *cited), result);
-                }
-            }
-        }
+            .map(|entry| AdvisoryReportId {
+                advisory_id: &entry.id,
+                source: &entry.source,
+            })
+            .filter(|id| seen.insert(*id))
+            .collect();
+        // Most reports take one request. A fatal error drops the others at once.
+        let requests = wanted.chunks(MAX_ADVISORY_REPORTS);
+        let read = try_join_all(requests.map(|ids| read(api, ids))).await?;
+        sources.reports = wanted
+            .iter()
+            .map(|id| (id.advisory_id.to_owned(), id.source.to_owned()))
+            .zip(read.into_iter().flatten())
+            .collect();
         Ok(sources)
     }
 
@@ -381,48 +284,31 @@ impl Sources {
     }
 
     fn report(&self, entry: &Entry) -> &SourceResult {
-        &self.reports[&(entry.id.clone(), entry.cited)]
+        &self.reports[&(entry.id.clone(), entry.source.clone())]
     }
 
     fn source_json(&self, entry: &Entry) -> Value {
-        let mut row = json!({"advisoryId":entry.id,"source":null});
+        let mut row = json!({
+            "advisoryId":entry.id,"advisorySource":publisher(&entry.source),"source":null,
+        });
         match self.report(entry) {
-            Ok(Some(s)) => {
+            Ok(s) => {
                 let mut source = json!({
                     "osvId":s.id,"aliases":s.aliases,"sourceUrl":s.url,
                     "summary":s.summary,"details":s.details,"publishedAt":s.published_at,"modifiedAt":s.modified_at,
-                    "withdrawnAt":s.withdrawn_at,"severity":s.severity,"references":s.references,
+                    "withdrawnAt":s.withdrawn_at,"relatedIds":s.related_ids,"upstreamIds":s.upstream_ids,
+                    "credits":s.credits,"severity":s.severity,"references":s.references,
+                    "contentSafety":s.content_safety,
                 });
-                if let Some(safety) = &s.content_safety {
-                    source["contentSafety"] = json!(safety);
-                }
-                if let Some(m) = &s.metadata {
-                    source["schemaVersion"] = json!(m.schema_version);
-                    source["relatedIds"] = json!(m.related_ids);
-                    source["upstreamIds"] = json!(m.upstream_ids);
-                    source["credits"] = json!(m.credits);
-                }
-                if s.partial.is_some() {
-                    source["unavailableFields"] = json!(PARTIAL_UNAVAILABLE);
-                }
-                if s.withdrawn_at.is_none()
-                    && let Some(state) = &s.inactive
-                {
-                    source["state"] = json!(state);
-                }
-                for (key, cut) in [
-                    ("aliasesTruncated", s.aliases_truncated),
-                    ("detailsTruncated", s.details_truncated),
-                    ("severityTruncated", s.severity_truncated),
-                    ("referencesTruncated", s.references_truncated),
-                ] {
-                    if cut {
-                        source[key] = json!(true);
+                let unavailable = unavailable_fields(&entry.source);
+                if !unavailable.is_empty() {
+                    for key in unavailable {
+                        source.as_object_mut().unwrap().remove(*key);
                     }
+                    source["unavailableFields"] = json!(unavailable);
                 }
                 row["source"] = source;
             }
-            Ok(None) => {}
             Err(e) => row["error"] = json!(e),
         }
         row
@@ -448,49 +334,40 @@ impl Sources {
             "  ",
         )];
         // Once for the section: a report can have dozens of these records.
-        let partial: BTreeSet<_> = entries
-            .iter()
-            .filter_map(|e| self.report(e).as_ref().ok()?.as_ref()?.partial.as_deref())
-            .collect();
-        if !partial.is_empty() {
-            let mut publishers = Vec::from_iter(partial);
-            let last = publishers.pop().unwrap_or_default();
-            let publishers = match publishers.as_slice() {
-                [] => last.to_owned(),
-                others => format!("{} and {last}", others.join(", ")),
-            };
-            sections.push(wrap_words(
-                &format!("Related and upstream IDs and credits are not available for {publishers} records."),
-                width,
-                "",
-                "  ",
-            ));
+        let limits = source_limits(
+            &entries
+                .iter()
+                .filter(|entry| self.report(entry).is_ok())
+                .map(|entry| entry.source.as_str())
+                .collect(),
+        );
+        if !limits.is_empty() {
+            sections.push(wrap_words(&limits, width, "", "  "));
         }
         for (i, entry) in entries.iter().enumerate() {
             let label = &entry.label;
             let report = self.report(entry);
-            let source = report.as_ref().ok().and_then(Option::as_ref);
-            let name = source.map_or(&entry.id, |s| &s.id);
-            let inactive = source
-                .and_then(|s| s.inactive.as_ref())
-                .map(|state| format!(" [{state}]"))
-                .unwrap_or_default();
+            let withdrawn = match report {
+                Ok(s) if s.withdrawn_at.is_some() => " [WITHDRAWN]",
+                _ => "",
+            };
             let mut lines = vec![wrap_words(
                 &format!(
-                    "[{}/{}] {name} | Assessment: {label}{inactive}",
+                    "[{}/{}] {} | {} | Assessment: {label}{withdrawn}",
                     i + 1,
-                    entries.len()
+                    entries.len(),
+                    entry.id,
+                    source_name(&entry.source)
                 ),
                 width,
                 "",
                 "  ",
             )];
             match report {
-                Ok(Some(s)) => render(&mut lines, s, width),
-                Ok(None) => lines.push("  Current source record unavailable.".into()),
+                Ok(s) => render(&mut lines, s, width),
                 Err(e) => lines.push(wrap_words(
                     &format!(
-                        "{} {}{}",
+                        "{} {}{}{}",
                         e.message,
                         if e.retryable {
                             "Retryable."
@@ -499,6 +376,10 @@ impl Sources {
                         },
                         e.retry_after_seconds
                             .map(|s| format!(" Retry after {s}s."))
+                            .unwrap_or_default(),
+                        e.resets_at
+                            .as_ref()
+                            .map(|time| format!(" Resets at {time}."))
                             .unwrap_or_default()
                     ),
                     width,
@@ -512,7 +393,7 @@ impl Sources {
     }
 }
 
-fn render(lines: &mut Vec<String>, s: &SourceReport, width: usize) {
+fn render(lines: &mut Vec<String>, s: &OriginalReport, width: usize) {
     let line = |value: &str, indent: &str| {
         wrap_words(
             &value.replace(['\n', '\r', '\t'], " "),
@@ -529,37 +410,30 @@ fn render(lines: &mut Vec<String>, s: &SourceReport, width: usize) {
     if let Some(date) = &s.published_at {
         add(&format!("Published: {date}"));
     }
-    if let Some(date) = &s.modified_at {
-        add(&format!("Modified: {date}"));
-    }
+    add(&format!("Modified: {}", s.modified_at));
     if let Some(date) = &s.withdrawn_at {
         add(&format!("Withdrawn: {date}"));
     }
     if !s.aliases.is_empty() {
         add(&format!("Aliases: {}", s.aliases.join(", ")));
     }
-    if s.aliases_truncated {
-        add("The advisory has more aliases.");
+    for (label, ids) in [("Related", &s.related_ids), ("Upstream", &s.upstream_ids)] {
+        if !ids.is_empty() {
+            add(&format!("{label} IDs: {}", ids.join(", ")));
+        }
     }
-    if let Some(m) = &s.metadata {
-        for (label, ids) in [("Related", &m.related_ids), ("Upstream", &m.upstream_ids)] {
-            if !ids.is_empty() {
-                add(&format!("{label} IDs: {}", ids.join(", ")));
-            }
-        }
-        if !m.credits.is_empty() {
-            add("Credits:");
-        }
-        for credit in &m.credits {
-            let kind = credit
-                .r#type
-                .as_ref()
-                .map(|t| format!(" [{t}]"))
-                .unwrap_or_default();
-            lines.push(line(&format!("{}{kind}", credit.name), "    "));
-            for contact in credit.contact.iter().filter(|v| !v.is_empty()) {
-                lines.push(line(contact, "      "));
-            }
+    if !s.credits.is_empty() {
+        add("Credits:");
+    }
+    for credit in &s.credits {
+        let kind = credit
+            .r#type
+            .as_ref()
+            .map(|t| format!(" [{t}]"))
+            .unwrap_or_default();
+        lines.push(line(&format!("{}{kind}", credit.name), "    "));
+        for contact in credit.contact.iter().filter(|v| !v.is_empty()) {
+            lines.push(line(contact, "      "));
         }
     }
     if let Some(body) = s.details.as_deref().filter(|s| !s.is_empty()) {
@@ -571,9 +445,6 @@ fn render(lines: &mut Vec<String>, s: &SourceReport, width: usize) {
             } else {
                 format!("  {clean}")
             });
-        }
-        if s.details_truncated {
-            lines.push("  The text continues in the source record.".into());
         }
     } else {
         lines.push("  No advisory text supplied by source.".into());
@@ -589,9 +460,6 @@ fn render(lines: &mut Vec<String>, s: &SourceReport, width: usize) {
             "  ",
         ));
     }
-    if s.severity_truncated {
-        lines.push("  The source record has more severity entries.".into());
-    }
     if !s.references.is_empty() {
         lines.push("  References:".into());
     }
@@ -605,12 +473,8 @@ fn render(lines: &mut Vec<String>, s: &SourceReport, width: usize) {
             "    ",
         ));
     }
-    if s.references_truncated {
-        lines.push("    The source record has more references.".into());
-    }
-    if let Some(safety) = &s.content_safety
-        && (safety.filtered || !safety.modifications.is_empty())
-    {
+    let safety = &s.content_safety;
+    if safety.filtered || !safety.modifications.is_empty() {
         let status = if safety.filtered {
             "modified"
         } else {
@@ -641,15 +505,7 @@ mod tests {
             ),
             (ApiError::Timeout, None),
         ] {
-            let mut results = source_results(
-                "fixture",
-                &[Cited::Osv],
-                Err(AdvisoryError::Transport(error)),
-            )
-            .unwrap();
-            let Some(Err(error)) = results.pop() else {
-                panic!("missing diagnostic");
-            };
+            let error = request_error(AdvisoryError::Transport(error)).unwrap();
             let value = json!(error);
             assert_eq!(value["code"], "TIMEOUT");
             assert_eq!(value["retryable"], true);

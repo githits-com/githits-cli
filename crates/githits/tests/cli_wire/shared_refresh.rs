@@ -7,6 +7,7 @@ struct Fixture {
 }
 
 const REJECTION: &str = r#"{"code":"AUTHENTICATION_REQUIRED","detail":"Sign in."}"#;
+const REPORTS: &str = "POST /v1/vulnerabilities/reports/batch ";
 const ROTATED: &str = r#"{"access_token":"fake-fresh-access","refresh_token":"fake-fresh-refresh","expires_in":3600}"#;
 
 impl Fixture {
@@ -34,10 +35,14 @@ impl Fixture {
     }
 
     fn request(&self, prefix: &str, fresh: bool) -> TcpStream {
+        self.request_text(prefix, fresh).0
+    }
+
+    fn request_text(&self, prefix: &str, fresh: bool) -> (TcpStream, String) {
         let mut socket = accept_fixture_client(&self.listener);
         let request = read_request(&mut socket);
         assert!(request.starts_with(prefix), "expected {prefix}");
-        if prefix.starts_with("GET /v1/") {
+        if prefix.contains(" /v1/") {
             let bearer = if fresh {
                 "Bearer fake-fresh-access"
             } else {
@@ -45,7 +50,7 @@ impl Fixture {
             };
             assert!(request_header(&request, "authorization") == Some(bearer));
         }
-        socket
+        (socket, request)
     }
 
     fn exchange(&self) -> TcpStream {
@@ -54,6 +59,7 @@ impl Fixture {
         self.request("POST /token ", false)
     }
 
+    /// A report whose sources take two requests, which are then both open.
     fn sources(&self) -> (std::process::Child, TcpStream, TcpStream) {
         let child = self
             .command()
@@ -61,24 +67,26 @@ impl Fixture {
             .spawn()
             .unwrap();
         let mut summary = self.request("GET /v1/", false);
-        let entries=["GHSA-x","GHSA-y"].map(|id|json!({"osv_id":id,"duplicate_ids":[],
-            "affects_inspected_version":true,"assessment_status":"affected","assessment_reasons":[],"matched_affected_version_ranges":[]}));
+        let entries: Vec<_> = (0..101).map(|n| {
+            json!({"advisory_source":"osv","osv_id":format!("GHSA-{n}"),"duplicate_ids":[],
+            "affects_inspected_version":true,"assessment_status":"affected","assessment_reasons":[],"matched_affected_version_ranges":[]})
+        }).collect();
         let body = json!({
             "package":{"registry":"npm","name":"fixture","version":"1"},
             "filters":{"advisory_scope":"affected","include_withdrawn":false,"include_bundled_only_findings":false},
             "vulnerabilities":{
-                "summary":{"affected_vulnerability_count":2,"regular_affected_vulnerability_count":2,
+                "summary":{"affected_vulnerability_count":101,"regular_affected_vulnerability_count":101,
                     "bundled_group_count":0,"bundled_advisory_count":0,"non_affecting_vulnerability_count":0,
-                    "all_vulnerability_count":2,"unknown_vulnerability_count":0,"assessment_status":"affected",
+                    "all_vulnerability_count":101,"unknown_vulnerability_count":0,"assessment_status":"affected",
                     "assessment_reasons":[],"current_version_affected":true},
-                "bundled":{"groups":[]},"advisories":{"entries":entries,"page_info":{"total_count":2,"has_next_page":false}}
+                "bundled":{"groups":[]},"advisories":{"entries":entries,"page_info":{"total_count":101,"has_next_page":false}}
             }
         });
         respond(&mut summary, "200 OK", &body.to_string());
         (
             child,
-            self.request("GET /v1/vulnerabilities/", false),
-            self.request("GET /v1/vulnerabilities/", false),
+            self.request(REPORTS, false),
+            self.request(REPORTS, false),
         )
     }
 
@@ -183,11 +191,28 @@ fn cli_reuses_unsaved_rotation_for_queued_and_late_rejections() {
         }
         respond(&mut exchange, "200 OK", ROTATED);
         for i in 0..2 {
-            let mut retry = fixture.request("GET /v1/vulnerabilities/", true);
+            let (mut retry, request) = fixture.request_text(REPORTS, true);
+            let (_, body) = request.split_once("\r\n\r\n").unwrap();
+            let body: Value = serde_json::from_str(body).unwrap();
+            let results: Vec<_> = body["reports"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .enumerate()
+                .map(|(index, report)| {
+                    json!({"index":index,"report":{
+                        "id":report["advisory_id"],"url":"https://example.test","aliases":[],
+                        "related_ids":[],"upstream_ids":[],"summary":null,"details":null,
+                        "published_at":null,"modified_at":"2026-01-01","withdrawn_at":null,
+                        "severity":[],"references":[],"credits":[],
+                        "content_safety":{"filtered":false,"modifications":[]}
+                    }})
+                })
+                .collect();
             respond(
                 &mut retry,
-                "404 Not Found",
-                r#"{"code":"NOT_FOUND","detail":"missing"}"#,
+                "200 OK",
+                &json!({"results":results}).to_string(),
             );
             if i == 0 && late {
                 respond(&mut second, "401 Unauthorized", REJECTION);
@@ -238,7 +263,7 @@ fn a_rejected_report_page_repeats_alone() {
                     "assessment_reasons":[],"current_version_affected":true},
                 "bundled":{"groups":[]},
                 "advisories":{
-                    "entries":[{"osv_id":id,"duplicate_ids":[],"affects_inspected_version":true,
+                    "entries":[{"advisory_source":"osv","osv_id":id,"duplicate_ids":[],"affects_inspected_version":true,
                         "assessment_status":"affected","assessment_reasons":[],"matched_affected_version_ranges":[]}],
                     "page_info":{"total_count":3,"has_next_page":next.is_some(),"end_cursor":next}
                 }

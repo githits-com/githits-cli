@@ -907,7 +907,7 @@ async fn detailed_overview_projects_license_and_history_without_claiming_release
     let mut fixture: Value = serde_json::from_str(MINIMAL).unwrap();
     fixture["security"] = json!({"selected_version_affected":false,"affected_vulnerability_count":0,"assessment_status":"non_affecting","unknown_vulnerability_count":0});
     fixture["advisory_history"] = json!({"total":4,"recent":[
-        {"osv_id":"GHSA-one","severity_score":9.0,"published_at":"2026-01-03T02:03:04Z","summary":"a\u{1b}[31m"},
+        {"advisory_source":"osv","osv_id":"GHSA-one","severity_score":9.0,"published_at":"2026-01-03T02:03:04Z","summary":"a\u{1b}[31m"},
         {"severity_score":0,"summary":"no score"},{}
     ]});
     let release = &mut fixture["selected_version"];
