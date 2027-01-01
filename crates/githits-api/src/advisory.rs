@@ -272,7 +272,7 @@ pub struct Severity {
     pub source: Option<String>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Reference {
     pub r#type: String,
     #[serde(deserialize_with = "Deserialize::deserialize")]

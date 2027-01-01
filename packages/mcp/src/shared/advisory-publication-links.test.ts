@@ -32,4 +32,17 @@ describe("AdvisoryPublicationLinks", () => {
       `  [1] GHSA-x (GitHub, OSV), CVE-x (OSV) - ${url}`,
     ]);
   });
+
+  it("names Packagist as the publisher of its advisory", () => {
+    const links = new AdvisoryPublicationLinks();
+    const advisoryId = "GHSA-x";
+    const url = "https://packagist.org/security-advisories/PKSA-x";
+    links.references(advisoryId, [
+      { advisoryId, originalId: "PKSA-x", sourcePublisher: "PACKAGIST", url },
+    ]);
+    expect(links.format(200)).toEqual([
+      "Advisory sources",
+      `  [1] Packagist: ${url}`,
+    ]);
+  });
 });

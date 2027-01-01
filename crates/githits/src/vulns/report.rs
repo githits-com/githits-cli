@@ -2,6 +2,7 @@
 mod publications;
 use super::{Lookup, diagnostic};
 use githits_tools::{advisory::*, parse_registry, supports_vulnerabilities, visible_summary};
+pub(super) use publications::is_served;
 use regex::Regex;
 use serde_json::{Value, json};
 use std::sync::LazyLock;
@@ -161,7 +162,7 @@ fn canonical(c: &AdvisoryResult, verbose: bool) -> Value {
         return out;
     };
     let entries: Vec<_> = a.advisory_publications.entries.iter().map(|p| {
-        let publisher = match p.source_publisher.as_str() { "osv" => "OSV", "cve_list" => "CVE_LIST", "github_project" => "GITHUB_PROJECT", "vcpkg" => "VCPKG", other => other };
+        let publisher = match p.source_publisher.as_str() { "osv" => "OSV", "cve_list" => "CVE_LIST", "github_project" => "GITHUB_PROJECT", "vcpkg" => "VCPKG", "packagist" => "PACKAGIST", other => other };
         let state = match p.state.as_str() { "active" => "ACTIVE", "withdrawn" => "WITHDRAWN", "rejected" => "REJECTED", "removed" => "REMOVED", other => other };
         let mut item = json!({"originalId":p.original_id,"sourcePublisher":publisher,"url":p.url,"state":state,"representative":p.representative});
         if verbose {

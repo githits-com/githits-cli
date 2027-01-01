@@ -6,6 +6,7 @@ fn publisher(p: &Value) -> &str {
     match s(&p["sourcePublisher"]) {
         "CVE_LIST" => "CVE List",
         "GITHUB_PROJECT" => "GitHub",
+        "PACKAGIST" => "Packagist",
         "VCPKG" => "vcpkg",
         other => other,
     }

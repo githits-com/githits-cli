@@ -9,6 +9,7 @@ import {
   renderPublicationLinks,
   renderSourceText,
 } from "./vulns-publication-format.js";
+import { isServedPublication } from "./vulns-publications.js";
 import {
   buildVulnsResponse,
   type VulnsOriginalAffected,
@@ -293,7 +294,9 @@ export function formatVulns(
     }
     if (advisory) {
       if (
-        !canonical?.publications.entries.some((p) => isServedOsv(p, advisory))
+        !canonical?.publications.entries.some((p) =>
+          isServedPublication(p, advisory),
+        )
       )
         add(advisory.url);
       if (advisory.withdrawnAt)
@@ -464,14 +467,6 @@ export function formatVulns(
     }
   }
   return `${lines.map(sanitizeTerminalText).join("\n")}\n`;
-}
-
-/** Publisher and original ID establish identity; publisher URLs may change. */
-function isServedOsv(
-  p: { sourcePublisher: string; originalId: string },
-  advisory: { id: string } | undefined,
-): boolean {
-  return p.sourcePublisher === "OSV" && p.originalId === advisory?.id;
 }
 
 /** The formatter uses one identity rule for heading facts and source-scoped facts. */

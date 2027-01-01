@@ -3060,6 +3060,43 @@ async fn package_and_related_links_prefer_originals_and_share_numbered_reference
 }
 
 #[tokio::test]
+async fn packagist_publications_have_a_readable_name_and_an_uppercase_code() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    const URL: &str = "https://packagist.org/security-advisories/PKSA-x";
+    let mut finding = row("GHSA-x");
+    finding["advisory_publications"] =
+        json!([{"advisory_id":"PKSA-x","source":"packagist","advisory_url":URL}]);
+    let mut regular = page(&[finding], 1, None, false);
+    summary(&mut regular, 1, &[]);
+    for (verbose, label) in [(false, "Packagist"), (true, "[1] Packagist: ")] {
+        let mut args = input("packagist:vendor/fixture@2", Format::Text);
+        args.verbose = Some(verbose);
+        let report = args
+            .prepare()
+            .unwrap()
+            .run(&Fixture::new([Ok(regular.clone())]))
+            .await
+            .unwrap();
+        let text = report.text(VulnerabilityTextOptions {
+            syntax: VulnerabilitySyntax::Cli,
+            verbose,
+            color: false,
+            width: 120,
+        });
+        let line = text.lines().find(|line| line.contains(URL)).unwrap();
+        assert!(line.contains(label), "{text}");
+        let data = report.json();
+        let first = &data["advisories"][0];
+        let cited = if verbose {
+            &first["advisoryPublications"][0]
+        } else {
+            first
+        };
+        assert_eq!(cited["sourcePublisher"], "PACKAGIST");
+    }
+}
+
+#[tokio::test]
 async fn details_keep_current_osv_source_separate_from_package_assessment() {
     use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
     let mut regular = page(&[row("GHSA-x")], 1, None, false);
@@ -3219,6 +3256,25 @@ async fn details_show_the_cve_list_record_of_a_finding_that_cites_only_it() {
         assert!(text.contains("[REJECTED]"));
     }
 
+    // The combined text is that of the representative record, so it is not
+    // shown as the text of a CVE List record that is not representative.
+    let mut finding = row("CVE-x");
+    finding["advisory_publications"] = cited(&["cve_list"]);
+    let mut first = page(&[finding], 1, None, false);
+    summary(&mut first, 1, &[]);
+    let mut response = source("active");
+    let entries = &mut response["advisory_result"]["advisory"]["advisory_publications"]["entries"];
+    entries[0]["representative"] = json!(true);
+    entries[1]["representative"] = json!(false);
+    let mut args = input("npm:fixture@2", Format::Json);
+    args.details = Some(true);
+    let api = Fixture::new([Ok(first), Ok(response)]);
+    let report = args.prepare().unwrap().run(&api).await.unwrap();
+    assert_eq!(
+        report.json()["sourceDetails"][0],
+        json!({"advisoryId":"CVE-x","source":null})
+    );
+
     // Package, bundled and related findings can share an ID and cite different
     // records. All come from the one response that the fixture has for the ID.
     let shared = async |findings: [Option<&[&str]>; 3], format: Format| {
@@ -3335,29 +3391,182 @@ async fn details_show_the_cve_list_record_of_a_finding_that_cites_only_it() {
         assert_eq!(text.matches("cve-vector").count(), 2);
         assert_eq!(text.matches("osv-vector").count(), 1);
         assert_eq!(
-            text.matches("Source schema, related and upstream IDs, credits and content normalization are not available for CVE List records.").count(),
+            text.matches(
+                "Related and upstream IDs and credits are not available for CVE List records."
+            )
+            .count(),
             1
         );
+        // JSON keeps the schema version, which says nothing to a reader.
+        assert!(!text.contains("schema"));
     }
 }
 
+/// OSV can have a CVE but not the GHSA that the finding rests on. The API then
+/// serves the CVE as `advisory` and keeps the GHSA in the combined advisory.
 #[tokio::test]
-async fn source_failures_are_distinct_from_missing_records_and_protocol_errors() {
+async fn details_show_the_original_of_a_finding_when_osv_only_has_an_alias() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    const ID: &str = "GHSA-jj4m-pcr9-qjrm";
+    const ALIAS: &str = "CVE-2026-133749";
+    const URL: &str = "https://github.com/symfony/symfony/security/advisories/GHSA-jj4m-pcr9-qjrm";
+    let publication = |id: &str, publisher: &str, url: &str, representative: bool| {
+        json!({"original_id":id,"source_publisher":publisher,"url":url,"state":"active",
+            "representative":representative,
+            "severity":[{"type":"CVSS_V4","score":format!("{publisher}-vector"),"source":null,"provider":null}],
+            "references":[{"type":"ADVISORY","url":URL}],"affected":[],
+            "severity_truncated":false,"references_truncated":false,"affected_truncated":false})
+    };
+    let served = json!({"requested_id":ID,
+        "advisory":{
+            "osv_id":ALIAS,"summary":"Alias summary","details":"Alias text","source_url":"https://osv.dev/vulnerability/CVE-2026-133749","aliases":[ID],"affected":[],
+            "published_at":"2026-11-25T10:00:00Z","modified_at":"2026-11-26T10:00:00Z","withdrawn_at":null,
+            "source_metadata":{"schema_version":"1.9.3","related_ids":[],"upstream_ids":[],"credits":[]},
+            "content_safety":{"filtered":false,"modifications":[]},"severity":[],"references":[]
+        },
+        "advisory_result":{"status":"found","advisory":{
+            "id":ID,"aliases":[ALIAS],"aliases_truncated":false,
+            "summary":"Programmatic Logins With Guard Skip the checkPostAuth() Method of User Checkers",
+            "details":"### Description\n\nProject text","details_truncated":false,
+            "published_at":"2026-11-25T09:36:07Z","modified_at":"2026-11-25T09:36:07Z",
+            "advisory_publications":{"entries":[
+                publication(ID, "github_project", URL, true),
+                publication(ALIAS, "cve_list", "https://www.cve.org/CVERecord?id=CVE-2026-133749", false),
+                publication(ALIAS, "osv", "https://nvd.nist.gov/vuln/detail/CVE-2026-133749", false)
+            ],"truncated":false}
+        }},
+        "affected_packages":null,"diagnostics":[]});
+    let read = async |served: &Value| {
+        let mut first = page(&[row(ID)], 1, None, false);
+        summary(&mut first, 1, &[]);
+        let mut args = input("npm:fixture@2", Format::Json);
+        args.details = Some(true);
+        let report = args
+            .prepare()
+            .unwrap()
+            .run(&Fixture::new([Ok(first), Ok(served.clone())]))
+            .await
+            .unwrap();
+        assert!(!report.source_failed());
+        let text = report.text(VulnerabilityTextOptions {
+            syntax: VulnerabilitySyntax::Cli,
+            verbose: false,
+            color: false,
+            width: 400,
+        });
+        assert!(!text.contains("Alias text"));
+        (report.json()["sourceDetails"][0]["source"].clone(), text)
+    };
+
+    let (source, text) = read(&served).await;
+    assert_eq!(source["osvId"], ID);
+    assert_eq!(source["sourceUrl"], URL);
+    assert_eq!(source["details"], "### Description\n\nProject text");
+    assert_eq!(source["severity"][0]["score"], "github_project-vector");
+    assert_eq!(source["modifiedAt"], "2026-11-25T09:36:07Z");
+    // The API does not send these, so an empty value would be a claim.
+    assert!(source.get("credits").is_none());
+    assert_eq!(source["unavailableFields"].as_array().unwrap().len(), 5);
+    assert!(text.contains("  Project text"));
+    let note = "Related and upstream IDs and credits are not available for";
+    assert!(text.contains(&format!("{note} GitHub project records.")));
+
+    // One note names every publisher of the section.
+    const CVE: &str = "CVE-2026-1";
+    let mut cited = row(CVE);
+    cited["advisory_publications"] = json!([{"advisory_id":CVE,"original_id":CVE,"source":"cve_list","advisory_url":"https://www.cve.org/CVERecord?id=CVE-2026-1"}]);
+    let mut first = page(&[row(ID), cited], 2, None, false);
+    summary(&mut first, 2, &[]);
+    let mut listed = served.clone();
+    listed["requested_id"] = json!(CVE);
+    listed["advisory"] = Value::Null;
+    listed["advisory_result"]["advisory"]["advisory_publications"]["entries"] =
+        json!([publication(
+            CVE,
+            "cve_list",
+            "https://www.cve.org/CVERecord?id=CVE-2026-1",
+            true
+        )]);
+    let mut args = input("npm:fixture@2", Format::Text);
+    args.details = Some(true);
+    let api = Fixture::new([Ok(first), Ok(listed), Ok(served.clone())]);
+    let report = args.prepare().unwrap().run(&api).await.unwrap();
+    let text = report.text(VulnerabilityTextOptions {
+        syntax: VulnerabilitySyntax::Cli,
+        verbose: false,
+        color: false,
+        width: 400,
+    });
+    assert_eq!(text.matches(note).count(), 1);
+    assert!(text.contains(&format!("{note} CVE List and GitHub project records.")));
+
+    // The same when OSV has neither ID.
+    let mut without_osv = served.clone();
+    without_osv["advisory"] = Value::Null;
+    without_osv["diagnostics"] = json!([{"section":"advisory","code":"NOT_FOUND","message":"missing","retryable":false,"candidate_ids":null,"candidate_ids_truncated":null,"path":null}]);
+    assert_eq!(read(&without_osv).await.0["sourceUrl"], URL);
+
+    // If the OSV read failed, the finding can still rest on the OSV record.
+    without_osv["diagnostics"][0]["code"] = json!("TIMEOUT");
+    without_osv["diagnostics"][0]["retryable"] = json!(true);
+    let mut first = page(&[row(ID)], 1, None, false);
+    summary(&mut first, 1, &[]);
+    let mut args = input("npm:fixture@2", Format::Json);
+    args.details = Some(true);
+    let api = Fixture::new([Ok(first), Ok(without_osv)]);
+    let report = args.prepare().unwrap().run(&api).await.unwrap();
+    assert!(report.source_failed());
+    let record = &report.json()["sourceDetails"][0];
+    assert!(record["source"].is_null());
+    assert_eq!(record["error"]["code"], "TIMEOUT");
+    assert_eq!(record["error"]["retryable"], true);
+
+    // The combined text is that of the representative record. If this is an
+    // alias, the response has no text of the finding's own record.
+    let mut alias_text = served;
+    let entries =
+        &mut alias_text["advisory_result"]["advisory"]["advisory_publications"]["entries"];
+    entries[0]["representative"] = json!(false);
+    entries[1]["representative"] = json!(true);
+    let (source, text) = read(&alias_text).await;
+    assert!(source.is_null());
+    assert!(text.contains("Current source record unavailable."));
+}
+
+#[tokio::test]
+async fn one_unreadable_record_keeps_the_report_and_the_other_records() {
+    let mut first = page(&[row("GHSA-x"), row("GHSA-y")], 2, None, false);
+    summary(&mut first, 2, &[]);
+    let readable = json!({"requested_id":"GHSA-y","advisory":{
+        "osv_id":"GHSA-y","summary":null,"details":"Readable","source_url":"https://example.test/y","aliases":[],"affected":[],"published_at":null,"modified_at":"2026-01-01","withdrawn_at":null,
+        "source_metadata":{"schema_version":"1.9","related_ids":[],"upstream_ids":[],"credits":[]},
+        "content_safety":{"filtered":false,"modifications":[]},"severity":[],"references":[]
+    },"affected_packages":null,"diagnostics":[]});
+    let mut args = input("npm:fixture@2", Format::Json);
+    args.details = Some(true);
+    let api = Fixture::new([Ok(first), Err(ApiError::MalformedResponse), Ok(readable)]);
+    let report = args.prepare().unwrap().run(&api).await.unwrap();
+    assert!(report.source_failed());
+    let data = report.json();
+    assert_eq!(data["advisories"].as_array().unwrap().len(), 2);
+    let records = &data["sourceDetails"];
+    assert!(records[0]["source"].is_null());
+    assert_eq!(records[0]["error"]["code"], "UPSTREAM_ERROR");
+    assert_eq!(records[0]["error"]["retryable"], false);
+    assert_eq!(records[1]["source"]["details"], "Readable");
+}
+
+#[tokio::test]
+async fn source_failures_are_distinct_from_missing_records_and_access_errors() {
     let mut regular = page(&[row("GHSA-x")], 1, None, false);
     summary(&mut regular, 1, &[]);
     let mut args = input("npm:fixture@2", Format::Json);
     args.details = Some(true);
     let query = || input("npm:fixture@2", Format::Json);
-    for failure in [
-        Err(ApiError::MalformedResponse),
-        Err(ApiError::Unauthenticated),
-        Ok(json!({
-            "requested_id":"GHSA-x","advisory":{"osv_id":"other","aliases":[],"summary":null,"details":null,"published_at":null,"modified_at":"today","withdrawn_at":null,"source_url":"https://example.test","severity":[],"references":[],"affected":[],"content_safety":{"filtered":false,"modifications":[]}},"affected_packages":null,"diagnostics":[]
-        })),
-    ] {
+    for failure in [ApiError::Unauthenticated, ApiError::Forbidden] {
         let mut arg = query();
         arg.details = Some(true);
-        let fixture = Fixture::new([Ok(regular.clone()), failure]);
+        let fixture = Fixture::new([Ok(regular.clone()), Err(failure)]);
         assert!(arg.prepare().unwrap().run(&fixture).await.is_err());
     }
     let partial = json!({"requested_id":"GHSA-x","advisory":null,"affected_packages":null,"diagnostics":[{

@@ -87,6 +87,43 @@ describe("publication projection", () => {
       report.advisory!.originalAffected!,
     );
   });
+  it("prints the link of a served Packagist record once and references its payload", async () => {
+    const id = "PKSA-jjqm-t5jj-c2r4";
+    const url = `https://packagist.org/security-advisories/${id}`;
+    const lookup = originalLookup();
+    lookup.requestedId = id;
+    lookup.advisory!.osvId = id;
+    lookup.advisory!.sourceUrl = url;
+    const a = lookup.advisoryResult!.advisory!;
+    a.id = id;
+    Object.assign(a.advisoryPublications.entries[0]!, {
+      sourcePublisher: "PACKAGIST",
+      originalId: id,
+      url,
+    });
+    for (const verbose of [false, true]) {
+      const { result, report } = await reports(lookup, verbose);
+      const text = formatVulns(result, { verbose, width: 120 });
+      expect(text.split(url)).toHaveLength(2);
+      expect(text).toContain(`Packagist: ${url}`);
+      expect(
+        report.advisoryResult!.advisory!.publications.entries[0]!.detailsRef,
+      ).toBe(verbose ? "advisory" : undefined);
+    }
+  });
+  it("keeps the OSV link and payload when another publisher uses the same ID", async () => {
+    const lookup = originalLookup();
+    const p = lookup.advisoryResult!.advisory!.advisoryPublications.entries[0]!;
+    p.sourcePublisher = "CVE_LIST";
+    p.url = "https://www.cve.org/CVERecord?id=CVE-example";
+    const { result, report } = await reports(lookup);
+    expect(
+      report.advisoryResult!.advisory!.publications.entries[0]!.detailsRef,
+    ).toBeUndefined();
+    const text = formatVulns(result, { verbose: true, width: 120 });
+    expect(text.split(lookup.advisory!.sourceUrl)).toHaveLength(2);
+    expect(text).toContain(p.url);
+  });
   it.each(["severity", "references", "affected"] as const)(
     "keeps a differing same-ID %s observation inline",
     async (field) => {
@@ -190,6 +227,20 @@ describe("publication projection", () => {
     expect(full.affected).toEqual([]);
     expect(full.severity).toEqual([]);
     expect(full.references).toEqual([]);
+  });
+  it("names Packagist as a publisher and keeps its code in JSON", async () => {
+    const lookup = canonicalAdvisoryLookup("GHSA-one");
+    const p = lookup.advisoryResult!.advisory!.advisoryPublications.entries[0]!;
+    p.sourcePublisher = "PACKAGIST";
+    p.originalId = "PKSA-one";
+    p.url = "https://packagist.org/security-advisories/PKSA-one";
+    const { report, result } = await reports(lookup);
+    expect(
+      report.advisoryResult!.advisory!.publications.entries[0]!.sourcePublisher,
+    ).toBe("PACKAGIST");
+    expect(formatVulns(result, { verbose: false, width: 120 })).toContain(
+      `Packagist PKSA-one: ${p.url}`,
+    );
   });
   it("folds matching project facts, summary and withdrawal into their publication", async () => {
     const lookup = canonicalAdvisoryLookup("GHSA-one");
