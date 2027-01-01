@@ -2215,8 +2215,7 @@ pub(super) fn wrap_words(value: &str, width: usize, first: &str, continuation: &
             word
         };
         if !line.trim().is_empty() {
-            let labelled = output.is_empty() && is_labelled_url(&line, word);
-            if !labelled && line.width() + 1 + word.width() > width {
+            if !is_labelled_url(&line, word) && line.width() + 1 + word.width() > width {
                 output.push(std::mem::replace(&mut line, continuation.into()));
             } else {
                 line.push(' ');
@@ -2384,7 +2383,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_link_stays_beside_the_label_that_opens_its_line() {
+    fn a_link_stays_beside_its_label() {
         let url = "https://example.test/a/long/path/to/an/advisory";
         assert_eq!(
             super::wrap_words(
@@ -2398,6 +2397,16 @@ mod tests {
         assert_eq!(
             super::wrap_words(&format!("Read more about it at {url}"), 22, "", ""),
             format!("Read more about it at\n{url}")
+        );
+        // A label that wraps keeps the link on its last line.
+        assert_eq!(
+            super::wrap_words(
+                &format!("CVE-1 (GitHub), CVE-2 (OSV) - {url}"),
+                20,
+                "",
+                "  "
+            ),
+            format!("CVE-1 (GitHub),\n  CVE-2 (OSV) - {url}")
         );
     }
 

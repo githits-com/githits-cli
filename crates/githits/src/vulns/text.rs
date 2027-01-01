@@ -108,13 +108,12 @@ impl Text {
             let safe = sanitize(raw);
             let indent = &safe[..safe.len() - safe.trim_start().len()];
             let mut current = indent.to_string();
-            let mut wrapped = false;
             for word in safe.split_whitespace() {
                 if !current.trim().is_empty() {
-                    let labelled = !wrapped && is_labelled_url(&current, word);
-                    if !labelled && current.width() + 1 + word.width() > self.width {
+                    if !is_labelled_url(&current, word)
+                        && current.width() + 1 + word.width() > self.width
+                    {
                         self.line(&current);
-                        wrapped = true;
                         current = format!("{indent}{}", " ".repeat(hanging));
                     } else {
                         current.push(' ');

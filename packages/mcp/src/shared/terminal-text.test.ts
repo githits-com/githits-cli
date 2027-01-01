@@ -68,12 +68,16 @@ describe("hanging provenance prose", () => {
     ).toStartWith("    ");
   });
 
-  it("keeps a URL beside the label that opens the line", () => {
+  it("keeps a URL on the line of its label", () => {
     const url = "https://example.test/a/long/path/to/an/advisory";
     expect(wrapTerminalProse(`  WEB: ${url}`, 20)).toEqual([`  WEB: ${url}`]);
     expect(
       wrapTerminalProse(`[1] GitHub, OSV: ${url} (withdrawn)`, 20),
     ).toEqual([`[1] GitHub, OSV: ${url}`, "(withdrawn)"]);
+    // A label that wraps keeps the URL on its last line.
+    expect(
+      wrapTerminalProse(`CVE-1 (GitHub), CVE-2 (OSV) - ${url}`, 20, "  "),
+    ).toEqual(["CVE-1 (GitHub),", `  CVE-2 (OSV) - ${url}`]);
     // A URL inside prose wraps as any other word.
     expect(wrapTerminalProse(`Read more about it at ${url}`, 22)).toEqual([
       "Read more about it at",
