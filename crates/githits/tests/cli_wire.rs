@@ -7077,6 +7077,48 @@ fn advisory_input_order_and_session_validation_precede_credentials() {
 }
 
 #[test]
+fn packagist_publication_has_a_readable_name_and_an_uppercase_code() {
+    const URL: &str = "https://packagist.org/security-advisories/PKSA-one";
+    let mut page: Value = serde_json::from_str(include_str!(
+        "../../githits-api/tests/fixtures/unified-advisory.json"
+    ))
+    .unwrap();
+    let publication =
+        &mut page["advisory_result"]["advisory"]["advisory_publications"]["entries"][0];
+    publication["source_publisher"] = json!("packagist");
+    publication["original_id"] = json!("PKSA-one");
+    publication["url"] = json!(URL);
+    for json_output in [false, true] {
+        let (api, server) = api_fixture_server("200 OK", page.to_string());
+        let mut command = without_npm_update_check();
+        command
+            .env("GITHITS_API_TOKEN", "fixture")
+            .env("GITHITS_PUBLIC_API_URL", api)
+            .args(["vulns", "CVE-2026-26996"]);
+        if json_output {
+            command.arg("--json");
+        }
+        let output = command.output().unwrap();
+        server.join().unwrap();
+        assert!(output.status.success());
+        let text = String::from_utf8(output.stdout).unwrap();
+        if json_output {
+            let report: Value = serde_json::from_str(&text).unwrap();
+            let advisory = &report["results"][0]["advisoryResult"]["advisory"];
+            assert_eq!(
+                advisory["publications"]["entries"][0]["sourcePublisher"],
+                "PACKAGIST"
+            );
+        } else {
+            assert!(
+                text.contains(&format!("Packagist PKSA-one: {URL}")),
+                "{text}"
+            );
+        }
+    }
+}
+
+#[test]
 fn advisory_project_only_result_preserves_the_original_and_stops_on_denial() {
     let (api, server) = api_fixture_server(
         "200 OK",

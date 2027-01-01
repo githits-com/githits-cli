@@ -5,6 +5,7 @@ import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
 const publisherNames: ReadonlyMap<string, string> = new Map([
   ["CVE_LIST", "CVE List"],
   ["GITHUB_PROJECT", "GitHub"],
+  ["PACKAGIST", "Packagist"],
   ["VCPKG", "vcpkg"],
 ]);
 

@@ -91,6 +91,7 @@ pub(super) fn publisher(source: &str) -> &str {
         "vcpkg" => "VCPKG",
         "github_project" => "GITHUB_PROJECT",
         "cve_list" => "CVE_LIST",
+        "packagist" => "PACKAGIST",
         other => other,
     }
 }
@@ -101,6 +102,7 @@ pub(super) fn publisher_name(source: &str) -> &str {
         "osv" => "OSV",
         "cve_list" => "CVE List",
         "github_project" => "GitHub",
+        "packagist" => "Packagist",
         other => other,
     }
 }
