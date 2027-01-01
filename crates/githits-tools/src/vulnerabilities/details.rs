@@ -8,8 +8,8 @@ use crate::{ApiError, ToolError, sanitize};
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use githits_api::VulnerabilityPublication;
 use githits_api::advisory::{
-    AdvisoryApi, AdvisoryError, AdvisoryReport, AdvisoryRequest, ContentSafety, Publication,
-    Reference, Severity, SourceAdvisory, SourceMetadata,
+    AdvisoryApi, AdvisoryError, AdvisoryReport, AdvisoryRequest, ContentSafety, Reference,
+    Severity, SourceAdvisory, SourceMetadata,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -126,19 +126,20 @@ impl Cited {
     }
 }
 
-/// The record of `id` in the combined advisory of a response, if the finding
-/// can rest on it.
+/// The record of `id` in the combined advisory of a response, from `publisher`
+/// if given. The text and dates are those of the representative record, so no
+/// other record can be shown with them.
 fn combined_report(
     id: &str,
     response: &AdvisoryReport,
-    cited: impl Fn(&Publication) -> bool,
+    publisher: Option<&str>,
 ) -> Option<SourceReport> {
     let advisory = response.advisory_result.as_ref()?.advisory.as_ref()?;
-    let record = advisory
-        .advisory_publications
-        .entries
-        .iter()
-        .find(|p| p.original_id == id && cited(p))?;
+    let record = advisory.advisory_publications.entries.iter().find(|p| {
+        p.representative
+            && p.original_id == id
+            && publisher.is_none_or(|name| p.source_publisher == name)
+    })?;
     Some(SourceReport {
         id: record.original_id.clone(),
         aliases: advisory.aliases.clone(),
@@ -173,17 +174,6 @@ fn combined_report(
     })
 }
 
-/// The OSV record of `id`. OSV can lack the ID, and the API then answers with
-/// the record of an alias, which the finding does not cite. The combined
-/// advisory still has the original of `id` in that case, and its text is that
-/// of the representative record.
-fn osv_report(id: &str, response: &mut AdvisoryReport) -> Option<SourceReport> {
-    match response.advisory.take() {
-        Some(record) if record.osv_id == id => Some(record.into()),
-        _ => combined_report(id, response, |p| p.representative),
-    }
-}
-
 fn unavailable(code: &str, retryable: bool, retry_after_seconds: Option<u64>) -> SourceResult {
     if code == "NOT_FOUND" {
         return Ok(None);
@@ -209,13 +199,20 @@ fn source_results(
             return cited
                 .iter()
                 .map(|cited| {
-                    let record = match cited {
-                        Cited::CveList => {
-                            combined_report(id, &report, |p| p.source_publisher == CVE_LIST)
-                        }
-                        Cited::Osv => osv_report(id, &mut report),
-                    };
                     let failed = report.diagnostics.iter().find(|d| d.section == "advisory");
+                    let record = match cited {
+                        Cited::CveList => combined_report(id, &report, Some(CVE_LIST)),
+                        Cited::Osv => match report.advisory.take() {
+                            Some(record) if record.osv_id == id => Some(record.into()),
+                            // OSV has no record of this ID, only of an alias at
+                            // most, so the finding rests on another original.
+                            // After a failed read it can still rest on OSV.
+                            _ if failed.is_none_or(|d| d.code == "NOT_FOUND") => {
+                                combined_report(id, &report, None)
+                            }
+                            _ => None,
+                        },
+                    };
                     Ok(match (record, failed) {
                         (None, Some(d)) => unavailable(&d.code, d.retryable, None),
                         (record, _) => Ok(record),

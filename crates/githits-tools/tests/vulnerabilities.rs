@@ -3256,6 +3256,25 @@ async fn details_show_the_cve_list_record_of_a_finding_that_cites_only_it() {
         assert!(text.contains("[REJECTED]"));
     }
 
+    // The combined text is that of the representative record, so it is not
+    // shown as the text of a CVE List record that is not representative.
+    let mut finding = row("CVE-x");
+    finding["advisory_publications"] = cited(&["cve_list"]);
+    let mut first = page(&[finding], 1, None, false);
+    summary(&mut first, 1, &[]);
+    let mut response = source("active");
+    let entries = &mut response["advisory_result"]["advisory"]["advisory_publications"]["entries"];
+    entries[0]["representative"] = json!(true);
+    entries[1]["representative"] = json!(false);
+    let mut args = input("npm:fixture@2", Format::Json);
+    args.details = Some(true);
+    let api = Fixture::new([Ok(first), Ok(response)]);
+    let report = args.prepare().unwrap().run(&api).await.unwrap();
+    assert_eq!(
+        report.json()["sourceDetails"][0],
+        json!({"advisoryId":"CVE-x","source":null})
+    );
+
     // Package, bundled and related findings can share an ID and cite different
     // records. All come from the one response that the fixture has for the ID.
     let shared = async |findings: [Option<&[&str]>; 3], format: Format| {
@@ -3451,6 +3470,21 @@ async fn details_show_the_original_of_a_finding_when_osv_only_has_an_alias() {
     without_osv["advisory"] = Value::Null;
     without_osv["diagnostics"] = json!([{"section":"advisory","code":"NOT_FOUND","message":"missing","retryable":false,"candidate_ids":null,"candidate_ids_truncated":null,"path":null}]);
     assert_eq!(read(&without_osv).await.0["sourceUrl"], URL);
+
+    // If the OSV read failed, the finding can still rest on the OSV record.
+    without_osv["diagnostics"][0]["code"] = json!("TIMEOUT");
+    without_osv["diagnostics"][0]["retryable"] = json!(true);
+    let mut first = page(&[row(ID)], 1, None, false);
+    summary(&mut first, 1, &[]);
+    let mut args = input("npm:fixture@2", Format::Json);
+    args.details = Some(true);
+    let api = Fixture::new([Ok(first), Ok(without_osv)]);
+    let report = args.prepare().unwrap().run(&api).await.unwrap();
+    assert!(report.source_failed());
+    let record = &report.json()["sourceDetails"][0];
+    assert!(record["source"].is_null());
+    assert_eq!(record["error"]["code"], "TIMEOUT");
+    assert_eq!(record["error"]["retryable"], true);
 
     // The combined text is that of the representative record. If this is an
     // alias, the response has no text of the finding's own record.

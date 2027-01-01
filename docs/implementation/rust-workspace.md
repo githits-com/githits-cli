@@ -338,8 +338,8 @@ advisory list for that ordering. Whole severity scores use integer JSON numbers.
 The current OSV record is independent of the assessed release. Missing
 records and source diagnostics remain visible alongside successful reports.
 A source failure makes the CLI exit 1 after writing the assessment. MCP keeps
-the assessment as a successful tool result. Invalid source records and
-authorization failures stop the request.
+the assessment as a successful tool result. An invalid source record is an
+error of its finding. Authorization failures stop the request.
 Dependency advisories require a separate lookup.
 
 CLI `--transitive` and MCP `include_transitive: true` add findings on
