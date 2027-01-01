@@ -264,7 +264,13 @@ or MCP `target` retains the single release report below.
 `GET /v1/packages/{registry}/{name}/vulnerabilities`. The shared tool requests
 the regular-only page and bundled component groups for every supported registry.
 The first page selects `vulnerabilities.upgrade_guidance` for JSON and
-for affected or all text. Compact text leads with package upgrades and
+for affected or all text. Compact text selects
+`vulnerabilities.upgrade_guidance.compact`, which leaves out each candidate's
+unfinished checks and checked file, and
+`vulnerabilities.components.short_messages` in place of
+`vulnerabilities.components`, because it prints a component row instead of the
+reasons that the full messages repeat. Batches do the same. Verbose text and
+JSON keep the full selections. Compact text leads with package upgrades and
 summarizes each installed component version across platforms and files.
 Count an installed advisory as fixed only if every component clears it,
 including candidate-only comparisons that mention the installed ID.

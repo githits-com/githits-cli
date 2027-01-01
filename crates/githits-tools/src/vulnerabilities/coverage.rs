@@ -984,7 +984,7 @@ pub(super) fn beside_reasons(gaps: &mut [Gap]) {
 /// The same for the checks of each suggested upgrade.
 pub(super) fn upgrades_beside_reasons(guidance: &mut VulnerabilityUpgradeGuidance) {
     for candidate in &mut guidance.candidates {
-        beside_reasons(&mut candidate.coverage_gaps);
+        beside_reasons(candidate.coverage_gaps.as_deref_mut().unwrap_or_default());
         for profile in candidate.profiles.iter_mut().flatten() {
             beside_reasons(&mut profile.coverage_gaps);
         }

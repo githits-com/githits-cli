@@ -218,7 +218,7 @@ impl<'a> View<'a> {
             reason: None,
             rows: candidate.components.iter().map(Row::from).collect(),
             coverage: &candidate.component_coverage,
-            gaps: &candidate.coverage_gaps,
+            gaps: candidate.coverage_gaps.as_deref().unwrap_or_default(),
             fixes: Some(
                 candidate
                     .components

@@ -1731,18 +1731,24 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                     );
                     // Every layout reads the component rows. Verbose text and
                     // JSON add their reasons, and the checks of each upgrade.
+                    // Compact text asks the service to leave those out.
                     let fields = request.split_once("fields=").unwrap().1;
                     let fields = fields.split(['&', ' ']).next().unwrap().replace("%2C", ",");
                     let selects = |name| fields.split(',').any(|field| field == name);
-                    assert!(selects("vulnerabilities.components"));
-                    assert_eq!(
-                        selects("vulnerabilities.components.details"),
-                        as_json || verbose
-                    );
-                    assert_eq!(
-                        selects("vulnerabilities.upgrade_guidance.coverage"),
-                        as_json || verbose
-                    );
+                    for full in [
+                        "vulnerabilities.components",
+                        "vulnerabilities.components.details",
+                        "vulnerabilities.upgrade_guidance",
+                        "vulnerabilities.upgrade_guidance.coverage",
+                    ] {
+                        assert_eq!(selects(full), as_json || verbose, "{full}");
+                    }
+                    for compact in [
+                        "vulnerabilities.components.short_messages",
+                        "vulnerabilities.upgrade_guidance.compact",
+                    ] {
+                        assert_eq!(selects(compact), !as_json && !verbose, "{compact}");
+                    }
                     // Only verbose layouts say what each advisory matches.
                     assert_eq!(selects("vulnerabilities.bundled.details"), verbose);
                     assert_eq!(selects("vulnerabilities.evidence.references"), verbose);
@@ -6325,13 +6331,15 @@ mod vulnerability_batch {
     /// their reasons and the coverage of each upgrade.
     #[test]
     fn batch_requests_only_the_evidence_its_layout_shows() {
-        let base = "vulnerabilities.upgrade_paths.details,vulnerabilities.upgrade_guidance,vulnerabilities.bundled";
-        let profiles = format!("{base},vulnerabilities.upgrade_guidance.profiles");
+        let base = "vulnerabilities.upgrade_paths.details,vulnerabilities.upgrade_guidance";
         let lists = "vulnerabilities.advisories,vulnerabilities.related";
-        let compact =
-            format!("{profiles},vulnerabilities.components,vulnerabilities.analysis,{lists}");
-        let compact_npm =
-            format!("{base},vulnerabilities.components,vulnerabilities.analysis,{lists}");
+        let short = "vulnerabilities.components.short_messages,vulnerabilities.analysis";
+        let compact_npm = format!("{base}.compact,vulnerabilities.bundled,{short},{lists}");
+        let compact = format!(
+            "{base}.compact,vulnerabilities.bundled,vulnerabilities.upgrade_guidance.profiles,{short},{lists}"
+        );
+        let base = format!("{base},vulnerabilities.bundled");
+        let profiles = format!("{base},vulnerabilities.upgrade_guidance.profiles");
         let coverage = "vulnerabilities.upgrade_guidance.coverage,vulnerabilities.components,vulnerabilities.components.details";
         let without_profiles = format!("{base},{coverage},vulnerabilities.analysis");
         let verbose_npm = format!("{without_profiles},{lists}");
@@ -6466,21 +6474,23 @@ mod vulnerability_batch {
                     json!({"registry":registry,"name":name,"version":version})
                 })
                 .collect();
-            let (extra, lists) = if json {
+            let (compact, extra, lists) = if json {
                 (
+                    "",
                     ",vulnerabilities.upgrade_guidance.coverage,vulnerabilities.components,vulnerabilities.components.details",
                     "",
                 )
             } else {
                 (
-                    ",vulnerabilities.upgrade_guidance.profiles,vulnerabilities.components",
+                    ".compact",
+                    ",vulnerabilities.upgrade_guidance.profiles,vulnerabilities.components.short_messages",
                     ",vulnerabilities.advisories,vulnerabilities.related",
                 )
             };
             let mut expected = json!({
                 "targets":targets,
                 "fields":format!(
-                    "vulnerabilities.upgrade_paths.details,vulnerabilities.upgrade_guidance,vulnerabilities.bundled{extra},vulnerabilities.analysis{lists}"
+                    "vulnerabilities.upgrade_paths.details,vulnerabilities.upgrade_guidance{compact},vulnerabilities.bundled{extra},vulnerabilities.analysis{lists}"
                 )
             });
             if !json {
@@ -7811,8 +7821,8 @@ mod vulnerability_requests {
 
     #[test]
     fn single_reports_request_only_what_their_layout_shows() {
-        let base = "coverage,source_checks,advisories,upgrade_paths,upgrade_paths.details,bundled,related,lifecycle,upgrade_guidance";
-        let checks = "upgrade_guidance.coverage,components,components.details";
+        let base = "coverage,source_checks,advisories,upgrade_paths,upgrade_paths.details,bundled,related,lifecycle";
+        let checks = "upgrade_guidance,upgrade_guidance.coverage,components,components.details";
         let compact = |checks: &str| {
             vec![
                 format!("- | false | {base},{checks},evidence,analysis,non_affecting_examples"),
@@ -7833,15 +7843,16 @@ mod vulnerability_requests {
         let records =
             |fields: &str| ["-", "records-next"].map(|after| format!("{after} | true | {fields}"));
         // The matches name the source of each bundled advisory, whose report follows.
-        let mut details_text = compact("components");
+        let short = "upgrade_guidance.compact,components.short_messages";
+        let mut details_text = compact(short);
         details_text[0] = format!(
-            "- | false | {base},components,bundled.details,evidence,analysis,non_affecting_examples"
+            "- | false | {base},{short},bundled.details,evidence,analysis,non_affecting_examples"
         );
         details_text.push("matches-next | - | bundled.details".to_owned());
         let mut full_json = full("analysis.claims", "evidence.references");
         full_json.extend(records("advisories,analysis.claims"));
         for (flags, expected) in [
-            (&[][..], compact("components")),
+            (&[][..], compact(short)),
             (&["--json"], compact(checks)),
             (&["--verbose"], full("analysis", "analysis")),
             (&["--details"], details_text),

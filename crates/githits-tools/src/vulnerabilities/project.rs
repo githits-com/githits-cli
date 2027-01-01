@@ -64,8 +64,9 @@ pub(super) fn guidance_json(guidance: &VulnerabilityUpgradeGuidance, codes: Code
                 "not_assessed",
             ],
         );
-        row["coverageGaps"] =
-            coverage_json::upgrade_gaps(&candidate.coverage_gaps, Place::Candidate);
+        if let Some(gaps) = &candidate.coverage_gaps {
+            row["coverageGaps"] = coverage_json::upgrade_gaps(gaps, Place::Candidate);
+        }
         row["componentCoverage"] = coverage_json::rows(&candidate.component_coverage, codes);
         for (index, profile) in candidate.profiles.iter().flatten().enumerate() {
             let row = &mut row["profiles"][index];

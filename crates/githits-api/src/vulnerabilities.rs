@@ -38,11 +38,16 @@ pub enum VulnerabilityGroup {
     UpgradePaths,
     UpgradePathDetails,
     UpgradeGuidance,
+    /// Includes the guidance, without the unfinished checks of each candidate.
+    UpgradeGuidanceCompact,
     UpgradeProfiles,
     UpgradeCoverage,
     Bundled,
     BundledDetails,
     Components,
+    /// Includes the components. Gap messages leave out what their component's
+    /// reasons say, and are empty when those say everything.
+    ComponentShortMessages,
     ComponentDetails,
     Transitive,
     TransitiveAdvisories,
@@ -65,6 +70,7 @@ impl VulnerabilityGroup {
             Self::Advisories => "vulnerabilities.advisories",
             Self::Related => "vulnerabilities.related",
             Self::UpgradeGuidance => "vulnerabilities.upgrade_guidance",
+            Self::UpgradeGuidanceCompact => "vulnerabilities.upgrade_guidance.compact",
             Self::UpgradePaths => "vulnerabilities.upgrade_paths",
             Self::UpgradePathDetails => "vulnerabilities.upgrade_paths.details",
             Self::UpgradeProfiles => "vulnerabilities.upgrade_guidance.profiles",
@@ -80,6 +86,7 @@ impl VulnerabilityGroup {
             Self::Bundled => "vulnerabilities.bundled",
             Self::BundledDetails => "vulnerabilities.bundled.details",
             Self::Components => "vulnerabilities.components",
+            Self::ComponentShortMessages => "vulnerabilities.components.short_messages",
             Self::ComponentDetails => "vulnerabilities.components.details",
         }
     }
@@ -719,7 +726,10 @@ pub struct VulnerabilityUpgradeCandidate {
     pub artifact_digest: Option<String>,
     pub required_glibc_version: Option<String>,
     pub components: Vec<VulnerabilityUpgradeComparison>,
-    pub coverage_gaps: Vec<VulnerabilityCoverageGap>,
+    /// `None` with `VulnerabilityGroup::UpgradeGuidanceCompact`. Empty means that
+    /// no check is unfinished.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub coverage_gaps: Option<Vec<VulnerabilityCoverageGap>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profiles: Option<Vec<VulnerabilityUpgradeProfile>>,
     /// With `VulnerabilityGroup::UpgradeCoverage`.
@@ -841,6 +851,21 @@ impl VulnerabilityApi for ApiClient {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_compact_candidate_tells_unselected_gaps_from_none() {
+        let mut candidate = json!({
+            "version":"2.0.0","status":"verified","package_check":"non_affecting","components":[],
+        });
+        let read = |value: &serde_json::Value| {
+            serde_json::from_value::<VulnerabilityUpgradeCandidate>(value.clone())
+                .unwrap()
+                .coverage_gaps
+        };
+        assert!(read(&candidate).is_none());
+        candidate["coverage_gaps"] = json!([]);
+        assert!(read(&candidate).unwrap().is_empty());
+    }
 
     #[test]
     fn coverage_gap_requires_nullable_fields() {

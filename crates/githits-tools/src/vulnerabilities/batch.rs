@@ -91,9 +91,16 @@ impl<'a> VulnerabilityBatchQuery<'a> {
         format: Format,
         verbose: bool,
     ) -> Result<VulnerabilityBatchOutcome<'a>, ToolError> {
+        // Compact text gives the result of each upgrade and how many advisories
+        // are undecided, not the checks behind them.
+        let checks = format == Format::Json || verbose;
         let mut fields = vec![
             VulnerabilityGroup::UpgradePathDetails,
-            VulnerabilityGroup::UpgradeGuidance,
+            if checks {
+                VulnerabilityGroup::UpgradeGuidance
+            } else {
+                VulnerabilityGroup::UpgradeGuidanceCompact
+            },
             VulnerabilityGroup::Bundled,
         ];
         // Only PyPI releases ship several wheels.
@@ -102,14 +109,14 @@ impl<'a> VulnerabilityBatchQuery<'a> {
         {
             fields.push(VulnerabilityGroup::UpgradeProfiles);
         }
-        // Compact text gives the result of each upgrade, not the checks behind it.
-        if format == Format::Json || verbose {
-            fields.push(VulnerabilityGroup::UpgradeCoverage);
-        }
-        fields.push(VulnerabilityGroup::Components);
-        // Compact text says how many are undecided, not why.
-        if format == Format::Json || verbose {
-            fields.push(VulnerabilityGroup::ComponentDetails);
+        if checks {
+            fields.extend([
+                VulnerabilityGroup::UpgradeCoverage,
+                VulnerabilityGroup::Components,
+                VulnerabilityGroup::ComponentDetails,
+            ]);
+        } else {
+            fields.push(VulnerabilityGroup::ComponentShortMessages);
         }
         fields.push(if format == Format::Json && verbose {
             VulnerabilityGroup::AnalysisClaims
