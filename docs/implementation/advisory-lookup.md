@@ -21,9 +21,10 @@ Both projections add `advisoryResult: { status, advisory? }` in JSON. The
 advisory contains canonical `id`, `aliases`, `aliasesTruncated`, optional summary
 and `publications: { entries, truncated }`. Each entry keeps `originalId`,
 `sourcePublisher`, direct `url`, lifecycle `state` and `representative`.
-The legacy `advisory` remains the full OSV detail owner. Package evidence, source
-indexes and coverage retain their meaning. Canonical originals never replace or
-merge legacy OSV affected entries.
+The legacy `advisory` still holds the full detail of the served record, which is
+OSV's or another publisher's, such as Packagist. Package evidence, source indexes
+and coverage retain their meaning. Canonical originals never replace its affected
+entries or merge into them.
 
 FOUND and HISTORICAL are usable answers. Independent ADVISORY/NOT_FOUND or
 AMBIGUOUS_VULNERABILITY_ID and matching OSV coverage do not fail a resolved
